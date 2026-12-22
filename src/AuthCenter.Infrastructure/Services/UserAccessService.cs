@@ -926,6 +926,11 @@ public class UserAccessService : IUserAccessService
         return false;
     }
 
+    public Task<bool> IsLastEffectiveSuperAdminAsync(Guid userId, CancellationToken ct = default) =>
+        WouldRemoveLastSuperAdminAsync(userId, null, null, deactivateUser: true, ct);
+
+    public Task<bool> CanAssignSystemRolesAsync(CancellationToken ct = default) => CurrentUserIsEffectiveSuperAdminAsync(ct);
+
     private Task<bool> CurrentUserIsEffectiveSuperAdminAsync(CancellationToken ct) =>
         _currentUser.UserId.HasValue ? IsEffectiveSuperAdminAsync(_currentUser.UserId.Value, ct) : Task.FromResult(false);
 

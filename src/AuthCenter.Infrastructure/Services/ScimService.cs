@@ -6,6 +6,7 @@ using AuthCenter.Application.Common;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Application.Models;
 using AuthCenter.Contracts.Requests.Profiles;
+using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Infrastructure.Persistence;
 using AuthCenter.Infrastructure.Services.Scim;
@@ -235,6 +236,8 @@ public sealed partial class ScimService : IScimService
             if (collect(mappings, changes) is { } error)
                 return Failure<bool>(error.Code, error.Message);
             var user = row.User;
+            if (await ProtectedChangeAsync(user, changes, appId, ct) is { } refusal)
+                return Failure<bool>(refusal.Code, refusal.Message);
             var wasActive = user.IsActive;
             if (changes.UserName is { } userName && !string.Equals(userName, user.Email, StringComparison.OrdinalIgnoreCase))
             {
@@ -269,10 +272,15 @@ public sealed partial class ScimService : IScimService
                     _db.ScimResourceLinks.Add(new ScimResourceLink { Id = Guid.NewGuid(), ApplicationSystemId = appId, ResourceType = UserType, ResourceId = user.Id, ExternalId = changes.ExternalId, CreatedAt = now, UpdatedAt = now });
                 }
             }
-            var access = await _db.UserApplicationAccesses.SingleAsync(item => item.UserId == user.Id && item.ApplicationSystemId == appId, ct);
-            access.IsActive = user.IsActive;
-            // Deprovisioned is revoked, not pending approval.
-            access.RevokedAt = user.IsActive ? null : access.RevokedAt ?? now;
+            // Only a request that says active decides the access: a rename must not give back what an
+            // administrator revoked, nor approve what is waiting for the application's owners.
+            if (changes.Active is not null)
+            {
+                var access = await _db.UserApplicationAccesses.SingleAsync(item => item.UserId == user.Id && item.ApplicationSystemId == appId, ct);
+                access.IsActive = user.IsActive;
+                // Deprovisioned is revoked, not pending approval.
+                access.RevokedAt = user.IsActive ? null : access.RevokedAt ?? now;
+            }
             await _db.SaveChangesAsync(ct);
             if (wasActive && !user.IsActive)
                 await _refreshTokens.RevokeAllForUserAsync(user.Id, ct);
@@ -287,6 +295,35 @@ public sealed partial class ScimService : IScimService
         await _audit.LogAsync(action, id, entityName: nameof(ApplicationUser), entityId: id.ToString(), metadata: new { principal.ApplicationSystemId, principal.TokenId }, ct: ct);
         return await GetUserAsync(principal, id, ct);
     }
+
+    /// <summary>
+    /// What provisioning must not do to those who administer AuthCenter. Their email is a way into the
+    /// account (password reset, magic link), so no token changes it; whether they are active is only
+    /// for AuthCenter's own tokens, and never for the last SuperAdmin.
+    /// </summary>
+    private async Task<(string Code, string Message)?> ProtectedChangeAsync(ApplicationUser user, UserChanges changes, Guid appId, CancellationToken ct)
+    {
+        var renames = changes.UserName is { } userName && !string.Equals(userName, user.Email, StringComparison.OrdinalIgnoreCase);
+        var switches = changes.Active is { } active && active != user.IsActive;
+        if ((!renames && !switches) || !await AdministersAuthCenterAsync(user.Id, ct))
+            return null;
+        if (renames)
+            return ("mutability", "The userName of an AuthCenter administrator cannot be changed by provisioning.");
+        if (!await _db.ApplicationSystems.AnyAsync(application => application.Id == appId && application.Code == DomainConstants.SystemCodes.AuthCenter, ct))
+            return ("mutability", "An AuthCenter administrator can only be activated or deactivated from AuthCenter.");
+        await SuperAdminInvariantLock.AcquireAsync(_db, ct);
+        return user.IsActive && await _access.IsLastEffectiveSuperAdminAsync(user.Id, ct)
+            ? ("mutability", "The last effective SuperAdmin cannot be deactivated.")
+            : null;
+    }
+
+    /// <summary>Whether the user holds, directly or through a group, a role that administers AuthCenter.</summary>
+    private Task<bool> AdministersAuthCenterAsync(Guid userId, CancellationToken ct) =>
+        _db.Roles.AnyAsync(role =>
+            (role.IsSystemRole || (role.IsActive && role.ApplicationSystem!.Code == DomainConstants.SystemCodes.AuthCenter && role.RolePermissions.Any())) &&
+            (_db.UserRoles.Any(held => held.RoleId == role.Id && held.UserId == userId) ||
+             _db.GroupRoleAssignments.Any(assignment => assignment.RoleId == role.Id &&
+                 assignment.Group.Memberships.Any(membership => membership.UserId == userId))), ct);
 
     /// <summary>A PATCH operation without a path: its value holds attributes (Entra ID and Okta send these).</summary>
     private static (string Code, string Message)? ApplyUserObject(JsonElement value, UserChanges changes, IReadOnlyList<ScimMapping> mappings)
@@ -454,7 +491,8 @@ public sealed partial class ScimService : IScimService
 
     private IQueryable<UserRow> UserRows(Guid appId, bool tracked = false)
     {
-        var users = tracked ? _db.Users.IgnoreQueryFilters() : _db.Users.IgnoreQueryFilters().AsNoTracking();
+        // A deleted account is anonymized for good: provisioning neither lists it nor brings it back.
+        var users = tracked ? _db.Users : _db.Users.AsNoTracking();
         var links = tracked ? _db.ScimResourceLinks : _db.ScimResourceLinks.AsNoTracking();
         // Tracking is decided for the whole query: every source follows the same choice.
         var accesses = tracked ? _db.UserApplicationAccesses : _db.UserApplicationAccesses.AsNoTracking();

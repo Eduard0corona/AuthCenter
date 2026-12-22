@@ -32,4 +32,11 @@ public interface IUserAccessService
     Task<IList<string>> GetApplicationCodesForUserAsync(Guid userId, CancellationToken ct = default);
     Task<OperationResult> ForcePasswordChangeAsync(Guid userId, CancellationToken ct = default);
     Task<OperationResult> AdminDeleteUserAsync(Guid userId, CancellationToken ct = default);
+    /// <summary>
+    /// Whether deactivating or deleting the user would leave AuthCenter without a SuperAdmin. Callers
+    /// that act on the answer hold the SuperAdmin invariant lock in the same transaction.
+    /// </summary>
+    Task<bool> IsLastEffectiveSuperAdminAsync(Guid userId, CancellationToken ct = default);
+    /// <summary>Whether the signed-in user may hand out system roles, directly or through a group.</summary>
+    Task<bool> CanAssignSystemRolesAsync(CancellationToken ct = default);
 }

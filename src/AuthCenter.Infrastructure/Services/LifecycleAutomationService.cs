@@ -17,9 +17,10 @@ public sealed class LifecycleAutomationService : ILifecycleAutomationService
     private readonly IDateTimeProvider _clock;
     private readonly IAuditService _audit;
     private readonly DynamicGroupMembershipService _dynamicGroups;
+    private readonly IUserAccessService _access;
 
-    public LifecycleAutomationService(AuthCenterDbContext db, IDateTimeProvider clock, IAuditService audit, DynamicGroupMembershipService dynamicGroups) =>
-        (_db, _clock, _audit, _dynamicGroups) = (db, clock, audit, dynamicGroups);
+    public LifecycleAutomationService(AuthCenterDbContext db, IDateTimeProvider clock, IAuditService audit, DynamicGroupMembershipService dynamicGroups, IUserAccessService access) =>
+        (_db, _clock, _audit, _dynamicGroups, _access) = (db, clock, audit, dynamicGroups, access);
 
     public async Task<PagedResult<ProfileMappingDto>> GetProfileMappingsAsync(ProfileMappingQuery query, CancellationToken ct = default)
     {
@@ -168,6 +169,9 @@ public sealed class LifecycleAutomationService : ILifecycleAutomationService
         var definition = await _db.UserProfileAttributeDefinitions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == definitionId && x.IsActive, ct);
         if (definition is null || expected.ValueKind is JsonValueKind.Undefined || !await _db.DirectoryGroups.AnyAsync(x => x.Id == groupId && x.IsActive, ct))
             return (("INVALID_GROUP_RULE", "An active group, an active profile attribute and an expected value are required."), string.Empty);
+        // A rule adds members, so on a group with a system role it hands that role out.
+        if (await _db.GroupRoleAssignments.AnyAsync(x => x.GroupId == groupId && x.Role.IsSystemRole, ct) && !await _access.CanAssignSystemRolesAsync(ct))
+            return (("SYSTEM_ROLE_ASSIGNMENT_FORBIDDEN", "Only an effective SuperAdmin can grant a system role through a group."), string.Empty);
         if (!GroupRuleEvaluator.Operators.Contains(op))
             return (("INVALID_GROUP_RULE_OPERATOR", $"Unknown operator {op}. Use one of: {string.Join(", ", GroupRuleEvaluator.Operators)}."), string.Empty);
         if (!GroupRuleEvaluator.Supports(op, definition.DataType))

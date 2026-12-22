@@ -17,12 +17,14 @@ public class PermissionService : IPermissionService
     private readonly AuthCenterDbContext _db;
     private readonly IDateTimeProvider _dateTimeProvider;
     private readonly IAuditService _audit;
+    private readonly ICurrentUserService _currentUser;
 
-    public PermissionService(AuthCenterDbContext db, IDateTimeProvider dateTimeProvider, IAuditService audit)
+    public PermissionService(AuthCenterDbContext db, IDateTimeProvider dateTimeProvider, IAuditService audit, ICurrentUserService currentUser)
     {
         _db = db;
         _dateTimeProvider = dateTimeProvider;
         _audit = audit;
+        _currentUser = currentUser;
     }
 
     public async Task<PagedResult<PermissionDto>> GetAllAsync(PaginationQuery pagination, CancellationToken ct = default)
@@ -120,6 +122,8 @@ public class PermissionService : IPermissionService
 
         permission.IsActive = false;
         await _db.SaveChangesAsync(ct);
+        var roleIds = await _db.RolePermissions.Where(item => item.PermissionId == id).Select(item => item.RoleId).ToListAsync(ct);
+        await _db.RevokeRoleHolderSessionsAsync(roleIds, _currentUser.UserId, _dateTimeProvider.UtcNow, ct);
         await AuditAsync("PERMISSION_DEACTIVATED", permission, ct);
         return OperationResult.Success();
     }

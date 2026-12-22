@@ -21,6 +21,7 @@ public class DirectoryGroupService : IDirectoryGroupService
     private readonly IRefreshTokenService _refreshTokens;
     private readonly DynamicGroupMembershipService _dynamicGroups;
     private readonly ISeparationOfDutiesChecker _separationOfDuties;
+    private readonly IUserAccessService _access;
 
     public DirectoryGroupService(
         AuthCenterDbContext db,
@@ -28,7 +29,8 @@ public class DirectoryGroupService : IDirectoryGroupService
         ICurrentUserService currentUser,
         IRefreshTokenService refreshTokens,
         DynamicGroupMembershipService dynamicGroups,
-        ISeparationOfDutiesChecker separationOfDuties)
+        ISeparationOfDutiesChecker separationOfDuties,
+        IUserAccessService access)
     {
         _db = db;
         _clock = clock;
@@ -36,6 +38,7 @@ public class DirectoryGroupService : IDirectoryGroupService
         _refreshTokens = refreshTokens;
         _dynamicGroups = dynamicGroups;
         _separationOfDuties = separationOfDuties;
+        _access = access;
     }
 
     public async Task<PagedResult<DirectoryGroupDto>> GetAllAsync(DirectoryGroupQuery query, CancellationToken ct = default)
@@ -171,6 +174,8 @@ public class DirectoryGroupService : IDirectoryGroupService
             return RuleManaged();
         if (!await _db.Users.AnyAsync(user => user.Id == userId, ct))
             return OperationResult.Failure("USER_NOT_FOUND", "User not found.");
+        if (await GrantsSystemRoleAsync(groupId, ct) && !await _access.CanAssignSystemRolesAsync(ct))
+            return SystemRoleForbidden();
         if (await _db.UserGroupMemberships.AnyAsync(membership => membership.GroupId == groupId && membership.UserId == userId, ct))
             return OperationResult.Failure("MEMBER_EXISTS", "User is already a member of this group.");
         if (await _separationOfDuties.CheckMembershipAsync(groupId, userId, ct) is { } conflict)
@@ -273,6 +278,8 @@ public class DirectoryGroupService : IDirectoryGroupService
             return OperationResult.Failure("ROLE_INVALID", "Only active application roles can be assigned to groups.");
         if (role.IsSystemRole && role.DisplayName == DomainConstants.Roles.SuperAdmin)
             return OperationResult.Failure("SUPER_ADMIN_GROUP_ASSIGNMENT_FORBIDDEN", "SuperAdmin must be assigned directly to a named user.");
+        if (role.IsSystemRole && !await _access.CanAssignSystemRolesAsync(ct))
+            return SystemRoleForbidden();
         if (!await _db.GroupApplicationAssignments.AnyAsync(
                 assignment => assignment.GroupId == groupId && assignment.ApplicationSystemId == role.ApplicationSystemId.Value, ct))
             return OperationResult.Failure("GROUP_APP_ACCESS_REQUIRED", "Assign the role's application to the group first.");
@@ -355,6 +362,11 @@ public class DirectoryGroupService : IDirectoryGroupService
 
         var existingApplicationIds = group.ApplicationAssignments.Select(assignment => assignment.ApplicationSystemId).ToHashSet();
         var existingRoleIds = group.RoleAssignments.Select(assignment => assignment.RoleId).ToHashSet();
+        if (roles.Any(role => role.IsSystemRole && !existingRoleIds.Contains(role.Id)) && !await _access.CanAssignSystemRolesAsync(ct))
+        {
+            var forbidden = SystemRoleForbidden();
+            return OperationResult<DirectoryGroupDto>.Failure(forbidden.ErrorCode, forbidden.Message);
+        }
         if (await _separationOfDuties.CheckGroupAsync(groupId, roleIds.Except(existingRoleIds).ToList(), existingRoleIds.Except(roleIds).ToList(), ct) is { } conflict)
             return OperationResult<DirectoryGroupDto>.Failure(SeparationOfDutiesConflict.ErrorCode, conflict.Message, conflict.Details);
         var affectedApplicationCodes = group.ApplicationAssignments
@@ -422,6 +434,8 @@ public class DirectoryGroupService : IDirectoryGroupService
 
         if (active)
         {
+            if (await GrantsSystemRoleAsync(groupId, ct) && !await _access.CanAssignSystemRolesAsync(ct))
+                return SystemRoleForbidden();
             // Reactivating gives every member the group's roles again.
             var roles = await _db.GroupRoleAssignments
                 .Where(assignment => assignment.GroupId == groupId && assignment.Role.IsActive &&
@@ -484,6 +498,13 @@ public class DirectoryGroupService : IDirectoryGroupService
             CreatedAt = _clock.UtcNow
         });
     }
+
+    /// <summary>Whether joining the group gives a system role, which only a SuperAdmin hands out.</summary>
+    private Task<bool> GrantsSystemRoleAsync(Guid groupId, CancellationToken ct) =>
+        _db.GroupRoleAssignments.AnyAsync(assignment => assignment.GroupId == groupId && assignment.Role.IsSystemRole, ct);
+
+    private static OperationResult SystemRoleForbidden() => OperationResult.Failure(
+        "SYSTEM_ROLE_ASSIGNMENT_FORBIDDEN", "Only an effective SuperAdmin can grant a system role through a group.");
 
     private static OperationResult RuleManaged() => OperationResult.Failure(
         "GROUP_MANAGED_BY_RULES", "The group's members follow its rules; change the rules or the users' profiles instead.");

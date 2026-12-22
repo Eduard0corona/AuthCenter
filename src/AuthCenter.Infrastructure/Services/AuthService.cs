@@ -410,7 +410,23 @@ public class AuthService : IAuthService
             .Include(e => e.User)
             .FirstOrDefaultAsync(e => e.Provider == provider && e.ProviderUserId == payload.Subject, ct);
 
+        // Unlinking keeps the row, inactive: the identity no longer opens the account.
+        if (externalProvider is { IsActive: false })
+        {
+            return OperationResult<AuthResponse>.Failure(
+                "EXTERNAL_ACCOUNT_LINK_REQUIRED",
+                "Sign in with an existing method and explicitly link this external provider.");
+        }
+
         ApplicationUser? user = externalProvider?.User;
+
+        // An address the provider does not vouch for (a Microsoft tenant sets it freely) proves no
+        // domain. A linked account may still prove it with its own confirmed address.
+        if (!string.IsNullOrWhiteSpace(settings.AllowedEmailDomains) && !payload.EmailVerified &&
+            !(user is { EmailConfirmed: true, Email: { } confirmedEmail } && IsEmailDomainAllowed(confirmedEmail, settings.AllowedEmailDomains)))
+        {
+            return OperationResult<AuthResponse>.Failure("EMAIL_DOMAIN_NOT_ALLOWED", "Email domain is not allowed for this application.");
+        }
 
         if (user is null)
         {
@@ -473,6 +489,13 @@ public class AuthService : IAuthService
 
                     await GrantExternalUserAccessAsync(newUser, appSystem.Id, settings, ct);
                     await _db.SaveChangesAsync(ct);
+                    // As in a registration: without the message the address could never become verified.
+                    if (!newUser.EmailConfirmed)
+                    {
+                        var confirmation = await _userManager.GenerateEmailConfirmationTokenAsync(newUser);
+                        var actionUrl = _actionLinkService.GetActionUrl(ActionLinkPurpose.EmailConfirmation, appSystem.Code);
+                        await _emailService.SendEmailConfirmationAsync(newUser.Email!, newUser.FullName, confirmation, actionUrl, ct);
+                    }
                     if (transaction is not null)
                         await transaction.CommitAsync(ct);
                     return (User: (ApplicationUser?)newUser, Error: (OperationResult<AuthResponse>?)null);
@@ -504,6 +527,12 @@ public class AuthService : IAuthService
 
         if (!user.IsActive || user.DeletedAt is not null)
             return OperationResult<AuthResponse>.Failure("USER_INACTIVE", "Your account is inactive.");
+
+        if (settings.RequireEmailConfirmation && !user.EmailConfirmed)
+        {
+            await _auditService.LogAsync("LOGIN_FAILED", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { reason = "EmailNotConfirmed", provider }, ct);
+            return OperationResult<AuthResponse>.Failure("EMAIL_NOT_CONFIRMED", "Please confirm your email before signing in.");
+        }
 
         var hasAccess = await _userAccessService.HasActiveAccessAsync(user.Id, appSystem.Id, ct);
         if (!hasAccess)
@@ -560,6 +589,11 @@ public class AuthService : IAuthService
         if (!hasAccess)
             return OperationResult<AuthResponse>.Failure("ACCESS_DENIED", "You do not have access to this application.");
 
+        // The attempt is counted before the code is checked: counting a failure afterwards would let
+        // parallel requests all read the same count and guess past the limit.
+        if (await ReserveMfaAttemptAsync(pending.TokenId, stepExpiry, ct) is not { } attempt)
+            return OperationResult<AuthResponse>.Failure("TOKEN_ALREADY_USED", "MFA token has already been used.");
+
         var verified = false;
         if (!string.IsNullOrWhiteSpace(request.TotpCode))
             verified = await _mfaService.VerifyTotpCodeAsync(user.Id, request.TotpCode, ct);
@@ -582,12 +616,9 @@ public class AuthService : IAuthService
 
         if (!verified)
         {
-            var attempts = int.TryParse(await _transientState.GetAsync(MfaAttemptsPurpose, pending.TokenId, ct), out var previous) ? previous + 1 : 1;
-            if (attempts >= MaximumMfaAttempts)
+            if (attempt >= MaximumMfaAttempts)
                 await _transientState.TryConsumeAsync(SingleUsePurposes.Mfa, pending.TokenId, stepExpiry, ct);
-            else
-                await _transientState.SetAsync(MfaAttemptsPurpose, pending.TokenId, attempts.ToString(System.Globalization.CultureInfo.InvariantCulture), stepExpiry, ct);
-            await _auditService.LogAsync("MFA_VERIFY_FAILED", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { attempts }, ct);
+            await _auditService.LogAsync("MFA_VERIFY_FAILED", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { attempts = attempt }, ct);
             return OperationResult<AuthResponse>.Failure("INVALID_MFA_CODE", "The MFA code is invalid.");
         }
 
@@ -629,6 +660,21 @@ public class AuthService : IAuthService
             deviceToken = await CreateTrustedDeviceAsync(user.Id, userAgent, ct);
 
         return await BuildAuthResponseAsync(user, appSystem.Id, appSystem.Code, ipAddress, userAgent, deviceToken, AuthenticationContext.WithSecondFactor(pending.PrimaryMethod), ct);
+    }
+
+    /// <summary>
+    /// Takes the next free attempt of the pending sign-in, or null when none is left. Each attempt is
+    /// its own single-use marker, so two requests never share one.
+    /// </summary>
+    private async Task<int?> ReserveMfaAttemptAsync(string tokenId, DateTime expiresAt, CancellationToken ct)
+    {
+        for (var attempt = 1; attempt <= MaximumMfaAttempts; attempt++)
+        {
+            var key = $"{tokenId}:{attempt.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+            if (await _transientState.TryConsumeAsync(MfaAttemptsPurpose, key, expiresAt, ct))
+                return attempt;
+        }
+        return null;
     }
 
     public async Task<OperationResult<AuthResponse>> BeginStepUpAsync(
@@ -767,6 +813,14 @@ public class AuthService : IAuthService
         if (storedToken is null)
         {
             await _auditService.LogAsync("REFRESH_TOKEN_INVALID", null, null, null, null, ipAddress, userAgent, new { reason = "NotFound" }, ct);
+            return OperationResult<AuthResponse>.Failure("INVALID_TOKEN", "Refresh token is invalid.");
+        }
+
+        // An OAuth client's grant shares the table but is redeemed at /oauth/token, with the client's
+        // authentication and scopes. Here it would become an unrestricted first-party session.
+        if (storedToken.OAuthClientId is not null)
+        {
+            await _auditService.LogAsync("REFRESH_TOKEN_INVALID", storedToken.UserId, storedToken.ApplicationCode, null, null, ipAddress, userAgent, new { reason = "OAuthClientGrant", clientId = storedToken.OAuthClientId }, ct);
             return OperationResult<AuthResponse>.Failure("INVALID_TOKEN", "Refresh token is invalid.");
         }
 
