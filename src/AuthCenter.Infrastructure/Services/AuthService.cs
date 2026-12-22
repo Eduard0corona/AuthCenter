@@ -844,6 +844,14 @@ public class AuthService : IAuthService
             return OperationResult<AuthResponse>.Failure("INVALID_TOKEN", "Refresh token is invalid.");
         }
 
+        if (storedToken.RevokedAt is not null && storedToken.ReplacedByTokenHash is null)
+        {
+            // Never rotated, so nobody used it twice: its session was closed (signed out, or ended by a
+            // password change) and its device is only finding out. The user's other sessions stay.
+            await _auditService.LogAsync("REFRESH_TOKEN_INVALID", storedToken.UserId, storedToken.ApplicationCode, null, null, ipAddress, userAgent, new { reason = "SessionEnded" }, ct);
+            return OperationResult<AuthResponse>.Failure("INVALID_TOKEN", "Refresh token is invalid.");
+        }
+
         if (storedToken.RevokedAt is not null)
         {
             await _refreshTokenService.RevokeAllForUserAsync(storedToken.UserId, storedToken.ApplicationCode, ct);

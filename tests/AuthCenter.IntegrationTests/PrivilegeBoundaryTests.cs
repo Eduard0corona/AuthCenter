@@ -399,15 +399,13 @@ internal sealed class PrivilegeBoundaryScenarios(WebApplicationFactory<Program> 
         Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
 
         // Whoever else knew the old password is out, with the applications they had signed in to.
-        Assert.True(await IsRevokedAsync(SessionId(other)));
+        Assert.False(await RefreshesAsync(other));
         Assert.True(await IsRevokedAsync(otherGrant));
         Assert.Equal(0, await DbAsync(db => db.UserTrustedDevices.CountAsync(device => device.UserId == user.Id)));
         // The person changing it stays where they are.
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/auth/sessions")).StatusCode);
         Assert.False(await IsRevokedAsync(ownGrant));
         Assert.True(await RefreshesAsync(current));
-        // Presented last: replaying a revoked token takes down every session of the application.
-        Assert.False(await RefreshesAsync(other));
     }
 
     public async Task PasswordReset_ForgetsTrustedDevices()

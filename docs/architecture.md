@@ -70,7 +70,7 @@ No layer may reference a layer above it. Infrastructure must not reference Api.
 
 - **No MediatR**: Services are injected and called directly. This keeps the call graph explicit and avoids ceremony for a service with focused scope.
 - **OperationResult pattern**: Services return `OperationResult<T>` instead of throwing for expected failures. Only truly exceptional cases (entity not found after an assumption) throw exceptions caught by middleware.
-- **Refresh token rotation**: Every use of a refresh token creates a new one and revokes the previous. Detected reuse (using a revoked token) triggers revocation of all tokens for the user.
+- **Refresh token rotation**: Every use of a refresh token creates a new one and revokes the previous. Detected reuse (presenting a token that was already rotated) revokes the user's sessions for the application; the token of a session that was closed is only refused.
 - **Permission policies**: `PermissionPolicyProvider` intercepts any policy name and creates a `PermissionRequirement` from it, enabling `[Authorize(Policy = "AUTHCENTER_USERS_READ")]` without registering each permission manually.
 - **Configuration validation**: non-development environments fail fast when critical connection, JWT, and CORS settings are missing or still use placeholder values.
 - **Integration testing**: API integration tests run against EF Core InMemory and seed the same default `AUTHCENTER` application, roles, permissions, and admin flow used by the application seed.

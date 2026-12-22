@@ -50,31 +50,49 @@ public class AccountManagementTests : IClassFixture<AuthCenterWebApplicationFact
         var remaining = await ReadDataAsync<List<SessionDto>>(await client.GetAsync("/api/auth/sessions"));
         Assert.Equal(await GetSessionIdAsync(second.RefreshToken), Assert.Single(remaining).Id);
 
-        // Checked before the revoked token is presented: doing so trips reuse detection, which
-        // deliberately takes down every session for the application.
-        Assert.Equal(HttpStatusCode.OK, (await RefreshAsync(second.RefreshToken)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await RefreshAsync(first.RefreshToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await RefreshAsync(second.RefreshToken)).StatusCode);
     }
 
     [Fact]
-    public async Task PresentingARevokedRefreshToken_TakesDownEverySessionForThatApplication()
+    public async Task PresentingTheTokenOfAClosedSession_LeavesTheOtherSessionsAlone()
     {
         var (email, password) = await CreateUserAsync();
         using var client = _factory.CreateClient();
 
-        var revoked = await LoginAsync(client, email, password);
+        var closed = await LoginAsync(client, email, password);
         var untouched = await LoginAsync(client, email, password);
 
         Authorize(client, untouched.AccessToken);
-        var revokedSessionId = await GetSessionIdAsync(revoked.RefreshToken);
-        Assert.Equal(HttpStatusCode.OK, (await client.DeleteAsync($"/api/auth/sessions/{revokedSessionId}")).StatusCode);
+        var closedSessionId = await GetSessionIdAsync(closed.RefreshToken);
+        Assert.Equal(HttpStatusCode.OK, (await client.DeleteAsync($"/api/auth/sessions/{closedSessionId}")).StatusCode);
 
-        var reuseResponse = await RefreshAsync(revoked.RefreshToken);
+        // The signed-out device only finds out when it tries to renew; that is no sign of theft.
+        var response = await RefreshAsync(closed.RefreshToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("INVALID_TOKEN", await ReadErrorCodeAsync(response));
+
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/auth/sessions")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await RefreshAsync(untouched.RefreshToken)).StatusCode);
+    }
+
+    [Fact]
+    public async Task PresentingARotatedRefreshToken_TakesDownEverySessionForThatApplication()
+    {
+        var (email, password) = await CreateUserAsync();
+        using var client = _factory.CreateClient();
+
+        var stolen = await LoginAsync(client, email, password);
+        var untouched = await LoginAsync(client, email, password);
+        Authorize(client, untouched.AccessToken);
+        Assert.Equal(HttpStatusCode.OK, (await RefreshAsync(stolen.RefreshToken)).StatusCode);
+
+        var reuseResponse = await RefreshAsync(stolen.RefreshToken);
         Assert.Equal(HttpStatusCode.Unauthorized, reuseResponse.StatusCode);
         Assert.Equal("TOKEN_REUSE_DETECTED", await ReadErrorCodeAsync(reuseResponse));
 
-        // A stolen token being replayed is treated as a compromised account, not as one bad
-        // session, so the sessions that were still valid go down with it.
+        // A token used twice is treated as a compromised account, not as one bad session, so the
+        // sessions that were still valid go down with it.
         Assert.Equal(HttpStatusCode.Unauthorized, (await RefreshAsync(untouched.RefreshToken)).StatusCode);
         // Reuse detection revokes the session backing the current access token as well.
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/auth/sessions")).StatusCode);
