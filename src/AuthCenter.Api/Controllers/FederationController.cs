@@ -136,6 +136,7 @@ public sealed class FederationController : ControllerBase
     /// records a single-use result and sends the browser back to the hosted login, which redeems it.
     /// </summary>
     [AllowAnonymous]
+    [EnableRateLimiting(RateLimitingExtensions.FederationCallback)]
     [HttpGet("oidc/callback")]
     public async Task<IActionResult> OidcCallback([FromQuery] string? state, [FromQuery] string? code, [FromQuery] string? error, CancellationToken ct)
     {
@@ -153,6 +154,7 @@ public sealed class FederationController : ControllerBase
     }
 
     [AllowAnonymous]
+    [EnableRateLimiting(RateLimitingExtensions.FederationCallback)]
     [HttpPost("oidc/complete")]
     public async Task<IActionResult> CompleteOidc(CompleteOidcFederationRequest request, CancellationToken ct) =>
         SignInResult(await _federation.CompleteOidcAsync(request, IpAddress(), UserAgent(), ct));
@@ -174,6 +176,7 @@ public sealed class FederationController : ControllerBase
     // The response is authenticated by its signature and single-use RelayState, never by the
     // browser's cookie, which a same-site identity provider's form post still carries.
     [IgnoreUiCsrf]
+    [EnableRateLimiting(RateLimitingExtensions.FederationCallback)]
     [Consumes("application/x-www-form-urlencoded")]
     [HttpPost("saml/acs")]
     public async Task<IActionResult> CompleteSaml([FromForm] CompleteSamlFederationRequest request, CancellationToken ct)

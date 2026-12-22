@@ -335,6 +335,7 @@ public class AuthController : ControllerBase
     }
 
     [Authorize]
+    [EnableRateLimiting(RateLimitingExtensions.SendMfaEmailOtp)]
     [HttpPost("mfa/email-otp/setup")]
     public async Task<IActionResult> SetupEmailMfa(CancellationToken ct)
     {
@@ -575,6 +576,7 @@ public class AuthController : ControllerBase
         return Ok(ApiResponse.Ok("A confirmation email has been sent to your new address."));
     }
 
+    [EnableRateLimiting(RateLimitingExtensions.ConfirmEmail)]
     [HttpPost("email-change/confirm")]
     public async Task<IActionResult> ConfirmEmailChange([FromBody] ConfirmEmailChangeRequest request, CancellationToken ct)
     {

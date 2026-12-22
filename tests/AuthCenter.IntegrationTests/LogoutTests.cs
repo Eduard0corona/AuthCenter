@@ -71,6 +71,26 @@ public sealed class LogoutTests : IClassFixture<HttpsAuthCenterFactory>
     }
 
     [Fact]
+    public async Task UserInfo_StopsAnsweringOnceTheSessionEnds()
+    {
+        var client = await RegisterClientAsync();
+        var (email, password) = await CreateUserAsync();
+        using var browser = CreateBrowser();
+        var csrf = await SignInAsync(browser, email, password);
+        var tokens = await AuthorizeAndExchangeAsync(browser, client);
+        using var application = CreateBrowser();
+        application.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.GetProperty("access_token").GetString());
+        Assert.Equal(HttpStatusCode.OK, (await application.GetAsync("/oauth/userinfo")).StatusCode);
+
+        using var logout = new HttpRequestMessage(HttpMethod.Post, "/ui-api/session/logout");
+        logout.Headers.Add("X-AuthCenter-CSRF", csrf);
+        Assert.Equal(HttpStatusCode.OK, (await browser.SendAsync(logout)).StatusCode);
+
+        // The access token has not expired, but AuthCenter itself no longer honours it, as introspection.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await application.GetAsync("/oauth/userinfo")).StatusCode);
+    }
+
+    [Fact]
     public async Task RequestWithoutIdToken_IsConfirmedOnTheHostedLogoutPage()
     {
         var client = await RegisterClientAsync();

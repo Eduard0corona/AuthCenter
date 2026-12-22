@@ -7,6 +7,7 @@ using AuthCenter.Api.Middleware;
 using AuthCenter.Api.Services;
 using AuthCenter.Application.Extensions;
 using AuthCenter.Application.Interfaces;
+using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Infrastructure.Extensions;
 using AuthCenter.Infrastructure.Persistence;
@@ -17,6 +18,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -40,6 +42,15 @@ try
         config.ReadFrom.Configuration(ctx.Configuration)
               .ReadFrom.Services(services)
               .Enrich.FromLogContext());
+
+    // IIS names itself unless web.config says otherwise.
+    builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
+    builder.Services.AddHsts(options =>
+    {
+        options.MaxAge = TimeSpan.FromDays(365);
+        // Off by default: it would also bind every other host under the domain to HTTPS.
+        options.IncludeSubDomains = builder.Configuration.GetValue<bool>("Hsts:IncludeSubDomains");
+    });
 
     // Infrastructure (DbContext, Identity, services)
     builder.Services.AddInfrastructure(builder.Configuration);
@@ -138,7 +149,9 @@ try
                 ValidAudience = settings.Audience,
                 IssuerSigningKeys = keyRing.ValidationKeys,
                 ClockSkew = TimeSpan.Zero,
-                ValidAlgorithms = [SecurityAlgorithms.RsaSha256]
+                ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
+                // RFC 8725 §3.11: the same keys sign ID and logout tokens, which are not credentials.
+                ValidTypes = [DomainConstants.Claims.AccessTokenType]
             };
             options.Events = new JwtBearerEvents
             {
@@ -189,7 +202,9 @@ try
                 ValidIssuer = settings.Issuer,
                 IssuerSigningKeys = keyRing.ValidationKeys,
                 ClockSkew = TimeSpan.Zero,
-                ValidAlgorithms = [SecurityAlgorithms.RsaSha256]
+                ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
+                // RFC 8725 §3.11: the same keys sign ID and logout tokens, which are not credentials.
+                ValidTypes = [DomainConstants.Claims.AccessTokenType]
             };
             options.Events = new JwtBearerEvents
             {
@@ -201,7 +216,7 @@ try
                     var audienceMatches = context.Principal?
                         .FindAll(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Aud)
                         .Any(claim => string.Equals(claim.Value, clientId, StringComparison.Ordinal) ||
-                                      string.Equals(claim.Value, AuthCenter.Domain.Constants.DomainConstants.OAuthAudiences.UserInfo, StringComparison.Ordinal)) == true;
+                                      string.Equals(claim.Value, DomainConstants.OAuthAudiences.UserInfo, StringComparison.Ordinal)) == true;
 
                     if (string.IsNullOrWhiteSpace(clientId) || !audienceMatches)
                         context.Fail("The OAuth token audience does not match its client_id.");
@@ -386,8 +401,22 @@ try
     if (forwardedHeadersEnabled)
         app.UseForwardedHeaders();
 
+    // Before anything can answer, so that errors and rejections carry it too.
+    if (!app.Environment.IsDevelopment())
+        app.UseHsts();
+
     app.UseMiddleware<PlatformTelemetryMiddleware>();
     app.UseMiddleware<ExceptionHandlingMiddleware>();
+
+    // Most endpoints read a few kilobytes; the largest legitimate bodies (SAML metadata, sent as JSON)
+    // stay under this. The server, Kestrel or IIS, refuses to read anything longer.
+    const long maximumRequestBodyBytes = 2 * 1024 * 1024;
+    app.Use((ctx, next) =>
+    {
+        if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+            limit.MaxRequestBodySize = maximumRequestBodyBytes;
+        return next(ctx);
+    });
 
     app.Use(async (ctx, next) =>
     {
@@ -409,11 +438,14 @@ try
         {
             ctx.Response.Headers.Append("Content-Security-Policy", "default-src 'self'; connect-src 'self'; img-src 'self' data: https:; script-src 'self'; style-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'");
         }
-        if (ctx.Request.Path.StartsWithSegments("/api/auth") ||
-            ctx.Request.Path.StartsWithSegments("/oauth/token"))
+        // API responses hold identities, tokens or their absence: nothing stores them, and a browser that
+        // is made to open one runs nothing from it. An endpoint that is public and cacheable (branding)
+        // or answers with a page (form_post, SAML) sets its own headers over these.
+        if (HostedPages.ApiPrefixes.Any(prefix => ctx.Request.Path.StartsWithSegments(prefix)))
         {
             ctx.Response.Headers.CacheControl = "no-store";
             ctx.Response.Headers.Pragma = "no-cache";
+            ctx.Response.Headers.ContentSecurityPolicy = "default-src 'none'; frame-ancestors 'none'";
         }
         await next();
     });

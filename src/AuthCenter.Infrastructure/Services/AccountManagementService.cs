@@ -16,6 +16,7 @@ public class AccountManagementService : IAccountManagementService
 {
     private readonly AuthCenterDbContext _db;
     private readonly UserManager<ApplicationUser> _userManager;
+    private readonly SignInManager<ApplicationUser> _signInManager;
     private readonly IRefreshTokenService _refreshTokenService;
     private readonly IEmailService _emailService;
     private readonly IActionLinkService _actionLinkService;
@@ -27,6 +28,7 @@ public class AccountManagementService : IAccountManagementService
     public AccountManagementService(
         AuthCenterDbContext db,
         UserManager<ApplicationUser> userManager,
+        SignInManager<ApplicationUser> signInManager,
         IRefreshTokenService refreshTokenService,
         IEmailService emailService,
         IActionLinkService actionLinkService,
@@ -37,6 +39,7 @@ public class AccountManagementService : IAccountManagementService
     {
         _db = db;
         _userManager = userManager;
+        _signInManager = signInManager;
         _refreshTokenService = refreshTokenService;
         _emailService = emailService;
         _actionLinkService = actionLinkService;
@@ -54,6 +57,10 @@ public class AccountManagementService : IAccountManagementService
 
         if (!user.HasLocalPassword)
             return OperationResult.Failure("NO_LOCAL_PASSWORD", "Account uses external login; password cannot be changed.");
+
+        var check = await CheckPasswordAsync(user, request.CurrentPassword, "PASSWORD_CHANGE_FAILED", ct);
+        if (!check.IsSuccess)
+            return check;
 
         var result = await _userManager.ChangePasswordAsync(user, request.CurrentPassword, request.NewPassword);
         if (!result.Succeeded)
@@ -74,6 +81,21 @@ public class AccountManagementService : IAccountManagementService
         await _emailService.SendSecurityNoticeAsync(user.Email!, user.FullName, "Password changed",
             "The password of your account was changed, and your other sessions and trusted devices were signed out. If this was not you, reset it now.", ct);
         return OperationResult.Success();
+    }
+
+    /// <summary>
+    /// The current password, counted like at sign-in: failures lock the account, so a stolen session is
+    /// not a place to guess it.
+    /// </summary>
+    private async Task<OperationResult> CheckPasswordAsync(ApplicationUser user, string password, string failureCode, CancellationToken ct)
+    {
+        var check = await _signInManager.CheckPasswordSignInAsync(user, password, lockoutOnFailure: true);
+        if (check.Succeeded)
+            return OperationResult.Success();
+        await _auditService.LogAsync(check.IsLockedOut ? "ACCOUNT_PASSWORD_LOCKED_OUT" : "ACCOUNT_PASSWORD_FAILED", userId: user.Id, ct: ct);
+        return check.IsLockedOut
+            ? OperationResult.Failure("ACCOUNT_LOCKED", "Account temporarily locked due to repeated failed attempts.")
+            : OperationResult.Failure(failureCode, "Incorrect password.");
     }
 
     public async Task<IReadOnlyList<SessionDto>> GetActiveSessionsAsync(Guid userId, CancellationToken ct = default)
@@ -295,9 +317,9 @@ public class AccountManagementService : IAccountManagementService
             if (string.IsNullOrWhiteSpace(request.Password))
                 return OperationResult.Failure("PASSWORD_REQUIRED", "Password is required to delete an account with local login.");
 
-            var passwordValid = await _userManager.CheckPasswordAsync(user, request.Password);
-            if (!passwordValid)
-                return OperationResult.Failure("INVALID_PASSWORD", "Incorrect password.");
+            var check = await CheckPasswordAsync(user, request.Password, "INVALID_PASSWORD", ct);
+            if (!check.IsSuccess)
+                return check;
         }
 
         await using var transaction = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;

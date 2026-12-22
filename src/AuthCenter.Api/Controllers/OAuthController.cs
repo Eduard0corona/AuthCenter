@@ -37,14 +37,16 @@ public class OAuthController : ControllerBase
         _endSession = endSession;
     }
 
+    [EnableRateLimiting(RateLimitingExtensions.OAuthAuthorize)]
     [HttpGet("authorize")]
     public Task<IActionResult> Authorize(CancellationToken ct) => AuthorizeAsync(Request.Query, ct);
 
     // OpenID Connect Core section 3.1.2.1: the authorization endpoint also accepts form posts.
+    [EnableRateLimiting(RateLimitingExtensions.OAuthAuthorize)]
     [HttpPost("authorize")]
     [Consumes("application/x-www-form-urlencoded")]
-    public async Task<IActionResult> AuthorizePost(CancellationToken ct) =>
-        await AuthorizeAsync((await Request.ReadFormAsync(ct)).ToDictionary(item => item.Key, item => item.Value), ct);
+    public async Task<IActionResult> AuthorizePost([FromForm] IFormCollection form, CancellationToken ct) =>
+        await AuthorizeAsync(form.ToDictionary(item => item.Key, item => item.Value), ct);
 
     private async Task<IActionResult> AuthorizeAsync(IEnumerable<KeyValuePair<string, Microsoft.Extensions.Primitives.StringValues>> parameters, CancellationToken ct)
     {
@@ -414,7 +416,7 @@ public class OAuthController : ControllerBase
         var clientId = User.FindFirst("client_id")?.Value;
         if (string.IsNullOrWhiteSpace(clientId)) return Unauthorized();
 
-        var result = await _oAuthService.GetUserInfoAsync(userId.Value, clientId, scopes, ct);
+        var result = await _oAuthService.GetUserInfoAsync(userId.Value, clientId, SessionClaims.SessionId(User), scopes, ct);
         if (!result.IsSuccess)
             return Unauthorized(ApiResponse<object>.Fail(result.ErrorCode, result.Message));
         return Ok(result.Data!);

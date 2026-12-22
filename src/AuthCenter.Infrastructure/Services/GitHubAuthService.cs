@@ -1,5 +1,7 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json.Serialization;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Application.Models;
@@ -27,12 +29,23 @@ public class GitHubAuthService : IGitHubAuthService
 
     public async Task<ExternalTokenPayload?> GetUserFromAccessTokenAsync(string accessToken, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(_settings.ClientId))
+        if (string.IsNullOrWhiteSpace(_settings.ClientId) || string.IsNullOrWhiteSpace(accessToken))
             return null;
+        if (string.IsNullOrWhiteSpace(_settings.ClientSecret))
+        {
+            _logger.LogError("GitHub sign-in rejected: Authentication:GitHub:ClientSecret is not configured, so the application a token was issued to cannot be verified.");
+            return null;
+        }
 
         try
         {
             var client = _httpClientFactory.CreateClient("GitHub");
+            if (!await IsIssuedToThisApplicationAsync(client, accessToken, ct))
+            {
+                _logger.LogWarning("GitHub sign-in rejected: the access token was not issued to the configured GitHub application.");
+                return null;
+            }
+
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
 
             var userResponse = await client.GetAsync("user", ct);
@@ -73,6 +86,24 @@ public class GitHubAuthService : IGitHubAuthService
             _logger.LogWarning(ex, "Failed to get GitHub user from access token");
             return null;
         }
+    }
+
+    /// <summary>
+    /// An access token has no audience to read, and any site its user signs in to with GitHub holds one
+    /// that shows the same profile. GitHub's "check a token" answers 200 only for a token of the
+    /// application that authenticates the call.
+    /// </summary>
+    private async Task<bool> IsIssuedToThisApplicationAsync(HttpClient client, string accessToken, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"applications/{Uri.EscapeDataString(_settings.ClientId)}/token")
+        {
+            Content = JsonContent.Create(new Dictionary<string, string> { ["access_token"] = accessToken })
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue(
+            "Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{_settings.ClientId}:{_settings.ClientSecret}")));
+        request.Headers.Accept.ParseAdd("application/vnd.github+json");
+        using var response = await client.SendAsync(request, ct);
+        return response.StatusCode == HttpStatusCode.OK;
     }
 
     private sealed class GitHubUserResponse

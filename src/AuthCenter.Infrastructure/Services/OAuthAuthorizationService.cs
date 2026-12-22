@@ -1355,6 +1355,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
     public async Task<OperationResult<OAuthUserInfoResponse>> GetUserInfoAsync(
         Guid userId,
         string clientId,
+        Guid? sessionId,
         IList<string> scopes,
         CancellationToken ct = default)
     {
@@ -1365,6 +1366,8 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         var user = await _userManager.FindByIdAsync(userId.ToString());
         if (user is null || !user.IsActive || user.DeletedAt is not null)
             return OperationResult<OAuthUserInfoResponse>.Failure("NOT_FOUND", "User not found.");
+        if (await IsSessionEndedAsync(sessionId, userId, ct))
+            return OperationResult<OAuthUserInfoResponse>.Failure("SESSION_ENDED", "The session behind this token has ended.");
         if (!await _userAccessService.HasActiveAccessAsync(userId, client.ApplicationSystemId, ct))
             return OperationResult<OAuthUserInfoResponse>.Failure("ACCESS_DENIED", "User no longer has access to this application.");
 

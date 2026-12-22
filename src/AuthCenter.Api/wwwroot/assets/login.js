@@ -215,7 +215,7 @@ const signInMessages = {
   PASSKEY_CEREMONY_EXPIRED: "La operación con passkey expiró. Inténtalo de nuevo.",
   INVALID_PASSKEY_ASSERTION: "No pudimos verificar tu passkey. Inténtalo de nuevo.",
   INVALID_MAGIC_LINK_TOKEN: "El enlace de acceso no es válido o expiró. Pide uno nuevo.",
-  WEAK_PASSWORD: "La contraseña no cumple la política de seguridad.",
+  WEAK_PASSWORD: "Esa contraseña es de las primeras que probaría un atacante: es muy común o usa tu nombre o tu correo. Elige otra.",
   MFA_SETUP_REQUIRED: "Esta aplicación exige verificación en dos pasos.",
   APP_NOT_FOUND: "La aplicación no existe o no está activa.",
   REGISTRATION_CLOSED: "Esta aplicación no permite crear cuentas. Pide acceso a un administrador.",

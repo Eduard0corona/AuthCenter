@@ -166,7 +166,7 @@ export function downloadText(fileName, text) {
 }
 
 // Mirrors the server's password rules so the problem shows before the request is sent.
-export const passwordRules = "Usa al menos 8 caracteres, con una mayúscula, una minúscula y un número.";
+export const passwordRules = "Usa al menos 8 caracteres, con una mayúscula, una minúscula y un número, y evita las más comunes.";
 
 export function passwordProblem(value) {
   return typeof value === "string" && value.length >= 8 && /[A-Z]/.test(value) && /[a-z]/.test(value) && /[0-9]/.test(value)

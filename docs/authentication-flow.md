@@ -94,7 +94,10 @@ POST /ui-api/session/login | passkey/complete | magic-link | federation/complete
 2. A pending second factor allows five attempts; it is spent by the first success or the fifth
    failure. Ten failures without a success in 15 minutes, over any number of sign-ins, answer
    `ACCOUNT_LOCKED` for the account's second factor until the oldest failures expire. Each
-   authenticator code is accepted once (its time step is remembered).
+   authenticator code is accepted once (its time step is remembered). Disabling MFA, regenerating
+   the backup codes and enabling email codes from an open session spend the same ten attempts, and
+   the password asked there (reauthentication, password change, account deletion) counts towards the
+   sign-in lockout: a stolen session is not a place to guess either.
 3. The OAuth step-up (`POST /oauth/interactions/{id}/step-up`) answers the same steps, so a user
    who lacks the factor the client's application requires enrolls it in place and the request
    completes on the same single sign-on session.

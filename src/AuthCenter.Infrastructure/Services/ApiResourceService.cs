@@ -3,9 +3,12 @@ using AuthCenter.Application.Interfaces;
 using AuthCenter.Contracts.Requests.ApiResources;
 using AuthCenter.Contracts.Responses;
 using AuthCenter.Contracts.Responses.ApiResources;
+using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Settings;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace AuthCenter.Infrastructure.Services;
 
@@ -14,9 +17,11 @@ public sealed class ApiResourceService : IApiResourceService
     private readonly AuthCenterDbContext _db;
     private readonly IDateTimeProvider _clock;
     private readonly IAuditService _audit;
+    private readonly JwtSettings _jwt;
 
-    public ApiResourceService(AuthCenterDbContext db, IDateTimeProvider clock, IAuditService audit)
+    public ApiResourceService(AuthCenterDbContext db, IDateTimeProvider clock, IAuditService audit, IOptions<JwtSettings> jwt)
     {
+        _jwt = jwt.Value;
         _db = db;
         _clock = clock;
         _audit = audit;
@@ -57,6 +62,9 @@ public sealed class ApiResourceService : IApiResourceService
         var application = await _db.ApplicationSystems.FirstOrDefaultAsync(item => item.Id == request.ApplicationSystemId, ct);
         if (application is null || !application.IsActive)
             return OperationResult<ApiResourceResponse>.Failure("APPLICATION_NOT_FOUND", "Active application not found.");
+        // Tokens for the API carry its identifier as audience: AuthCenter's own would make them its sessions.
+        if (request.Identifier == DomainConstants.OAuthAudiences.UserInfo || request.Identifier == _jwt.Audience || request.Identifier == _jwt.Issuer)
+            return OperationResult<ApiResourceResponse>.Failure("API_IDENTIFIER_RESERVED", "This identifier belongs to AuthCenter. Use the API's own.");
         if (await _db.ApiResources.AnyAsync(resource => resource.Identifier == request.Identifier, ct))
             return OperationResult<ApiResourceResponse>.Failure("API_IDENTIFIER_TAKEN", "Another API already uses this identifier.");
         var taken = await TakenScopeNamesAsync(request.Scopes.Select(scope => scope.Name), null, ct);

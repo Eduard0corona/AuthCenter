@@ -800,7 +800,7 @@ public class OAuthFlowTests : IClassFixture<AuthCenterWebApplicationFactory>
             {
                 FullName = "Verify Later",
                 Email = email,
-                Password = "Password123",
+                Password = "Tres-tigres-123",
                 ApplicationCode = code
             }));
 
@@ -824,7 +824,7 @@ public class OAuthFlowTests : IClassFixture<AuthCenterWebApplicationFactory>
             await client.PostAsJsonAsync("/api/auth/login", new AuthCenter.Contracts.Requests.Auth.LoginRequest
             {
                 Email = email,
-                Password = "Password123",
+                Password = "Tres-tigres-123",
                 ApplicationCode = code
             }));
         Assert.Equal("true", await EmailVerifiedInIdTokenAsync(signedIn.AccessToken, clientId));

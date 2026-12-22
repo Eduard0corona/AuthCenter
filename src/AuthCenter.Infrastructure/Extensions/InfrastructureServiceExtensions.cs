@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using System.Security.Cryptography.X509Certificates;
 
@@ -71,22 +72,36 @@ public static class InfrastructureServiceExtensions
             client.BaseAddress = new Uri("https://api.github.com/");
             client.DefaultRequestHeaders.UserAgent.ParseAdd("AuthCenter/1.0");
             client.Timeout = TimeSpan.FromSeconds(10);
+            client.MaxResponseContentBufferSize = MaximumOutboundResponseBytes;
         });
-        // Upstream metadata and token requests go to the exact configured URLs, never to a redirect.
-        services.AddHttpClient(FederationMetadataCache.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15))
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+        // Upstream metadata and token requests go to the exact configured URLs, never to a redirect,
+        // and like event hooks only to public addresses unless private networks are allowed.
+        services.AddHttpClient(FederationMetadataCache.HttpClientName, client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(15);
+                client.MaxResponseContentBufferSize = MaximumOutboundResponseBytes;
+            })
+            .ConfigurePrimaryHttpMessageHandler(CreateOutboundHandler);
         services.AddSingleton<FederationMetadataCache>();
         // Hooks call administrator-configured URLs: never a redirect, and only public addresses at the
         // moment of connecting, so neither a redirect nor a DNS answer that changes reaches an internal host.
-        services.AddHttpClient("EventHooks", client => client.Timeout = TimeSpan.FromSeconds(10))
+        services.AddHttpClient("EventHooks", client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(10);
+                client.MaxResponseContentBufferSize = MaximumOutboundResponseBytes;
+            })
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
             {
                 AllowAutoRedirect = false,
                 ConnectCallback = OutboundUrlSafety.ConnectToPublicAddressAsync
             });
         // Logout tokens are posted to the exact registered URI; a redirect is a failed delivery.
-        services.AddHttpClient(BackchannelLogoutQueue.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(10))
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+        services.AddHttpClient(BackchannelLogoutQueue.HttpClientName, client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(10);
+                client.MaxResponseContentBufferSize = MaximumOutboundResponseBytes;
+            })
+            .ConfigurePrimaryHttpMessageHandler(CreateOutboundHandler);
 
         services.AddIdentity<ApplicationUser, ApplicationRole>(options =>
         {
@@ -102,8 +117,13 @@ public static class InfrastructureServiceExtensions
             options.Stores.SchemaVersion = IdentitySchemaVersions.Version3;
             options.Stores.MaxLengthForKeys = 450;
         })
+        .AddPasswordValidator<CommonPasswordValidator>()
         .AddEntityFrameworkStores<AuthCenterDbContext>()
         .AddDefaultTokenProviders();
+
+        // PBKDF2-HMAC-SHA512 at the work factor OWASP recommends; Identity's default is 100,000. A
+        // password stored with fewer iterations is hashed again the next time it signs in.
+        services.Configure<PasswordHasherOptions>(options => options.IterationCount = 220_000);
 
         services.AddOptions<IdentityPasskeyOptions>()
             .Configure<IOptions<PasskeySettings>>((options, configured) =>
@@ -176,6 +196,25 @@ public static class InfrastructureServiceExtensions
         services.AddHostedService<EventHookDispatcherService>();
 
         return services;
+    }
+
+    /// <summary>Nothing AuthCenter reads from another server is this large.</summary>
+    private const long MaximumOutboundResponseBytes = 1024 * 1024;
+
+    /// <summary>
+    /// For URLs an administrator registers (identity providers, back-channel logout). They connect to
+    /// public addresses only, so a registered URL is not a way into the internal network (SSRF), unless
+    /// <c>OutboundRequests:AllowPrivateNetworks</c> says those servers live there; Development, where
+    /// they run on the same machine, allows it by default.
+    /// </summary>
+    private static HttpMessageHandler CreateOutboundHandler(IServiceProvider services)
+    {
+        var handler = new SocketsHttpHandler { AllowAutoRedirect = false };
+        var allowPrivate = services.GetRequiredService<IConfiguration>().GetValue<bool?>("OutboundRequests:AllowPrivateNetworks")
+            ?? services.GetRequiredService<IHostEnvironment>().IsDevelopment();
+        if (!allowPrivate)
+            handler.ConnectCallback = OutboundUrlSafety.ConnectToPublicAddressAsync;
+        return handler;
     }
 
     private static void ConfigureSqlServer(DbContextOptionsBuilder options, string? connectionString)

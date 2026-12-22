@@ -167,6 +167,43 @@ public class GitHubLoginTests
         Assert.Equal("GITHUB_LOGIN_DISABLED", await ReadErrorCodeAsync(response));
     }
 
+    [Fact]
+    public async Task GitHubLogin_WithATokenIssuedToAnotherApplication_IsRejected()
+    {
+        // Any site a user signs in to with GitHub holds a token that reads the same profile.
+        var email = $"github-foreign-{Guid.NewGuid():N}@example.com";
+        using var factory = new GitHubStubWebApplicationFactory(GitHubUserResponding(email, id: 6060), issuedToAuthCenter: false);
+        using var client = factory.CreateClient();
+        await CreateOpenApplicationAllowingGitHubAsync(factory, "GITHUBFOREIGN");
+
+        var response = await client.PostAsJsonAsync("/api/auth/github", new GitHubLoginRequest
+        {
+            AccessToken = "stubbed-access-token",
+            ApplicationCode = "GITHUBFOREIGN"
+        });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("INVALID_GITHUB_TOKEN", await ReadErrorCodeAsync(response));
+    }
+
+    [Fact]
+    public async Task GitHubLogin_WithoutTheClientSecret_IsRejected()
+    {
+        var email = $"github-secretless-{Guid.NewGuid():N}@example.com";
+        using var factory = new GitHubStubWebApplicationFactory(GitHubUserResponding(email, id: 6161), clientSecret: "");
+        using var client = factory.CreateClient();
+        await CreateOpenApplicationAllowingGitHubAsync(factory, "GITHUBSECRETLESS");
+
+        var response = await client.PostAsJsonAsync("/api/auth/github", new GitHubLoginRequest
+        {
+            AccessToken = "stubbed-access-token",
+            ApplicationCode = "GITHUBSECRETLESS"
+        });
+
+        // Without it AuthCenter cannot ask GitHub whom the token was issued to.
+        Assert.Equal("INVALID_GITHUB_TOKEN", await ReadErrorCodeAsync(response));
+    }
+
     // --- Stub responses ---
 
     private static Func<HttpRequestMessage, HttpResponseMessage> GitHubUserResponding(string email, long id)
@@ -289,11 +326,30 @@ public class GitHubLoginTests
     /// </summary>
     private sealed class GitHubStubWebApplicationFactory : AuthCenterWebApplicationFactory
     {
+        private const string ClientId = "stub-github-client-id";
         private readonly Func<HttpRequestMessage, HttpResponseMessage> _respond;
+        private readonly bool _issuedToAuthCenter;
+        private readonly string _clientSecret;
 
-        public GitHubStubWebApplicationFactory(Func<HttpRequestMessage, HttpResponseMessage> respond)
+        public GitHubStubWebApplicationFactory(
+            Func<HttpRequestMessage, HttpResponseMessage> respond,
+            bool issuedToAuthCenter = true,
+            string clientSecret = "stub-github-client-secret")
         {
             _respond = respond;
+            _issuedToAuthCenter = issuedToAuthCenter;
+            _clientSecret = clientSecret;
+        }
+
+        /// <summary>GitHub's "check a token": 200 only for a token of the authenticated application.</summary>
+        private HttpResponseMessage Respond(HttpRequestMessage request)
+        {
+            if (request.RequestUri!.AbsolutePath != $"/applications/{ClientId}/token")
+                return _respond(request);
+            var credentials = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes($"{ClientId}:{_clientSecret}"));
+            var authenticated = request.Method == HttpMethod.Post &&
+                request.Headers.Authorization is { Scheme: "Basic" } header && header.Parameter == credentials;
+            return authenticated && _issuedToAuthCenter ? Json("{}") : new HttpResponseMessage(HttpStatusCode.NotFound);
         }
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -303,12 +359,13 @@ public class GitHubLoginTests
             builder.ConfigureAppConfiguration((_, configuration) =>
                 configuration.AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    ["Authentication:GitHub:ClientId"] = "stub-github-client-id"
+                    ["Authentication:GitHub:ClientId"] = ClientId,
+                    ["Authentication:GitHub:ClientSecret"] = _clientSecret
                 }));
 
             builder.ConfigureServices(services =>
                 services.AddHttpClient("GitHub")
-                    .ConfigurePrimaryHttpMessageHandler(() => new StubHandler(_respond)));
+                    .ConfigurePrimaryHttpMessageHandler(() => new StubHandler(Respond)));
         }
     }
 

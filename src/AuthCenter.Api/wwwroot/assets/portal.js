@@ -734,7 +734,7 @@ function reauthenticate(purpose, description) {
       try {
         const result = await api("/api/auth/reauth/password", { method: "POST", body: JSON.stringify({ password: field.value, purpose }) });
         close(result.proofToken);
-      } catch (error) { status(feedback, error.status === 429 ? errorText(error) : "La contraseña no es correcta.", "error"); }
+      } catch (error) { status(feedback, error.status === 429 || error.code === "ACCOUNT_LOCKED" ? errorText(error) : "La contraseña no es correcta.", "error"); }
     };
     passkeyButton.onclick = async () => {
       try {
@@ -752,11 +752,12 @@ function reauthenticate(purpose, description) {
 
 const errorMessages = {
   REAUTHENTICATION_REQUIRED: "Confirma tu identidad de nuevo para continuar.",
+  ACCOUNT_LOCKED: "Demasiados intentos fallidos. Por seguridad, espera unos minutos antes de volver a intentarlo.",
   INVALID_MFA_CODE: "El código no es válido. Inténtalo de nuevo.",
   INVALID_CODE: "El código no es válido. Inténtalo de nuevo.",
   SETUP_NOT_INITIATED: "El código expiró. Vuelve a empezar.",
   MFA_ALREADY_ENABLED: "La verificación en dos pasos ya está activa.",
-  PASSWORD_CHANGE_FAILED: "No se pudo cambiar la contraseña: revisa la contraseña actual y la política de seguridad.",
+  PASSWORD_CHANGE_FAILED: "No se pudo cambiar la contraseña: revisa la contraseña actual y que la nueva no sea común ni contenga tu nombre o correo.",
   EMAIL_TAKEN: "Ese correo ya está en uso por otra cuenta.",
   SAME_EMAIL: "Ese ya es el correo de tu cuenta.",
   INVALID_PASSWORD: "La contraseña no es correcta.",

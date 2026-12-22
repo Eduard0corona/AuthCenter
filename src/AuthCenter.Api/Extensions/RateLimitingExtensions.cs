@@ -32,6 +32,8 @@ public static class RateLimitingExtensions
     public const string FederationDiscover = "federation-discover";
     public const string FederationStart = "federation-start";
     public const string FederationComplete = "federation-complete";
+    public const string FederationCallback = "federation-callback";
+    public const string OAuthAuthorize = "oauth-authorize";
     public const string SamlIdentityProvider = "saml-idp";
 
     private static RateLimitRule PerIp(int permits, TimeSpan window) => new(RateLimitDimension.Ip, permits, window);
@@ -68,6 +70,11 @@ public static class RateLimitingExtensions
             [FederationDiscover] = [PerIp(30, TimeSpan.FromMinutes(1)), PerAccount(10, TimeSpan.FromMinutes(1))],
             [FederationStart] = [PerIp(20, TimeSpan.FromMinutes(1))],
             [FederationComplete] = [PerIp(20, TimeSpan.FromMinutes(1))],
+            // What an identity provider's answer costs to verify: signatures, XML and a token request.
+            [FederationCallback] = [PerIp(60, TimeSpan.FromMinutes(1))],
+            // Every authorization request is stored until it is completed. Generous, because a whole office
+            // can sign in from one address.
+            [OAuthAuthorize] = [PerIp(300, TimeSpan.FromMinutes(1))],
             // Server-side clients call from one address for all their users, so the token endpoints
             // count per client; only requests that name no client fall back to the address.
             [OAuthToken] =
