@@ -19,7 +19,7 @@ de cambio quién lo hizo y cuándo (UTC); nunca pegues secretos, cadenas de cone
 | OPS-15 | Dominio propio de AuthCenter (hecho el 2026-09-27: `authcenter.info`) | Operador de App Service |
 | OPS-16 | Alta de Paquetenvia (aplicación, cliente OAuth y secreto) | Administrador de AuthCenter con MFA; Azure CLI con acceso al Key Vault de Paquetenvia |
 | OPS-17 | Correo saliente de AuthCenter (SMTP) | Cuenta del proveedor de correo, DNS de `authcenter.info`, operador de App Service |
-| OPS-18 | Activar la revisión automática con Claude | Administrador del repositorio con suscripción de Claude |
+| OPS-18 | Activar la revisión automática con Claude (hecho el 2026-12-22) | Administrador del repositorio con suscripción de Claude |
 | UI-07 | Revisión manual con lectores de pantalla | Persona con NVDA/JAWS/VoiceOver |
 
 ## OPS-01 · GitHub Actions no ejecuta
@@ -44,8 +44,8 @@ deshabilitado.
 - Objetivo: `main`. Bloquear *force pushes* y borrado.
 - *Require a pull request before merging*: 1 aprobación, descartar aprobaciones al hacer push,
   resolver conversaciones.
-- *Require status checks to pass*: `build-and-test` (del workflow `CI/CD`), con la rama al día. Cuando
-  OPS-18 esté hecho, también `claude-review`.
+- *Require status checks to pass*: `build-and-test` (del workflow `CI/CD`) y `claude-review` (de
+  `Claude Code Review`), con la rama al día.
 - Opcional: *Require signed commits* y un `CODEOWNERS` para `src/AuthCenter.Infrastructure/Persistence/Migrations/`.
 - **Comprobación:** un push directo a `main` es rechazado; un PR sin CI verde no puede fusionarse.
 
@@ -284,8 +284,9 @@ trae servidor, y hasta ahora el despliegue no documentaba uno.
 
 ## OPS-18 · Revisión automática con Claude
 
-Qué revisa y cómo leer su resultado: [CODE-REVIEW.md](CODE-REVIEW.md). El workflow funciona cuando está
-en `main` y el repositorio tiene:
+**Hecho:** el 2026-12-22 la app quedó con acceso y el secreto guardado. Si la revisión deja de correr o
+el token vence, repite estos pasos. Qué revisa y cómo leer su resultado: [CODE-REVIEW.md](CODE-REVIEW.md).
+El workflow funciona cuando está en `main` y el repositorio tiene:
 
 1. La app de GitHub de Claude (<https://github.com/apps/claude>) con acceso a `AuthCenter`: publica los
    comentarios en línea.
