@@ -1,3 +1,4 @@
+using AuthCenter.Api.Authorization;
 using AuthCenter.Api.Extensions;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Contracts.Requests.Auth;
@@ -289,6 +290,7 @@ public class AuthController : ControllerBase
     }
 
     [Authorize]
+    [EnableRateLimiting(RateLimitingExtensions.MfaVerify)]
     [HttpPost("mfa/enable")]
     public async Task<IActionResult> EnableMfa([FromBody] EnableMfaRequest request, CancellationToken ct)
     {
@@ -303,6 +305,7 @@ public class AuthController : ControllerBase
     }
 
     [Authorize]
+    [EnableRateLimiting(RateLimitingExtensions.MfaVerify)]
     [HttpDelete("mfa")]
     public async Task<IActionResult> DisableMfa([FromBody] DisableMfaRequest request, CancellationToken ct)
     {
@@ -317,6 +320,7 @@ public class AuthController : ControllerBase
     }
 
     [Authorize]
+    [EnableRateLimiting(RateLimitingExtensions.MfaVerify)]
     [HttpPost("mfa/backup-codes")]
     public async Task<IActionResult> RegenerateBackupCodes([FromBody] RegenerateBackupCodesRequest request, CancellationToken ct)
     {
@@ -461,7 +465,7 @@ public class AuthController : ControllerBase
         var userId = _currentUserService.UserId;
         if (userId is null) return Unauthorized();
 
-        var result = await _accountManagementService.ChangePasswordAsync(userId.Value, request, ct);
+        var result = await _accountManagementService.ChangePasswordAsync(userId.Value, SessionClaims.SessionId(User), request, ct);
         if (!result.IsSuccess)
             return BadRequest(ApiResponse.Fail(result.ErrorCode, result.Message));
         return Ok(ApiResponse.Ok("Password changed successfully."));
@@ -513,6 +517,7 @@ public class AuthController : ControllerBase
     {
         var userId = _currentUserService.UserId;
         if (userId is null) return Unauthorized();
+        if (!await HasProofAsync(userId.Value, "account.link-provider", ct)) return ReauthenticationRequired("account.link-provider");
 
         var result = await _externalIdentityLinkService.LinkAsync(userId.Value, request, ct);
         return result.IsSuccess
@@ -580,6 +585,7 @@ public class AuthController : ControllerBase
     }
 
     [Authorize]
+    [EnableRateLimiting(RateLimitingExtensions.ChangePassword)]
     [HttpDelete("account")]
     public async Task<IActionResult> DeleteAccount([FromBody] DeleteAccountRequest request, CancellationToken ct)
     {

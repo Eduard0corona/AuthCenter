@@ -367,7 +367,7 @@ SDKs and executable integration examples live under `sdk/` and `samples/`. See
 | POST | `/api/auth/register` | Register with email/password |
 | POST | `/api/auth/login` | Login with email/password |
 | POST | `/api/auth/google` | Login with Google ID Token |
-| POST | `/api/auth/refresh-token` | Rotate refresh token |
+| POST | `/api/auth/refresh-token` | Rotate a first-party refresh token (an OAuth client's is only redeemed at `/oauth/token`) |
 | POST | `/api/auth/logout` | Logout (revoke refresh token) |
 | POST | `/api/auth/revoke-token` | Revoke a specific refresh token |
 | GET | `/api/auth/me` | Get current authenticated user |
@@ -375,7 +375,7 @@ SDKs and executable integration examples live under `sdk/` and `samples/`. See
 | POST | `/api/auth/resend-email-confirmation` | Resend email confirmation |
 | POST | `/api/auth/forgot-password` | Send password reset token |
 | POST | `/api/auth/reset-password` | Reset password or accept invitation |
-| POST | `/api/auth/change-password` | Change the current user's password (the owner is told by email) |
+| POST | `/api/auth/change-password` | Change the current user's password: ends the other sessions and their application grants, forgets trusted devices and tells the owner by email |
 | GET | `/api/auth/applications` | Applications the current user can use, directly or through groups |
 | POST | `/api/auth/forced-change-password` | Complete a forced password change |
 
@@ -407,6 +407,7 @@ your email". The endpoint shares the `/api/auth/register` rate limits.
 | POST | `/api/auth/magic-link/request` | Send a magic login link by email |
 | POST | `/api/auth/magic-link/verify` | Complete a magic-link login |
 | GET | `/api/auth/external-providers` | List linked external providers |
+| POST | `/api/auth/external-providers/link` | Link a social account with the same email; needs an `account.link-provider` reauthentication proof |
 | DELETE | `/api/auth/external-providers/{providerId}` | Unlink an external provider |
 
 ### Multi-factor authentication
@@ -639,6 +640,11 @@ stale entitlements.
 
 `SuperAdmin` cannot be inherited through a directory group. Assign that role directly to a named user
 so privileged access remains attributable and auditable.
+
+Any other system role (`Admin`) can be granted through a group only by an effective `SuperAdmin`, exactly
+as when it is assigned directly: assigning it to the group, adding members to a group that has it (by
+hand or with a profile rule) and reactivating such a group answer `SYSTEM_ROLE_ASSIGNMENT_FORBIDDEN`
+to anyone else.
 
 A group role is valid only after the role's application is assigned explicitly to the same group.
 Removing an application also removes every group-role assignment for that application.
@@ -891,6 +897,22 @@ token without the operation's scope 403 (`WWW-Authenticate: Bearer error="insuff
 - Attributes AuthCenter does not keep are ignored unless a profile mapping of the application reads
   them; mapped attributes are validated against the profile schema (`invalidValue` otherwise), returned
   at their SCIM path and part of the resource version. User writes are atomic.
+- The user's access to the application changes only when the request says `active`: renaming someone
+  whose access was revoked, or is waiting for approval, does not grant it. Deleted accounts are not
+  resources (404).
+- AuthCenter's administrators (anyone with a system role or an `AUTHCENTER` role that has permissions,
+  directly or through a group) are out of reach of provisioning: no token changes their `userName`,
+  only a token of the `AUTHCENTER` application changes their `active`, never for the last SuperAdmin,
+  and another application's token cannot change the members of a group that grants `AUTHCENTER` roles.
+  These answer 400 `mutability`.
+- An application's token decides only about its own application when the user has, or is waiting for,
+  access to another one: `active` grants or ends the access to that application (with the memberships
+  that give it) and leaves the account and its other sessions alone, `userName` is refused, and so is
+  activating an account disabled in AuthCenter or ending access that a rule-managed group gives (400
+  `mutability`). Rename and disable shared accounts with a token of the `AUTHCENTER` application or in
+  the console. `active` in a response is false when the account is disabled or its access was revoked.
+- Deleting a group takes it and its roles out of the token's application and ends its members' sessions
+  there. The group is deactivated only when no other application uses it.
 
 Each request made with a known token is recorded for the console (`GET
 /api/provisioning-tokens/{id}/diagnostics` summarizes the last 24 hours and 7 days and the kinds of
@@ -908,7 +930,10 @@ contract supports paginated list/detail, validation, versioned update, JSON-path
 paginated preview of users affected by a group rule. Rules store their operator and the expected
 value in the attribute's canonical JSON; creating, editing, deactivating or deleting one recomputes the
 group for the whole directory, and every profile change (SCIM or administrator) recomputes the user's
-rule-managed groups. Rules read the stored profile value: a schema default does not count. An authoritative
+rule-managed groups. A rule on a group that grants a system role adds members only when a SuperAdmin or an
+`AUTHCENTER` provisioning token makes the change; another application's token adds none to groups that
+grant any `AUTHCENTER` role. Such matches are withheld and audited as `DYNAMIC_GROUP_MEMBERSHIP_WITHHELD`
+until a SuperAdmin saves the profile or the rule; losing a match always removes the member. Rules read the stored profile value: a schema default does not count. An authoritative
 mapping prevents other sources from overwriting its target attribute. Group membership immediately
 feeds existing application/role assignments and invalidates stale entitlement sessions.
 
@@ -987,6 +1012,11 @@ curl -X POST https://localhost:7001/api/auth/google \
   the `AUTHCENTER_` code prefix is reserved to it: permission codes are unique per application, so
   another application's look-alike permission must never open the administration API.
 - Refresh tokens are bound to the application they were issued for.
+- Taking a permission from a role, or deactivating the role or the permission, ends the sessions its
+  holders have in the role's application (not those of whoever makes the change), since access tokens
+  carry the permissions of their issue.
+- An authorization code redeemed twice revokes the refresh tokens it produced, and a code is refused
+  once the session that authorized it was signed out.
 - Effective application access and claims are the union of active direct assignments and active
   directory-group assignments; duplicates are removed.
 
@@ -1041,3 +1071,6 @@ private-key/certificate formats, publish profiles, and local assistant/tooling s
 secrets in user-secrets locally and in a managed secret store in deployed environments. GitHub
 Actions receives Azure identity values and its CI database password through repository secrets;
 the App Service name and slot are repository variables. CI scans the tracked tree with Gitleaks.
+
+Pull requests into `main` that are not drafts are also reviewed by Claude, one reviewer per area:
+[docs/operations/CODE-REVIEW.md](docs/operations/CODE-REVIEW.md).

@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using AuthCenter.Application.Common;
 using AuthCenter.Application.Models;
+using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Infrastructure.Services.Scim;
 using Microsoft.EntityFrameworkCore;
@@ -131,10 +132,16 @@ public sealed partial class ScimService
         var current = (await GroupResourcesAsync([row], ct))[0];
         if (!ScimJson.IfMatchAllows(ifMatch, current.Version))
             return OperationResult.Failure("preconditionFailed", "The group changed since the version in If-Match.");
-        // Deprovisioning removes the group from the application and deactivates it; it is not erased.
-        row.Group.IsActive = false;
+        // Deprovisioning takes the group, with its roles, out of the application; it is not erased. It
+        // is deactivated only when no other application relies on it.
+        var members = await _db.UserGroupMemberships.Where(item => item.GroupId == id).Select(item => item.UserId).ToListAsync(ct);
+        await RevokeGroupSessionsAsync(id, members, [appId], ct);
+        _db.GroupRoleAssignments.RemoveRange(await _db.GroupRoleAssignments.Where(item => item.GroupId == id && item.Role.ApplicationSystemId == appId).ToListAsync(ct));
+        var assignments = await _db.GroupApplicationAssignments.Where(item => item.GroupId == id).ToListAsync(ct);
+        _db.GroupApplicationAssignments.RemoveRange(assignments.Where(item => item.ApplicationSystemId == appId));
+        if (assignments.All(item => item.ApplicationSystemId == appId))
+            row.Group.IsActive = false;
         row.Group.UpdatedAt = _clock.UtcNow;
-        _db.GroupApplicationAssignments.RemoveRange(await _db.GroupApplicationAssignments.Where(item => item.GroupId == id && item.ApplicationSystemId == appId).ToListAsync(ct));
         await _db.SaveChangesAsync(ct);
         await _audit.LogAsync("SCIM_GROUP_DEPROVISIONED", entityName: nameof(DirectoryGroup), entityId: id.ToString(), metadata: new { principal.ApplicationSystemId, principal.TokenId }, ct: ct);
         return OperationResult.Success();
@@ -174,6 +181,10 @@ public sealed partial class ScimService
         {
             if (await _dynamicGroups.IsRuleManagedAsync(group.Id, ct))
                 return Failure<ScimResource>("mutability", "The members of this group follow its profile rules in AuthCenter.");
+            // An application's token must not make AuthCenter administrators, nor unmake them.
+            if (await _db.GroupRoleAssignments.AnyAsync(item => item.GroupId == group.Id && item.Role.ApplicationSystemId != appId &&
+                    (item.Role.IsSystemRole || item.Role.ApplicationSystem!.Code == DomainConstants.SystemCodes.AuthCenter), ct))
+                return Failure<ScimResource>("mutability", "This group grants AuthCenter roles; its members are managed in AuthCenter.");
             if (await ForeignMemberAsync(appId, added, ct) is { } foreign)
                 return Failure<ScimResource>("invalidValue", $"Member {foreign} is not a user of this application.");
         }

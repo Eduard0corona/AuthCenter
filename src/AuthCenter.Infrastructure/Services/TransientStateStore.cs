@@ -43,7 +43,8 @@ public class TransientStateStore : ITransientStateStore
                 return false;
 
             db.TransientStates.Remove(existing);
-            await db.SaveChangesAsync(ct);
+            // Another request may have cleared the expired marker already; the insert below decides.
+            await TrySaveRemovalAsync(db, ct);
         }
 
         db.TransientStates.Add(new TransientState
@@ -108,7 +109,26 @@ public class TransientStateStore : ITransientStateStore
             });
         }
 
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            // Another request created or removed the entry since it was read. This value is the later
+            // write, so it is stored over whatever is there now.
+            db.ChangeTracker.Clear();
+            var current = await db.TransientStates.FirstOrDefaultAsync(s => s.Purpose == purpose && s.Key == key, ct);
+            if (current is null)
+            {
+                current = new TransientState { Id = Guid.NewGuid(), Purpose = purpose, Key = key };
+                db.TransientStates.Add(current);
+            }
+            current.Value = value;
+            current.CreatedAt = now;
+            current.ExpiresAt = expiresAt;
+            await db.SaveChangesAsync(ct);
+        }
         await SweepExpiredAsync(ct);
     }
 
@@ -136,7 +156,9 @@ public class TransientStateStore : ITransientStateStore
             return null;
 
         db.TransientStates.Remove(entry);
-        await db.SaveChangesAsync(ct);
+        // Only the request whose delete took effect gets the value.
+        if (!await TrySaveRemovalAsync(db, ct))
+            return null;
 
         return entry.ExpiresAt > now ? entry.Value : null;
     }
@@ -152,7 +174,22 @@ public class TransientStateStore : ITransientStateStore
             return;
 
         db.TransientStates.Remove(entry);
-        await db.SaveChangesAsync(ct);
+        await TrySaveRemovalAsync(db, ct);
+    }
+
+    /// <summary>Saves a removal; false when another request removed the entry first.</summary>
+    private static async Task<bool> TrySaveRemovalAsync(AuthCenterDbContext db, CancellationToken ct)
+    {
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.ChangeTracker.Clear();
+            return false;
+        }
     }
 
     /// <summary>

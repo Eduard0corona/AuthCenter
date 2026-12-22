@@ -827,31 +827,30 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         if (authCode is null || authCode.OAuthClientId != client.Id)
             return OperationResult<OAuthTokenResponse>.Failure("INVALID_GRANT", "Authorization code is invalid.");
         if (authCode.IsUsed)
+        {
+            // RFC 6749 section 4.1.2: one of the two redemptions may be a thief's, so the refresh
+            // tokens the code produced end too (their family carries the code's id). Only for a
+            // request that could have redeemed it: a code seen in a log must not sign anyone out.
+            if (CodeBindingError(authCode, request) is null)
+            {
+                await RevokeOAuthFamilyAsync(new RefreshToken { OAuthClientId = client.ClientId, UserId = authCode.UserId, TokenFamilyId = authCode.Id }, ct);
+                AddAudit("OAUTH_CODE_REUSE_DETECTED", authCode.UserId, client, metadata: new { familyId = authCode.Id });
+                await _db.SaveChangesAsync(ct);
+            }
             return OperationResult<OAuthTokenResponse>.Failure("CODE_ALREADY_USED", "Authorization code has already been used.");
+        }
         if (authCode.ExpiresAt <= _dateTimeProvider.UtcNow)
             return OperationResult<OAuthTokenResponse>.Failure("CODE_EXPIRED", "Authorization code has expired.");
-        if (!string.Equals(authCode.RedirectUri, request.RedirectUri, StringComparison.Ordinal))
-            return OperationResult<OAuthTokenResponse>.Failure("REDIRECT_URI_MISMATCH", "redirect_uri does not match the authorization request.");
-
-        if (!string.IsNullOrWhiteSpace(authCode.CodeChallenge))
-        {
-            if (string.IsNullOrWhiteSpace(request.CodeVerifier) || !PkceVerifierPattern.IsMatch(request.CodeVerifier))
-                return OperationResult<OAuthTokenResponse>.Failure("CODE_VERIFIER_REQUIRED", "A valid code_verifier is required for this authorization code.");
-
-            var computedChallenge = Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(request.CodeVerifier)));
-            if (!FixedTimeEquals(computedChallenge, authCode.CodeChallenge))
-                return OperationResult<OAuthTokenResponse>.Failure("INVALID_CODE_VERIFIER", "code_verifier does not match the code_challenge.");
-        }
-        else if (!string.IsNullOrWhiteSpace(request.CodeVerifier))
-        {
-            return OperationResult<OAuthTokenResponse>.Failure("INVALID_GRANT", "code_verifier was not expected for this authorization code.");
-        }
+        if (CodeBindingError(authCode, request) is { } bindingError)
+            return OperationResult<OAuthTokenResponse>.Failure(bindingError.Code, bindingError.Message);
 
         var user = await _userManager.FindByIdAsync(authCode.UserId.ToString());
         if (user is null || !user.IsActive || user.DeletedAt is not null)
             return OperationResult<OAuthTokenResponse>.Failure("INVALID_GRANT", "User account is inactive.");
         if (!await _userAccessService.HasActiveAccessAsync(user.Id, client.ApplicationSystemId, ct))
             return OperationResult<OAuthTokenResponse>.Failure("INVALID_GRANT", "User no longer has access to this application.");
+        if (await IsSessionEndedAsync(authCode.SessionId, user.Id, ct))
+            return OperationResult<OAuthTokenResponse>.Failure("INVALID_GRANT", "The session behind this authorization has ended.");
 
         var scopes = DeserializeValues(authCode.ScopesJson);
         var granted = await ResolveResourcesAsync(scopes, DeserializeValues(authCode.ResourcesJson), ct);
@@ -889,7 +888,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
                 OAuthClientId = client.ClientId,
                 GrantedScopes = string.Join(" ", scopes),
                 GrantedResources = granted.Resources.Count == 0 ? null : string.Join(" ", granted.Resources.Select(item => item.Identifier)),
-                TokenFamilyId = Guid.NewGuid(),
+                TokenFamilyId = authCode.Id,
                 AbsoluteExpiresAt = absoluteExpiration,
                 ExpiresAt = absoluteExpiration,
                 CreatedAt = _dateTimeProvider.UtcNow,
@@ -1130,6 +1129,8 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         var user = await _userManager.FindByIdAsync(userId.ToString());
         if (user is null || !user.IsActive || user.DeletedAt is not null || !await IsSessionActiveAsync(subject.SessionId, userId, ct))
             return OperationResult<OAuthTokenResponse>.Failure("INVALID_GRANT", "The user or session behind subject_token is no longer active.");
+        if (!await _userAccessService.HasActiveAccessAsync(userId, client.ApplicationSystemId, ct))
+            return OperationResult<OAuthTokenResponse>.Failure("INVALID_GRANT", "The user no longer has access to the client's application.");
 
         var target = !string.IsNullOrWhiteSpace(request.Resource) ? request.Resource : request.Audience;
         if (string.IsNullOrWhiteSpace(target))
@@ -1281,6 +1282,31 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         return await _db.RefreshTokens.AsNoTracking().AnyAsync(
             token => token.Id == id && token.UserId == userId && token.RevokedAt == null && token.ExpiresAt > now, ct);
     }
+
+    /// <summary>What ties a code to the request that started it: the redirect_uri and the PKCE verifier.</summary>
+    private static (string Code, string Message)? CodeBindingError(OAuthAuthorizationCode authCode, OAuthTokenRequest request)
+    {
+        if (!string.Equals(authCode.RedirectUri, request.RedirectUri, StringComparison.Ordinal))
+            return ("REDIRECT_URI_MISMATCH", "redirect_uri does not match the authorization request.");
+        if (string.IsNullOrWhiteSpace(authCode.CodeChallenge))
+            return string.IsNullOrWhiteSpace(request.CodeVerifier)
+                ? null
+                : ("INVALID_GRANT", "code_verifier was not expected for this authorization code.");
+        if (string.IsNullOrWhiteSpace(request.CodeVerifier) || !PkceVerifierPattern.IsMatch(request.CodeVerifier))
+            return ("CODE_VERIFIER_REQUIRED", "A valid code_verifier is required for this authorization code.");
+        var computedChallenge = Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(request.CodeVerifier)));
+        return FixedTimeEquals(computedChallenge, authCode.CodeChallenge)
+            ? null
+            : ("INVALID_CODE_VERIFIER", "code_verifier does not match the code_challenge.");
+    }
+
+    /// <summary>
+    /// Whether the session was signed out or revoked. A session whose first-party refresh token was
+    /// rotated continues under its replacement, so it has not ended.
+    /// </summary>
+    private async Task<bool> IsSessionEndedAsync(Guid? sessionId, Guid userId, CancellationToken ct) =>
+        sessionId is { } id && await _db.RefreshTokens.AsNoTracking().AnyAsync(
+            token => token.Id == id && token.UserId == userId && token.RevokedAt != null && token.ReplacedByTokenHash == null, ct);
 
     private static TokenAuthentication? SubjectAuthentication(ValidatedAccessToken subject)
     {

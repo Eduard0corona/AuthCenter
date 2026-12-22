@@ -64,7 +64,7 @@ AuthCenter, the links in its emails open hosted pages:
 
 | Link | Page action |
 |---|---|
-| `/reset-password?token&email&application` | New password → `POST /api/auth/reset-password` (closes every session) |
+| `/reset-password?token&email&application` | New password → `POST /api/auth/reset-password` (closes every session and forgets trusted devices) |
 | `/accept-invitation?token&email&application` | First password → `POST /api/auth/reset-password` |
 | `/confirm-email?token&email&application` | Confirm → `POST /api/auth/confirm-email` |
 | `/confirm-email-change?token&email&userId` | Confirm → `POST /api/auth/email-change/confirm` |
@@ -92,7 +92,9 @@ POST /ui-api/session/login | passkey/complete | magic-link | federation/complete
 1. Enrollment tokens are single-use, bound to the user, the application and the factor, and expire
    with twice the MFA window. JSON API clients receive a fixed message instead of the token.
 2. A pending second factor allows five attempts; it is spent by the first success or the fifth
-   failure. Each authenticator code is accepted once (its time step is remembered).
+   failure. Ten failures without a success in 15 minutes, over any number of sign-ins, answer
+   `ACCOUNT_LOCKED` for the account's second factor until the oldest failures expire. Each
+   authenticator code is accepted once (its time step is remembered).
 3. The OAuth step-up (`POST /oauth/interactions/{id}/step-up`) answers the same steps, so a user
    who lacks the factor the client's application requires enrolls it in place and the request
    completes on the same single sign-on session.

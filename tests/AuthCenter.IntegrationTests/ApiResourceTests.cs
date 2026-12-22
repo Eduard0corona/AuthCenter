@@ -173,6 +173,26 @@ public sealed class ApiResourceTests : IClassFixture<HttpsAuthCenterFactory>
     }
 
     [Fact]
+    public async Task TokenExchange_StopsOnceTheUserLosesAccessToTheApplication()
+    {
+        var world = await CreateWorldAsync();
+        using var browser = CreateBrowser();
+        await SignInAsync(browser, world.Email, world.Password);
+        var userToken = (await AuthorizeAndExchangeAsync(browser, world.WebClient, $"openid {world.OrdersScope}")).GetProperty("access_token").GetString()!;
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>();
+            var access = await db.UserApplicationAccesses.SingleAsync(item => item.User.Email == world.Email && item.ApplicationSystem.Code == world.OrdersApplicationCode);
+            access.IsActive = false;
+            access.RevokedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+        }
+
+        // Billing belongs to the same application as the API that exchanges the token.
+        Assert.Equal("invalid_grant", await OAuthErrorAsync(await TokenAsync(ExchangeRequest(world.OrdersApiClient, world.OrdersApiSecret, userToken, world.BillingApi))));
+    }
+
+    [Fact]
     public async Task Introspection_ShowsTokensOnlyToTheirApis_AndReflectsSignOut()
     {
         var world = await CreateWorldAsync();

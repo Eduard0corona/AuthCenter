@@ -89,6 +89,28 @@ public sealed class RateLimitAndCorsTests : IClassFixture<RateLimitedAuthCenterF
         Assert.Equal(HttpStatusCode.TooManyRequests, (await LoginAsync(client, target.ToUpperInvariant())).StatusCode);
     }
 
+    [Theory]
+    [InlineData("POST", "/api/auth/mfa/enable")]
+    [InlineData("DELETE", "/api/auth/mfa")]
+    [InlineData("POST", "/api/auth/mfa/backup-codes")]
+    [InlineData("DELETE", "/api/auth/account")]
+    public async Task SignedInEndpointsThatCheckASecret_AreLimited(string method, string path)
+    {
+        // A stolen session must not be able to guess the code or the password that protects the account.
+        using var client = await CreateAdminClientAsync();
+        var statuses = new List<HttpStatusCode>();
+        for (var attempt = 0; attempt < 6; attempt++)
+        {
+            using var request = new HttpRequestMessage(new HttpMethod(method), path)
+            {
+                Content = JsonContent.Create(new { TotpCode = "000000", Password = "Wrong-password-1", ConfirmDeletion = true })
+            };
+            statuses.Add((await client.SendAsync(request)).StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, statuses[^1]);
+    }
+
     [Fact]
     public async Task TokenEndpoint_CountsPerClient_AndOnlyAnonymousCallsPerAddress()
     {

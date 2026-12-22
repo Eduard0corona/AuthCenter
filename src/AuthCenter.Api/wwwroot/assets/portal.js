@@ -438,7 +438,7 @@ document.querySelector("#password-form").addEventListener("submit", async event 
   if (problem) return status(message, problem, "error");
   if (newPassword === currentPassword) return status(message, "La contraseña nueva debe ser distinta de la actual.", "error");
   if (newPassword !== document.querySelector("#changed-password-confirm").value) return status(message, "Las contraseñas no coinciden.", "error");
-  if (await mutate("/api/auth/change-password", "POST", null, "Contraseña actualizada. Te enviamos un aviso por correo.", { currentPassword, newPassword }))
+  if (await mutate("/api/auth/change-password", "POST", null, "Contraseña actualizada. Cerramos tus demás sesiones, olvidamos los dispositivos de confianza y te enviamos un aviso por correo.", { currentPassword, newPassword }))
     event.target.reset();
 });
 

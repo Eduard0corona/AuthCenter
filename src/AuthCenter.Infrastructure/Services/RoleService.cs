@@ -18,13 +18,15 @@ public class RoleService : IRoleService
     private readonly RoleManager<ApplicationRole> _roleManager;
     private readonly IDateTimeProvider _dateTimeProvider;
     private readonly IAuditService _audit;
+    private readonly ICurrentUserService _currentUser;
 
-    public RoleService(AuthCenterDbContext db, RoleManager<ApplicationRole> roleManager, IDateTimeProvider dateTimeProvider, IAuditService audit)
+    public RoleService(AuthCenterDbContext db, RoleManager<ApplicationRole> roleManager, IDateTimeProvider dateTimeProvider, IAuditService audit, ICurrentUserService currentUser)
     {
         _db = db;
         _roleManager = roleManager;
         _dateTimeProvider = dateTimeProvider;
         _audit = audit;
+        _currentUser = currentUser;
     }
 
     public async Task<PagedResult<RoleDto>> GetAllAsync(PaginationQuery pagination, Guid? applicationSystemId = null, CancellationToken ct = default)
@@ -181,6 +183,7 @@ public class RoleService : IRoleService
 
         _db.RolePermissions.Remove(rp);
         await _db.SaveChangesAsync(ct);
+        await _db.RevokeRoleHolderSessionsAsync([roleId], _currentUser.UserId, _dateTimeProvider.UtcNow, ct);
         if (role is not null) await AuditAsync("ROLE_PERMISSION_REVOKED", role, new { result = "Success", permissionId }, ct);
         return OperationResult.Success();
     }
@@ -216,6 +219,8 @@ public class RoleService : IRoleService
             CreatedAt = _dateTimeProvider.UtcNow
         }));
         await _db.SaveChangesAsync(ct);
+        if (existingIds.Except(requestedIds).Any())
+            await _db.RevokeRoleHolderSessionsAsync([role.Id], _currentUser.UserId, _dateTimeProvider.UtcNow, ct);
 
         var updated = await _db.Roles
             .Include(item => item.RolePermissions).ThenInclude(item => item.Permission)
@@ -250,6 +255,7 @@ public class RoleService : IRoleService
 
         role.IsActive = false;
         await _db.SaveChangesAsync(ct);
+        await _db.RevokeRoleHolderSessionsAsync([role.Id], _currentUser.UserId, _dateTimeProvider.UtcNow, ct);
         await AuditAsync("ROLE_DEACTIVATED", role, new { result = "Success" }, ct);
         return OperationResult.Success();
     }

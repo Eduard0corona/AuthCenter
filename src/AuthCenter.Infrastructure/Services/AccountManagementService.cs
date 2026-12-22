@@ -4,6 +4,7 @@ using AuthCenter.Application.Models;
 using AuthCenter.Contracts.Requests.Auth;
 using AuthCenter.Contracts.Responses.Auth;
 using AuthCenter.Domain.Entities;
+using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.WebUtilities;
@@ -21,6 +22,7 @@ public class AccountManagementService : IAccountManagementService
     private readonly IDateTimeProvider _dateTimeProvider;
     private readonly IAuditService _auditService;
     private readonly ISingleSignOnSessionService _sessions;
+    private readonly IUserAccessService _access;
 
     public AccountManagementService(
         AuthCenterDbContext db,
@@ -30,7 +32,8 @@ public class AccountManagementService : IAccountManagementService
         IActionLinkService actionLinkService,
         IDateTimeProvider dateTimeProvider,
         IAuditService auditService,
-        ISingleSignOnSessionService sessions)
+        ISingleSignOnSessionService sessions,
+        IUserAccessService access)
     {
         _db = db;
         _userManager = userManager;
@@ -40,9 +43,10 @@ public class AccountManagementService : IAccountManagementService
         _dateTimeProvider = dateTimeProvider;
         _auditService = auditService;
         _sessions = sessions;
+        _access = access;
     }
 
-    public async Task<OperationResult> ChangePasswordAsync(Guid userId, ChangePasswordRequest request, CancellationToken ct = default)
+    public async Task<OperationResult> ChangePasswordAsync(Guid userId, Guid? currentSessionId, ChangePasswordRequest request, CancellationToken ct = default)
     {
         var user = await _userManager.FindByIdAsync(userId.ToString());
         if (user is null)
@@ -59,9 +63,16 @@ public class AccountManagementService : IAccountManagementService
         user.UpdatedAt = _dateTimeProvider.UtcNow;
         await _userManager.UpdateAsync(user);
 
+        // A password is often changed because someone else knows it: what they opened with it ends.
+        if (currentSessionId is { } current)
+            await _refreshTokenService.RevokeOthersForUserAsync(userId, current, ct);
+        else
+            await _refreshTokenService.RevokeAllForUserAsync(userId, ct);
+        await RevokeAllTrustedDevicesAsync(userId, ct);
+
         await _auditService.LogAsync("CHANGE_PASSWORD", userId: userId, ct: ct);
         await _emailService.SendSecurityNoticeAsync(user.Email!, user.FullName, "Password changed",
-            "The password of your account was changed. If this was not you, reset it now and review your sessions.", ct);
+            "The password of your account was changed, and your other sessions and trusted devices were signed out. If this was not you, reset it now.", ct);
         return OperationResult.Success();
     }
 
@@ -267,7 +278,10 @@ public class AccountManagementService : IAccountManagementService
         return OperationResult.Success();
     }
 
-    public async Task<OperationResult> DeleteAccountAsync(Guid userId, DeleteAccountRequest request, CancellationToken ct = default)
+    public Task<OperationResult> DeleteAccountAsync(Guid userId, DeleteAccountRequest request, CancellationToken ct = default) =>
+        _db.RunRetriableAsync(() => DeleteAccountCoreAsync(userId, request, ct));
+
+    private async Task<OperationResult> DeleteAccountCoreAsync(Guid userId, DeleteAccountRequest request, CancellationToken ct)
     {
         if (!request.ConfirmDeletion)
             return OperationResult.Failure("DELETION_NOT_CONFIRMED", "Account deletion must be explicitly confirmed.");
@@ -286,6 +300,11 @@ public class AccountManagementService : IAccountManagementService
                 return OperationResult.Failure("INVALID_PASSWORD", "Incorrect password.");
         }
 
+        await using var transaction = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
+        await SuperAdminInvariantLock.AcquireAsync(_db, ct);
+        if (await _access.IsLastEffectiveSuperAdminAsync(userId, ct))
+            return OperationResult.Failure("LAST_SUPER_ADMIN", "The last effective SuperAdmin cannot be deleted.");
+
         var now = _dateTimeProvider.UtcNow;
 
         await _refreshTokenService.RevokeAllForUserAsync(userId, ct);
@@ -303,7 +322,20 @@ public class AccountManagementService : IAccountManagementService
         user.UserName = anonymizedEmail;
         user.NormalizedUserName = anonymizedEmail.ToUpperInvariant();
 
-        await _userManager.UpdateAsync(user);
+        var updated = await _userManager.UpdateAsync(user);
+        if (!updated.Succeeded)
+            return OperationResult.Failure("DELETE_ACCOUNT_FAILED", string.Join(", ", updated.Errors.Select(error => error.Description)));
+        // As when an administrator deletes the account: a deleted user owns nothing and asks for nothing.
+        _db.ApplicationOwners.RemoveRange(await _db.ApplicationOwners.Where(owner => owner.UserId == userId).ToListAsync(ct));
+        foreach (var pending in await _db.AccessRequests.Where(item => item.UserId == userId && item.Status == AccessRequestStatus.Pending).ToListAsync(ct))
+        {
+            pending.Status = AccessRequestStatus.Cancelled;
+            pending.DecidedAt = now;
+            pending.DecisionComment = "The account was deleted.";
+        }
+        await _db.SaveChangesAsync(ct);
+        if (transaction is not null)
+            await transaction.CommitAsync(ct);
 
         await _auditService.LogAsync("DELETE_ACCOUNT", userId: userId, ct: ct);
         return OperationResult.Success();

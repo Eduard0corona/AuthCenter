@@ -6,6 +6,7 @@ using AuthCenter.Application.Common;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Application.Models;
 using AuthCenter.Contracts.Requests.Profiles;
+using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Infrastructure.Persistence;
 using AuthCenter.Infrastructure.Services.Scim;
@@ -149,7 +150,7 @@ public sealed partial class ScimService : IScimService
             }
             _db.ScimResourceLinks.Add(new ScimResourceLink { Id = Guid.NewGuid(), ApplicationSystemId = appId, ResourceType = UserType, ResourceId = entity.Id, ExternalId = user.ExternalId, CreatedAt = now, UpdatedAt = now });
             await _db.SaveChangesAsync(ct);
-            var mapped = await ApplyMappedValuesAsync(entity.Id, MappedValues(payload, await MappingsAsync(appId, ct), clearMissing: false), ct);
+            var mapped = await ApplyMappedValuesAsync(entity.Id, MappedValues(payload, await MappingsAsync(appId, ct), clearMissing: false), await OriginAsync(appId, ct), ct);
             if (mapped is not null)
                 return Failure<Guid>("invalidValue", mapped);
             await CommitAsync(transaction, ct);
@@ -235,6 +236,14 @@ public sealed partial class ScimService : IScimService
             if (collect(mappings, changes) is { } error)
                 return Failure<bool>(error.Code, error.Message);
             var user = row.User;
+            if (await ProtectedChangeAsync(user, changes, appId, ct) is { } refusal)
+                return Failure<bool>(refusal.Code, refusal.Message);
+            var origin = await OriginAsync(appId, ct);
+            // The account of someone who uses other applications too is not this application's: its
+            // token decides whether they can use this one, and nothing else.
+            var shared = origin == ProfileChangeOrigin.ApplicationProvisioning && await UsesOtherApplicationsAsync(user.Id, appId, ct);
+            if (shared && await SharedAccountChangeAsync(user, changes, appId, ct) is { } sharedRefusal)
+                return Failure<bool>(sharedRefusal.Code, sharedRefusal.Message);
             var wasActive = user.IsActive;
             if (changes.UserName is { } userName && !string.Equals(userName, user.Email, StringComparison.OrdinalIgnoreCase))
             {
@@ -249,7 +258,7 @@ public sealed partial class ScimService : IScimService
             }
             if (changes.ComposedName() is { } fullName)
                 user.FullName = fullName;
-            if (changes.Active is { } active)
+            if (changes.Active is { } active && !shared)
                 user.IsActive = active;
             var now = _clock.UtcNow;
             user.UpdatedAt = now;
@@ -269,17 +278,25 @@ public sealed partial class ScimService : IScimService
                     _db.ScimResourceLinks.Add(new ScimResourceLink { Id = Guid.NewGuid(), ApplicationSystemId = appId, ResourceType = UserType, ResourceId = user.Id, ExternalId = changes.ExternalId, CreatedAt = now, UpdatedAt = now });
                 }
             }
-            var access = await _db.UserApplicationAccesses.SingleAsync(item => item.UserId == user.Id && item.ApplicationSystemId == appId, ct);
-            access.IsActive = user.IsActive;
-            // Deprovisioned is revoked, not pending approval.
-            access.RevokedAt = user.IsActive ? null : access.RevokedAt ?? now;
+            // Only a request that says active decides the access: a rename must not give back what an
+            // administrator revoked, nor approve what is waiting for the application's owners.
+            var deprovisioned = changes.Active == false;
+            if (changes.Active is { } provisioned)
+            {
+                var access = await _db.UserApplicationAccesses.SingleAsync(item => item.UserId == user.Id && item.ApplicationSystemId == appId, ct);
+                access.IsActive = provisioned;
+                // Deprovisioned is revoked, not pending approval.
+                access.RevokedAt = provisioned ? null : access.RevokedAt ?? now;
+            }
             await _db.SaveChangesAsync(ct);
             if (wasActive && !user.IsActive)
                 await _refreshTokens.RevokeAllForUserAsync(user.Id, ct);
-            if (await ApplyMappedValuesAsync(user.Id, changes.Mapped, ct) is { } mappedError)
+            else if (shared && deprovisioned)
+                await _refreshTokens.RevokeAllForUserAsync(user.Id, await _db.ApplicationSystems.Where(item => item.Id == appId).Select(item => item.Code).SingleAsync(ct), ct);
+            if (await ApplyMappedValuesAsync(user.Id, changes.Mapped, origin, ct) is { } mappedError)
                 return Failure<bool>("invalidValue", mappedError);
             await CommitAsync(transaction, ct);
-            return OperationResult<bool>.Success(user.IsActive);
+            return OperationResult<bool>.Success(user.IsActive && !deprovisioned);
         });
         if (!written.IsSuccess)
             return Failure<ScimResource>(written.ErrorCode, written.Message);
@@ -287,6 +304,68 @@ public sealed partial class ScimService : IScimService
         await _audit.LogAsync(action, id, entityName: nameof(ApplicationUser), entityId: id.ToString(), metadata: new { principal.ApplicationSystemId, principal.TokenId }, ct: ct);
         return await GetUserAsync(principal, id, ct);
     }
+
+    /// <summary>
+    /// What provisioning must not do to those who administer AuthCenter. Their email is a way into the
+    /// account (password reset, magic link), so no token changes it; whether they are active is only
+    /// for AuthCenter's own tokens, and never for the last SuperAdmin.
+    /// </summary>
+    private async Task<(string Code, string Message)?> ProtectedChangeAsync(ApplicationUser user, UserChanges changes, Guid appId, CancellationToken ct)
+    {
+        var renames = changes.UserName is { } userName && !string.Equals(userName, user.Email, StringComparison.OrdinalIgnoreCase);
+        var switches = changes.Active is { } active && active != user.IsActive;
+        if ((!renames && !switches) || !await AdministersAuthCenterAsync(user.Id, ct))
+            return null;
+        if (renames)
+            return ("mutability", "The userName of an AuthCenter administrator cannot be changed by provisioning.");
+        if (!await _db.ApplicationSystems.AnyAsync(application => application.Id == appId && application.Code == DomainConstants.SystemCodes.AuthCenter, ct))
+            return ("mutability", "An AuthCenter administrator can only be activated or deactivated from AuthCenter.");
+        await SuperAdminInvariantLock.AcquireAsync(_db, ct);
+        return user.IsActive && await _access.IsLastEffectiveSuperAdminAsync(user.Id, ct)
+            ? ("mutability", "The last effective SuperAdmin cannot be deactivated.")
+            : null;
+    }
+
+    /// <summary>
+    /// What an application's token must not do to an account other applications use. Taking this
+    /// application away also takes the memberships that give it, or the user would keep it.
+    /// </summary>
+    private async Task<(string Code, string Message)?> SharedAccountChangeAsync(ApplicationUser user, UserChanges changes, Guid appId, CancellationToken ct)
+    {
+        if (changes.UserName is { } userName && !string.Equals(userName, user.Email, StringComparison.OrdinalIgnoreCase))
+            return ("mutability", "The user has access to other applications, so the userName is changed in AuthCenter.");
+        if (changes.Active == true && !user.IsActive)
+            return ("mutability", "The account is disabled in AuthCenter and can only be activated there.");
+        if (changes.Active != false)
+            return null;
+        var memberships = await _db.UserGroupMemberships
+            .Where(item => item.UserId == user.Id && item.Group.IsActive && item.Group.ApplicationAssignments.Any(assignment => assignment.ApplicationSystemId == appId))
+            .ToListAsync(ct);
+        if ((await _dynamicGroups.RuleManagedAsync(memberships.Select(item => item.GroupId).ToList(), ct)).Count > 0)
+            return ("mutability", "The user's access comes from a group that follows profile rules in AuthCenter.");
+        _db.UserGroupMemberships.RemoveRange(memberships);
+        return null;
+    }
+
+    /// <summary>Whether the user has, or is waiting for, access to any other application, directly or through a group.</summary>
+    private Task<bool> UsesOtherApplicationsAsync(Guid userId, Guid appId, CancellationToken ct) =>
+        _db.Users.AnyAsync(user => user.Id == userId &&
+            (user.ApplicationAccesses.Any(access => access.ApplicationSystemId != appId && (access.IsActive || access.RevokedAt == null)) ||
+             user.GroupMemberships.Any(membership => membership.Group.IsActive &&
+                 membership.Group.ApplicationAssignments.Any(assignment => assignment.ApplicationSystemId != appId))), ct);
+
+    private async Task<ProfileChangeOrigin> OriginAsync(Guid appId, CancellationToken ct) =>
+        await _db.ApplicationSystems.AnyAsync(application => application.Id == appId && application.Code == DomainConstants.SystemCodes.AuthCenter, ct)
+            ? ProfileChangeOrigin.AuthCenterProvisioning
+            : ProfileChangeOrigin.ApplicationProvisioning;
+
+    /// <summary>Whether the user holds, directly or through a group, a role that administers AuthCenter.</summary>
+    private Task<bool> AdministersAuthCenterAsync(Guid userId, CancellationToken ct) =>
+        _db.Roles.AnyAsync(role =>
+            (role.IsSystemRole || (role.IsActive && role.ApplicationSystem!.Code == DomainConstants.SystemCodes.AuthCenter && role.RolePermissions.Any())) &&
+            (_db.UserRoles.Any(held => held.RoleId == role.Id && held.UserId == userId) ||
+             _db.GroupRoleAssignments.Any(assignment => assignment.RoleId == role.Id &&
+                 assignment.Group.Memberships.Any(membership => membership.UserId == userId))), ct);
 
     /// <summary>A PATCH operation without a path: its value holds attributes (Entra ID and Okta send these).</summary>
     private static (string Code, string Message)? ApplyUserObject(JsonElement value, UserChanges changes, IReadOnlyList<ScimMapping> mappings)
@@ -436,7 +515,7 @@ public sealed partial class ScimService : IScimService
         return values;
     }
 
-    private async Task<string?> ApplyMappedValuesAsync(Guid userId, IReadOnlyDictionary<Guid, JsonElement?> values, CancellationToken ct)
+    private async Task<string?> ApplyMappedValuesAsync(Guid userId, IReadOnlyDictionary<Guid, JsonElement?> values, ProfileChangeOrigin origin, CancellationToken ct)
     {
         if (values.Count == 0)
             return null;
@@ -448,13 +527,14 @@ public sealed partial class ScimService : IScimService
             .ToDictionary(pair => keys[pair.Key], pair => pair.Value, StringComparer.OrdinalIgnoreCase);
         // The profile service validates each value against its attribute and re-evaluates the user's
         // rule-managed groups.
-        var result = await _profiles.UpdateUserProfileFromSourceAsync(userId, new UpdateUserProfileRequest { Attributes = attributes }, "SCIM", ct);
+        var result = await _profiles.UpdateUserProfileFromSourceAsync(userId, new UpdateUserProfileRequest { Attributes = attributes }, "SCIM", origin, ct);
         return result.IsSuccess ? null : result.Message;
     }
 
     private IQueryable<UserRow> UserRows(Guid appId, bool tracked = false)
     {
-        var users = tracked ? _db.Users.IgnoreQueryFilters() : _db.Users.IgnoreQueryFilters().AsNoTracking();
+        // A deleted account is anonymized for good: provisioning neither lists it nor brings it back.
+        var users = tracked ? _db.Users : _db.Users.AsNoTracking();
         var links = tracked ? _db.ScimResourceLinks : _db.ScimResourceLinks.AsNoTracking();
         // Tracking is decided for the whole query: every source follows the same choice.
         var accesses = tracked ? _db.UserApplicationAccesses : _db.UserApplicationAccesses.AsNoTracking();
@@ -463,7 +543,7 @@ public sealed partial class ScimService : IScimService
                join user in users on access.UserId equals user.Id
                join link in links.Where(link => link.ApplicationSystemId == appId && link.ResourceType == UserType) on user.Id equals link.ResourceId into userLinks
                from link in userLinks.DefaultIfEmpty()
-               select new UserRow { User = user, Link = link };
+               select new UserRow { User = user, Link = link, AccessRevoked = access.RevokedAt != null };
     }
 
     private async Task<List<ScimResource>> UserResourcesAsync(IReadOnlyList<UserRow> rows, IReadOnlyList<ScimMapping> mappings, CancellationToken ct)
@@ -495,7 +575,7 @@ public sealed partial class ScimService : IScimService
         body["name"] = new JsonObject { ["formatted"] = user.FullName };
         body["displayName"] = user.FullName;
         body["emails"] = new JsonArray(new JsonObject { ["value"] = user.Email, ["type"] = "work", ["primary"] = true });
-        body["active"] = user.IsActive;
+        body["active"] = user.IsActive && !row.AccessRevoked;
         // Mapped attributes are returned where the client sent them, next to the core ones.
         foreach (var mapping in mappings.OrderBy(mapping => mapping.Path.Canonical, StringComparer.OrdinalIgnoreCase))
             if (mapping.Path.Filter is null && !IsCoreUserAttribute(mapping.Path) && values.TryGetValue(mapping.DefinitionId, out var json))
@@ -647,6 +727,7 @@ public sealed partial class ScimService : IScimService
     {
         public ApplicationUser User { get; init; } = null!;
         public ScimResourceLink? Link { get; init; }
+        public bool AccessRevoked { get; init; }
     }
 
     private sealed record UserInput(string UserName, string? FullName, bool? Active, string? ExternalId);
