@@ -6,7 +6,8 @@ namespace AuthCenter.Application.Interfaces;
 
 public interface IAccountManagementService
 {
-    Task<OperationResult> ChangePasswordAsync(Guid userId, ChangePasswordRequest request, CancellationToken ct = default);
+    /// <summary>Changes the password, ends every session but <paramref name="currentSessionId"/> and forgets the trusted devices.</summary>
+    Task<OperationResult> ChangePasswordAsync(Guid userId, Guid? currentSessionId, ChangePasswordRequest request, CancellationToken ct = default);
     Task<IReadOnlyList<SessionDto>> GetActiveSessionsAsync(Guid userId, CancellationToken ct = default);
     Task<OperationResult> RevokeSessionAsync(Guid userId, Guid tokenId, CancellationToken ct = default);
     Task<OperationResult> RevokeAllSessionsAsync(Guid userId, CancellationToken ct = default);

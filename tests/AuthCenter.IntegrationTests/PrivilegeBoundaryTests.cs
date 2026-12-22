@@ -48,6 +48,13 @@ public sealed class PrivilegeBoundaryTests(AuthCenterWebApplicationFactory facto
     [Theory, InlineData("remove-permission"), InlineData("replace-permissions"), InlineData("deactivate-role"), InlineData("deactivate-permission")]
     public Task ReducingARole_EndsTheSessionsOfThoseWhoHoldIt(string change) => _scenarios.ReducingARole_EndsTheSessionsOfThoseWhoHoldIt(change);
     [Fact] public Task TheLastSuperAdmin_CannotDeleteTheirOwnAccount() => _scenarios.TheLastSuperAdmin_CannotDeleteTheirOwnAccount();
+    [Fact] public Task PasswordChange_EndsTheOtherSessions_AndForgetsTrustedDevices() => _scenarios.PasswordChange_EndsTheOtherSessions_AndForgetsTrustedDevices();
+    [Fact] public Task PasswordReset_ForgetsTrustedDevices() => _scenarios.PasswordReset_ForgetsTrustedDevices();
+    [Fact] public Task ApplicationProvisioningToken_OnlyDecidesItsOwnAccess_ForSharedUsers() => _scenarios.ApplicationProvisioningToken_OnlyDecidesItsOwnAccess_ForSharedUsers();
+    [Fact] public Task ApplicationProvisioningToken_EndsAccessThatComesFromAGroup() => _scenarios.ApplicationProvisioningToken_EndsAccessThatComesFromAGroup();
+    [Fact] public Task ProfileRules_DoNotHandOutSystemRolesWithoutASuperAdmin() => _scenarios.ProfileRules_DoNotHandOutSystemRolesWithoutASuperAdmin();
+    [Fact] public Task ApplicationProvisioningToken_CannotReachAuthCenterRolesThroughProfileRules() => _scenarios.ApplicationProvisioningToken_CannotReachAuthCenterRolesThroughProfileRules();
+    [Fact] public Task SecondFactorFailures_AddUpAcrossSignIns() => _scenarios.SecondFactorFailures_AddUpAcrossSignIns();
     [Fact] public Task SingleUseState_IsTakenOnce_AndLosingTheRaceIsNotAnError() => _scenarios.SingleUseState_IsTakenOnce_AndLosingTheRaceIsNotAnError();
 }
 
@@ -76,6 +83,13 @@ public sealed class PrivilegeBoundaryRelationalTests
         await scenarios.ReducingARole_EndsTheSessionsOfThoseWhoHoldIt("deactivate-role");
         await scenarios.ReducingARole_EndsTheSessionsOfThoseWhoHoldIt("deactivate-permission");
         await scenarios.TheLastSuperAdmin_CannotDeleteTheirOwnAccount();
+        await scenarios.PasswordChange_EndsTheOtherSessions_AndForgetsTrustedDevices();
+        await scenarios.PasswordReset_ForgetsTrustedDevices();
+        await scenarios.ApplicationProvisioningToken_OnlyDecidesItsOwnAccess_ForSharedUsers();
+        await scenarios.ApplicationProvisioningToken_EndsAccessThatComesFromAGroup();
+        await scenarios.ProfileRules_DoNotHandOutSystemRolesWithoutASuperAdmin();
+        await scenarios.ApplicationProvisioningToken_CannotReachAuthCenterRolesThroughProfileRules();
+        await scenarios.SecondFactorFailures_AddUpAcrossSignIns();
         await scenarios.SingleUseState_IsTakenOnce_AndLosingTheRaceIsNotAnError();
         await scenarios.ParallelSecondFactorGuesses_ShareOneAttemptBudget();
     }
@@ -368,6 +382,220 @@ internal sealed class PrivilegeBoundaryScenarios(WebApplicationFactory<Program> 
         Assert.Equal(19, results.Count(code => code == "TOKEN_ALREADY_USED"));
     }
 
+    // --- Account ---
+
+    public async Task PasswordChange_EndsTheOtherSessions_AndForgetsTrustedDevices()
+    {
+        var user = await CreateUserAsync(await AuthCenterIdAsync());
+        using var client = _factory.CreateClient();
+        var current = await LoginAsync(client, user.Email, user.Password, DomainConstants.SystemCodes.AuthCenter);
+        var other = await LoginAsync(client, user.Email, user.Password, DomainConstants.SystemCodes.AuthCenter);
+        await TrustDeviceAsync(user.Id);
+        var ownGrant = await AddGrantAsync(user.Id, SessionId(current));
+        var otherGrant = await AddGrantAsync(user.Id, SessionId(other));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", current.AccessToken);
+
+        var changed = await client.PostAsJsonAsync("/api/auth/change-password", new ChangePasswordRequest { CurrentPassword = user.Password, NewPassword = TestSecretGenerator.CreatePassword() });
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+
+        // Whoever else knew the old password is out, with the applications they had signed in to.
+        Assert.True(await IsRevokedAsync(SessionId(other)));
+        Assert.True(await IsRevokedAsync(otherGrant));
+        Assert.Equal(0, await DbAsync(db => db.UserTrustedDevices.CountAsync(device => device.UserId == user.Id)));
+        // The person changing it stays where they are.
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/auth/sessions")).StatusCode);
+        Assert.False(await IsRevokedAsync(ownGrant));
+        Assert.True(await RefreshesAsync(current));
+        // Presented last: replaying a revoked token takes down every session of the application.
+        Assert.False(await RefreshesAsync(other));
+    }
+
+    public async Task PasswordReset_ForgetsTrustedDevices()
+    {
+        var user = await CreateUserAsync(await AuthCenterIdAsync());
+        await TrustDeviceAsync(user.Id);
+        string token;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            token = await users.GeneratePasswordResetTokenAsync((await users.FindByIdAsync(user.Id.ToString()))!);
+        }
+        using var client = _factory.CreateClient();
+
+        var reset = await client.PostAsJsonAsync("/api/auth/reset-password", new ResetPasswordRequest { Email = user.Email, Token = token, NewPassword = TestSecretGenerator.CreatePassword() });
+
+        Assert.True(reset.IsSuccessStatusCode, await reset.Content.ReadAsStringAsync());
+        Assert.Equal(0, await DbAsync(db => db.UserTrustedDevices.CountAsync(device => device.UserId == user.Id)));
+    }
+
+    public async Task SecondFactorFailures_AddUpAcrossSignIns()
+    {
+        var user = await CreateUserAsync(await AuthCenterIdAsync());
+        const string backupCode = "0123456789";
+        await DbAsync(async db =>
+        {
+            db.UserMfaCredentials.Add(new UserMfaCredential
+            {
+                Id = Guid.NewGuid(), UserId = user.Id, IsEnabled = true, CreatedAt = DateTime.UtcNow, EnabledAt = DateTime.UtcNow,
+                HashedBackupCodes = JsonSerializer.Serialize(new[] { Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(backupCode))) })
+            });
+            return await db.SaveChangesAsync();
+        });
+
+        // A success in between starts the count again: only failures in a row lock.
+        for (var attempt = 0; attempt < 4; attempt++)
+            Assert.Equal("INVALID_MFA_CODE", await GuessAsync(NewPending(user.Id), "WRONG-CODE"));
+        Assert.Null(await GuessAsync(NewPending(user.Id), backupCode));
+
+        // Signing in again with the password gives a new pending sign-in, not ten new guesses.
+        for (var attempt = 0; attempt < 10; attempt++)
+            Assert.Equal("INVALID_MFA_CODE", await GuessAsync(NewPending(user.Id), "WRONG-CODE"));
+        Assert.Equal("ACCOUNT_LOCKED", await GuessAsync(NewPending(user.Id), "WRONG-CODE"));
+
+        // Another account is not affected.
+        var bystander = await CreateUserAsync(await AuthCenterIdAsync());
+        Assert.Equal("INVALID_MFA_CODE", await GuessAsync(NewPending(bystander.Id), "WRONG-CODE"));
+    }
+
+    // --- Users several applications share ---
+
+    public async Task ApplicationProvisioningToken_OnlyDecidesItsOwnAccess_ForSharedUsers()
+    {
+        var application = await CreateApplicationAsync();
+        var other = await CreateApplicationAsync();
+        var user = await CreateUserAsync(application.Id);
+        await AddAccessAsync(user.Id, other.Id);
+        using var client = _factory.CreateClient();
+        var here = await LoginAsync(client, user.Email, user.Password, application.Code);
+        var elsewhere = await LoginAsync(client, user.Email, user.Password, other.Code);
+        using var scim = await CreateScimClientAsync(application.Id);
+
+        // The email signs the user in everywhere, so one application's token cannot take it.
+        var renamed = await PatchAsync(scim, $"Users/{user.Id}", new { op = "replace", path = "userName", value = $"attacker-{Guid.NewGuid():N}@example.com" });
+        Assert.Equal(HttpStatusCode.BadRequest, renamed.StatusCode);
+        Assert.Contains("mutability", await renamed.Content.ReadAsStringAsync());
+        Assert.Equal(user.Email, (await UserAsync(user.Id)).Email);
+
+        var deactivated = await PatchAsync(scim, $"Users/{user.Id}", new { op = "replace", path = "active", value = false });
+        Assert.Equal(HttpStatusCode.OK, deactivated.StatusCode);
+        Assert.False(JsonDocument.Parse(await deactivated.Content.ReadAsStringAsync()).RootElement.GetProperty("active").GetBoolean());
+        Assert.True((await UserAsync(user.Id)).IsActive);
+        Assert.False((await AccessAsync(user.Id, application.Id)).IsActive);
+        Assert.True((await AccessAsync(user.Id, other.Id)).IsActive);
+        Assert.False(await RefreshesAsync(here));
+        Assert.True(await RefreshesAsync(elsewhere));
+
+        Assert.Equal(HttpStatusCode.OK, (await PatchAsync(scim, $"Users/{user.Id}", new { op = "replace", path = "active", value = true })).StatusCode);
+        Assert.True((await AccessAsync(user.Id, application.Id)).IsActive);
+
+        // An account an administrator disabled stays disabled.
+        await DbAsync(async db => { (await db.Users.SingleAsync(item => item.Id == user.Id)).IsActive = false; return await db.SaveChangesAsync(); });
+        Assert.Equal(HttpStatusCode.BadRequest, (await PatchAsync(scim, $"Users/{user.Id}", new { op = "replace", path = "active", value = true })).StatusCode);
+        Assert.False((await UserAsync(user.Id)).IsActive);
+
+        // AuthCenter's own tokens manage the account itself.
+        await AddAccessAsync(user.Id, await AuthCenterIdAsync());
+        using var directory = await CreateScimClientAsync(await AuthCenterIdAsync());
+        var newEmail = $"renamed-{Guid.NewGuid():N}@example.com";
+        Assert.Equal(HttpStatusCode.OK, (await PatchAsync(directory, $"Users/{user.Id}",
+            new { op = "replace", path = "active", value = (object)true }, new { op = "replace", path = "userName", value = newEmail })).StatusCode);
+        Assert.True((await UserAsync(user.Id)).IsActive);
+        Assert.Equal(newEmail, (await UserAsync(user.Id)).Email);
+    }
+
+    public async Task ApplicationProvisioningToken_EndsAccessThatComesFromAGroup()
+    {
+        var application = await CreateApplicationAsync();
+        var other = await CreateApplicationAsync();
+        var user = await CreateUserAsync(application.Id);
+        await AddAccessAsync(user.Id, other.Id);
+        var groupId = await CreateGroupAsync([application.Id], null, user.Id);
+        using var scim = await CreateScimClientAsync(application.Id);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await scim.DeleteAsync($"/scim/v2/Users/{user.Id}")).StatusCode);
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var access = scope.ServiceProvider.GetRequiredService<IUserAccessService>();
+            Assert.False(await access.HasActiveAccessAsync(user.Id, application.Id));
+            Assert.True(await access.HasActiveAccessAsync(user.Id, other.Id));
+        }
+        Assert.False(await IsMemberAsync(groupId, user.Id));
+
+        // A profile rule would bring the member back, so the answer is not a success.
+        var ruled = await CreateUserAsync(application.Id);
+        await AddAccessAsync(ruled.Id, other.Id);
+        var (attributeId, _) = await CreateAttributeAsync();
+        var ruleGroup = await CreateGroupAsync([application.Id], null, ruled.Id);
+        await AddRuleAsync(ruleGroup, attributeId);
+        Assert.Equal(HttpStatusCode.BadRequest, (await scim.DeleteAsync($"/scim/v2/Users/{ruled.Id}")).StatusCode);
+        Assert.True((await AccessAsync(ruled.Id, application.Id)).IsActive);
+    }
+
+    // --- Profile rules ---
+
+    public async Task ProfileRules_DoNotHandOutSystemRolesWithoutASuperAdmin()
+    {
+        var authCenterId = await AuthCenterIdAsync();
+        var administrator = await CreateUserAsync(authCenterId, systemRole: DomainConstants.Roles.Admin);
+        var user = await CreateUserAsync(authCenterId);
+        var adminGroup = await CreateGroupAsync([authCenterId], DomainConstants.Roles.Admin);
+        var plainGroup = await CreateGroupAsync([authCenterId], null);
+        var (attributeId, key) = await CreateAttributeAsync();
+        await AddRuleAsync(adminGroup, attributeId);
+        await AddRuleAsync(plainGroup, attributeId);
+        using var client = _factory.CreateClient();
+        var auth = await LoginAsync(client, administrator.Email, administrator.Password, DomainConstants.SystemCodes.AuthCenter);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        object profile = new { Attributes = new Dictionary<string, string> { [key] = "gold" } };
+
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync($"/api/users/{user.Id}/profile", profile)).StatusCode);
+
+        Assert.False(await IsMemberAsync(adminGroup, user.Id));
+        Assert.True(await IsMemberAsync(plainGroup, user.Id));
+        Assert.True(await DbAsync(db => db.AuditLogs.AnyAsync(log => log.Action == "DYNAMIC_GROUP_MEMBERSHIP_WITHHELD" && log.EntityId == adminGroup.ToString())));
+
+        // A SuperAdmin may give the role, so the rule applies when they save the profile.
+        using var superAdmin = await SignInAsync();
+        Assert.Equal(HttpStatusCode.OK, (await superAdmin.Client.PutAsJsonAsync($"/api/users/{user.Id}/profile", profile)).StatusCode);
+        Assert.True(await IsMemberAsync(adminGroup, user.Id));
+
+        // Losing the attribute always takes the role away.
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync($"/api/users/{user.Id}/profile", new { Attributes = new Dictionary<string, string> { [key] = "silver" } })).StatusCode);
+        Assert.False(await IsMemberAsync(adminGroup, user.Id));
+    }
+
+    public async Task ApplicationProvisioningToken_CannotReachAuthCenterRolesThroughProfileRules()
+    {
+        var authCenterId = await AuthCenterIdAsync();
+        var application = await CreateApplicationAsync();
+        var user = await CreateUserAsync(application.Id);
+        await AddAccessAsync(user.Id, authCenterId);
+        var (roleId, _) = await CreateRoleAsync(authCenterId, (await CreateUserAsync(authCenterId)).Id);
+        var systemGroup = await CreateGroupAsync([authCenterId], DomainConstants.Roles.Admin);
+        var customGroup = await CreateGroupAsync([authCenterId], null, roleId: roleId);
+        var (attributeId, _) = await CreateAttributeAsync();
+        await AddRuleAsync(systemGroup, attributeId);
+        await AddRuleAsync(customGroup, attributeId);
+        foreach (var target in new[] { application.Id, authCenterId })
+            await DbAsync(async db =>
+            {
+                db.ProfileMappings.Add(new ProfileMapping { Id = Guid.NewGuid(), ApplicationSystemId = target, SourceSystem = "SCIM", SourcePath = "title", TargetAttributeDefinitionId = attributeId, IsActive = true, CreatedAt = DateTime.UtcNow });
+                return await db.SaveChangesAsync();
+            });
+        using var scim = await CreateScimClientAsync(application.Id);
+
+        Assert.Equal(HttpStatusCode.OK, (await PatchAsync(scim, $"Users/{user.Id}", new { op = "replace", path = "title", value = "gold" })).StatusCode);
+        Assert.False(await IsMemberAsync(systemGroup, user.Id));
+        Assert.False(await IsMemberAsync(customGroup, user.Id));
+
+        // A token of AuthCenter itself may manage those groups directly, and so through their rules.
+        using var directory = await CreateScimClientAsync(authCenterId);
+        Assert.Equal(HttpStatusCode.OK, (await PatchAsync(directory, $"Users/{user.Id}", new { op = "replace", path = "title", value = "gold" })).StatusCode);
+        Assert.True(await IsMemberAsync(systemGroup, user.Id));
+        Assert.True(await IsMemberAsync(customGroup, user.Id));
+    }
+
     // --- Helpers ---
 
     private sealed record Account(Guid Id, string Email, string Password);
@@ -530,6 +758,58 @@ internal sealed class PrivilegeBoundaryScenarios(WebApplicationFactory<Program> 
 
     private Task<bool> IsMemberAsync(Guid groupId, Guid userId) =>
         DbAsync(db => db.UserGroupMemberships.AnyAsync(item => item.GroupId == groupId && item.UserId == userId));
+
+    private static Guid SessionId(AuthResponse session) =>
+        Guid.Parse(new JwtSecurityTokenHandler().ReadJwtToken(session.AccessToken).Claims.Single(claim => claim.Type == "sid").Value);
+
+    private Task TrustDeviceAsync(Guid userId) => DbAsync(async db =>
+    {
+        db.UserTrustedDevices.Add(new UserTrustedDevice { Id = Guid.NewGuid(), UserId = userId, TokenHash = Guid.NewGuid().ToString("N"), DeviceName = "Boundary", CreatedAt = DateTime.UtcNow, ExpiresAt = DateTime.UtcNow.AddDays(30) });
+        return await db.SaveChangesAsync();
+    });
+
+    private Task<Guid> AddGrantAsync(Guid userId, Guid sessionId) => DbAsync(async db =>
+    {
+        var grant = new RefreshToken { Id = Guid.NewGuid(), UserId = userId, ApplicationCode = DomainConstants.SystemCodes.AuthCenter, TokenHash = Guid.NewGuid().ToString("N"), OAuthClientId = "boundary", SessionId = sessionId, CreatedAt = DateTime.UtcNow, ExpiresAt = DateTime.UtcNow.AddDays(1) };
+        db.RefreshTokens.Add(grant);
+        await db.SaveChangesAsync();
+        return grant.Id;
+    });
+
+    private Task<bool> IsRevokedAsync(Guid tokenId) => DbAsync(db => db.RefreshTokens.AnyAsync(token => token.Id == tokenId && token.RevokedAt != null));
+
+    private string NewPending(Guid userId)
+    {
+        using var scope = _factory.Services.CreateScope();
+        return scope.ServiceProvider.GetRequiredService<ITokenService>().GenerateMfaPendingToken(userId, DomainConstants.SystemCodes.AuthCenter);
+    }
+
+    private async Task<string?> GuessAsync(string pending, string backupCode)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var result = await scope.ServiceProvider.GetRequiredService<IAuthService>().VerifyMfaAsync(new VerifyMfaRequest { MfaPendingToken = pending, BackupCode = backupCode }, null, null);
+        return result.IsSuccess ? null : result.ErrorCode;
+    }
+
+    private Task AddAccessAsync(Guid userId, Guid applicationId) => DbAsync(async db =>
+    {
+        db.UserApplicationAccesses.Add(new UserApplicationAccess { Id = Guid.NewGuid(), UserId = userId, ApplicationSystemId = applicationId, IsActive = true, CreatedAt = DateTime.UtcNow });
+        return await db.SaveChangesAsync();
+    });
+
+    private Task<(Guid Id, string Key)> CreateAttributeAsync() => DbAsync(async db =>
+    {
+        var attribute = new UserProfileAttributeDefinition { Id = Guid.NewGuid(), Key = $"level-{Guid.NewGuid():N}"[..20], DisplayName = "Level", DataType = ProfileAttributeDataType.String, IsActive = true, CreatedAt = DateTime.UtcNow };
+        db.UserProfileAttributeDefinitions.Add(attribute);
+        await db.SaveChangesAsync();
+        return (attribute.Id, attribute.Key);
+    });
+
+    private Task AddRuleAsync(Guid groupId, Guid attributeId) => DbAsync(async db =>
+    {
+        db.DynamicGroupRules.Add(new DynamicGroupRule { Id = Guid.NewGuid(), DirectoryGroupId = groupId, ProfileAttributeDefinitionId = attributeId, Operator = "eq", ExpectedValueJson = "\"gold\"", IsActive = true, CreatedAt = DateTime.UtcNow });
+        return await db.SaveChangesAsync();
+    });
 
     private Task UpdateAccessAsync(Guid userId, Guid applicationId, Action<UserApplicationAccess> change) => DbAsync(async db =>
     {

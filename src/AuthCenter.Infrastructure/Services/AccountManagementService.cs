@@ -46,7 +46,7 @@ public class AccountManagementService : IAccountManagementService
         _access = access;
     }
 
-    public async Task<OperationResult> ChangePasswordAsync(Guid userId, ChangePasswordRequest request, CancellationToken ct = default)
+    public async Task<OperationResult> ChangePasswordAsync(Guid userId, Guid? currentSessionId, ChangePasswordRequest request, CancellationToken ct = default)
     {
         var user = await _userManager.FindByIdAsync(userId.ToString());
         if (user is null)
@@ -63,9 +63,16 @@ public class AccountManagementService : IAccountManagementService
         user.UpdatedAt = _dateTimeProvider.UtcNow;
         await _userManager.UpdateAsync(user);
 
+        // A password is often changed because someone else knows it: what they opened with it ends.
+        if (currentSessionId is { } current)
+            await _refreshTokenService.RevokeOthersForUserAsync(userId, current, ct);
+        else
+            await _refreshTokenService.RevokeAllForUserAsync(userId, ct);
+        await RevokeAllTrustedDevicesAsync(userId, ct);
+
         await _auditService.LogAsync("CHANGE_PASSWORD", userId: userId, ct: ct);
         await _emailService.SendSecurityNoticeAsync(user.Email!, user.FullName, "Password changed",
-            "The password of your account was changed. If this was not you, reset it now and review your sessions.", ct);
+            "The password of your account was changed, and your other sessions and trusted devices were signed out. If this was not you, reset it now.", ct);
         return OperationResult.Success();
     }
 

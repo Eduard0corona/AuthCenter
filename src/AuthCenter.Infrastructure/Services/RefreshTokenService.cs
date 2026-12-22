@@ -150,25 +150,28 @@ public class RefreshTokenService : IRefreshTokenService
         }
     }
 
-    public async Task RevokeAllForUserAsync(Guid userId, CancellationToken ct = default)
+    public Task RevokeAllForUserAsync(Guid userId, CancellationToken ct = default) => RevokeForUserAsync(userId, null, ct);
+
+    public Task RevokeOthersForUserAsync(Guid userId, Guid keepSessionId, CancellationToken ct = default) => RevokeForUserAsync(userId, keepSessionId, ct);
+
+    private async Task RevokeForUserAsync(Guid userId, Guid? keepSessionId, CancellationToken ct)
     {
-        // Every single sign-on session ends, so every client signed in through one is told.
+        // Every single sign-on session that ends tells the clients signed in through it.
         var sessions = await ActiveSessionsAsync(userId, ct);
-        if (await _backchannel.EnqueueAsync(userId, sessions.Select(session => session.Id).ToList(), null, ct) > 0)
+        if (await _backchannel.EnqueueAsync(userId, sessions.Select(session => session.Id).Where(id => id != keepSessionId).ToList(), null, ct) > 0)
             await _db.SaveChangesAsync(ct);
 
         var now = _dateTimeProvider.UtcNow;
+        var ending = _db.RefreshTokens.Where(rt => rt.UserId == userId && rt.RevokedAt == null);
+        if (keepSessionId is { } keep)
+            ending = ending.Where(rt => rt.Id != keep && (rt.SessionId == null || rt.SessionId != keep));
         if (_db.Database.IsRelational())
         {
-            await _db.RefreshTokens
-                .Where(rt => rt.UserId == userId && rt.RevokedAt == null)
-                .ExecuteUpdateAsync(setters => setters.SetProperty(rt => rt.RevokedAt, now), ct);
+            await ending.ExecuteUpdateAsync(setters => setters.SetProperty(rt => rt.RevokedAt, now), ct);
             return;
         }
 
-        var tokens = await _db.RefreshTokens
-            .Where(rt => rt.UserId == userId && rt.RevokedAt == null)
-            .ToListAsync(ct);
+        var tokens = await ending.ToListAsync(ct);
 
         foreach (var token in tokens)
             token.RevokedAt = now;

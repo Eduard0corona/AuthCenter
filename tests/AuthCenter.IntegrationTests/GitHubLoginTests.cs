@@ -39,11 +39,13 @@ public class GitHubLoginTests
         });
         var localAuth = await ReadDataAsync<AuthResponse>(localLogin);
         client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", localAuth.AccessToken);
-        var linkResponse = await client.PostAsJsonAsync("/api/auth/external-providers/link", new LinkExternalProviderRequest
-        {
-            Provider = "GitHub",
-            Credential = "stubbed-access-token"
-        });
+        var linkRequest = new LinkExternalProviderRequest { Provider = "GitHub", Credential = "stubbed-access-token" };
+        // A linked provider is a new way into the account, so an open session alone does not add one.
+        var withoutProof = await client.PostAsJsonAsync("/api/auth/external-providers/link", linkRequest);
+        Assert.Equal(HttpStatusCode.Forbidden, withoutProof.StatusCode);
+        Assert.Equal("REAUTHENTICATION_REQUIRED", await ReadErrorCodeAsync(withoutProof));
+        await client.AddReauthenticationProofAsync("GitHubUser12345", "account.link-provider");
+        var linkResponse = await client.PostAsJsonAsync("/api/auth/external-providers/link", linkRequest);
         Assert.Equal(HttpStatusCode.OK, linkResponse.StatusCode);
         client.DefaultRequestHeaders.Authorization = null;
 

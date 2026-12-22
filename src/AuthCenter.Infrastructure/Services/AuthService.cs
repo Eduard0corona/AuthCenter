@@ -591,8 +591,15 @@ public class AuthService : IAuthService
 
         // The attempt is counted before the code is checked: counting a failure afterwards would let
         // parallel requests all read the same count and guess past the limit.
-        if (await ReserveMfaAttemptAsync(pending.TokenId, stepExpiry, ct) is not { } attempt)
+        if (await ReserveAttemptAsync(MfaAttemptsPurpose, pending.TokenId, MaximumMfaAttempts, stepExpiry, ct) is not { } attempt)
             return OperationResult<AuthResponse>.Failure("TOKEN_ALREADY_USED", "MFA token has already been used.");
+        // And against the account: each sign-in with the password starts a new pending one, so its
+        // own limit alone would let whoever knows the password keep guessing codes.
+        if (await ReserveAttemptAsync(MfaAccountAttemptsPurpose, user.Id.ToString("N"), MaximumMfaAccountFailures, _dateTimeProvider.UtcNow.Add(MfaLockout), ct) is null)
+        {
+            await _auditService.LogAsync("LOGIN_LOCKED_OUT", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { reason = "SecondFactor" }, ct);
+            return OperationResult<AuthResponse>.Failure("ACCOUNT_LOCKED", "Account temporarily locked due to repeated failed sign-in attempts.");
+        }
 
         var verified = false;
         if (!string.IsNullOrWhiteSpace(request.TotpCode))
@@ -624,6 +631,9 @@ public class AuthService : IAuthService
 
         if (!await _transientState.TryConsumeAsync(SingleUsePurposes.Mfa, pending.TokenId, stepExpiry, ct))
             return OperationResult<AuthResponse>.Failure("TOKEN_ALREADY_USED", "MFA token has already been used.");
+
+        for (var slot = 1; slot <= MaximumMfaAccountFailures; slot++)
+            await _transientState.RemoveAsync(MfaAccountAttemptsPurpose, AttemptKey(user.Id.ToString("N"), slot), ct);
 
         // Re-evaluate the published policy after step-up. A policy may have been published or a
         // time window may have closed while the MFA ceremony was in progress.
@@ -663,18 +673,27 @@ public class AuthService : IAuthService
     }
 
     /// <summary>
-    /// Takes the next free attempt of the pending sign-in, or null when none is left. Each attempt is
-    /// its own single-use marker, so two requests never share one.
+    /// Takes the next free attempt of the pending sign-in or account, or null when none is left. Each
+    /// attempt is its own single-use marker, so two requests never share one.
     /// </summary>
-    private async Task<int?> ReserveMfaAttemptAsync(string tokenId, DateTime expiresAt, CancellationToken ct)
+    private async Task<int?> ReserveAttemptAsync(string purpose, string subject, int maximum, DateTime expiresAt, CancellationToken ct)
     {
-        for (var attempt = 1; attempt <= MaximumMfaAttempts; attempt++)
+        for (var attempt = 1; attempt <= maximum; attempt++)
         {
-            var key = $"{tokenId}:{attempt.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
-            if (await _transientState.TryConsumeAsync(MfaAttemptsPurpose, key, expiresAt, ct))
+            if (await _transientState.TryConsumeAsync(purpose, AttemptKey(subject, attempt), expiresAt, ct))
                 return attempt;
         }
         return null;
+    }
+
+    private static string AttemptKey(string subject, int attempt) =>
+        $"{subject}:{attempt.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+
+    /// <summary>A new password also ends the devices that skip the second factor after the old one.</summary>
+    private async Task ForgetTrustedDevicesAsync(Guid userId, CancellationToken ct)
+    {
+        _db.UserTrustedDevices.RemoveRange(await _db.UserTrustedDevices.Where(device => device.UserId == userId).ToListAsync(ct));
+        await _db.SaveChangesAsync(ct);
     }
 
     public async Task<OperationResult<AuthResponse>> BeginStepUpAsync(
@@ -794,6 +813,7 @@ public class AuthService : IAuthService
         await _userManager.UpdateAsync(user);
 
         await _refreshTokenService.RevokeAllForUserAsync(user.Id, ct);
+        await ForgetTrustedDevicesAsync(user.Id, ct);
         await _auditService.LogAsync("FORCED_PASSWORD_CHANGED", user.Id, appSystem.Code, null, null, ipAddress, userAgent, ct: ct);
 
         // The password step of the original sign-in ended before its access-policy and MFA gate, so
@@ -1002,6 +1022,7 @@ public class AuthService : IAuthService
         user.UpdatedAt = _dateTimeProvider.UtcNow;
         await _userManager.UpdateAsync(user);
         await _refreshTokenService.RevokeAllForUserAsync(user.Id, ct);
+        await ForgetTrustedDevicesAsync(user.Id, ct);
         await _auditService.LogAsync("PASSWORD_RESET", user.Id, null, null, null, ipAddress, null, ct: ct);
 
         return OperationResult.Success();
@@ -1348,6 +1369,11 @@ public class AuthService : IAuthService
 
     private const string MfaAttemptsPurpose = "mfa_attempts";
     private const int MaximumMfaAttempts = 5;
+
+    // Failures in a row on one account, whichever sign-ins they belong to; each counts for this long.
+    private const string MfaAccountAttemptsPurpose = "mfa_account_attempts";
+    private const int MaximumMfaAccountFailures = 10;
+    private static readonly TimeSpan MfaLockout = TimeSpan.FromMinutes(15);
 
     private static class SingleUsePurposes
     {

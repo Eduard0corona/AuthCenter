@@ -195,18 +195,20 @@ public sealed class UserProfileService : IUserProfileService
     public Task<OperationResult<UserProfileDto>> UpdateUserProfileAsync(
         Guid userId,
         UpdateUserProfileRequest request,
-        CancellationToken ct = default) => UpdateUserProfileCoreAsync(userId, request, null, ct);
+        CancellationToken ct = default) => UpdateUserProfileCoreAsync(userId, request, null, ProfileChangeOrigin.User, ct);
 
     public Task<OperationResult<UserProfileDto>> UpdateUserProfileFromSourceAsync(
         Guid userId,
         UpdateUserProfileRequest request,
         string sourceSystem,
-        CancellationToken ct = default) => UpdateUserProfileCoreAsync(userId, request, sourceSystem, ct);
+        ProfileChangeOrigin origin,
+        CancellationToken ct = default) => UpdateUserProfileCoreAsync(userId, request, sourceSystem, origin, ct);
 
     private async Task<OperationResult<UserProfileDto>> UpdateUserProfileCoreAsync(
         Guid userId,
         UpdateUserProfileRequest request,
         string? sourceSystem,
+        ProfileChangeOrigin origin,
         CancellationToken ct)
     {
         if (request.Attributes.Count > MaxDefinitions)
@@ -303,7 +305,7 @@ public sealed class UserProfileService : IUserProfileService
         });
         await _db.SaveChangesAsync(ct);
         // Rule-managed groups follow the new values right away, not only after the next SCIM update.
-        if (await _dynamicGroups.SynchronizeUserAsync(userId, ct) > 0)
+        if (await _dynamicGroups.SynchronizeUserAsync(userId, origin, ct) > 0)
             await _db.SaveChangesAsync(ct);
         return OperationResult<UserProfileDto>.Success(await BuildProfileAsync(userId, ct));
     }

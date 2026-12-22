@@ -26,5 +26,8 @@ public interface IRefreshTokenService
         string? userAgent,
         CancellationToken ct = default);
     Task RevokeAllForUserAsync(Guid userId, CancellationToken ct = default);
+
+    /// <summary>Ends every session of the user, and the application grants, except this session and the grants it authorized.</summary>
+    Task RevokeOthersForUserAsync(Guid userId, Guid keepSessionId, CancellationToken ct = default);
     Task RevokeAllForUserAsync(Guid userId, string applicationCode, CancellationToken ct = default);
 }

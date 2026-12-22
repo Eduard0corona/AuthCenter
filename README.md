@@ -375,7 +375,7 @@ SDKs and executable integration examples live under `sdk/` and `samples/`. See
 | POST | `/api/auth/resend-email-confirmation` | Resend email confirmation |
 | POST | `/api/auth/forgot-password` | Send password reset token |
 | POST | `/api/auth/reset-password` | Reset password or accept invitation |
-| POST | `/api/auth/change-password` | Change the current user's password (the owner is told by email) |
+| POST | `/api/auth/change-password` | Change the current user's password: ends the other sessions and their application grants, forgets trusted devices and tells the owner by email |
 | GET | `/api/auth/applications` | Applications the current user can use, directly or through groups |
 | POST | `/api/auth/forced-change-password` | Complete a forced password change |
 
@@ -407,6 +407,7 @@ your email". The endpoint shares the `/api/auth/register` rate limits.
 | POST | `/api/auth/magic-link/request` | Send a magic login link by email |
 | POST | `/api/auth/magic-link/verify` | Complete a magic-link login |
 | GET | `/api/auth/external-providers` | List linked external providers |
+| POST | `/api/auth/external-providers/link` | Link a social account with the same email; needs an `account.link-provider` reauthentication proof |
 | DELETE | `/api/auth/external-providers/{providerId}` | Unlink an external provider |
 
 ### Multi-factor authentication
@@ -904,6 +905,12 @@ token without the operation's scope 403 (`WWW-Authenticate: Bearer error="insuff
   only a token of the `AUTHCENTER` application changes their `active`, never for the last SuperAdmin,
   and another application's token cannot change the members of a group that grants `AUTHCENTER` roles.
   These answer 400 `mutability`.
+- An application's token decides only about its own application when the user has, or is waiting for,
+  access to another one: `active` grants or ends the access to that application (with the memberships
+  that give it) and leaves the account and its other sessions alone, `userName` is refused, and so is
+  activating an account disabled in AuthCenter or ending access that a rule-managed group gives (400
+  `mutability`). Rename and disable shared accounts with a token of the `AUTHCENTER` application or in
+  the console. `active` in a response is false when the account is disabled or its access was revoked.
 - Deleting a group takes it and its roles out of the token's application and ends its members' sessions
   there. The group is deactivated only when no other application uses it.
 
@@ -923,7 +930,10 @@ contract supports paginated list/detail, validation, versioned update, JSON-path
 paginated preview of users affected by a group rule. Rules store their operator and the expected
 value in the attribute's canonical JSON; creating, editing, deactivating or deleting one recomputes the
 group for the whole directory, and every profile change (SCIM or administrator) recomputes the user's
-rule-managed groups. Rules read the stored profile value: a schema default does not count. An authoritative
+rule-managed groups. A rule on a group that grants a system role adds members only when a SuperAdmin or an
+`AUTHCENTER` provisioning token makes the change; another application's token adds none to groups that
+grant any `AUTHCENTER` role. Such matches are withheld and audited as `DYNAMIC_GROUP_MEMBERSHIP_WITHHELD`
+until a SuperAdmin saves the profile or the rule; losing a match always removes the member. Rules read the stored profile value: a schema default does not count. An authoritative
 mapping prevents other sources from overwriting its target attribute. Group membership immediately
 feeds existing application/role assignments and invalidates stale entitlement sessions.
 
