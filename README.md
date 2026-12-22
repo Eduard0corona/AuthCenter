@@ -1071,3 +1071,6 @@ private-key/certificate formats, publish profiles, and local assistant/tooling s
 secrets in user-secrets locally and in a managed secret store in deployed environments. GitHub
 Actions receives Azure identity values and its CI database password through repository secrets;
 the App Service name and slot are repository variables. CI scans the tracked tree with Gitleaks.
+
+Pull requests into `main` that are not drafts are also reviewed by Claude, one reviewer per area:
+[docs/operations/CODE-REVIEW.md](docs/operations/CODE-REVIEW.md).
