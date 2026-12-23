@@ -3,11 +3,13 @@ import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useSession } from "../auth/session";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { GlobalErrorBanner } from "../components/GlobalErrorBanner";
+import { Icon, type IconName } from "../components/Icon";
 import { describeEnvironment, describeVersion, useAdminMetadata, useVersion } from "../hooks/usePlatform";
 
 interface NavigationItem {
   label: string;
   to: string;
+  icon: IconName;
   permission?: string;
 }
 
@@ -17,54 +19,54 @@ interface NavigationGroup {
 }
 
 const navigation: NavigationGroup[] = [
-  { label: "Inicio", items: [{ label: "Overview", to: "/" }] },
+  { label: "Inicio", items: [{ label: "Overview", to: "/", icon: "home" }] },
   {
     label: "Directorio",
     items: [
-      { label: "Usuarios", to: "/users", permission: "AUTHCENTER_USERS_READ" },
-      { label: "Grupos", to: "/groups", permission: "AUTHCENTER_GROUPS_READ" },
-      { label: "Esquema de perfil", to: "/profile-schema", permission: "AUTHCENTER_PROFILE_SCHEMAS_READ" }
+      { label: "Usuarios", to: "/users", icon: "users", permission: "AUTHCENTER_USERS_READ" },
+      { label: "Grupos", to: "/groups", icon: "group", permission: "AUTHCENTER_GROUPS_READ" },
+      { label: "Esquema de perfil", to: "/profile-schema", icon: "schema", permission: "AUTHCENTER_PROFILE_SCHEMAS_READ" }
     ]
   },
   {
     label: "Aplicaciones",
     items: [
-      { label: "Aplicaciones", to: "/applications", permission: "AUTHCENTER_APPLICATIONS_READ" },
-      { label: "OAuth clients", to: "/oauth-clients", permission: "AUTHCENTER_OAUTH_CLIENTS_READ" },
-      { label: "Recursos de API", to: "/api-resources", permission: "AUTHCENTER_OAUTH_CLIENTS_READ" },
-      { label: "Aplicaciones SAML", to: "/saml-apps", permission: "AUTHCENTER_SAML_APPS_READ" }
+      { label: "Aplicaciones", to: "/applications", icon: "apps", permission: "AUTHCENTER_APPLICATIONS_READ" },
+      { label: "OAuth clients", to: "/oauth-clients", icon: "key", permission: "AUTHCENTER_OAUTH_CLIENTS_READ" },
+      { label: "Recursos de API", to: "/api-resources", icon: "api", permission: "AUTHCENTER_OAUTH_CLIENTS_READ" },
+      { label: "Aplicaciones SAML", to: "/saml-apps", icon: "saml", permission: "AUTHCENTER_SAML_APPS_READ" }
     ]
   },
   {
     label: "Lifecycle",
     items: [
-      { label: "Provisioning tokens", to: "/provisioning-tokens", permission: "AUTHCENTER_PROVISIONING_READ" },
-      { label: "Profile mappings", to: "/profile-mappings", permission: "AUTHCENTER_USERS_READ" },
-      { label: "Group rules", to: "/group-rules", permission: "AUTHCENTER_GROUPS_READ" }
+      { label: "Provisioning tokens", to: "/provisioning-tokens", icon: "token", permission: "AUTHCENTER_PROVISIONING_READ" },
+      { label: "Profile mappings", to: "/profile-mappings", icon: "mapping", permission: "AUTHCENTER_USERS_READ" },
+      { label: "Group rules", to: "/group-rules", icon: "rule", permission: "AUTHCENTER_GROUPS_READ" }
     ]
   },
-  { label: "Federación", items: [{ label: "Proveedores y routing", to: "/federation", permission: "AUTHCENTER_FEDERATION_READ" }] },
+  { label: "Federación", items: [{ label: "Proveedores y routing", to: "/federation", icon: "federation", permission: "AUTHCENTER_FEDERATION_READ" }] },
   {
     label: "Seguridad",
     items: [
-      { label: "Roles", to: "/roles", permission: "AUTHCENTER_ROLES_READ" },
-      { label: "Permisos", to: "/permissions", permission: "AUTHCENTER_PERMISSIONS_READ" },
-      { label: "Políticas de acceso", to: "/access-policies", permission: "AUTHCENTER_ACCESS_POLICIES_READ" }
+      { label: "Roles", to: "/roles", icon: "role", permission: "AUTHCENTER_ROLES_READ" },
+      { label: "Permisos", to: "/permissions", icon: "permission", permission: "AUTHCENTER_PERMISSIONS_READ" },
+      { label: "Políticas de acceso", to: "/access-policies", icon: "policy", permission: "AUTHCENTER_ACCESS_POLICIES_READ" }
     ]
   },
   {
     label: "Gobierno",
     items: [
-      { label: "Solicitudes de acceso", to: "/access-requests", permission: "AUTHCENTER_GOVERNANCE_READ" },
-      { label: "Revisiones de acceso", to: "/access-reviews", permission: "AUTHCENTER_GOVERNANCE_READ" },
-      { label: "Segregación de funciones", to: "/sod-rules", permission: "AUTHCENTER_GOVERNANCE_READ" }
+      { label: "Solicitudes de acceso", to: "/access-requests", icon: "request", permission: "AUTHCENTER_GOVERNANCE_READ" },
+      { label: "Revisiones de acceso", to: "/access-reviews", icon: "review", permission: "AUTHCENTER_GOVERNANCE_READ" },
+      { label: "Segregación de funciones", to: "/sod-rules", icon: "sod", permission: "AUTHCENTER_GOVERNANCE_READ" }
     ]
   },
   {
     label: "Operación",
     items: [
-      { label: "Event Hooks", to: "/event-hooks", permission: "AUTHCENTER_EVENT_HOOKS_READ" },
-      { label: "System Log", to: "/system-log", permission: "AUTHCENTER_AUDIT_LOGS_READ" }
+      { label: "Event Hooks", to: "/event-hooks", icon: "hook", permission: "AUTHCENTER_EVENT_HOOKS_READ" },
+      { label: "System Log", to: "/system-log", icon: "log", permission: "AUTHCENTER_AUDIT_LOGS_READ" }
     ]
   }
 ];
@@ -92,7 +94,7 @@ export function AppShell() {
     <div className="admin-shell">
       <aside id="admin-navigation" className={`sidebar ${menuOpen ? "sidebar--open" : ""}`} aria-label="Navegación administrativa">
         <div className="brand-lockup">
-          <span className="brand-mark" aria-hidden="true">A</span>
+          <span className="brand-mark" aria-hidden="true"><Icon name="shield" /></span>
           <div><strong>AuthCenter</strong><span>Admin Console</span></div>
         </div>
         <nav>
@@ -104,7 +106,7 @@ export function AppShell() {
                 <h2 id={`nav-${group.label}`}>{group.label}</h2>
                 {visibleItems.map((item) => (
                   <NavLink key={item.to} to={item.to} end={item.to === "/"} onClick={() => setMenuOpen(false)}>
-                    <span aria-hidden="true" className="nav-dot" />{item.label}
+                    <Icon name={item.icon} />{item.label}
                   </NavLink>
                 ))}
               </section>
@@ -119,7 +121,7 @@ export function AppShell() {
       {menuOpen ? <button className="sidebar-scrim" aria-label="Cerrar navegación" onClick={() => setMenuOpen(false)} /> : null}
       <div className="workspace">
         <header className="topbar">
-          <button ref={menuButton} className="icon-button mobile-only" type="button" onClick={() => setMenuOpen(true)} aria-expanded={menuOpen} aria-controls="admin-navigation">☰<span className="sr-only">Abrir navegación</span></button>
+          <button ref={menuButton} className="icon-button mobile-only" type="button" onClick={() => setMenuOpen(true)} aria-expanded={menuOpen} aria-controls="admin-navigation"><Icon name="menu" /><span className="sr-only">Abrir navegación</span></button>
           {environment ? <div className={`environment-pill environment-pill--${environment.tone}`}><span aria-hidden="true" /> <span className="sr-only">Entorno: </span>{environment.label}</div> : <div />}
           <div className="topbar__actions">
             <a className="button button--quiet" href="/portal">Mi cuenta</a>

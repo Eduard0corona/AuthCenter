@@ -34,6 +34,19 @@ test("a wrong password is explained without leaving the form", async ({ page, re
   await expect(page.locator("#login-form")).toBeVisible();
 });
 
+test("a revealed password is hidden again when its step is left", async ({ page }) => {
+  await page.goto(`/login?application=${openApp.code}`);
+  await page.locator("#password").fill(newPassword());
+  await page.getByRole("button", { name: "Mostrar contraseña" }).click();
+  await expect(page.locator("#password")).toHaveAttribute("type", "text");
+
+  await page.getByRole("button", { name: "¿Olvidaste tu contraseña?" }).click();
+  await page.getByRole("button", { name: "Volver", exact: true }).click();
+
+  await expect(page.locator("#password")).toHaveValue("");
+  await expect(page.locator("#password")).toHaveAttribute("type", "password");
+});
+
 test("a forgotten password is reset from the emailed link", async ({ page, request }) => {
   const user = await registerUser(request, openApp.code);
   await page.goto(`/login?application=${openApp.code}`);

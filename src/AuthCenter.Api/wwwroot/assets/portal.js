@@ -27,6 +27,11 @@ document.querySelectorAll("[data-panel]").forEach(link => link.addEventListener(
   event.preventDefault();
   showPanel(link.dataset.panel, true);
 }));
+// The summary's shortcut moves like the navigation does: focus follows to the panel it opens.
+document.querySelector("#posture-action").addEventListener("click", event => {
+  event.preventDefault();
+  showPanel("security", true);
+});
 window.addEventListener("hashchange", () => showPanel(location.hash.slice(1), false));
 
 // The handlers below are registered before the account loads and wait for it.
@@ -64,10 +69,23 @@ async function refresh() {
 function renderHeader() {
   document.querySelector("#user-name").textContent = profile.fullName || profile.email;
   document.querySelector("#user-email").textContent = profile.email;
+  document.querySelector("#user-avatar").textContent = initials(profile.fullName || profile.email);
   document.querySelector("#admin-link").hidden = !session.user.permissions?.some(value => value.startsWith("AUTHCENTER_"));
 }
 
 function renderOverview(sessions, passkeyItems, applications, consents) {
+  // The one thing worth doing next comes first. Only a second step counts: a passkey is another way
+  // in, next to a password, an external provider or an emailed link that still open the account alone.
+  const reinforced = mfa.isEnabled;
+  document.querySelector("#overview-posture").classList.toggle("warn", !reinforced);
+  document.querySelector("#overview-posture").hidden = false;
+  document.querySelector("#posture-title").textContent = reinforced ? "Tu cuenta tiene protección reforzada" : "Refuerza la protección de tu cuenta";
+  document.querySelector("#posture-detail").textContent = reinforced
+    ? "Además de tu forma de iniciar sesión, tu cuenta pide un segundo paso de verificación."
+    : profile.hasLocalPassword
+      ? "Activa la verificación en dos pasos: tu cuenta seguirá protegida aunque alguien conozca tu contraseña."
+      : "Activa la verificación en dos pasos: tu cuenta seguirá protegida aunque alguien entre a tu proveedor o a tu correo.";
+  document.querySelector("#posture-action").hidden = reinforced;
   const grid = document.querySelector("#overview-grid");
   const cards = [
     ["Verificación en dos pasos", mfa.isEnabled ? "Activa" : "Inactiva", "security"],
@@ -386,6 +404,10 @@ function externalLink(url, label) {
   link.rel = "noopener noreferrer";
   link.target = "_blank";
   return link;
+}
+
+function initials(value) {
+  return (value || "").split(/[\s@]+/).filter(Boolean).slice(0, 2).map(part => part[0].toUpperCase()).join("");
 }
 
 function describeAgent(userAgent) {

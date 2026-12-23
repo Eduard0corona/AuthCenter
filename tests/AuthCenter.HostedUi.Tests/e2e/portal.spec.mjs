@@ -56,6 +56,7 @@ test("the authenticator app is enabled, its backup codes regenerated and then di
   await expect(page.locator("#codes-list li")).toHaveCount(8);
   await page.getByRole("button", { name: "Listo", exact: true }).click();
   await expect(page.locator("#mfa-summary")).toContainText("Activa con app de autenticación");
+  await expect(page.locator("#posture-title")).toHaveText("Tu cuenta tiene protección reforzada");
 
   await page.getByRole("button", { name: "Generar códigos de respaldo nuevos" }).click();
   await page.locator("#code-input").fill(totp(secret));
@@ -114,6 +115,28 @@ test("the email address changes once the link sent to the new address is confirm
   await expect(page.locator("#user-email")).toHaveText(address);
 });
 
+test("the summary's shortcut opens the security panel and moves the focus there", async ({ page, request }) => {
+  await openPortal(page, request);
+  await expect(page.locator("#posture-title")).toHaveText("Refuerza la protección de tu cuenta");
+
+  await page.getByRole("link", { name: "Configurar ahora" }).click();
+
+  await expect(page.locator("#security")).toBeVisible();
+  await expect(page.locator("#security")).toBeFocused();
+});
+
+test("a revealed password is hidden again when its panel is left", async ({ page, request }) => {
+  const user = await openPortal(page, request);
+  await page.getByRole("link", { name: "Seguridad" }).click();
+  await page.locator("#current-password").fill(user.password);
+  await page.locator("#security").getByRole("button", { name: "Mostrar contraseña" }).first().click();
+  await expect(page.locator("#current-password")).toHaveAttribute("type", "text");
+
+  await page.getByRole("link", { name: "Sesiones" }).click();
+
+  await expect(page.locator("#current-password")).toHaveAttribute("type", "password");
+});
+
 test("a passkey added in the portal signs in without typing the email", async ({ page, request }) => {
   await addVirtualAuthenticator(page);
   const user = await openPortal(page, request);
@@ -123,6 +146,8 @@ test("a passkey added in the portal signs in without typing the email", async ({
   await confirmIdentity(page, user.password);
   await expect(statusOf(page)).toHaveText("Passkey registrada.");
   await expect(page.locator("#passkeys-list")).toContainText("Portátil de prueba");
+  // A passkey next to a password is not a second step: the summary still recommends one.
+  await expect(page.locator("#posture-title")).toHaveText("Refuerza la protección de tu cuenta");
 
   await signOut(page);
   await page.goto(`/login?application=${openApp.code}&return_url=/portal`);
