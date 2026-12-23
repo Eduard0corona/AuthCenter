@@ -80,7 +80,8 @@ test("the portal opens the SAML application, and its next request needs no sign-
 
   // The browser session answers the application's own request without the login.
   const requestId = `_${randomBytes(16).toString("hex")}`;
-  await page.goto(`/saml/idp/sso?${new URLSearchParams({ SAMLRequest: authnRequest(requestId) })}`);
+  // The answer is a page that posts itself at once: waiting for its load event races that post.
+  await page.goto(`/saml/idp/sso?${new URLSearchParams({ SAMLRequest: authnRequest(requestId) })}`, { waitUntil: "commit" });
   const answered = decode((await acs.next()).get("SAMLResponse"));
   expect(answered).toContain(`InResponseTo="${requestId}"`);
   expect(textOf(answered, "NameID")).toBe(user.email);
