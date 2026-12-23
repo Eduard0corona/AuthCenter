@@ -1127,7 +1127,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             return OperationResult<OAuthTokenResponse>.Failure("INVALID_GRANT", "subject_token was not issued to this client or its APIs.");
 
         var user = await _userManager.FindByIdAsync(userId.ToString());
-        if (user is null || !user.IsActive || user.DeletedAt is not null || !await IsSessionActiveAsync(subject.SessionId, userId, ct))
+        if (user is null || !user.IsActive || user.DeletedAt is not null || await IsSessionEndedAsync(subject.SessionId, userId, ct))
             return OperationResult<OAuthTokenResponse>.Failure("INVALID_GRANT", "The user or session behind subject_token is no longer active.");
         if (!await _userAccessService.HasActiveAccessAsync(userId, client.ApplicationSystemId, ct))
             return OperationResult<OAuthTokenResponse>.Failure("INVALID_GRANT", "The user no longer has access to the client's application.");
@@ -1261,7 +1261,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         return new ClientAuthentication(client, null);
     }
 
-    /// <summary>A user token stays active only while its user and single sign-on session do.</summary>
+    /// <summary>A user token stays active only while its user does and until its session is ended.</summary>
     private async Task<bool> IsSubjectActiveAsync(ValidatedAccessToken token, CancellationToken ct)
     {
         if (token.Subject is null)
@@ -1269,18 +1269,15 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         if (!Guid.TryParse(token.Subject, out var userId))
             return false;
         var user = await _userManager.FindByIdAsync(userId.ToString());
-        return user is not null && user.IsActive && user.DeletedAt is null && await IsSessionActiveAsync(token.SessionId, userId, ct);
+        return user is not null && user.IsActive && user.DeletedAt is null && !await IsSessionEndedAsync(token.SessionId, userId, ct);
     }
 
-    private async Task<bool> IsSessionActiveAsync(string? sessionId, Guid userId, CancellationToken ct)
+    /// <summary>The same rule for the <c>sid</c> of an access token; a malformed one counts as ended.</summary>
+    private async Task<bool> IsSessionEndedAsync(string? sessionId, Guid userId, CancellationToken ct)
     {
         if (sessionId is null)
-            return true;
-        if (!Guid.TryParse(sessionId, out var id))
             return false;
-        var now = _dateTimeProvider.UtcNow;
-        return await _db.RefreshTokens.AsNoTracking().AnyAsync(
-            token => token.Id == id && token.UserId == userId && token.RevokedAt == null && token.ExpiresAt > now, ct);
+        return !Guid.TryParse(sessionId, out var id) || await IsSessionEndedAsync(id, userId, ct);
     }
 
     /// <summary>What ties a code to the request that started it: the redirect_uri and the PKCE verifier.</summary>

@@ -548,8 +548,10 @@ has one API audience: a grant for several APIs names one with `resource` at the 
 (`urn:ietf:params:oauth:grant-type:token-exchange`, RFC 8693) lets a confidential client of the
 API's application trade the user token it received for a token to another API, with an `act`
 claim naming it and never outliving the original. `/oauth/introspect` (RFC 7662) reports a token
-active only to its client or the APIs of the caller's application, and only while the user and the
-single sign-on session behind it are still active.
+active only to its client or the APIs of the caller's application, and only while the user is
+active and until the single sign-on session behind it is signed out or revoked. That session
+expiring does not end the tokens a client already holds; `/oauth/userinfo` and token exchange apply
+the same rule.
 
 **Logout.** Register each client's exact `PostLogoutRedirectUris` and, optionally, a
 `BackchannelLogoutUri`. `/oauth/logout` accepts `id_token_hint`, `client_id`,

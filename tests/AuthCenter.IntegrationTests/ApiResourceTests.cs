@@ -8,6 +8,7 @@ using System.Text.Json;
 using AuthCenter.Contracts.Requests.Auth;
 using AuthCenter.Contracts.Responses;
 using AuthCenter.Contracts.Responses.Auth;
+using AuthCenter.Application.Interfaces;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Infrastructure.Persistence;
@@ -216,6 +217,41 @@ public sealed class ApiResourceTests : IClassFixture<HttpsAuthCenterFactory>
         using var anonymous = _factory.CreateAuthCenterClient();
         var unauthenticated = await anonymous.PostAsync("/oauth/introspect", new FormUrlEncodedContent(new Dictionary<string, string> { ["token"] = accessToken, ["client_id"] = world.WebClient }));
         Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task IntrospectionAndExchange_FollowTheSession_UntilItIsRevoked(bool rotated)
+    {
+        var world = await CreateWorldAsync();
+        using var browser = CreateBrowser();
+        await SignInAsync(browser, world.Email, world.Password);
+        var accessToken = (await AuthorizeAndExchangeAsync(browser, world.WebClient, $"openid {world.OrdersScope}")).GetProperty("access_token").GetString()!;
+        var sessionId = Guid.Parse(new JwtSecurityTokenHandler().ReadJwtToken(accessToken).Claims.Single(claim => claim.Type == "sid").Value);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var sessions = scope.ServiceProvider.GetRequiredService<IRefreshTokenService>();
+        if (rotated)
+        {
+            var replacementId = Guid.NewGuid();
+            Assert.True(await sessions.TryRotateAsync((await sessions.FindByIdAsync(sessionId))!, replacementId, $"rotated-{replacementId:N}", null, null));
+            sessionId = replacementId;
+        }
+        else
+        {
+            // The browser session ran out; the tokens the client already holds are still good.
+            var db = scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>();
+            (await db.RefreshTokens.SingleAsync(token => token.Id == sessionId)).ExpiresAt = DateTime.UtcNow.AddMinutes(-1);
+            await db.SaveChangesAsync();
+        }
+
+        Assert.True((await IntrospectAsync(world.OrdersApiClient, world.OrdersApiSecret, accessToken)).GetProperty("active").GetBoolean());
+        await TokenJsonAsync(ExchangeRequest(world.OrdersApiClient, world.OrdersApiSecret, accessToken, world.BillingApi));
+
+        await sessions.RevokeAsync((await sessions.FindByIdAsync(sessionId))!, null);
+
+        Assert.False((await IntrospectAsync(world.OrdersApiClient, world.OrdersApiSecret, accessToken)).GetProperty("active").GetBoolean());
+        Assert.Equal("invalid_grant", await OAuthErrorAsync(await TokenAsync(ExchangeRequest(world.OrdersApiClient, world.OrdersApiSecret, accessToken, world.BillingApi))));
     }
 
     [Fact]
