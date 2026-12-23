@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
-  adminToken, authorizeUrl, baseURL, createApplication, createClient, expectPortal, linkIn, newPassword,
-  registerUser, signInWithPassword, signOut, statusOf, totp, waitForMail
+  adminToken, authorizeUrl, baseURL, call, createApplication, createClient, expectPortal, linkIn, newPassword,
+  registerUser, signInInSecondTab, signInWithPassword, signOut, statusOf, totp, waitForMail
 } from "./support.mjs";
 
 let token;
@@ -80,6 +80,29 @@ test("a forgotten password can be requested after another tab replaced the CSRF 
   await page.locator("#forgot-email").fill(user.email);
   await page.getByRole("button", { name: "Enviar enlace" }).click();
   await expect(statusOf(page)).toContainText("te enviamos un enlace");
+});
+
+test("a password reset link still works after another user signed in from a second tab", async ({ page, request }) => {
+  const user = await registerUser(request, openApp.code);
+  const other = await registerUser(request, openApp.code);
+  await signInWithPassword(page, user, `/login?application=${openApp.code}&return_url=/portal`);
+  await expectPortal(page);
+  await call(request, "POST", "/api/auth/forgot-password", { data: { email: user.email, applicationCode: openApp.code } });
+  await page.goto(linkIn(await waitForMail(user.email, "Password reset")));
+  await expect(page.getByRole("heading", { name: "Crea una contraseña nueva" })).toBeVisible();
+
+  await signInInSecondTab(page, other, openApp.code);
+  const password = newPassword();
+  await page.locator("#new-password").fill(password);
+  await page.locator("#confirm-password").fill(password);
+  await page.getByRole("button", { name: "Guardar contraseña" }).click();
+  await expect(statusOf(page)).toContainText("Tu contraseña se cambió");
+
+  // The link's account changed, not the one signed in.
+  for (const [account, expected] of [[{ ...user, password }, true], [other, true], [user, false]]) {
+    const login = await call(request, "POST", "/api/auth/login", { data: { email: account.email, password: account.password, applicationCode: openApp.code } });
+    expect(login.ok).toBe(expected);
+  }
 });
 
 test("an emailed sign-in link continues where it was requested", async ({ page, request }) => {

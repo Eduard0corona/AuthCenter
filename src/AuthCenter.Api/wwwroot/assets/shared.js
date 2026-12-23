@@ -8,15 +8,17 @@ export function setCsrf(value, userId) {
   sessionUserId = userId || "";
 }
 
-export function api(path, options = {}) {
-  return send(path, options, true);
+// options.anyUser: the request acts on what it carries (an emailed link's token, an address) and not
+// on the signed-in account, so it may be repeated whoever is signed in by then.
+export function api(path, { anyUser = false, ...options } = {}) {
+  return send(path, options, csrfToken, () => renewCsrf(anyUser));
 }
 
-async function send(path, options, mayRenewCsrf) {
+async function send(path, options, csrf, renew) {
   const headers = new Headers(options.headers || {});
   const unsafe = !["GET", "HEAD"].includes((options.method || "GET").toUpperCase());
   if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-  if (csrfToken && unsafe) headers.set("X-AuthCenter-CSRF", csrfToken);
+  if (csrf && unsafe) headers.set("X-AuthCenter-CSRF", csrf);
   let response;
   try { response = await fetch(path, { ...options, headers, credentials: "same-origin" }); }
   catch {
@@ -29,8 +31,10 @@ async function send(path, options, mayRenewCsrf) {
   const payload = contentType.includes("json") ? await response.json() : null;
   // The double-submit cookie is replaced whenever another tab (the portal, the console) reads the
   // session. The server rejects a stale token before acting, so renew it once and repeat the request.
-  if (mayRenewCsrf && unsafe && response.status === 400 && payload?.errorCode === "INVALID_CSRF_TOKEN" && await renewCsrf())
-    return send(path, options, false);
+  if (renew && unsafe && response.status === 400 && payload?.errorCode === "INVALID_CSRF_TOKEN") {
+    const renewed = await renew();
+    if (renewed) return send(path, options, renewed, null);
+  }
   if (!response.ok) {
     const error = new Error(payload?.message || payload?.error?.message || `Request failed (${response.status})`);
     error.code = payload?.errorCode || payload?.error?.code || "REQUEST_FAILED";
@@ -42,25 +46,23 @@ async function send(path, options, mayRenewCsrf) {
 
 let renewal = null;
 
-// Reads the session again for a fresh CSRF token; requests that fail together share one renewal.
-// What this page asked for was meant for the user it was loaded with: when somebody else signed in
-// from another tab, the request must not be repeated on that person's account.
-function renewCsrf() {
-  renewal ??= send("/ui-api/session", {}, false)
-    .catch(() => null)
-    .then(session => {
-      if (!session?.csrfToken) return false;
-      if (sessionUserId && session.user?.id !== sessionUserId) {
-        const error = new Error("La sesión cambió en otra pestaña. Recarga la página para continuar.");
-        error.code = "SESSION_CHANGED";
-        error.status = 409;
-        throw error;
-      }
-      setCsrf(session.csrfToken, session.user?.id);
-      return true;
-    })
-    .finally(() => { renewal = null; });
-  return renewal;
+// A fresh CSRF token, read with the session; requests that fail together share one renewal. What the
+// page asked for was meant for the user it was loaded with: when somebody else signed in from another
+// tab, the request must not be repeated on that person's account. A page that holds a token without
+// its user (an older cached script) cannot tell, so it counts as changed too.
+async function renewCsrf(anyUser) {
+  renewal ??= send("/ui-api/session", {}, "", null).catch(() => null).finally(() => { renewal = null; });
+  const session = await renewal;
+  if (!session?.csrfToken) return "";
+  const anonymousPage = !csrfToken && !sessionUserId;
+  if (anonymousPage || session.user?.id === sessionUserId) setCsrf(session.csrfToken, session.user?.id);
+  else if (!anyUser) {
+    const error = new Error("La sesión cambió en otra pestaña. Recarga la página para continuar.");
+    error.code = "SESSION_CHANGED";
+    error.status = 409;
+    throw error;
+  }
+  return session.csrfToken;
 }
 
 // Resolves a caller-supplied return path and accepts it only when it stays on this origin.

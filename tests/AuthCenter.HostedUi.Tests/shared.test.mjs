@@ -104,3 +104,23 @@ test("a request is never repeated on the account of somebody else who signed in 
   await assert.rejects(post("two"), { code: "SESSION_CHANGED" });
   assert.deepEqual(server.handled, []);
 });
+
+test("a page that does not know whose token it holds never repeats a request", async t => {
+  // An older cached copy of a page's script calls setCsrf without the user.
+  const server = csrfServer(t);
+  setCsrf("stale");
+
+  await assert.rejects(post("one"), { code: "SESSION_CHANGED" });
+  assert.deepEqual(server.handled, []);
+});
+
+test("a request that does not act on the signed-in account is repeated whoever signed in", async t => {
+  const server = csrfServer(t, { userId: "eva" });
+  setCsrf("stale", "ana");
+
+  await api("/api/auth/reset-password", { method: "POST", anyUser: true, body: "link" });
+  assert.deepEqual(server.handled, ["link"]);
+  // The page itself still belongs to the user it was loaded with.
+  await assert.rejects(post("one"), { code: "SESSION_CHANGED" });
+  assert.deepEqual(server.handled, ["link"]);
+});

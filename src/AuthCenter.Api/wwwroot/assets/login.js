@@ -598,6 +598,7 @@ async function federate(hint) {
   try {
     route = await api("/ui-api/session/federation/discover", {
       method: "POST",
+      anyUser: true,
       body: JSON.stringify({ ...hint, ...targetOfSignIn() })
     });
   } catch (error) {

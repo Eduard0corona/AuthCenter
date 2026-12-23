@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
   addVirtualAuthenticator, adminToken, baseURL, call, createApplication, expectPortal, linkIn, newEmail, newPassword,
-  registerUser, signInWithPassword, signOut, statusOf, totp, waitForMail
+  registerUser, signInInSecondTab, signInWithPassword, signOut, statusOf, totp, waitForMail
 } from "./support.mjs";
 
 let token;
@@ -135,11 +135,7 @@ test("what one user asked for is not done on the account of another who signed i
 
   // Same browser, second tab: the session, and its CSRF cookie, now belong to somebody else.
   const other = await registerUser(request, openApp.code, { fullName: "Eva Prueba" });
-  const signIn = await call(page.request, "POST", "/ui-api/session/login", {
-    data: { email: other.email, password: other.password, applicationCode: openApp.code },
-    headers: { "X-AuthCenter-CSRF": (await page.context().cookies()).find(cookie => cookie.name === "__Host-AuthCenter.Csrf").value }
-  });
-  expect(signIn.data.user.email).toBe(other.email);
+  await signInInSecondTab(page, other, openApp.code);
 
   await page.getByRole("link", { name: "Cuenta", exact: true }).click();
   await page.locator("#delete-confirm").check();
