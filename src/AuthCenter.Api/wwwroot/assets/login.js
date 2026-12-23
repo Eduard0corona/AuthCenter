@@ -188,7 +188,7 @@ async function continueSignIn(result) {
   if (result.requiresMfa) return showMfa(result);
   if (result.requiresMfaEnrollment) return startTotpEnrollment(result);
   if (result.requiresPasskeyEnrollment) return showPasskeyEnrollment(result);
-  setCsrf(result.csrfToken);
+  setCsrf(result.csrfToken, result.user.id);
   await finishLogin();
 }
 
@@ -434,7 +434,7 @@ mfaForm.addEventListener("submit", async event => {
       })
     });
     mfaPendingToken = "";
-    setCsrf(result.csrfToken);
+    setCsrf(result.csrfToken, result.user.id);
     await finishLogin();
   } catch (error) { handleSignInError(error); }
 });
@@ -467,7 +467,7 @@ totpForm.addEventListener("submit", async event => {
   try {
     const result = await api("/ui-api/session/mfa/enrollment/complete", { method: "POST", body: JSON.stringify({ enrollmentToken, totpCode: code }) });
     enrollmentToken = "";
-    setCsrf(result.csrfToken);
+    setCsrf(result.csrfToken, result.user.id);
     showBackupCodes(result.backupCodes);
   } catch (error) {
     document.querySelector("#totp-code").value = "";
@@ -562,7 +562,7 @@ async function signInWithPasskey() {
 async function currentSession() {
   try {
     const session = await api("/ui-api/session");
-    setCsrf(session.csrfToken);
+    setCsrf(session.csrfToken, session.user.id);
     return session;
   } catch { return null; /* An anonymous visit is expected. */ }
 }

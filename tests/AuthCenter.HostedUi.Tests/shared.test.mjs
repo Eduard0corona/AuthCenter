@@ -28,14 +28,14 @@ test("external, protocol-relative and backslash paths fall back", () => {
 
 // The API's double submit: reading the session replaces the cookie's token, and an unsafe request
 // must send the current one. Another tab rotates it by reading the session too.
-function csrfServer(t, { signedIn = true, alwaysReject = false } = {}) {
+function csrfServer(t, { signedIn = true, alwaysReject = false, userId = "ana" } = {}) {
   const server = { token: "token-0", reads: 0, sent: [], handled: [] };
   const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   t.mock.method(globalThis, "fetch", async (path, options = {}) => {
     if (path === "/ui-api/session") {
       if (!signedIn) return reply(401, { success: false, errorCode: "UNAUTHORIZED" });
       server.token = `token-${++server.reads}`;
-      return reply(200, { success: true, data: { csrfToken: server.token } });
+      return reply(200, { success: true, data: { user: { id: userId }, csrfToken: server.token } });
     }
     const header = new Headers(options.headers).get("X-AuthCenter-CSRF");
     server.sent.push(header);
@@ -52,7 +52,7 @@ const post = body => api("/api/auth/forgot-password", { method: "POST", body });
 
 test("a request is repeated once with a fresh token after another tab replaced it", async t => {
   const server = csrfServer(t);
-  setCsrf("token-0");
+  setCsrf("token-0", "ana");
   server.token = "replaced-by-another-tab";
 
   assert.deepEqual(await post("one"), { done: true });
@@ -74,7 +74,7 @@ test("a page opened before the sign-in in another tab obtains its token", async 
 
 test("requests that fail together share one renewal", async t => {
   const server = csrfServer(t);
-  setCsrf("stale");
+  setCsrf("stale", "ana");
 
   await Promise.all([post("one"), post("two")]);
   assert.equal(server.reads, 1);
@@ -89,7 +89,18 @@ test("a token that is still rejected after the renewal is reported, not retried 
 
 test("without a session to renew the token from, the original error is reported", async t => {
   const server = csrfServer(t, { signedIn: false });
-  setCsrf("stale");
+  setCsrf("stale", "ana");
   await assert.rejects(post("one"), { code: "INVALID_CSRF_TOKEN", status: 400 });
   assert.equal(server.sent.length, 1);
+});
+
+test("a request is never repeated on the account of somebody else who signed in from another tab", async t => {
+  const server = csrfServer(t, { userId: "eva" });
+  setCsrf("token-0", "ana");
+  server.token = "issued-to-eva";
+
+  await assert.rejects(post("one"), { code: "SESSION_CHANGED" });
+  // Asking again changes nothing: the page still belongs to the user it was loaded with.
+  await assert.rejects(post("two"), { code: "SESSION_CHANGED" });
+  assert.deepEqual(server.handled, []);
 });

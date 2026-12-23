@@ -1,6 +1,12 @@
 let csrfToken = "";
+let sessionUserId = "";
 
-export function setCsrf(value) { csrfToken = value || ""; }
+// The CSRF token of the session this page acts for, and the user that session belongs to. Browsers
+// cache each script on its own, so this export keeps working with older copies of the pages' scripts.
+export function setCsrf(value, userId) {
+  csrfToken = value || "";
+  sessionUserId = userId || "";
+}
 
 export function api(path, options = {}) {
   return send(path, options, true);
@@ -37,9 +43,22 @@ async function send(path, options, mayRenewCsrf) {
 let renewal = null;
 
 // Reads the session again for a fresh CSRF token; requests that fail together share one renewal.
+// What this page asked for was meant for the user it was loaded with: when somebody else signed in
+// from another tab, the request must not be repeated on that person's account.
 function renewCsrf() {
   renewal ??= send("/ui-api/session", {}, false)
-    .then(session => { setCsrf(session?.csrfToken); return Boolean(csrfToken); }, () => false)
+    .catch(() => null)
+    .then(session => {
+      if (!session?.csrfToken) return false;
+      if (sessionUserId && session.user?.id !== sessionUserId) {
+        const error = new Error("La sesión cambió en otra pestaña. Recarga la página para continuar.");
+        error.code = "SESSION_CHANGED";
+        error.status = 409;
+        throw error;
+      }
+      setCsrf(session.csrfToken, session.user?.id);
+      return true;
+    })
     .finally(() => { renewal = null; });
   return renewal;
 }
@@ -58,7 +77,7 @@ export function safeLocalPath(value, origin, fallback) {
 export async function requireSessionState() {
   try {
     const session = await api("/ui-api/session");
-    setCsrf(session.csrfToken);
+    setCsrf(session.csrfToken, session.user?.id);
     return session;
   } catch (error) {
     if (error.status === 401) {

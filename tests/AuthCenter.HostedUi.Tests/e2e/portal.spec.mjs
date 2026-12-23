@@ -130,6 +130,28 @@ test("a passkey added in the portal signs in without typing the email", async ({
   await expectPortal(page);
 });
 
+test("what one user asked for is not done on the account of another who signed in from a second tab", async ({ page, request }) => {
+  await openPortal(page, request);
+
+  // Same browser, second tab: the session, and its CSRF cookie, now belong to somebody else.
+  const other = await registerUser(request, openApp.code, { fullName: "Eva Prueba" });
+  const signIn = await call(page.request, "POST", "/ui-api/session/login", {
+    data: { email: other.email, password: other.password, applicationCode: openApp.code },
+    headers: { "X-AuthCenter-CSRF": (await page.context().cookies()).find(cookie => cookie.name === "__Host-AuthCenter.Csrf").value }
+  });
+  expect(signIn.data.user.email).toBe(other.email);
+
+  await page.getByRole("link", { name: "Cuenta", exact: true }).click();
+  await page.locator("#delete-confirm").check();
+  // Even with the other account's own password, so that only the session check can stop it.
+  await page.locator("#delete-password").fill(other.password);
+  await page.getByRole("button", { name: "Eliminar mi cuenta" }).click();
+  await expect(statusOf(page)).toHaveText("La sesión cambió en otra pestaña. Recarga la página para continuar.");
+
+  const login = await call(request, "POST", "/api/auth/login", { data: { email: other.email, password: other.password, applicationCode: openApp.code } });
+  expect(login.ok).toBe(true);
+});
+
 test("the account is deleted after confirming with the password", async ({ page, request }) => {
   const user = await openPortal(page, request);
   await page.getByRole("link", { name: "Cuenta" }).click();

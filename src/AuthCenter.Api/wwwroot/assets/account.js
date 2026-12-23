@@ -132,7 +132,10 @@ async function loadBranding() {
 async function initialize() {
   await loadBranding();
   // A browser that already holds a session must send its CSRF token even on these pages.
-  try { setCsrf((await api("/ui-api/session")).csrfToken); } catch { /* Not signed in. */ }
+  try {
+    const session = await api("/ui-api/session");
+    setCsrf(session.csrfToken, session.user.id);
+  } catch { /* Not signed in. */ }
 
   if (!config || !token || !emailAddress || (config.kind === "email-change" && !userId)) {
     document.querySelector("#page-title").textContent = "Enlace incompleto";
