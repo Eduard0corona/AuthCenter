@@ -201,7 +201,7 @@ export async function signInInSecondTab(page, { email, password }, applicationCo
   const csrf = (await page.context().cookies()).find(cookie => cookie.name === "__Host-AuthCenter.Csrf");
   const session = await required(page.request, "POST", "/ui-api/session/login", {
     data: { email, password, applicationCode },
-    headers: { "X-AuthCenter-CSRF": csrf.value }
+    headers: csrf ? { "X-AuthCenter-CSRF": csrf.value } : {}
   });
   expect(session.user.email).toBe(email);
 }

@@ -8,8 +8,8 @@ export function setCsrf(value, userId) {
   sessionUserId = userId || "";
 }
 
-// options.anyUser: the request acts on what it carries (an emailed link's token, an address) and not
-// on the signed-in account, so it may be repeated whoever is signed in by then.
+// options.anyUser: the request acts on what it carries (credentials, an address, the token of a link
+// or of a sign-in step) and not on the signed-in account, so it may be repeated whoever is signed in.
 export function api(path, { anyUser = false, ...options } = {}) {
   return send(path, options, csrfToken, () => renewCsrf(anyUser));
 }
@@ -48,14 +48,13 @@ let renewal = null;
 
 // A fresh CSRF token, read with the session; requests that fail together share one renewal. What the
 // page asked for was meant for the user it was loaded with: when somebody else signed in from another
-// tab, the request must not be repeated on that person's account. A page that holds a token without
-// its user (an older cached script) cannot tell, so it counts as changed too.
+// tab, the request must not be repeated on that person's account. Neither is it when the page does not
+// know its user: it was loaded without a session, or by an older cached script.
 async function renewCsrf(anyUser) {
   renewal ??= send("/ui-api/session", {}, "", null).catch(() => null).finally(() => { renewal = null; });
   const session = await renewal;
   if (!session?.csrfToken) return "";
-  const anonymousPage = !csrfToken && !sessionUserId;
-  if (anonymousPage || session.user?.id === sessionUserId) setCsrf(session.csrfToken, session.user?.id);
+  if (sessionUserId && session.user?.id === sessionUserId) setCsrf(session.csrfToken, sessionUserId);
   else if (!anyUser) {
     const error = new Error("La sesión cambió en otra pestaña. Recarga la página para continuar.");
     error.code = "SESSION_CHANGED";

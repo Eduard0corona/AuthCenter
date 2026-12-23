@@ -105,6 +105,38 @@ test("a password reset link still works after another user signed in from a seco
   }
 });
 
+test("a forgotten password can be requested on a page opened before signing in from another tab", async ({ page, request }) => {
+  const user = await registerUser(request, openApp.code);
+  await page.goto(`/login?application=${openApp.code}`);
+  await page.getByRole("button", { name: "¿Olvidaste tu contraseña?" }).click();
+  await signInInSecondTab(page, user, openApp.code);
+
+  await page.locator("#forgot-email").fill(user.email);
+  await page.getByRole("button", { name: "Enviar enlace" }).click();
+  await expect(statusOf(page)).toContainText("te enviamos un enlace");
+});
+
+test("a sign-out page opened without a session does not end one started from a second tab", async ({ page, request }) => {
+  const { clientId } = await createClient(request, token, openApp.id);
+  const user = await registerUser(request, openApp.code);
+  const other = await registerUser(request, openApp.code);
+  await signInInSecondTab(page, user, openApp.code);
+  await page.goto(`/oauth/logout?client_id=${clientId}`);
+  await expect(page.locator("#logout-description")).toContainText(user.email);
+
+  // The user signs out elsewhere, and the page is opened again without a session.
+  const session = await call(page.request, "GET", "/ui-api/session");
+  const signedOut = await call(page.request, "POST", "/ui-api/session/logout", { headers: { "X-AuthCenter-CSRF": session.data.csrfToken } });
+  expect(signedOut.ok).toBe(true);
+  await page.reload();
+  await expect(page.locator("#logout-description")).toHaveText("No tienes una sesión activa en AuthCenter.");
+
+  await signInInSecondTab(page, other, openApp.code);
+  await page.getByRole("button", { name: "Continuar" }).click();
+  await expect(statusOf(page)).toHaveText("La sesión cambió en otra pestaña. Recarga la página para continuar.");
+  expect((await call(page.request, "GET", "/ui-api/session")).data.user.email).toBe(other.email);
+});
+
 test("an emailed sign-in link continues where it was requested", async ({ page, request }) => {
   const user = await registerUser(request, openApp.code);
   await page.goto(`/login?application=${openApp.code}&return_url=${encodeURIComponent("/portal#security")}`);

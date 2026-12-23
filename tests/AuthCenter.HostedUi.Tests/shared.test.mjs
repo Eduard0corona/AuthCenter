@@ -64,12 +64,18 @@ test("a request is repeated once with a fresh token after another tab replaced i
   assert.equal(server.reads, 1);
 });
 
-test("a page opened before the sign-in in another tab obtains its token", async t => {
+test("a page opened without a session only repeats what does not depend on the session", async t => {
   const server = csrfServer(t);
   setCsrf("");
 
-  assert.deepEqual(await post("one"), { done: true });
-  assert.deepEqual(server.sent, [null, "token-1"]);
+  // Signing out, for instance, would end the session of whoever signed in from another tab.
+  await assert.rejects(post("one"), { code: "SESSION_CHANGED" });
+  assert.deepEqual(server.handled, []);
+
+  await api("/api/auth/forgot-password", { method: "POST", anyUser: true, body: "address" });
+  assert.deepEqual(server.handled, ["address"]);
+  await assert.rejects(post("two"), { code: "SESSION_CHANGED" });
+  assert.deepEqual(server.handled, ["address"]);
 });
 
 test("requests that fail together share one renewal", async t => {
@@ -83,6 +89,7 @@ test("requests that fail together share one renewal", async t => {
 
 test("a token that is still rejected after the renewal is reported, not retried again", async t => {
   const server = csrfServer(t, { alwaysReject: true });
+  setCsrf("stale", "ana");
   await assert.rejects(post("one"), { code: "INVALID_CSRF_TOKEN", status: 400 });
   assert.equal(server.sent.length, 2);
 });
