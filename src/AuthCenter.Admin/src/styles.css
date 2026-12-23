@@ -32,7 +32,8 @@
 }
 
 * { box-sizing: border-box; }
-html { min-width: 320px; background: var(--slate-50); }
+/* Room for the pinned top bar, so it never covers the control the keyboard lands on. */
+html { min-width: 320px; scroll-padding-top: 4.75rem; background: var(--slate-50); }
 body { margin: 0; min-width: 320px; min-height: 100vh; line-height: 1.5; -webkit-font-smoothing: antialiased; }
 button, input, select, textarea { font: inherit; }
 button, a { -webkit-tap-highlight-color: transparent; }

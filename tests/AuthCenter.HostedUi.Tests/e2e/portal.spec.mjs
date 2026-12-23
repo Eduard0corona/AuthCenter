@@ -125,6 +125,18 @@ test("the summary's shortcut opens the security panel and moves the focus there"
   await expect(page.locator("#security")).toBeFocused();
 });
 
+test("a revealed password is hidden again when its panel is left", async ({ page, request }) => {
+  const user = await openPortal(page, request);
+  await page.getByRole("link", { name: "Seguridad" }).click();
+  await page.locator("#current-password").fill(user.password);
+  await page.locator("#security").getByRole("button", { name: "Mostrar contraseña" }).first().click();
+  await expect(page.locator("#current-password")).toHaveAttribute("type", "text");
+
+  await page.getByRole("link", { name: "Sesiones" }).click();
+
+  await expect(page.locator("#current-password")).toHaveAttribute("type", "password");
+});
+
 test("a passkey added in the portal signs in without typing the email", async ({ page, request }) => {
   await addVirtualAuthenticator(page);
   const user = await openPortal(page, request);

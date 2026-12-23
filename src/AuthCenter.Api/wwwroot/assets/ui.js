@@ -43,12 +43,14 @@ function enhance(input) {
   toggle.addEventListener("click", () => show(input.type === "password"));
   // A password never stays readable after its form is sent, cleared or put away. The pages empty a
   // field by assigning its value, which fires no event: leaving the step (its form is hidden, its
-  // dialog closes) is what tells.
+  // dialog closes, its portal panel is left) is what tells.
   const hide = () => show(false);
   input.form?.addEventListener("submit", hide);
   input.form?.addEventListener("reset", hide);
   input.closest("dialog")?.addEventListener("close", hide);
   if (input.form) new MutationObserver(() => { if (input.form.hidden) hide(); }).observe(input.form, { attributes: true, attributeFilter: ["hidden"] });
+  const panel = input.closest(".panel");
+  if (panel) new MutationObserver(() => { if (!panel.classList.contains("active")) hide(); }).observe(panel, { attributes: true, attributeFilter: ["class"] });
 
   const hint = document.createElement("p");
   hint.className = "caps-hint";

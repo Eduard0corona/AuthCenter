@@ -201,6 +201,8 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--brand-strong); o
 .identity p { font-size: .9rem; overflow-wrap: anywhere; }
 .avatar { display: grid; flex: none; width: 3rem; height: 3rem; place-items: center; border-radius: 50%; color: var(--brand-strong); background: var(--brand-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand-primary) 25%, transparent); font-weight: 700; letter-spacing: .02em; }
 .avatar:empty { display: none; }
+/* The pinned message must never cover the control the keyboard lands on. */
+html:has(.main > .status:not(:empty)) { scroll-padding-top: 7.5rem; }
 .main > .status { position: sticky; top: 1rem; z-index: 5; margin-bottom: 1.25rem; box-shadow: var(--shadow); }
 
 .panel { display: none; }
