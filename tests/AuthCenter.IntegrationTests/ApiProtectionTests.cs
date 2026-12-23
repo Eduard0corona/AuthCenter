@@ -12,6 +12,7 @@ using AuthCenter.Contracts.Responses.Auth;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Security;
 using AuthCenter.Infrastructure.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
@@ -113,15 +114,17 @@ public sealed class ApiProtectionTests : IClassFixture<HttpsAuthCenterFactory>
         using var client = factory.CreateClient();
         var inactive = await CreateUserAsync(factory.Services, account => account.IsActive = false);
         var external = await CreateUserAsync(factory.Services, account => account.PasswordHash = null);
+        var known = await CreateUserAsync(factory.Services);
+        // Stored before the work factor was raised, with Identity's default.
+        var old = await CreateUserAsync(factory.Services, account => account.PasswordHash = new PasswordHasher<ApplicationUser>().HashPassword(account, "Another-password-1"));
 
-        foreach (var email in new[] { $"nobody-{Guid.NewGuid():N}@example.com", inactive.Email, external.Email })
+        foreach (var email in new[] { $"nobody-{Guid.NewGuid():N}@example.com", inactive.Email, external.Email, known.Email, old.Email })
         {
-            var before = hasher.Verifications;
+            var before = hasher.Work;
             var response = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest { Email = email, Password = "Wrong-password-1", ApplicationCode = DomainConstants.SystemCodes.AuthCenter });
             Assert.Equal("INVALID_CREDENTIALS", await ErrorCodeAsync(response));
             // The time of the answer must not tell which addresses have an account.
-            Assert.Equal(1, hasher.Verifications - before);
-            Assert.Equal(220_000, hasher.LastIterations);
+            Assert.Equal(220_000, hasher.Work - before);
         }
     }
 
@@ -473,16 +476,21 @@ public sealed class ApiProtectionTests : IClassFixture<HttpsAuthCenterFactory>
         return $"{content}.{Base64UrlEncoder.Encode(rsa.SignData(Encoding.ASCII.GetBytes(content), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))}";
     }
 
-    private sealed class CountingPasswordHasher(IOptions<PasswordHasherOptions> options) : PasswordHasher<ApplicationUser>(options)
+    private sealed class CountingPasswordHasher(IOptions<PasswordHasherOptions> options) : EvenCostPasswordHasher(options)
     {
-        public int Verifications { get; private set; }
-        public int LastIterations { get; private set; }
+        /// <summary>Iterations spent verifying passwords, those of the stored hash and those added to them.</summary>
+        public int Work { get; private set; }
 
         public override PasswordVerificationResult VerifyHashedPassword(ApplicationUser user, string hashedPassword, string providedPassword)
         {
-            Verifications++;
-            LastIterations = (int)BigEndian(Convert.FromBase64String(hashedPassword), 5);
+            Work += StoredIterations(hashedPassword);
             return base.VerifyHashedPassword(user, hashedPassword, providedPassword);
+        }
+
+        protected override void Spend(string password, int iterations)
+        {
+            Work += iterations;
+            base.Spend(password, iterations);
         }
     }
 }

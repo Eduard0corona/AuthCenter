@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AuthCenter.Api.Extensions;
 using AuthCenter.Api.Services;
 using Microsoft.AspNetCore.RateLimiting;
 
@@ -163,16 +164,7 @@ public sealed class RateLimitMiddleware
 
             if (_client is null && context.Request.HasFormContentType)
             {
-                IFormCollection form;
-                try
-                {
-                    form = await context.Request.ReadFormAsync(context.RequestAborted);
-                }
-                catch (InvalidDataException exception)
-                {
-                    // Too many or too long fields: the caller's error, not the server's.
-                    throw new BadHttpRequestException("The form could not be read.", exception);
-                }
+                var form = await context.Request.ReadFormOrRejectAsync(context.RequestAborted);
                 _client = form["client_id"].FirstOrDefault() is { Length: > 0 and <= 200 } clientId ? clientId : null;
             }
             return _client;

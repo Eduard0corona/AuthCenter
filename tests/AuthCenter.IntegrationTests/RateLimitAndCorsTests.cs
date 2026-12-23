@@ -148,11 +148,18 @@ public sealed class RateLimitAndCorsTests : IClassFixture<RateLimitedAuthCenterF
     }
 
     [Theory]
-    [InlineData("/oauth/token")]
-    [InlineData("/oauth/authorize")]
-    public async Task AFormThatCannotBeRead_IsTheCallersError(string path)
+    [InlineData("/oauth/token", false)]
+    [InlineData("/oauth/token", true)]
+    [InlineData("/oauth/revoke", true)]
+    [InlineData("/oauth/introspect", true)]
+    [InlineData("/oauth/logout", false)]
+    [InlineData("/oauth/authorize", false)]
+    public async Task AFormThatCannotBeRead_IsTheCallersError(string path, bool basicAuthentication)
     {
         using var client = _factory.CreateClient();
+        // With the client in the header the rate limiter leaves the form to the endpoint.
+        if (basicAuthentication)
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"client-{Guid.NewGuid():N}:secret")));
         var fields = Enumerable.Range(0, 1100).Select(index => new KeyValuePair<string, string>($"field{index}", "1"));
 
         var response = await client.PostAsync(path, new FormUrlEncodedContent(fields));

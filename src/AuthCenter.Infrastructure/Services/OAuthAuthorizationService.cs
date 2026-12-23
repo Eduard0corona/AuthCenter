@@ -1301,8 +1301,9 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
     }
 
     /// <summary>
-    /// Whether the session was signed out, revoked or expired. A session whose first-party refresh
-    /// token was rotated continues under its replacement, so the last one of the chain decides.
+    /// Whether the session was signed out or revoked. One whose first-party refresh token was rotated
+    /// continues in the latest token of its family. Expiry is not an end: a client's grant may
+    /// outlive the browser session that authorized it, until its own absolute expiration.
     /// </summary>
     private async Task<bool> IsSessionEndedAsync(Guid? sessionId, Guid userId, CancellationToken ct)
     {
@@ -1310,27 +1311,21 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             return false;
 
         var sessions = _db.RefreshTokens.AsNoTracking().Where(token => token.UserId == userId);
-        var current = await sessions.Where(token => token.Id == id)
-            .Select(token => new { token.RevokedAt, token.ExpiresAt, token.ReplacedByTokenHash })
+        var session = await sessions.Where(token => token.Id == id)
+            .Select(token => new { token.RevokedAt, token.ReplacedByTokenHash, token.TokenFamilyId })
             .FirstOrDefaultAsync(ct);
-        if (current is null)
+        if (session?.RevokedAt is null)
             return false;
+        if (session.ReplacedByTokenHash is null)
+            return true;
 
-        // Codes and access tokens live for minutes, so few rotations separate them from the current one.
-        for (var rotation = 0; rotation < MaximumSessionRotations; rotation++)
-        {
-            if (current is null)
-                return true;
-            if (current.ReplacedByTokenHash is not { } replacement)
-                return current.RevokedAt is not null || current.ExpiresAt <= _dateTimeProvider.UtcNow;
-            current = await sessions.Where(token => token.TokenHash == replacement)
-                .Select(token => new { token.RevokedAt, token.ExpiresAt, token.ReplacedByTokenHash })
-                .FirstOrDefaultAsync(ct);
-        }
-        return true;
+        var family = session.TokenFamilyId ?? id;
+        var continuations = sessions.Where(token => token.OAuthClientId == null && token.TokenFamilyId == family);
+        if (await continuations.AnyAsync(token => token.RevokedAt == null, ct))
+            return false;
+        // Tokens rotated before families were recorded have none: how that session went on is unknown.
+        return await continuations.AnyAsync(token => token.Id != id, ct);
     }
-
-    private const int MaximumSessionRotations = 100;
 
     private static TokenAuthentication? SubjectAuthentication(ValidatedAccessToken subject)
     {

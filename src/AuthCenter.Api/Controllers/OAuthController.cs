@@ -244,7 +244,7 @@ public class OAuthController : ControllerBase
     [Consumes("application/x-www-form-urlencoded")]
     public async Task<IActionResult> EndSessionPost(CancellationToken ct)
     {
-        var form = await Request.ReadFormAsync(ct);
+        var form = await Request.ReadFormOrRejectAsync(ct);
         var query = QueryString.Create(form
             .Where(item => item.Key is "id_token_hint" or "client_id" or "post_logout_redirect_uri" or "state" or "ui_locales" or "logout_hint")
             .Select(item => new KeyValuePair<string, string?>(item.Key, item.Value.ToString())));
@@ -294,7 +294,7 @@ public class OAuthController : ControllerBase
     [Consumes("application/x-www-form-urlencoded")]
     public async Task<IActionResult> Token(CancellationToken ct)
     {
-        var form = await Request.ReadFormAsync(ct);
+        var form = await Request.ReadFormOrRejectAsync(ct);
         var credentials = ReadClientCredentials(form);
         if (!credentials.IsValid)
             return OAuthError("invalid_client", credentials.Error!, StatusCodes.Status401Unauthorized);
@@ -349,7 +349,7 @@ public class OAuthController : ControllerBase
     public async Task<IActionResult> Introspect(CancellationToken ct)
     {
         Response.Headers.CacheControl = "no-store";
-        var form = await Request.ReadFormAsync(ct);
+        var form = await Request.ReadFormOrRejectAsync(ct);
         var credentials = ReadClientCredentials(form);
         if (!credentials.IsValid)
             return OAuthError("invalid_client", credentials.Error!, StatusCodes.Status401Unauthorized);
@@ -376,7 +376,7 @@ public class OAuthController : ControllerBase
     [Consumes("application/x-www-form-urlencoded")]
     public async Task<IActionResult> Revoke(CancellationToken ct)
     {
-        var form = await Request.ReadFormAsync(ct);
+        var form = await Request.ReadFormOrRejectAsync(ct);
         var credentials = ReadClientCredentials(form);
         if (!credentials.IsValid)
             return OAuthError("invalid_client", credentials.Error!, StatusCodes.Status401Unauthorized);

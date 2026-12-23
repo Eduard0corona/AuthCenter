@@ -86,12 +86,14 @@ public sealed class LogoutTests : IClassFixture<HttpsAuthCenterFactory>
         logout.Headers.Add("X-AuthCenter-CSRF", csrf);
         Assert.Equal(HttpStatusCode.OK, (await browser.SendAsync(logout)).StatusCode);
 
-        // The access token has not expired, but AuthCenter itself no longer honours it, as introspection.
+        // The access token has not expired, but AuthCenter itself no longer honours it.
         Assert.Equal(HttpStatusCode.Unauthorized, (await application.GetAsync("/oauth/userinfo")).StatusCode);
     }
 
-    [Fact]
-    public async Task UserInfo_FollowsTheSessionThroughItsRotations()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(150)]
+    public async Task UserInfo_FollowsTheSessionThroughItsRotations(int rotations)
     {
         var client = await RegisterClientAsync();
         var (email, password) = await CreateUserAsync();
@@ -104,7 +106,7 @@ public sealed class LogoutTests : IClassFixture<HttpsAuthCenterFactory>
 
         await using var scope = _factory.Services.CreateAsyncScope();
         var sessions = scope.ServiceProvider.GetRequiredService<IRefreshTokenService>();
-        for (var rotation = 0; rotation < 2; rotation++)
+        for (var rotation = 0; rotation < rotations; rotation++)
         {
             var replacementId = Guid.NewGuid();
             var current = (await sessions.FindByIdAsync(sessionId))!;
