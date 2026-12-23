@@ -115,6 +115,16 @@ test("the email address changes once the link sent to the new address is confirm
   await expect(page.locator("#user-email")).toHaveText(address);
 });
 
+test("the summary's shortcut opens the security panel and moves the focus there", async ({ page, request }) => {
+  await openPortal(page, request);
+  await expect(page.locator("#posture-title")).toHaveText("Refuerza la protección de tu cuenta");
+
+  await page.getByRole("link", { name: "Configurar ahora" }).click();
+
+  await expect(page.locator("#security")).toBeVisible();
+  await expect(page.locator("#security")).toBeFocused();
+});
+
 test("a passkey added in the portal signs in without typing the email", async ({ page, request }) => {
   await addVirtualAuthenticator(page);
   const user = await openPortal(page, request);

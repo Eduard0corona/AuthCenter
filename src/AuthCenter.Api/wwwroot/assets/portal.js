@@ -27,6 +27,11 @@ document.querySelectorAll("[data-panel]").forEach(link => link.addEventListener(
   event.preventDefault();
   showPanel(link.dataset.panel, true);
 }));
+// The summary's shortcut moves like the navigation does: focus follows to the panel it opens.
+document.querySelector("#posture-action").addEventListener("click", event => {
+  event.preventDefault();
+  showPanel("security", true);
+});
 window.addEventListener("hashchange", () => showPanel(location.hash.slice(1), false));
 
 // The handlers below are registered before the account loads and wait for it.
