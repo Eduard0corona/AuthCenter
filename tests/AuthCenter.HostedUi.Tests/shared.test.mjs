@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { safeLocalPath } from "../../src/AuthCenter.Api/wwwroot/assets/shared.js";
+import { api, safeLocalPath, setCsrf } from "../../src/AuthCenter.Api/wwwroot/assets/shared.js";
 
 const origin = "https://identity.example.test";
 
@@ -24,4 +24,72 @@ test("external, protocol-relative and backslash paths fall back", () => {
   ]) {
     assert.equal(safeLocalPath(value, origin, "/fallback"), "/fallback", String(value));
   }
+});
+
+// The API's double submit: reading the session replaces the cookie's token, and an unsafe request
+// must send the current one. Another tab rotates it by reading the session too.
+function csrfServer(t, { signedIn = true, alwaysReject = false } = {}) {
+  const server = { token: "token-0", reads: 0, sent: [], handled: [] };
+  const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  t.mock.method(globalThis, "fetch", async (path, options = {}) => {
+    if (path === "/ui-api/session") {
+      if (!signedIn) return reply(401, { success: false, errorCode: "UNAUTHORIZED" });
+      server.token = `token-${++server.reads}`;
+      return reply(200, { success: true, data: { csrfToken: server.token } });
+    }
+    const header = new Headers(options.headers).get("X-AuthCenter-CSRF");
+    server.sent.push(header);
+    if (alwaysReject || header !== server.token)
+      return reply(400, { success: false, errorCode: "INVALID_CSRF_TOKEN", message: "A valid same-origin CSRF token is required." });
+    server.handled.push(options.body);
+    return reply(200, { success: true, data: { done: true } });
+  });
+  t.after(() => setCsrf(""));
+  return server;
+}
+
+const post = body => api("/api/auth/forgot-password", { method: "POST", body });
+
+test("a request is repeated once with a fresh token after another tab replaced it", async t => {
+  const server = csrfServer(t);
+  setCsrf("token-0");
+  server.token = "replaced-by-another-tab";
+
+  assert.deepEqual(await post("one"), { done: true });
+  assert.deepEqual(server.sent, ["token-0", "token-1"]);
+  assert.deepEqual(server.handled, ["one"]);
+
+  // The renewed token is kept for the next request.
+  await post("two");
+  assert.equal(server.reads, 1);
+});
+
+test("a page opened before the sign-in in another tab obtains its token", async t => {
+  const server = csrfServer(t);
+  setCsrf("");
+
+  assert.deepEqual(await post("one"), { done: true });
+  assert.deepEqual(server.sent, [null, "token-1"]);
+});
+
+test("requests that fail together share one renewal", async t => {
+  const server = csrfServer(t);
+  setCsrf("stale");
+
+  await Promise.all([post("one"), post("two")]);
+  assert.equal(server.reads, 1);
+  assert.deepEqual(server.handled.sort(), ["one", "two"]);
+});
+
+test("a token that is still rejected after the renewal is reported, not retried again", async t => {
+  const server = csrfServer(t, { alwaysReject: true });
+  await assert.rejects(post("one"), { code: "INVALID_CSRF_TOKEN", status: 400 });
+  assert.equal(server.sent.length, 2);
+});
+
+test("without a session to renew the token from, the original error is reported", async t => {
+  const server = csrfServer(t, { signedIn: false });
+  setCsrf("stale");
+  await assert.rejects(post("one"), { code: "INVALID_CSRF_TOKEN", status: 400 });
+  assert.equal(server.sent.length, 1);
 });

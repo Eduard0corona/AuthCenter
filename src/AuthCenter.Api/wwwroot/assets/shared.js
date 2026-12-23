@@ -2,10 +2,15 @@ let csrfToken = "";
 
 export function setCsrf(value) { csrfToken = value || ""; }
 
-export async function api(path, options = {}) {
+export function api(path, options = {}) {
+  return send(path, options, true);
+}
+
+async function send(path, options, mayRenewCsrf) {
   const headers = new Headers(options.headers || {});
+  const unsafe = !["GET", "HEAD"].includes((options.method || "GET").toUpperCase());
   if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-  if (csrfToken && !["GET", "HEAD"].includes((options.method || "GET").toUpperCase())) headers.set("X-AuthCenter-CSRF", csrfToken);
+  if (csrfToken && unsafe) headers.set("X-AuthCenter-CSRF", csrfToken);
   let response;
   try { response = await fetch(path, { ...options, headers, credentials: "same-origin" }); }
   catch {
@@ -16,6 +21,10 @@ export async function api(path, options = {}) {
   }
   const contentType = response.headers.get("content-type") || "";
   const payload = contentType.includes("json") ? await response.json() : null;
+  // The double-submit cookie is replaced whenever another tab (the portal, the console) reads the
+  // session. The server rejects a stale token before acting, so renew it once and repeat the request.
+  if (mayRenewCsrf && unsafe && response.status === 400 && payload?.errorCode === "INVALID_CSRF_TOKEN" && await renewCsrf())
+    return send(path, options, false);
   if (!response.ok) {
     const error = new Error(payload?.message || payload?.error?.message || `Request failed (${response.status})`);
     error.code = payload?.errorCode || payload?.error?.code || "REQUEST_FAILED";
@@ -23,6 +32,16 @@ export async function api(path, options = {}) {
     throw error;
   }
   return payload?.data ?? payload;
+}
+
+let renewal = null;
+
+// Reads the session again for a fresh CSRF token; requests that fail together share one renewal.
+function renewCsrf() {
+  renewal ??= send("/ui-api/session", {}, false)
+    .then(session => { setCsrf(session?.csrfToken); return Boolean(csrfToken); }, () => false)
+    .finally(() => { renewal = null; });
+  return renewal;
 }
 
 // Resolves a caller-supplied return path and accepts it only when it stays on this origin.

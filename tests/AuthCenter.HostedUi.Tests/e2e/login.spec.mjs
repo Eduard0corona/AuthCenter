@@ -65,6 +65,23 @@ test("a forgotten password is reset from the emailed link", async ({ page, reque
   await expectPortal(page);
 });
 
+test("a forgotten password can be requested after another tab replaced the CSRF token", async ({ page, request }) => {
+  const user = await registerUser(request, openApp.code);
+  await signInWithPassword(page, user, `/login?application=${openApp.code}&return_url=/portal`);
+  await expectPortal(page);
+
+  // The browser keeps its session, but the login of another application still asks to sign in.
+  await page.goto(`/login?application=${mfaApp.code}`);
+  await page.getByRole("button", { name: "¿Olvidaste tu contraseña?" }).click();
+  // Any other tab that reads the session (the portal, the console) issues a new double-submit cookie.
+  const renewed = await page.request.get("/ui-api/session");
+  expect(renewed.ok()).toBe(true);
+
+  await page.locator("#forgot-email").fill(user.email);
+  await page.getByRole("button", { name: "Enviar enlace" }).click();
+  await expect(statusOf(page)).toContainText("te enviamos un enlace");
+});
+
 test("an emailed sign-in link continues where it was requested", async ({ page, request }) => {
   const user = await registerUser(request, openApp.code);
   await page.goto(`/login?application=${openApp.code}&return_url=${encodeURIComponent("/portal#security")}`);
