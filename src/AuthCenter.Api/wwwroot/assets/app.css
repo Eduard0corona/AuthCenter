@@ -253,7 +253,7 @@ th { color: var(--muted); background: var(--surface-sunken); font-size: .8rem; }
 
 dialog { width: min(30rem, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); padding: 1.6rem; overflow: auto; border: 0; border-radius: var(--radius-lg); color: var(--ink); background: var(--surface); box-shadow: var(--shadow-lg); }
 dialog::backdrop { background: rgb(11 19 36 / .6); backdrop-filter: blur(3px); }
-dialog .actions { flex-direction: row-reverse; justify-content: flex-start; padding-top: .35rem; }
+dialog .actions { justify-content: flex-end; padding-top: .35rem; }
 dialog .secret .actions { flex-direction: row; }
 
 @media (max-width: 900px) {
