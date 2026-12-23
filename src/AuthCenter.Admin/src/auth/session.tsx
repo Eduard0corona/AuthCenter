@@ -18,7 +18,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     queryKey: ["session"],
     queryFn: async () => {
       const value = await apiRequest<SessionResponse>("/ui-api/session");
-      setCsrfToken(value.csrfToken);
+      setCsrfToken(value.csrfToken, value.user.id);
       // A single sign-on session opened by another application carries that application's roles
       // and permissions. The console needs an AuthCenter sign-in, which joins the same session.
       if (!value.user.applications.includes(ADMIN_APPLICATION_CODE)) {

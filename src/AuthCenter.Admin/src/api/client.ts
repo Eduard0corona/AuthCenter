@@ -1,6 +1,7 @@
 import type { ApiEnvelope } from "./types";
 
 let csrfToken = "";
+let sessionUserId = "";
 let redirectStarted = false;
 
 /** The console administers AuthCenter itself, so it needs a session issued for this application. */
@@ -26,8 +27,10 @@ export class ApiError extends Error {
   }
 }
 
-export function setCsrfToken(value: string): void {
+/** The CSRF token of the session the console was opened with, and the user that session belongs to. */
+export function setCsrfToken(value: string, userId: string): void {
   csrfToken = value;
+  sessionUserId = userId;
 }
 
 export function getCsrfTokenForTests(): string {
@@ -72,24 +75,35 @@ async function send<T>(path: string, init: RequestInit, mayRenewCsrf: boolean): 
   return undefined as T;
 }
 
-let renewal: Promise<boolean> | null = null;
+interface RenewedSession {
+  user?: { id?: string };
+  csrfToken?: string;
+}
 
-/** Reads the session again for a fresh CSRF token; concurrent failures share one renewal. */
-function renewCsrfToken(): Promise<boolean> {
-  renewal ??= (async () => {
-    try {
-      const response = await fetch("/ui-api/session", { credentials: "same-origin", headers: { Accept: "application/json" } });
-      const token = response.ok ? (await readEnvelope<{ csrfToken?: string }>(response))?.data?.csrfToken : undefined;
-      if (!token) return false;
-      csrfToken = token;
-      return true;
-    } catch {
-      return false;
-    } finally {
-      renewal = null;
-    }
-  })();
-  return renewal;
+let renewal: Promise<RenewedSession | null> | null = null;
+
+/**
+ * Reads the session again for a fresh CSRF token; concurrent failures share one renewal. What the
+ * console asked for was meant for the administrator it was opened with: when somebody else signed in
+ * from another tab, it must not be repeated with that person's permissions and audit identity.
+ */
+async function renewCsrfToken(): Promise<boolean> {
+  renewal ??= readSession().finally(() => { renewal = null; });
+  const session = await renewal;
+  if (!session?.csrfToken) return false;
+  if (!sessionUserId || session.user?.id !== sessionUserId)
+    throw new ApiError(409, "SESSION_CHANGED", "La sesión cambió en otra pestaña. Recarga la página para continuar.");
+  csrfToken = session.csrfToken;
+  return true;
+}
+
+async function readSession(): Promise<RenewedSession | null> {
+  try {
+    const response = await fetch("/ui-api/session", { credentials: "same-origin", headers: { Accept: "application/json" } });
+    return response.ok ? (await readEnvelope<RenewedSession>(response))?.data ?? null : null;
+  } catch {
+    return null;
+  }
 }
 
 function isSafeMethod(method: string): boolean {

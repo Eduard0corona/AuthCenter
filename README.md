@@ -355,7 +355,9 @@ seed and key rotation, SDK publishing, outbound email, registering Paquetenvia w
 
 These pages use a server-issued encrypted cookie; bearer tokens and refresh tokens are never
 written to browser storage. Cookie-authenticated writes require the `X-AuthCenter-CSRF` double-
-submit token and every API repeats authorization server-side. Branding is public but accepts only
+submit token and every API repeats authorization server-side. A page whose token was replaced by
+another tab renews it and repeats the request only while the session still belongs to the user the
+page was loaded with; otherwise it asks to be reloaded. Branding is public but accepts only
 bounded colors and absolute HTTPS links.
 
 SDKs and executable integration examples live under `sdk/` and `samples/`. See

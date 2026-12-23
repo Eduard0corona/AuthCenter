@@ -442,11 +442,13 @@ Leyenda: `[x]` resuelto con evidencia, `[ ]` pendiente, `[~]` en curso, `[P]` ac
   aplicación exige confirmar el correo: sin eso AuthCenter emite `email_verified=true` sin
   verificación, y Paquetenvia vincula membresías por correo verificado.
   Procedimiento: [`docs/operations/OWNER-ACTIONS.md`](docs/operations/OWNER-ACTIONS.md#ops-16--alta-de-paquetenvia).
-- [P] **OPS-17** *(nuevo)* Correo saliente de AuthCenter.
+- [x] **OPS-17** *(nuevo)* Correo saliente de AuthCenter.
   *Hallazgo (2026-09-29):* ni la configuración ni la documentación del despliegue definen un
   servidor SMTP para producción (`Email:Host` vacío). Sin él, los correos se encolan y terminan
   como dead letters. No llegan confirmaciones de correo, enlaces mágicos, restablecimientos,
   invitaciones ni códigos por correo, así que las cuentas nuevas de Paquetenvia no pueden entrar.
+  *Resuelto (2026-12-23):* el propietario configuró Azure Communication Services Email en el App
+  Service y recibió el correo de restablecimiento desde producción.
   Procedimiento: [`docs/operations/OWNER-ACTIONS.md`](docs/operations/OWNER-ACTIONS.md#ops-17--correo-saliente-de-authcenter).
 
 ### I. Documentación
@@ -492,3 +494,4 @@ Leyenda: `[x]` resuelto con evidencia, `[ ]` pendiente, `[~]` en curso, `[P]` ac
 | 2026-09-30 | `email_verified` sólo con verificación: el registro con contraseña siempre envía la confirmación y deja el correo sin verificar hasta seguirla; las cuentas de proveedores sociales toman la garantía del proveedor, y Microsoft multi-tenant exige cuenta personal o `xms_edov`. Suites .NET completas en local con SQL Server. | SEC-14 |
 | 2026-09-30 | "Crear cuenta" en el login hospedado para aplicaciones con registro abierto o con aprobación: confirmación de correo con reenvío y regreso a la solicitud OAuth o SAML, respuesta que no revela cuentas existentes y aviso a su dueño. .NET, login hospedado (37 e2e y 6 unitarias) y accesibilidad en verde en local. | HL-10 |
 | 2026-09-30 | `npm audit` de la consola marcó `brace-expansion` 5.0.9 (dependencia de `eslint` vía `minimatch`) con tres alertas altas publicadas después del CI verde de los PRs (GHSA-q2hr-2g5m-vwhr, GHSA-qhr7-859c-m2p7, GHSA-6j4f-fj2g-mc7p). El run `CI/CD` #104 de la fusión del PR #46 se detuvo en esa compuerta y no desplegó. El lockfile pasa a 5.0.12, dentro del rango de `minimatch`; la consola vuelve a pasar audit, lint, typecheck, pruebas, build y presupuesto. | OPS-11 |
+| 2026-12-23 | Correo saliente en producción con Azure Communication Services Email. Al comprobarlo, "¿Olvidaste tu contraseña?" fallaba con `INVALID_CSRF_TOKEN` cuando otra pestaña había renovado el token: las páginas hospedadas lo renuevan y repiten la petición sólo con la sesión del mismo usuario ([Eduard0corona/AuthCenter#82](https://github.com/Eduard0corona/AuthCenter/pull/82)), y la consola aplica la misma regla. | OPS-17 |
