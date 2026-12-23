@@ -1,4 +1,4 @@
-import type { ApiEnvelope } from "./types";
+import type { ApiEnvelope, SessionResponse } from "./types";
 
 let csrfToken = "";
 let sessionUserId = "";
@@ -27,7 +27,7 @@ export class ApiError extends Error {
   }
 }
 
-/** The CSRF token of the session the console was opened with, and the user that session belongs to. */
+/** The CSRF token of the session the console was loaded with, and the user that session belongs to. */
 export function setCsrfToken(value: string, userId: string): void {
   csrfToken = value;
   sessionUserId = userId;
@@ -75,32 +75,33 @@ async function send<T>(path: string, init: RequestInit, mayRenewCsrf: boolean): 
   return undefined as T;
 }
 
-interface RenewedSession {
-  user?: { id?: string };
-  csrfToken?: string;
-}
-
-let renewal: Promise<RenewedSession | null> | null = null;
+let renewal: Promise<boolean> | null = null;
 
 /**
  * Reads the session again for a fresh CSRF token; concurrent failures share one renewal. What the
- * console asked for was meant for the administrator it was opened with: when somebody else signed in
- * from another tab, it must not be repeated with that person's permissions and audit identity.
+ * operator asked for was meant for the user the console was loaded with: when somebody else signed in
+ * from another tab, the request must not be repeated with that person's session.
  */
-async function renewCsrfToken(): Promise<boolean> {
-  renewal ??= readSession().finally(() => { renewal = null; });
-  const session = await renewal;
-  if (!session?.csrfToken) return false;
-  if (!sessionUserId || session.user?.id !== sessionUserId)
-    throw new ApiError(409, "SESSION_CHANGED", "La sesión cambió en otra pestaña. Recarga la página para continuar.");
-  csrfToken = session.csrfToken;
-  return true;
+function renewCsrfToken(): Promise<boolean> {
+  renewal ??= (async () => {
+    try {
+      const session = await readSession();
+      if (!session?.csrfToken) return false;
+      if (session.user?.id !== sessionUserId)
+        throw new ApiError(409, "SESSION_CHANGED", "La sesión cambió en otra pestaña. Recarga la página para continuar.");
+      csrfToken = session.csrfToken;
+      return true;
+    } finally {
+      renewal = null;
+    }
+  })();
+  return renewal;
 }
 
-async function readSession(): Promise<RenewedSession | null> {
+async function readSession(): Promise<Partial<SessionResponse> | null> {
   try {
     const response = await fetch("/ui-api/session", { credentials: "same-origin", headers: { Accept: "application/json" } });
-    return response.ok ? (await readEnvelope<RenewedSession>(response))?.data ?? null : null;
+    return response.ok ? (await readEnvelope<Partial<SessionResponse>>(response))?.data ?? null : null;
   } catch {
     return null;
   }
