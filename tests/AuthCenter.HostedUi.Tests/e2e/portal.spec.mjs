@@ -56,6 +56,7 @@ test("the authenticator app is enabled, its backup codes regenerated and then di
   await expect(page.locator("#codes-list li")).toHaveCount(8);
   await page.getByRole("button", { name: "Listo", exact: true }).click();
   await expect(page.locator("#mfa-summary")).toContainText("Activa con app de autenticación");
+  await expect(page.locator("#posture-title")).toHaveText("Tu cuenta tiene protección reforzada");
 
   await page.getByRole("button", { name: "Generar códigos de respaldo nuevos" }).click();
   await page.locator("#code-input").fill(totp(secret));
@@ -123,6 +124,8 @@ test("a passkey added in the portal signs in without typing the email", async ({
   await confirmIdentity(page, user.password);
   await expect(statusOf(page)).toHaveText("Passkey registrada.");
   await expect(page.locator("#passkeys-list")).toContainText("Portátil de prueba");
+  // A passkey next to a password is not a second step: the summary still recommends one.
+  await expect(page.locator("#posture-title")).toHaveText("Refuerza la protección de tu cuenta");
 
   await signOut(page);
   await page.goto(`/login?application=${openApp.code}&return_url=/portal`);
