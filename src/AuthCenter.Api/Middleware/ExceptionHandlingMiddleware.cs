@@ -71,6 +71,13 @@ public class ExceptionHandlingMiddleware
                 ce.Message,
                 (IList<string>)[]),
 
+            // The server refused to read the request: too large, truncated or malformed.
+            BadHttpRequestException bad => (
+                (HttpStatusCode)bad.StatusCode,
+                "REQUEST_REJECTED",
+                bad.StatusCode == StatusCodes.Status413PayloadTooLarge ? "The request body is too large." : "The request could not be read.",
+                (IList<string>)[]),
+
             _ => (
                 HttpStatusCode.InternalServerError,
                 "INTERNAL_ERROR",

@@ -12,4 +12,7 @@ public static class HostedPages
     [
         "/reset-password", "/accept-invitation", "/confirm-email", "/confirm-email-change", MagicLinkPath
     ];
+
+    /// <summary>Paths answered with data for a program, not with a page of the hosted interface.</summary>
+    public static readonly string[] ApiPrefixes = ["/api", "/ui-api", "/oauth", "/saml", "/scim"];
 }

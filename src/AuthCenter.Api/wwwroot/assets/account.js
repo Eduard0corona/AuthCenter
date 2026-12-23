@@ -84,7 +84,7 @@ confirmForm.addEventListener("submit", async event => {
 
 function fail(error) {
   if (error.status === 429) return status(message, "Demasiados intentos. Espera un momento e inténtalo de nuevo.", "error");
-  if (error.code === "WEAK_PASSWORD") return status(message, `La contraseña no cumple la política de seguridad: ${error.message}`, "error");
+  if (error.code === "WEAK_PASSWORD") return status(message, "Esa contraseña no es segura: es muy común, usa tu nombre o tu correo, o no cumple los requisitos. Elige otra.", "error");
   if (error.code === "VALIDATION_FAILED" && config.kind === "password") return status(message, passwordProblem(""), "error");
   passwordForm.hidden = true;
   confirmForm.hidden = true;

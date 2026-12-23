@@ -185,7 +185,7 @@ public class AuthFlowTests : IClassFixture<AuthCenterWebApplicationFactory>
         {
             FullName = "Bad Domain",
             Email = "bad@blocked.com",
-            Password = "Password123",
+            Password = "Tres-tigres-123",
             ApplicationCode = "PORTAL"
         });
 
@@ -195,7 +195,7 @@ public class AuthFlowTests : IClassFixture<AuthCenterWebApplicationFactory>
         {
             FullName = "Good Domain",
             Email = "good@allowed.com",
-            Password = "Password123",
+            Password = "Tres-tigres-123",
             ApplicationCode = "PORTAL"
         });
 
@@ -206,7 +206,7 @@ public class AuthFlowTests : IClassFixture<AuthCenterWebApplicationFactory>
         var login = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest
         {
             Email = "good@allowed.com",
-            Password = "Password123",
+            Password = "Tres-tigres-123",
             ApplicationCode = "PORTAL"
         });
 
@@ -435,7 +435,7 @@ public class AuthFlowTests : IClassFixture<AuthCenterWebApplicationFactory>
     {
         using var client = _factory.CreateClient();
         var email = $"magic-disabled-{Guid.NewGuid():N}@example.com";
-        var (userId, _) = await CreateUserWithApplicationAccessAsync(email, "Magic12345");
+        var (userId, _) = await CreateUserWithApplicationAccessAsync(email, "Tres-tigres-123");
 
         var response = await client.PostAsJsonAsync("/api/auth/magic-link/request", new MagicLinkRequest
         {
@@ -459,7 +459,7 @@ public class AuthFlowTests : IClassFixture<AuthCenterWebApplicationFactory>
         var appCode = $"MAGIC{Guid.NewGuid():N}"[..12].ToUpperInvariant();
         await CreateRegistrationApplicationAsync(appCode, allowMagicLink: true);
         var email = $"magic-{Guid.NewGuid():N}@example.com";
-        var (userId, _) = await CreateUserWithApplicationAccessAsync(email, "Magic12345", applicationCode: appCode);
+        var (userId, _) = await CreateUserWithApplicationAccessAsync(email, "Tres-tigres-123", applicationCode: appCode);
 
         string token;
         using (var scope = _factory.Services.CreateScope())
@@ -648,7 +648,7 @@ public class AuthFlowTests : IClassFixture<AuthCenterWebApplicationFactory>
         {
             FullName = "Optional Confirmation",
             Email = email,
-            Password = "Password123",
+            Password = "Tres-tigres-123",
             ApplicationCode = "NOCONFIRM"
         });
         Assert.Equal(HttpStatusCode.OK, registered.StatusCode);

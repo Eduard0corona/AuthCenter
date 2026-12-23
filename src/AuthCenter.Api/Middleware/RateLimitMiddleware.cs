@@ -1,6 +1,9 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AuthCenter.Api.Extensions;
 using AuthCenter.Api.Services;
 using Microsoft.AspNetCore.RateLimiting;
 
@@ -76,7 +79,23 @@ public sealed class RateLimitMiddleware
             _ => null
         };
 
-        private string Address() => context.Connection.RemoteIpAddress?.ToString() ?? "anon";
+        /// <summary>
+        /// The caller's IPv4 address or IPv6 /64 network, the smallest block a subscriber is given: a
+        /// limit per IPv6 address would let one caller use a new one for every request.
+        /// </summary>
+        private string Address()
+        {
+            var address = context.Connection.RemoteIpAddress;
+            if (address is null)
+                return "anon";
+            if (address.IsIPv4MappedToIPv6)
+                address = address.MapToIPv4();
+            if (address.AddressFamily != AddressFamily.InterNetworkV6)
+                return address.ToString();
+            var network = address.GetAddressBytes();
+            Array.Clear(network, 8, 8);
+            return $"{new IPAddress(network)}/64";
+        }
 
         /// <summary>The email of a JSON body, normalized; the body stays readable for the endpoint.</summary>
         private async Task<string?> AccountAsync()
@@ -145,7 +164,7 @@ public sealed class RateLimitMiddleware
 
             if (_client is null && context.Request.HasFormContentType)
             {
-                var form = await context.Request.ReadFormAsync(context.RequestAborted);
+                var form = await context.Request.ReadFormOrRejectAsync(context.RequestAborted);
                 _client = form["client_id"].FirstOrDefault() is { Length: > 0 and <= 200 } clientId ? clientId : null;
             }
             return _client;

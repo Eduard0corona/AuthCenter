@@ -63,7 +63,16 @@ public sealed class ReauthenticationService : IReauthenticationService
             return OperationResult<ReauthenticationProofResponse>.Failure("INVALID_REAUTHENTICATION", "A supported purpose and password are required.");
 
         var user = await _users.FindByIdAsync(userId.ToString());
-        if (user is null || !user.IsActive || !user.HasLocalPassword || !await _users.CheckPasswordAsync(user, request.Password))
+        // Counted like a sign-in failure: a stolen session must not be a place to guess the password.
+        var check = user is { IsActive: true, HasLocalPassword: true }
+            ? await _signIn.CheckPasswordSignInAsync(user, request.Password, lockoutOnFailure: true)
+            : SignInResult.Failed;
+        if (check.IsLockedOut)
+        {
+            await _audit.LogAsync("REAUTHENTICATION_LOCKED_OUT", userId, ipAddress: ipAddress, userAgent: userAgent, metadata: new { method = "password", request.Purpose }, ct: ct);
+            return OperationResult<ReauthenticationProofResponse>.Failure("ACCOUNT_LOCKED", "Account temporarily locked due to repeated failed attempts.");
+        }
+        if (!check.Succeeded)
         {
             await _audit.LogAsync("REAUTHENTICATION_FAILED", userId, ipAddress: ipAddress, userAgent: userAgent, metadata: new { method = "password", request.Purpose }, ct: ct);
             return OperationResult<ReauthenticationProofResponse>.Failure("INVALID_REAUTHENTICATION", "Reauthentication failed.");

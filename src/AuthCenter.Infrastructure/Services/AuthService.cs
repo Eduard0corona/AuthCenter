@@ -7,6 +7,7 @@ using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Security;
 using AuthCenter.Infrastructure.Settings;
 using Microsoft.AspNetCore.Identity;
 using System.Security.Cryptography;
@@ -150,7 +151,11 @@ public class AuthService : IAuthService
             if (!createResult.Succeeded)
             {
                 var errors = createResult.Errors.Select(error => error.Description).ToList();
-                return (Failure: OperationResult<AuthResponse>.Failure("USER_CREATION_FAILED", string.Join("; ", errors), errors), User: (ApplicationUser?)null);
+                // Identity accepts fewer characters in an address than its format does: not the password's fault.
+                var code = createResult.Errors.Any(error => error.Code is nameof(IdentityErrorDescriber.InvalidUserName) or nameof(IdentityErrorDescriber.InvalidEmail))
+                    ? "EMAIL_NOT_SUPPORTED"
+                    : "USER_CREATION_FAILED";
+                return (Failure: OperationResult<AuthResponse>.Failure(code, string.Join("; ", errors), errors), User: (ApplicationUser?)null);
             }
 
             var accessIsActive = settings.RegistrationMode == ApplicationRegistrationMode.Open;
@@ -227,6 +232,7 @@ public class AuthService : IAuthService
 
         if (user is null || !user.IsActive)
         {
+            PasswordDecoy.Verify(_userManager.PasswordHasher, request.Password);
             await _auditService.LogAsync("LOGIN_FAILED", null, request.ApplicationCode, null, null, ipAddress, userAgent, new { reason = "UserNotFound" }, ct);
             return OperationResult<AuthResponse>.Failure("INVALID_CREDENTIALS", "Invalid email or password.");
         }
@@ -235,6 +241,9 @@ public class AuthService : IAuthService
             user,
             request.Password,
             lockoutOnFailure: true);
+        // An account that only signs in through a provider has no password to verify.
+        if (user.PasswordHash is null)
+            PasswordDecoy.Verify(_userManager.PasswordHasher, request.Password);
 
         if (passwordResult.IsLockedOut)
         {
@@ -591,11 +600,11 @@ public class AuthService : IAuthService
 
         // The attempt is counted before the code is checked: counting a failure afterwards would let
         // parallel requests all read the same count and guess past the limit.
-        if (await ReserveAttemptAsync(MfaAttemptsPurpose, pending.TokenId, MaximumMfaAttempts, stepExpiry, ct) is not { } attempt)
+        if (await SecondFactorAttempts.ReserveAsync(_transientState, MfaAttemptsPurpose, pending.TokenId, MaximumMfaAttempts, stepExpiry, ct) is not { } attempt)
             return OperationResult<AuthResponse>.Failure("TOKEN_ALREADY_USED", "MFA token has already been used.");
         // And against the account: each sign-in with the password starts a new pending one, so its
         // own limit alone would let whoever knows the password keep guessing codes.
-        if (await ReserveAttemptAsync(MfaAccountAttemptsPurpose, user.Id.ToString("N"), MaximumMfaAccountFailures, _dateTimeProvider.UtcNow.Add(MfaLockout), ct) is null)
+        if (!await SecondFactorAttempts.TryReserveAsync(_transientState, user.Id, _dateTimeProvider.UtcNow, ct))
         {
             await _auditService.LogAsync("LOGIN_LOCKED_OUT", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { reason = "SecondFactor" }, ct);
             return OperationResult<AuthResponse>.Failure("ACCOUNT_LOCKED", "Account temporarily locked due to repeated failed sign-in attempts.");
@@ -614,7 +623,7 @@ public class AuthService : IAuthService
                 MfaStatePurposes.EmailOtpVerify, pending.TokenId, ct);
 
             // Only cleared on a match, so a wrong guess cannot invalidate the real code.
-            if (storedOtp is not null && storedOtp == request.EmailOtpCode.Trim())
+            if (storedOtp is not null && FixedTimeText.Matches(storedOtp, request.EmailOtpCode.Trim()))
             {
                 await _transientState.RemoveAsync(MfaStatePurposes.EmailOtpVerify, pending.TokenId, ct);
                 verified = true;
@@ -632,8 +641,7 @@ public class AuthService : IAuthService
         if (!await _transientState.TryConsumeAsync(SingleUsePurposes.Mfa, pending.TokenId, stepExpiry, ct))
             return OperationResult<AuthResponse>.Failure("TOKEN_ALREADY_USED", "MFA token has already been used.");
 
-        for (var slot = 1; slot <= MaximumMfaAccountFailures; slot++)
-            await _transientState.RemoveAsync(MfaAccountAttemptsPurpose, AttemptKey(user.Id.ToString("N"), slot), ct);
+        await SecondFactorAttempts.ClearAsync(_transientState, user.Id, ct);
 
         // Re-evaluate the published policy after step-up. A policy may have been published or a
         // time window may have closed while the MFA ceremony was in progress.
@@ -671,23 +679,6 @@ public class AuthService : IAuthService
 
         return await BuildAuthResponseAsync(user, appSystem.Id, appSystem.Code, ipAddress, userAgent, deviceToken, AuthenticationContext.WithSecondFactor(pending.PrimaryMethod), ct);
     }
-
-    /// <summary>
-    /// Takes the next free attempt of the pending sign-in or account, or null when none is left. Each
-    /// attempt is its own single-use marker, so two requests never share one.
-    /// </summary>
-    private async Task<int?> ReserveAttemptAsync(string purpose, string subject, int maximum, DateTime expiresAt, CancellationToken ct)
-    {
-        for (var attempt = 1; attempt <= maximum; attempt++)
-        {
-            if (await _transientState.TryConsumeAsync(purpose, AttemptKey(subject, attempt), expiresAt, ct))
-                return attempt;
-        }
-        return null;
-    }
-
-    private static string AttemptKey(string subject, int attempt) =>
-        $"{subject}:{attempt.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
 
     /// <summary>A new password also ends the devices that skip the second factor after the old one.</summary>
     private async Task ForgetTrustedDevicesAsync(Guid userId, CancellationToken ct)
@@ -1377,11 +1368,6 @@ public class AuthService : IAuthService
 
     private const string MfaAttemptsPurpose = "mfa_attempts";
     private const int MaximumMfaAttempts = 5;
-
-    // Failures in a row on one account, whichever sign-ins they belong to; each counts for this long.
-    private const string MfaAccountAttemptsPurpose = "mfa_account_attempts";
-    private const int MaximumMfaAccountFailures = 10;
-    private static readonly TimeSpan MfaLockout = TimeSpan.FromMinutes(15);
 
     private static class SingleUsePurposes
     {

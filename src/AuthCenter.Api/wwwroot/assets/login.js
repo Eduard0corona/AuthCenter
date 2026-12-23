@@ -215,11 +215,12 @@ const signInMessages = {
   PASSKEY_CEREMONY_EXPIRED: "La operación con passkey expiró. Inténtalo de nuevo.",
   INVALID_PASSKEY_ASSERTION: "No pudimos verificar tu passkey. Inténtalo de nuevo.",
   INVALID_MAGIC_LINK_TOKEN: "El enlace de acceso no es válido o expiró. Pide uno nuevo.",
-  WEAK_PASSWORD: "La contraseña no cumple la política de seguridad.",
+  WEAK_PASSWORD: "Esa contraseña no es segura: es muy común, usa tu nombre o tu correo, o no cumple los requisitos. Elige otra.",
   MFA_SETUP_REQUIRED: "Esta aplicación exige verificación en dos pasos.",
   APP_NOT_FOUND: "La aplicación no existe o no está activa.",
   REGISTRATION_CLOSED: "Esta aplicación no permite crear cuentas. Pide acceso a un administrador.",
   EMAIL_DOMAIN_NOT_ALLOWED: "Esta aplicación sólo acepta correos de ciertos dominios.",
+  EMAIL_NOT_SUPPORTED: "Ese correo tiene caracteres que no admitimos (tildes, apóstrofos u otros símbolos). Usa otro correo.",
   VALIDATION_FAILED: "Revisa los datos: todos los campos son obligatorios y el correo debe ser válido."
 };
 

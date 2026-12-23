@@ -3,9 +3,9 @@ using System.Net.Sockets;
 namespace AuthCenter.Infrastructure.Security;
 
 /// <summary>
-/// Keeps administrator-configured outbound URLs (event hooks) on the public internet: HTTPS on port
-/// 443 to addresses that are not private, loopback, link-local, multicast, shared, reserved or an
-/// IPv6 form of one of those.
+/// Keeps administrator-configured outbound URLs (event hooks, identity providers, back-channel logout)
+/// on the public internet: addresses that are not private, loopback, link-local, multicast, shared,
+/// reserved or an IPv6 form of one of those. Event hooks also need HTTPS on port 443.
 /// </summary>
 internal static class OutboundUrlSafety
 {

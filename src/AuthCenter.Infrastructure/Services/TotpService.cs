@@ -8,6 +8,7 @@ using AuthCenter.Contracts.Responses.Auth;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Security;
 using AuthCenter.Infrastructure.Settings;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -107,7 +108,7 @@ public class TotpService : IMfaService
         if (!await VerifyTotpOnceAsync(credential, request.TotpCode, ct))
             return OperationResult<BackupCodesResponse>.Failure("INVALID_MFA_CODE", "The MFA code is invalid.");
 
-        var (rawCodes, hashes) = GenerateBackupCodes();
+        var (rawCodes, hashes) = GenerateBackupCodes(userId);
         var now = _dateTimeProvider.UtcNow;
         credential.Method = MfaMethod.Totp;
         credential.IsEnabled = true;
@@ -138,10 +139,14 @@ public class TotpService : IMfaService
             return false;
 
         var hashes = DeserializeBackupCodeHashes(credential.HashedBackupCodes);
-        var hash = HashBackupCode(code);
-        if (!hashes.Remove(hash))
+        var index = FindBackupCode(hashes, userId, code);
+        if (index < 0)
             return false;
+        hashes.RemoveAt(index);
 
+        // The codes left from before the keyed format take it now; their plain digests go away.
+        if (HasEncryptionKey())
+            hashes = hashes.ConvertAll(hash => IsKeyedBackupCode(hash) ? hash : ProtectBackupCode(hash, userId, GetEncryptionKey(_settings.EncryptionKey)));
         credential.HashedBackupCodes = JsonSerializer.Serialize(hashes);
         credential.UpdatedAt = _dateTimeProvider.UtcNow;
         try
@@ -167,6 +172,9 @@ public class TotpService : IMfaService
         if (credential is null)
             return OperationResult.Failure("MFA_NOT_ENABLED", "MFA is not enabled.");
 
+        if (!await SecondFactorAttempts.TryReserveAsync(_transientState, userId, _dateTimeProvider.UtcNow, ct))
+            return await LockedOutAsync(userId, ct);
+
         var verified = false;
         if (!string.IsNullOrWhiteSpace(request.TotpCode))
             verified = await VerifyTotpOnceAsync(credential, request.TotpCode, ct);
@@ -177,7 +185,7 @@ public class TotpService : IMfaService
         if (!verified && !string.IsNullOrWhiteSpace(request.EmailOtpCode) && credential.Method == MfaMethod.EmailOtp)
         {
             var storedCode = await _transientState.GetAsync(MfaStatePurposes.EmailOtpSetup, userId.ToString(), ct);
-            if (storedCode is not null && storedCode == request.EmailOtpCode.Trim())
+            if (storedCode is not null && FixedTimeText.Matches(storedCode, request.EmailOtpCode.Trim()))
             {
                 await _transientState.RemoveAsync(MfaStatePurposes.EmailOtpSetup, userId.ToString(), ct);
                 verified = true;
@@ -185,8 +193,12 @@ public class TotpService : IMfaService
         }
 
         if (!verified)
+        {
+            await _auditService.LogAsync("MFA_DISABLE_FAILED", userId, ct: ct);
             return OperationResult.Failure("INVALID_MFA_CODE", "The MFA code is invalid.");
+        }
 
+        await SecondFactorAttempts.ClearAsync(_transientState, userId, ct);
         _db.UserMfaCredentials.Remove(credential);
         await _db.SaveChangesAsync(ct);
         await _auditService.LogAsync("MFA_DISABLED", userId, ct: ct);
@@ -203,10 +215,20 @@ public class TotpService : IMfaService
         if (credential is null)
             return OperationResult<BackupCodesResponse>.Failure("MFA_NOT_ENABLED", "MFA is not enabled.");
 
-        if (!await VerifyTotpOnceAsync(credential, totpCode, ct))
-            return OperationResult<BackupCodesResponse>.Failure("INVALID_MFA_CODE", "The MFA code is invalid.");
+        if (!await SecondFactorAttempts.TryReserveAsync(_transientState, userId, _dateTimeProvider.UtcNow, ct))
+        {
+            var locked = await LockedOutAsync(userId, ct);
+            return OperationResult<BackupCodesResponse>.Failure(locked.ErrorCode, locked.Message);
+        }
 
-        var (rawCodes, hashes) = GenerateBackupCodes();
+        if (!await VerifyTotpOnceAsync(credential, totpCode, ct))
+        {
+            await _auditService.LogAsync("MFA_BACKUP_CODES_REGENERATION_FAILED", userId, ct: ct);
+            return OperationResult<BackupCodesResponse>.Failure("INVALID_MFA_CODE", "The MFA code is invalid.");
+        }
+
+        await SecondFactorAttempts.ClearAsync(_transientState, userId, ct);
+        var (rawCodes, hashes) = GenerateBackupCodes(userId);
         var now = _dateTimeProvider.UtcNow;
         credential.HashedBackupCodes = JsonSerializer.Serialize(hashes);
         credential.BackupCodesRegeneratedAt = now;
@@ -298,8 +320,11 @@ public class TotpService : IMfaService
         if (storedCode is null)
             return OperationResult.Failure("SETUP_NOT_INITIATED", "No pending email OTP setup. Call /mfa/email-otp/setup first.");
 
-        if (storedCode != request.Code.Trim())
+        if (!await SecondFactorAttempts.TryReserveAsync(_transientState, userId, _dateTimeProvider.UtcNow, ct))
+            return await LockedOutAsync(userId, ct);
+        if (!FixedTimeText.Matches(storedCode, request.Code.Trim()))
             return OperationResult.Failure("INVALID_CODE", "The verification code is incorrect.");
+        await SecondFactorAttempts.ClearAsync(_transientState, userId, ct);
 
         await _transientState.RemoveAsync(MfaStatePurposes.EmailOtpSetup, userId.ToString(), ct);
 
@@ -466,19 +491,43 @@ public class TotpService : IMfaService
         throw new CryptographicException("Unable to decrypt the MFA secret.");
     }
 
-    private string HashBackupCode(string code) =>
-        Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(code.Trim().ToLowerInvariant())));
-
-    private bool VerifyBackupCode(UserMfaCredential credential, string code)
+    private async Task<OperationResult> LockedOutAsync(Guid userId, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(credential.HashedBackupCodes))
-            return false;
-
-        var hashes = DeserializeBackupCodeHashes(credential.HashedBackupCodes);
-        return hashes.Contains(HashBackupCode(code));
+        await _auditService.LogAsync("MFA_MANAGEMENT_LOCKED_OUT", userId, ct: ct);
+        return OperationResult.Failure("ACCOUNT_LOCKED", "Too many wrong codes. Try again in a few minutes.");
     }
 
-    private (List<string> rawCodes, List<string> hashes) GenerateBackupCodes(int count = 8)
+    // A backup code has 40 random bits, few enough to try them all against a plain digest. It is
+    // stored as "v2.{key id}.{HMAC}" with a key derived from Mfa:EncryptionKey, which is not in the
+    // database, over the account and the code's digest: the format before this one was that digest
+    // alone, so codes stored with it can be converted without knowing them.
+    private const string KeyedBackupCodePrefix = "v2.";
+
+    private static bool IsKeyedBackupCode(string stored) => stored.StartsWith(KeyedBackupCodePrefix, StringComparison.Ordinal);
+
+    private static string DigestBackupCode(string code) =>
+        Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(code.Trim().ToLowerInvariant())));
+
+    private static string ProtectBackupCode(string digest, Guid userId, byte[] encryptionKey)
+    {
+        var key = HMACSHA256.HashData(encryptionKey, "AuthCenter.Mfa.BackupCode"u8);
+        var value = HMACSHA256.HashData(key, Encoding.UTF8.GetBytes($"{userId:N}:{digest}"));
+        return $"{KeyedBackupCodePrefix}{GetKeyId(encryptionKey)}.{Convert.ToHexString(value).ToLowerInvariant()}";
+    }
+
+    private int FindBackupCode(List<string> stored, Guid userId, string code)
+    {
+        var digest = DigestBackupCode(code);
+        // The plain digest of the former format, and the keyed form under every configured key.
+        string[] candidates = [digest, .. GetEncryptionKeys().Select(key => ProtectBackupCode(digest, userId, key))];
+        return stored.FindIndex(value => candidates.Any(candidate => FixedTimeText.Matches(value, candidate)));
+    }
+
+    private bool VerifyBackupCode(UserMfaCredential credential, string code) =>
+        !string.IsNullOrWhiteSpace(credential.HashedBackupCodes) &&
+        FindBackupCode(DeserializeBackupCodeHashes(credential.HashedBackupCodes), credential.UserId, code) >= 0;
+
+    private (List<string> rawCodes, List<string> hashes) GenerateBackupCodes(Guid userId, int count = 8)
     {
         var rawCodes = new List<string>(count);
         var hashes = new List<string>(count);
@@ -487,7 +536,7 @@ public class TotpService : IMfaService
         {
             var code = Convert.ToHexString(RandomNumberGenerator.GetBytes(5)).ToLowerInvariant();
             rawCodes.Add(code);
-            hashes.Add(HashBackupCode(code));
+            hashes.Add(ProtectBackupCode(DigestBackupCode(code), userId, GetEncryptionKey(_settings.EncryptionKey)));
         }
 
         return (rawCodes, hashes);

@@ -35,7 +35,7 @@ public interface IOAuthAuthorizationService
     /// <summary>RFC 7662 token introspection for an authenticated confidential client.</summary>
     Task<OperationResult<OAuthIntrospectionResponse>> IntrospectAsync(OAuthIntrospectionRequest request, CancellationToken ct = default);
     Task<OperationResult> RevokeTokenAsync(OAuthRevocationRequest request, CancellationToken ct = default);
-    Task<OperationResult<OAuthUserInfoResponse>> GetUserInfoAsync(Guid userId, string clientId, IList<string> scopes, CancellationToken ct = default);
+    Task<OperationResult<OAuthUserInfoResponse>> GetUserInfoAsync(Guid userId, string clientId, Guid? sessionId, IList<string> scopes, CancellationToken ct = default);
     Task<IReadOnlyList<OAuthConsentGrantDto>> GetConsentGrantsAsync(Guid userId, CancellationToken ct = default);
     Task<OperationResult> RevokeConsentGrantAsync(Guid userId, Guid grantId, CancellationToken ct = default);
 }

@@ -105,6 +105,7 @@ public class KeyRotationTests
             signingCredentials: new SigningCredentials(
                 new RsaSecurityKey(signingRsa) { KeyId = "retired-key" },
                 SecurityAlgorithms.RsaSha256));
+        reissued.Header[JwtHeaderParameterNames.Typ] = original.Header.Typ;
 
         return handler.WriteToken(reissued);
     }

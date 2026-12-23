@@ -52,7 +52,7 @@ public sealed class SamlIdpController : ControllerBase
     [EnableRateLimiting(RateLimitingExtensions.SamlIdentityProvider)]
     public async Task<IActionResult> SingleSignOnPost(CancellationToken ct)
     {
-        var form = await Request.ReadFormAsync(ct);
+        var form = await Request.ReadFormOrRejectAsync(ct);
         if (string.IsNullOrEmpty(form["SAMLRequest"]))
             return ErrorPage(StatusCodes.Status400BadRequest, "The SAML request could not be read.");
         var key = await _saml.KeepPostedMessageAsync(form["SAMLRequest"]!, NullIfEmpty(form["RelayState"]), ct);
@@ -144,7 +144,7 @@ public sealed class SamlIdpController : ControllerBase
     [EnableRateLimiting(RateLimitingExtensions.SamlIdentityProvider)]
     public async Task<IActionResult> SingleLogoutPost(CancellationToken ct)
     {
-        var form = await Request.ReadFormAsync(ct);
+        var form = await Request.ReadFormOrRejectAsync(ct);
         if (string.IsNullOrEmpty(form["SAMLRequest"]))
             return ErrorPage(StatusCodes.Status400BadRequest, "The SAML logout request could not be read.");
         var key = await _saml.KeepPostedMessageAsync(form["SAMLRequest"]!, NullIfEmpty(form["RelayState"]), ct);

@@ -1301,12 +1301,31 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
     }
 
     /// <summary>
-    /// Whether the session was signed out or revoked. A session whose first-party refresh token was
-    /// rotated continues under its replacement, so it has not ended.
+    /// Whether the session was signed out or revoked. One whose first-party refresh token was rotated
+    /// continues in the latest token of its family. Expiry is not an end: a client's grant may
+    /// outlive the browser session that authorized it, until its own absolute expiration.
     /// </summary>
-    private async Task<bool> IsSessionEndedAsync(Guid? sessionId, Guid userId, CancellationToken ct) =>
-        sessionId is { } id && await _db.RefreshTokens.AsNoTracking().AnyAsync(
-            token => token.Id == id && token.UserId == userId && token.RevokedAt != null && token.ReplacedByTokenHash == null, ct);
+    private async Task<bool> IsSessionEndedAsync(Guid? sessionId, Guid userId, CancellationToken ct)
+    {
+        if (sessionId is not { } id)
+            return false;
+
+        var sessions = _db.RefreshTokens.AsNoTracking().Where(token => token.UserId == userId);
+        var session = await sessions.Where(token => token.Id == id)
+            .Select(token => new { token.RevokedAt, token.ReplacedByTokenHash, token.TokenFamilyId })
+            .FirstOrDefaultAsync(ct);
+        if (session?.RevokedAt is null)
+            return false;
+        if (session.ReplacedByTokenHash is null)
+            return true;
+
+        var family = session.TokenFamilyId ?? id;
+        var continuations = sessions.Where(token => token.OAuthClientId == null && token.TokenFamilyId == family);
+        if (await continuations.AnyAsync(token => token.RevokedAt == null, ct))
+            return false;
+        // Tokens rotated before families were recorded have none: how that session went on is unknown.
+        return await continuations.AnyAsync(token => token.Id != id, ct);
+    }
 
     private static TokenAuthentication? SubjectAuthentication(ValidatedAccessToken subject)
     {
@@ -1355,6 +1374,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
     public async Task<OperationResult<OAuthUserInfoResponse>> GetUserInfoAsync(
         Guid userId,
         string clientId,
+        Guid? sessionId,
         IList<string> scopes,
         CancellationToken ct = default)
     {
@@ -1365,6 +1385,8 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         var user = await _userManager.FindByIdAsync(userId.ToString());
         if (user is null || !user.IsActive || user.DeletedAt is not null)
             return OperationResult<OAuthUserInfoResponse>.Failure("NOT_FOUND", "User not found.");
+        if (await IsSessionEndedAsync(sessionId, userId, ct))
+            return OperationResult<OAuthUserInfoResponse>.Failure("SESSION_ENDED", "The session behind this token has ended.");
         if (!await _userAccessService.HasActiveAccessAsync(userId, client.ApplicationSystemId, ct))
             return OperationResult<OAuthUserInfoResponse>.Failure("ACCESS_DENIED", "User no longer has access to this application.");
 

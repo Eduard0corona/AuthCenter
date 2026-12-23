@@ -182,8 +182,11 @@ git-ignored and its values are for local use only.
 | `Jwt:AccessTokenMinutes` | Access token lifetime (default 15) |
 | `Jwt:RefreshTokenDays` | Refresh token lifetime (default 30) |
 | `Sso:SessionLifetimeMinutes` | Lifetime of the hosted-login single sign-on session shared by every application (default 480, from 5 minutes to 7 days). The session record is still checked on every request, so sign-out and entitlement changes end it immediately |
-| `Mfa:EncryptionKey` | Key used to encrypt TOTP secrets at rest (min 32 chars, required outside Development) |
+| `Mfa:EncryptionKey` | Key that encrypts TOTP secrets at rest and from which the key of the stored backup codes is derived (min 32 chars, required outside Development). Keep the former one in `Mfa:PreviousEncryptionKeys` when it changes, or both stop working |
 | `Authentication:Google:ClientId` | Google OAuth Client ID |
+| `Authentication:GitHub:ClientId`, `Authentication:GitHub:ClientSecret` | GitHub OAuth app of AuthCenter. Both are needed: with the secret (a Key Vault reference) AuthCenter asks GitHub whether each access token was issued to this app, and without it GitHub sign-in answers `INVALID_GITHUB_TOKEN` |
+| `Hsts:IncludeSubDomains` | Extends `Strict-Transport-Security` (one year, sent outside Development) to every subdomain (default off). Turn it on only when all of them answer over HTTPS |
+| `OutboundRequests:AllowPrivateNetworks` | Lets federation and back-channel logout requests reach private addresses, for identity providers or applications inside the same network (default: on only in Development). Event hooks never do |
 | `Passkeys:RelyingPartyId` | Exact WebAuthn RP host, without scheme or path |
 | `Passkeys:AllowedOrigins` | Exact HTTPS origins allowed to complete WebAuthn ceremonies |
 | `Passkeys:CeremonyMinutes` | Single-use ceremony lifetime, from 1 to 10 minutes |
@@ -198,7 +201,7 @@ git-ignored and its values are for local use only.
 | `Cors:AllowedOrigins` | Origins of first-party frontends allowed to call `/api/*` with credentials. OAuth clients register their own browser origins (`AllowedCorsOrigins`) for the token, revocation and UserInfo endpoints; discovery and JWKS are public; the hosted UI (`/ui-api/*`, `/oauth/authorize`, pages) never answers cross-origin |
 | `RateLimiting:Enabled` | Turns rate limiting on or off (default on, except in the `Testing` environment) |
 | `RateLimiting:DistributedEnabled` | Shares the counters of every instance in SQL Server instead of memory |
-| `RateLimiting:Rules:{policy}` | Replaces a policy's rules: an array of `{ Dimension, PermitLimit, WindowSeconds }`, with `Dimension` `Ip`, `Account` (email in the body), `Client` (OAuth client) or `AnonymousIp` (address, only when no client is named). Defaults: login 5/min per address and 20/15 min per account; password reset and magic links also per account; `/oauth/token`, `/oauth/revoke` and `/oauth/introspect` 1200/min per client and 60/min per address without a client; federation discovery 30/min per address and 10/min per email, federation start and completion 20/min per address; the SAML identity provider endpoints (`saml-idp`) 60/min per address |
+| `RateLimiting:Rules:{policy}` | Replaces a policy's rules: an array of `{ Dimension, PermitLimit, WindowSeconds }`, with `Dimension` `Ip` (IPv4 address or IPv6 `/64` network, so a home or office on IPv6 counts as one), `Account` (email in the body), `Client` (OAuth client) or `AnonymousIp` (the same as `Ip`, only when no client is named). Defaults: login 5/min per address and 20/15 min per account; password reset and magic links also per account; `/oauth/token`, `/oauth/revoke` and `/oauth/introspect` 1200/min per client and 60/min per address without a client; federation discovery 30/min per address and 10/min per email, federation start and completion 20/min per address and the providers' answers (`federation-callback`) 60/min; `/oauth/authorize` 300/min per address; the SAML identity provider endpoints (`saml-idp`) 60/min per address |
 | `AllowedHosts` | Host header allow-list. `*` by default; narrow it to your public hostnames when deploying |
 | `Database:MigrateOnStartup` | Apply pending EF Core migrations at startup, creating the database if it does not exist (default: on only in Development). Instances starting together serialize on a SQL Server application lock |
 | `AzureMonitor:ConnectionString` | Versionless Key Vault reference for the Application Insights connection string; mandatory outside Development/Testing |
@@ -402,7 +405,7 @@ your email". The endpoint shares the `/api/auth/register` rate limits.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | POST | `/api/auth/microsoft` | Login with Microsoft ID Token |
-| POST | `/api/auth/github` | Login with GitHub OAuth code |
+| POST | `/api/auth/github` | Login with a GitHub access token issued to AuthCenter's GitHub app |
 | POST | `/api/auth/apple` | Login with Apple ID Token |
 | POST | `/api/auth/magic-link/request` | Send a magic login link by email |
 | POST | `/api/auth/magic-link/verify` | Complete a magic-link login |
@@ -504,7 +507,8 @@ refresh token grants. Tokens are signed with RS256 and verifiable through the pu
 | GET/PUT | `/api/api-resources/{id}` | Read or update an API, its status and complete scope list |
 
 `/oauth/userinfo` accepts only access tokens issued by `/oauth/token`; first-party login tokens are
-rejected because they are not scoped to an OAuth client.
+rejected because they are not scoped to an OAuth client. Like introspection, it answers `401` once
+the session behind the token has ended.
 
 **Single sign-on.** Register each client's `LoginUrl` as the hosted login,
 `https://<authcenter-host>/login`. `/oauth/authorize` appends `interaction_id`, and the page reads

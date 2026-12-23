@@ -8,6 +8,7 @@ using AuthCenter.Contracts.Responses.Auth;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -127,6 +128,58 @@ public sealed class RateLimitAndCorsTests : IClassFixture<RateLimitedAuthCenterF
         Assert.NotEqual(HttpStatusCode.TooManyRequests, (await client.PostAsync("/oauth/token", anonymous)).StatusCode);
         Assert.NotEqual(HttpStatusCode.TooManyRequests, (await client.PostAsync("/oauth/token", anonymous)).StatusCode);
         Assert.Equal(HttpStatusCode.TooManyRequests, (await client.PostAsync("/oauth/token", anonymous)).StatusCode);
+    }
+
+    [Fact]
+    public async Task AddressLimits_CountAnIPv6NetworkAsOneCaller()
+    {
+        // A subscriber gets a whole /64: counting each of its addresses would be no limit at all.
+        var network = $"2a01:4f8:{Random.Shared.Next(0x1000, 0xFFFF):x}:{Random.Shared.Next(0x1000, 0xFFFF):x}";
+        Assert.NotEqual(StatusCodes.Status429TooManyRequests, await AnonymousTokenRequestAsync($"{network}::1"));
+        Assert.NotEqual(StatusCodes.Status429TooManyRequests, await AnonymousTokenRequestAsync($"{network}:aaaa::2"));
+        Assert.Equal(StatusCodes.Status429TooManyRequests, await AnonymousTokenRequestAsync($"{network}:bbbb:cccc::3"));
+        Assert.NotEqual(StatusCodes.Status429TooManyRequests, await AnonymousTokenRequestAsync("2a01:4f8:1:2::1"));
+
+        // The IPv4-mapped form is the same IPv4 caller, and its neighbours are others.
+        Assert.NotEqual(StatusCodes.Status429TooManyRequests, await AnonymousTokenRequestAsync("198.51.100.7"));
+        Assert.NotEqual(StatusCodes.Status429TooManyRequests, await AnonymousTokenRequestAsync("::ffff:198.51.100.7"));
+        Assert.Equal(StatusCodes.Status429TooManyRequests, await AnonymousTokenRequestAsync("198.51.100.7"));
+        Assert.NotEqual(StatusCodes.Status429TooManyRequests, await AnonymousTokenRequestAsync("::ffff:198.51.100.8"));
+    }
+
+    [Theory]
+    [InlineData("/oauth/token", false)]
+    [InlineData("/oauth/token", true)]
+    [InlineData("/oauth/revoke", true)]
+    [InlineData("/oauth/introspect", true)]
+    [InlineData("/oauth/logout", false)]
+    [InlineData("/oauth/authorize", false)]
+    public async Task AFormThatCannotBeRead_IsTheCallersError(string path, bool basicAuthentication)
+    {
+        using var client = _factory.CreateClient();
+        // With the client in the header the rate limiter leaves the form to the endpoint.
+        if (basicAuthentication)
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"client-{Guid.NewGuid():N}:secret")));
+        var fields = Enumerable.Range(0, 1100).Select(index => new KeyValuePair<string, string>($"field{index}", "1"));
+
+        var response = await client.PostAsync(path, new FormUrlEncodedContent(fields));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    private async Task<int> AnonymousTokenRequestAsync(string address)
+    {
+        var context = await _factory.Server.SendAsync(request =>
+        {
+            request.Connection.RemoteIpAddress = IPAddress.Parse(address);
+            request.Request.Method = HttpMethods.Post;
+            request.Request.Scheme = "https";
+            request.Request.Host = new HostString("authcenter.test");
+            request.Request.Path = "/oauth/token";
+            request.Request.ContentType = "application/x-www-form-urlencoded";
+            request.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes("grant_type=client_credentials"));
+        });
+        return context.Response.StatusCode;
     }
 
     [Fact]

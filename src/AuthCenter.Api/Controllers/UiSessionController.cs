@@ -280,7 +280,7 @@ public sealed class UiSessionController : ControllerBase
             case "USER_CREATION_FAILED":
                 return BadRequest(ApiResponse<object>.Fail("WEAK_PASSWORD", result.Message, result.Details));
             case "APP_NOT_FOUND" or "APP_INACTIVE" or "APP_NO_SETTINGS" or "PASSWORD_LOGIN_DISABLED"
-                or "REGISTRATION_CLOSED" or "EMAIL_DOMAIN_NOT_ALLOWED" or "ROLE_ASSIGN_FAILED":
+                or "REGISTRATION_CLOSED" or "EMAIL_DOMAIN_NOT_ALLOWED" or "EMAIL_NOT_SUPPORTED" or "ROLE_ASSIGN_FAILED":
                 return BadRequest(ApiResponse<object>.Fail(result.ErrorCode, result.Message));
             default:
                 return await CompleteInteractiveStepAsync(result);

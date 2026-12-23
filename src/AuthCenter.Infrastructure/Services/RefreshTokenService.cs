@@ -125,6 +125,8 @@ public class RefreshTokenService : IRefreshTokenService
             UserId = token.UserId,
             ApplicationCode = token.ApplicationCode,
             TokenHash = replacementTokenHash,
+            // Finds the current token of the session from any earlier one, however many rotations ago.
+            TokenFamilyId = token.TokenFamilyId ?? token.Id,
             CreatedAt = now,
             ExpiresAt = now.AddDays(_jwtSettings.RefreshTokenDays),
             IpAddress = ipAddress,

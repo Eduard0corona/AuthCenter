@@ -71,6 +71,56 @@ public sealed class LogoutTests : IClassFixture<HttpsAuthCenterFactory>
     }
 
     [Fact]
+    public async Task UserInfo_StopsAnsweringOnceTheSessionEnds()
+    {
+        var client = await RegisterClientAsync();
+        var (email, password) = await CreateUserAsync();
+        using var browser = CreateBrowser();
+        var csrf = await SignInAsync(browser, email, password);
+        var tokens = await AuthorizeAndExchangeAsync(browser, client);
+        using var application = CreateBrowser();
+        application.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.GetProperty("access_token").GetString());
+        Assert.Equal(HttpStatusCode.OK, (await application.GetAsync("/oauth/userinfo")).StatusCode);
+
+        using var logout = new HttpRequestMessage(HttpMethod.Post, "/ui-api/session/logout");
+        logout.Headers.Add("X-AuthCenter-CSRF", csrf);
+        Assert.Equal(HttpStatusCode.OK, (await browser.SendAsync(logout)).StatusCode);
+
+        // The access token has not expired, but AuthCenter itself no longer honours it.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await application.GetAsync("/oauth/userinfo")).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(150)]
+    public async Task UserInfo_FollowsTheSessionThroughItsRotations(int rotations)
+    {
+        var client = await RegisterClientAsync();
+        var (email, password) = await CreateUserAsync();
+        using var browser = CreateBrowser();
+        await SignInAsync(browser, email, password);
+        var accessToken = (await AuthorizeAndExchangeAsync(browser, client)).GetProperty("access_token").GetString()!;
+        var sessionId = Guid.Parse(new JwtSecurityTokenHandler().ReadJwtToken(accessToken).Claims.Single(claim => claim.Type == "sid").Value);
+        using var application = CreateBrowser();
+        application.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var sessions = scope.ServiceProvider.GetRequiredService<IRefreshTokenService>();
+        for (var rotation = 0; rotation < rotations; rotation++)
+        {
+            var replacementId = Guid.NewGuid();
+            var current = (await sessions.FindByIdAsync(sessionId))!;
+            Assert.True(await sessions.TryRotateAsync(current, replacementId, $"rotated-{replacementId:N}", null, null));
+            sessionId = replacementId;
+        }
+        Assert.Equal(HttpStatusCode.OK, (await application.GetAsync("/oauth/userinfo")).StatusCode);
+
+        await sessions.RevokeAsync((await sessions.FindByIdAsync(sessionId))!, null);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await application.GetAsync("/oauth/userinfo")).StatusCode);
+    }
+
+    [Fact]
     public async Task RequestWithoutIdToken_IsConfirmedOnTheHostedLogoutPage()
     {
         var client = await RegisterClientAsync();
