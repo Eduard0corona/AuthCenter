@@ -349,7 +349,9 @@ public class GitHubLoginTests
             var credentials = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes($"{ClientId}:{_clientSecret}"));
             var authenticated = request.Method == HttpMethod.Post &&
                 request.Headers.Authorization is { Scheme: "Basic" } header && header.Parameter == credentials;
-            return authenticated && _issuedToAuthCenter ? Json("{}") : new HttpResponseMessage(HttpStatusCode.NotFound);
+            using var body = System.Text.Json.JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            var sameToken = body.RootElement.GetProperty("access_token").GetString() == "stubbed-access-token";
+            return authenticated && sameToken && _issuedToAuthCenter ? Json("{}") : new HttpResponseMessage(HttpStatusCode.NotFound);
         }
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)

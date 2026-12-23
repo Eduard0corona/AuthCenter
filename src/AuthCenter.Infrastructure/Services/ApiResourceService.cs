@@ -63,7 +63,7 @@ public sealed class ApiResourceService : IApiResourceService
         if (application is null || !application.IsActive)
             return OperationResult<ApiResourceResponse>.Failure("APPLICATION_NOT_FOUND", "Active application not found.");
         // Tokens for the API carry its identifier as audience: AuthCenter's own would make them its sessions.
-        if (request.Identifier == DomainConstants.OAuthAudiences.UserInfo || request.Identifier == _jwt.Audience || request.Identifier == _jwt.Issuer)
+        if (new[] { DomainConstants.OAuthAudiences.UserInfo, _jwt.Audience, _jwt.Issuer }.Any(own => IsSameAudience(own, request.Identifier)))
             return OperationResult<ApiResourceResponse>.Failure("API_IDENTIFIER_RESERVED", "This identifier belongs to AuthCenter. Use the API's own.");
         if (await _db.ApiResources.AnyAsync(resource => resource.Identifier == request.Identifier, ct))
             return OperationResult<ApiResourceResponse>.Failure("API_IDENTIFIER_TAKEN", "Another API already uses this identifier.");
@@ -132,6 +132,10 @@ public sealed class ApiResourceService : IApiResourceService
             metadata: new { resource.Identifier, resource.IsActive, scopes = request.Scopes.Select(scope => scope.Name) }, ct: ct);
         return OperationResult<ApiResourceResponse>.Success(Map((await Load(id).AsNoTracking().FirstAsync(ct))));
     }
+
+    /// <summary>Token validation ignores a final slash, and URLs the case of their host.</summary>
+    private static bool IsSameAudience(string own, string identifier) =>
+        string.Equals(own.TrimEnd('/'), identifier.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
 
     private IQueryable<ApiResource> Load(Guid id) =>
         _db.ApiResources.Include(resource => resource.ApplicationSystem).Include(resource => resource.Scopes).Where(resource => resource.Id == id);

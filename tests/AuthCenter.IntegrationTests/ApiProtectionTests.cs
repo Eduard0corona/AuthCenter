@@ -23,6 +23,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
 namespace AuthCenter.IntegrationTests;
@@ -87,9 +88,26 @@ public sealed class ApiProtectionTests : IClassFixture<HttpsAuthCenterFactory>
     }
 
     [Fact]
+    public async Task WrongCodesEnablingEmailMfa_LockTheSecondFactor()
+    {
+        var user = await CreateUserAsync();
+        using var client = await SignInAsync(user);
+        await client.AddReauthenticationProofAsync(user.Password, "factor.enroll");
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/auth/mfa/email-otp/setup", null)).StatusCode);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var code = await scope.ServiceProvider.GetRequiredService<ITransientStateStore>().GetAsync(MfaStatePurposes.EmailOtpSetup, user.Id.ToString());
+        for (var attempt = 0; attempt < 10; attempt++)
+            Assert.Equal("INVALID_CODE", await ErrorCodeAsync(await client.PostAsJsonAsync("/api/auth/mfa/email-otp/enable", new EnableEmailMfaRequest { Code = code == "000000" ? "111111" : "000000" })));
+
+        var correct = await client.PostAsJsonAsync("/api/auth/mfa/email-otp/enable", new EnableEmailMfaRequest { Code = code! });
+
+        Assert.Equal("ACCOUNT_LOCKED", await ErrorCodeAsync(correct));
+    }
+
+    [Fact]
     public async Task SignInWithAnUnknownAccount_CostsAsMuchAsAWrongPassword()
     {
-        var hasher = new CountingPasswordHasher();
+        var hasher = new CountingPasswordHasher(_factory.Services.GetRequiredService<IOptions<PasswordHasherOptions>>());
         using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
             services.Replace(ServiceDescriptor.Scoped<IPasswordHasher<ApplicationUser>>(_ => hasher))));
         using var client = factory.CreateClient();
@@ -103,6 +121,7 @@ public sealed class ApiProtectionTests : IClassFixture<HttpsAuthCenterFactory>
             Assert.Equal("INVALID_CREDENTIALS", await ErrorCodeAsync(response));
             // The time of the answer must not tell which addresses have an account.
             Assert.Equal(1, hasher.Verifications - before);
+            Assert.Equal(220_000, hasher.LastIterations);
         }
     }
 
@@ -333,6 +352,8 @@ public sealed class ApiProtectionTests : IClassFixture<HttpsAuthCenterFactory>
 
     [Theory]
     [InlineData("urn:authcenter:userinfo")]
+    [InlineData(HttpsAuthCenterFactory.Authority)]
+    [InlineData(HttpsAuthCenterFactory.Authority + "/")]
     public async Task AnApi_CannotTakeAnAudienceOfAuthCenter(string identifier)
     {
         using var client = _factory.CreateAuthCenterClient();
@@ -452,13 +473,15 @@ public sealed class ApiProtectionTests : IClassFixture<HttpsAuthCenterFactory>
         return $"{content}.{Base64UrlEncoder.Encode(rsa.SignData(Encoding.ASCII.GetBytes(content), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))}";
     }
 
-    private sealed class CountingPasswordHasher : PasswordHasher<ApplicationUser>
+    private sealed class CountingPasswordHasher(IOptions<PasswordHasherOptions> options) : PasswordHasher<ApplicationUser>(options)
     {
         public int Verifications { get; private set; }
+        public int LastIterations { get; private set; }
 
         public override PasswordVerificationResult VerifyHashedPassword(ApplicationUser user, string hashedPassword, string providedPassword)
         {
             Verifications++;
+            LastIterations = (int)BigEndian(Convert.FromBase64String(hashedPassword), 5);
             return base.VerifyHashedPassword(user, hashedPassword, providedPassword);
         }
     }

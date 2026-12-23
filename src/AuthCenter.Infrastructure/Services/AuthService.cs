@@ -151,7 +151,11 @@ public class AuthService : IAuthService
             if (!createResult.Succeeded)
             {
                 var errors = createResult.Errors.Select(error => error.Description).ToList();
-                return (Failure: OperationResult<AuthResponse>.Failure("USER_CREATION_FAILED", string.Join("; ", errors), errors), User: (ApplicationUser?)null);
+                // Identity accepts fewer characters in an address than its format does: not the password's fault.
+                var code = createResult.Errors.Any(error => error.Code is nameof(IdentityErrorDescriber.InvalidUserName) or nameof(IdentityErrorDescriber.InvalidEmail))
+                    ? "EMAIL_NOT_SUPPORTED"
+                    : "USER_CREATION_FAILED";
+                return (Failure: OperationResult<AuthResponse>.Failure(code, string.Join("; ", errors), errors), User: (ApplicationUser?)null);
             }
 
             var accessIsActive = settings.RegistrationMode == ApplicationRegistrationMode.Open;

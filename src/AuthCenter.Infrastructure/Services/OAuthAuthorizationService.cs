@@ -1301,12 +1301,36 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
     }
 
     /// <summary>
-    /// Whether the session was signed out or revoked. A session whose first-party refresh token was
-    /// rotated continues under its replacement, so it has not ended.
+    /// Whether the session was signed out, revoked or expired. A session whose first-party refresh
+    /// token was rotated continues under its replacement, so the last one of the chain decides.
     /// </summary>
-    private async Task<bool> IsSessionEndedAsync(Guid? sessionId, Guid userId, CancellationToken ct) =>
-        sessionId is { } id && await _db.RefreshTokens.AsNoTracking().AnyAsync(
-            token => token.Id == id && token.UserId == userId && token.RevokedAt != null && token.ReplacedByTokenHash == null, ct);
+    private async Task<bool> IsSessionEndedAsync(Guid? sessionId, Guid userId, CancellationToken ct)
+    {
+        if (sessionId is not { } id)
+            return false;
+
+        var sessions = _db.RefreshTokens.AsNoTracking().Where(token => token.UserId == userId);
+        var current = await sessions.Where(token => token.Id == id)
+            .Select(token => new { token.RevokedAt, token.ExpiresAt, token.ReplacedByTokenHash })
+            .FirstOrDefaultAsync(ct);
+        if (current is null)
+            return false;
+
+        // Codes and access tokens live for minutes, so few rotations separate them from the current one.
+        for (var rotation = 0; rotation < MaximumSessionRotations; rotation++)
+        {
+            if (current is null)
+                return true;
+            if (current.ReplacedByTokenHash is not { } replacement)
+                return current.RevokedAt is not null || current.ExpiresAt <= _dateTimeProvider.UtcNow;
+            current = await sessions.Where(token => token.TokenHash == replacement)
+                .Select(token => new { token.RevokedAt, token.ExpiresAt, token.ReplacedByTokenHash })
+                .FirstOrDefaultAsync(ct);
+        }
+        return true;
+    }
+
+    private const int MaximumSessionRotations = 100;
 
     private static TokenAuthentication? SubjectAuthentication(ValidatedAccessToken subject)
     {

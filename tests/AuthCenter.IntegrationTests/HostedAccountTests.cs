@@ -147,6 +147,24 @@ public sealed class HostedAccountTests : IClassFixture<HttpsAuthCenterFactory>
         }
     }
 
+    [Theory]
+    [InlineData("o'hara", null, "EMAIL_NOT_SUPPORTED")]
+    [InlineData("ohara", "Password123", "WEAK_PASSWORD")]
+    public async Task SignUp_TellsAnAddressItCannotUseFromAWeakPassword(string name, string? password, string expected)
+    {
+        using var admin = await CreateAdminClientAsync();
+        var application = await CreateApplicationAsync(admin);
+        using var browser = CreateBrowser();
+
+        var refused = await browser.PostAsJsonAsync("/ui-api/session/register", new RegisterRequest
+        {
+            FullName = "Ana", Email = $"{name}-{Guid.NewGuid():N}@example.com", Password = password ?? TestSecretGenerator.CreatePassword(), ApplicationCode = application.Code
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal(expected, await ErrorCodeAsync(refused));
+    }
+
     [Fact]
     public async Task SignUp_WhereTheEmailMustBeConfirmed_SignsInOnlyAfterTheLinkIsFollowed()
     {
