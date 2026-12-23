@@ -1,6 +1,7 @@
-import type { ApiEnvelope } from "./types";
+import type { ApiEnvelope, SessionResponse } from "./types";
 
 let csrfToken = "";
+let sessionUserId = "";
 let redirectStarted = false;
 
 /** The console administers AuthCenter itself, so it needs a session issued for this application. */
@@ -26,8 +27,10 @@ export class ApiError extends Error {
   }
 }
 
-export function setCsrfToken(value: string): void {
+/** The CSRF token of the session the console was loaded with, and the user that session belongs to. */
+export function setCsrfToken(value: string, userId: string): void {
   csrfToken = value;
+  sessionUserId = userId;
 }
 
 export function getCsrfTokenForTests(): string {
@@ -74,22 +77,34 @@ async function send<T>(path: string, init: RequestInit, mayRenewCsrf: boolean): 
 
 let renewal: Promise<boolean> | null = null;
 
-/** Reads the session again for a fresh CSRF token; concurrent failures share one renewal. */
+/**
+ * Reads the session again for a fresh CSRF token; concurrent failures share one renewal. What the
+ * operator asked for was meant for the user the console was loaded with: when somebody else signed in
+ * from another tab, the request must not be repeated with that person's session.
+ */
 function renewCsrfToken(): Promise<boolean> {
   renewal ??= (async () => {
     try {
-      const response = await fetch("/ui-api/session", { credentials: "same-origin", headers: { Accept: "application/json" } });
-      const token = response.ok ? (await readEnvelope<{ csrfToken?: string }>(response))?.data?.csrfToken : undefined;
-      if (!token) return false;
-      csrfToken = token;
+      const session = await readSession();
+      if (!session?.csrfToken) return false;
+      if (session.user?.id !== sessionUserId)
+        throw new ApiError(409, "SESSION_CHANGED", "La sesión cambió en otra pestaña. Recarga la página para continuar.");
+      csrfToken = session.csrfToken;
       return true;
-    } catch {
-      return false;
     } finally {
       renewal = null;
     }
   })();
   return renewal;
+}
+
+async function readSession(): Promise<Partial<SessionResponse> | null> {
+  try {
+    const response = await fetch("/ui-api/session", { credentials: "same-origin", headers: { Accept: "application/json" } });
+    return response.ok ? (await readEnvelope<Partial<SessionResponse>>(response))?.data ?? null : null;
+  } catch {
+    return null;
+  }
 }
 
 function isSafeMethod(method: string): boolean {
