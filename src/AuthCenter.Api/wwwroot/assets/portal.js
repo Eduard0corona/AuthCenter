@@ -64,10 +64,20 @@ async function refresh() {
 function renderHeader() {
   document.querySelector("#user-name").textContent = profile.fullName || profile.email;
   document.querySelector("#user-email").textContent = profile.email;
+  document.querySelector("#user-avatar").textContent = initials(profile.fullName || profile.email);
   document.querySelector("#admin-link").hidden = !session.user.permissions?.some(value => value.startsWith("AUTHCENTER_"));
 }
 
 function renderOverview(sessions, passkeyItems, applications, consents) {
+  // The one thing worth doing next comes first: a second factor, or nothing when one protects the account.
+  const reinforced = mfa.isEnabled || passkeyItems.length > 0;
+  document.querySelector("#overview-posture").classList.toggle("warn", !reinforced);
+  document.querySelector("#overview-posture").hidden = false;
+  document.querySelector("#posture-title").textContent = reinforced ? "Tu cuenta tiene protección reforzada" : "Refuerza la protección de tu cuenta";
+  document.querySelector("#posture-detail").textContent = reinforced
+    ? "Además de tu forma de iniciar sesión, tu cuenta pide una passkey o un segundo paso de verificación."
+    : "Activa la verificación en dos pasos o agrega una passkey: tu cuenta seguirá protegida aunque alguien conozca tu contraseña.";
+  document.querySelector("#posture-action").hidden = reinforced;
   const grid = document.querySelector("#overview-grid");
   const cards = [
     ["Verificación en dos pasos", mfa.isEnabled ? "Activa" : "Inactiva", "security"],
@@ -386,6 +396,10 @@ function externalLink(url, label) {
   link.rel = "noopener noreferrer";
   link.target = "_blank";
   return link;
+}
+
+function initials(value) {
+  return (value || "").split(/[\s@]+/).filter(Boolean).slice(0, 2).map(part => part[0].toUpperCase()).join("");
 }
 
 function describeAgent(userAgent) {

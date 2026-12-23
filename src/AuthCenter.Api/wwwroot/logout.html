@@ -11,13 +11,15 @@
 <body>
   <main id="main" class="auth-shell">
     <section class="auth-panel" aria-labelledby="page-title">
-      <div class="brand">
-        <div>
-          <strong>AuthCenter</strong>
-          <div class="muted">Identidad segura para tus aplicaciones</div>
+      <div class="auth-content">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5.5c0 4.4-2.9 8.3-7 9.5-4.1-1.2-7-5.1-7-9.5V6z"/><path d="M9 12l2.2 2.2L15 10.3"/></svg></span>
+          <div>
+            <strong>AuthCenter</strong>
+            <div class="muted">Identidad segura para tus aplicaciones</div>
+          </div>
         </div>
-      </div>
-      <div>
+      <div class="auth-heading">
         <h1 id="page-title">Cerrar sesión</h1>
         <p id="logout-description" class="muted">¿Quieres cerrar tu sesión en AuthCenter?</p>
       </div>
@@ -26,6 +28,10 @@
         <button id="logout-cancel" class="secondary" type="button">Seguir conectado</button>
       </div>
       <p id="status" class="status" role="status" aria-live="polite"></p>
+      </div>
+      <footer class="auth-footer">
+        <p class="secure-note"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg> Conexión cifrada · Protegido por AuthCenter</p>
+      </footer>
     </section>
   </main>
 </body>

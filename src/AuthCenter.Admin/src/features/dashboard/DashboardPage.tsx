@@ -4,17 +4,18 @@ import { apiRequest } from "../../api/client";
 import { errorMessage } from "../../api/errors";
 import type { AdminDashboard } from "../../api/types";
 import { useSession } from "../../auth/session";
+import { Icon, type IconName } from "../../components/Icon";
 import { PageHeader } from "../../components/PageHeader";
 import { formatDate } from "../../utils/format";
 
-const modules = [
-  { title: "Usuarios", description: "Directorio, estado y acceso efectivo.", to: "/users", permission: "AUTHCENTER_USERS_READ", accent: "blue" },
-  { title: "Aplicaciones", description: "Configuración, registro y branding.", to: "/applications", permission: "AUTHCENTER_APPLICATIONS_READ", accent: "violet" },
-  { title: "Roles", description: "RBAC, permisos y alcance por aplicación.", to: "/roles", permission: "AUTHCENTER_ROLES_READ", accent: "blue" },
-  { title: "Permisos", description: "Catálogo de capacidades por aplicación.", to: "/permissions", permission: "AUTHCENTER_PERMISSIONS_READ", accent: "emerald" },
-  { title: "System Log", description: "Eventos administrativos y trazabilidad.", to: "/system-log", permission: "AUTHCENTER_AUDIT_LOGS_READ", accent: "amber" },
-  { title: "Event Hooks", description: "Suscripciones, entregas y replay controlado.", to: "/event-hooks", permission: "AUTHCENTER_EVENT_HOOKS_READ", accent: "emerald" },
-  { title: "Gobierno de accesos", description: "Solicitudes, revisiones periódicas y segregación de funciones.", to: "/access-requests", permission: "AUTHCENTER_GOVERNANCE_READ", accent: "violet" }
+const modules: { title: string; description: string; to: string; permission: string; icon: IconName }[] = [
+  { title: "Usuarios", description: "Directorio, estado y acceso efectivo.", to: "/users", permission: "AUTHCENTER_USERS_READ", icon: "users" },
+  { title: "Aplicaciones", description: "Configuración, registro y branding.", to: "/applications", permission: "AUTHCENTER_APPLICATIONS_READ", icon: "apps" },
+  { title: "Roles", description: "RBAC, permisos y alcance por aplicación.", to: "/roles", permission: "AUTHCENTER_ROLES_READ", icon: "role" },
+  { title: "Permisos", description: "Catálogo de capacidades por aplicación.", to: "/permissions", permission: "AUTHCENTER_PERMISSIONS_READ", icon: "permission" },
+  { title: "System Log", description: "Eventos administrativos y trazabilidad.", to: "/system-log", permission: "AUTHCENTER_AUDIT_LOGS_READ", icon: "log" },
+  { title: "Event Hooks", description: "Suscripciones, entregas y replay controlado.", to: "/event-hooks", permission: "AUTHCENTER_EVENT_HOOKS_READ", icon: "hook" },
+  { title: "Gobierno de accesos", description: "Solicitudes, revisiones periódicas y segregación de funciones.", to: "/access-requests", permission: "AUTHCENTER_GOVERNANCE_READ", icon: "review" }
 ];
 
 type Tone = "neutral" | "attention" | "critical";
@@ -57,16 +58,20 @@ export default function DashboardPage() {
           })}</ul> : null}
         </section>
       ) : null}
-      <section className="module-grid" aria-label="Módulos disponibles">
-        {modules.filter((module) => permissions.has(module.permission)).map((module) => (
-          <Link className={`module-card module-card--${module.accent}`} to={module.to} key={module.to}>
-            <span className="module-card__icon" aria-hidden="true">↗</span>
-            <h2>{module.title}</h2><p>{module.description}</p><strong>Abrir módulo</strong>
-          </Link>
-        ))}
+      <section className="module-section" aria-labelledby="module-list">
+        <h2 id="module-list">Módulos</h2>
+        <div className="module-grid">
+          {modules.filter((module) => permissions.has(module.permission)).map((module) => (
+            <Link className="module-card" to={module.to} key={module.to}>
+              <span className="module-card__icon" aria-hidden="true"><Icon name={module.icon} /></span>
+              <span className="module-card__text"><strong>{module.title}</strong><span>{module.description}</span></span>
+              <Icon name="arrow" className="module-card__arrow" />
+            </Link>
+          ))}
+        </div>
       </section>
       <section className="security-note">
-        <div className="security-note__mark" aria-hidden="true">✓</div>
+        <div className="security-note__mark" aria-hidden="true"><Icon name="shield" /></div>
         <div><h2>Frontera de seguridad server-side</h2><p>La consola oculta acciones no autorizadas para reducir ruido, pero ninguna decisión depende del navegador. La API valida de nuevo sesión, CSRF y permisos.</p></div>
       </section>
     </>
