@@ -1,11 +1,24 @@
 let csrfToken = "";
+let sessionUserId = "";
 
-export function setCsrf(value) { csrfToken = value || ""; }
+// The CSRF token of the session this page acts for, and the user that session belongs to. Browsers
+// cache each script on its own, so this export keeps working with older copies of the pages' scripts.
+export function setCsrf(value, userId) {
+  csrfToken = value || "";
+  sessionUserId = userId || "";
+}
 
-export async function api(path, options = {}) {
+// options.anyUser: the request acts on what it carries (credentials, an address, the token of a link
+// or of a sign-in step) and not on the signed-in account, so it may be repeated whoever is signed in.
+export function api(path, { anyUser = false, ...options } = {}) {
+  return send(path, options, csrfToken, () => renewCsrf(anyUser));
+}
+
+async function send(path, options, csrf, renew) {
   const headers = new Headers(options.headers || {});
+  const unsafe = !["GET", "HEAD"].includes((options.method || "GET").toUpperCase());
   if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-  if (csrfToken && !["GET", "HEAD"].includes((options.method || "GET").toUpperCase())) headers.set("X-AuthCenter-CSRF", csrfToken);
+  if (csrf && unsafe) headers.set("X-AuthCenter-CSRF", csrf);
   let response;
   try { response = await fetch(path, { ...options, headers, credentials: "same-origin" }); }
   catch {
@@ -16,6 +29,12 @@ export async function api(path, options = {}) {
   }
   const contentType = response.headers.get("content-type") || "";
   const payload = contentType.includes("json") ? await response.json() : null;
+  // The double-submit cookie is replaced whenever another tab (the portal, the console) reads the
+  // session. The server rejects a stale token before acting, so renew it once and repeat the request.
+  if (renew && unsafe && response.status === 400 && payload?.errorCode === "INVALID_CSRF_TOKEN") {
+    const renewed = await renew();
+    if (renewed) return send(path, options, renewed, null);
+  }
   if (!response.ok) {
     const error = new Error(payload?.message || payload?.error?.message || `Request failed (${response.status})`);
     error.code = payload?.errorCode || payload?.error?.code || "REQUEST_FAILED";
@@ -23,6 +42,26 @@ export async function api(path, options = {}) {
     throw error;
   }
   return payload?.data ?? payload;
+}
+
+let renewal = null;
+
+// A fresh CSRF token, read with the session; requests that fail together share one renewal. What the
+// page asked for was meant for the user it was loaded with: when somebody else signed in from another
+// tab, the request must not be repeated on that person's account. Neither is it when the page does not
+// know its user: it was loaded without a session, or by an older cached script.
+async function renewCsrf(anyUser) {
+  renewal ??= send("/ui-api/session", {}, "", null).catch(() => null).finally(() => { renewal = null; });
+  const session = await renewal;
+  if (!session?.csrfToken) return "";
+  if (sessionUserId && session.user?.id === sessionUserId) setCsrf(session.csrfToken, sessionUserId);
+  else if (!anyUser) {
+    const error = new Error("La sesión cambió en otra pestaña. Recarga la página para continuar.");
+    error.code = "SESSION_CHANGED";
+    error.status = 409;
+    throw error;
+  }
+  return session.csrfToken;
 }
 
 // Resolves a caller-supplied return path and accepts it only when it stays on this origin.
@@ -39,7 +78,7 @@ export function safeLocalPath(value, origin, fallback) {
 export async function requireSessionState() {
   try {
     const session = await api("/ui-api/session");
-    setCsrf(session.csrfToken);
+    setCsrf(session.csrfToken, session.user?.id);
     return session;
   } catch (error) {
     if (error.status === 401) {

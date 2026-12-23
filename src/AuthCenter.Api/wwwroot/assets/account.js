@@ -52,6 +52,7 @@ const confirmForm = document.querySelector("#confirm-form");
 let markReady;
 const ready = new Promise(resolve => { markReady = resolve; });
 
+// The emailed link's token says which account changes, whoever is signed in in this browser.
 passwordForm.addEventListener("submit", async event => {
   event.preventDefault();
   await ready;
@@ -61,7 +62,7 @@ passwordForm.addEventListener("submit", async event => {
   if (newPassword !== document.querySelector("#confirm-password").value) return status(message, "Las contraseñas no coinciden.", "error");
   status(message, "Guardando…");
   try {
-    await api("/api/auth/reset-password", { method: "POST", body: JSON.stringify({ email: emailAddress, token, newPassword }) });
+    await api("/api/auth/reset-password", { method: "POST", anyUser: true, body: JSON.stringify({ email: emailAddress, token, newPassword }) });
     passwordForm.reset();
     passwordForm.hidden = true;
     finish(config.done, "success");
@@ -74,9 +75,9 @@ confirmForm.addEventListener("submit", async event => {
   status(message, "Confirmando…");
   try {
     if (config.kind === "confirm-email")
-      await api("/api/auth/confirm-email", { method: "POST", body: JSON.stringify({ email: emailAddress, token }) });
+      await api("/api/auth/confirm-email", { method: "POST", anyUser: true, body: JSON.stringify({ email: emailAddress, token }) });
     else
-      await api("/api/auth/email-change/confirm", { method: "POST", body: JSON.stringify({ userId, newEmail: emailAddress, token }) });
+      await api("/api/auth/email-change/confirm", { method: "POST", anyUser: true, body: JSON.stringify({ userId, newEmail: emailAddress, token }) });
     confirmForm.hidden = true;
     finish(config.done, "success", config.kind === "confirm-email" ? pendingSignInPath() : null);
   } catch (error) { fail(error); }
@@ -132,7 +133,10 @@ async function loadBranding() {
 async function initialize() {
   await loadBranding();
   // A browser that already holds a session must send its CSRF token even on these pages.
-  try { setCsrf((await api("/ui-api/session")).csrfToken); } catch { /* Not signed in. */ }
+  try {
+    const session = await api("/ui-api/session");
+    setCsrf(session.csrfToken, session.user.id);
+  } catch { /* Not signed in. */ }
 
   if (!config || !token || !emailAddress || (config.kind === "email-change" && !userId)) {
     document.querySelector("#page-title").textContent = "Enlace incompleto";

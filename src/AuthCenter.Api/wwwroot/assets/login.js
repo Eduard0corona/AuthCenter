@@ -149,6 +149,7 @@ loginForm.addEventListener("submit", async event => {
   try {
     const result = await api("/ui-api/session/login", {
       method: "POST",
+      anyUser: true,
       body: JSON.stringify({ email: email.value, password: password.value, applicationCode: application.value })
     });
     await continueSignIn(result);
@@ -167,6 +168,7 @@ passwordChangeForm.addEventListener("submit", async event => {
   try {
     const result = await api("/ui-api/session/forced-change", {
       method: "POST",
+      anyUser: true,
       body: JSON.stringify({ forcedChangePendingToken: passwordChangeToken, newPassword })
     });
     passwordChangeToken = "";
@@ -188,7 +190,7 @@ async function continueSignIn(result) {
   if (result.requiresMfa) return showMfa(result);
   if (result.requiresMfaEnrollment) return startTotpEnrollment(result);
   if (result.requiresPasskeyEnrollment) return showPasskeyEnrollment(result);
-  setCsrf(result.csrfToken);
+  setCsrf(result.csrfToken, result.user.id);
   await finishLogin();
 }
 
@@ -246,7 +248,7 @@ forgotForm.addEventListener("submit", async event => {
   const address = document.querySelector("#forgot-email");
   if (!address.validity.valid) return status(message, "Introduce un correo válido.", "error");
   try {
-    await api("/api/auth/forgot-password", { method: "POST", body: JSON.stringify({ email: address.value, applicationCode: application.value }) });
+    await api("/api/auth/forgot-password", { method: "POST", anyUser: true, body: JSON.stringify({ email: address.value, applicationCode: application.value }) });
     email.value = address.value;
     backToLogin("Si el correo corresponde a una cuenta con contraseña, te enviamos un enlace para restablecerla. Revisa tu bandeja de entrada.", "success");
   } catch (error) { handleSignInError(error); }
@@ -259,7 +261,7 @@ document.querySelector("#magic-link").addEventListener("click", async () => {
     return status(message, "Introduce tu correo para enviarte un enlace de acceso.", "error");
   }
   try {
-    await api("/api/auth/magic-link/request", { method: "POST", body: JSON.stringify({ email: email.value, applicationCode: application.value }) });
+    await api("/api/auth/magic-link/request", { method: "POST", anyUser: true, body: JSON.stringify({ email: email.value, applicationCode: application.value }) });
     savePendingSignIn();
     status(message, "Si el correo tiene acceso a esta aplicación, te enviamos un enlace. Ábrelo en este navegador para continuar aquí.", "success");
   } catch (error) { handleSignInError(error); }
@@ -269,7 +271,7 @@ async function redeemMagicLink(token) {
   if (!token) return showBlocked("El enlace de acceso está incompleto. Pide uno nuevo.");
   status(message, "Verificando tu enlace de acceso…");
   try {
-    const result = await api("/ui-api/session/magic-link", { method: "POST", body: JSON.stringify({ token }) });
+    const result = await api("/ui-api/session/magic-link", { method: "POST", anyUser: true, body: JSON.stringify({ token }) });
     clearPendingSignIn();
     await continueSignIn(result);
   } catch (error) {
@@ -340,6 +342,7 @@ registerForm.addEventListener("submit", async event => {
   try {
     const result = await api("/ui-api/session/register", {
       method: "POST",
+      anyUser: true,
       body: JSON.stringify({ fullName, email: address.value, password: newPassword, applicationCode: application.value })
     });
     email.value = address.value;
@@ -366,6 +369,7 @@ document.querySelector("#register-resend").addEventListener("click", async () =>
   try {
     await api("/api/auth/resend-email-confirmation", {
       method: "POST",
+      anyUser: true,
       body: JSON.stringify({ email: registeredEmail, applicationCode: application.value })
     });
     status(message, "Si tu correo aún no está confirmado, te lo enviamos otra vez.", "success");
@@ -412,7 +416,7 @@ document.querySelector("#mfa-send-email").addEventListener("click", () => sendEm
 
 async function sendEmailCode(again = false) {
   try {
-    await api("/ui-api/session/mfa/email-otp", { method: "POST", body: JSON.stringify({ mfaPendingToken }) });
+    await api("/ui-api/session/mfa/email-otp", { method: "POST", anyUser: true, body: JSON.stringify({ mfaPendingToken }) });
     status(message, again ? "Te enviamos un código nuevo." : "Te enviamos un código a tu correo.", "success");
   } catch (error) { handleSignInError(error); }
 }
@@ -425,6 +429,7 @@ mfaForm.addEventListener("submit", async event => {
   try {
     const result = await api("/ui-api/session/mfa", {
       method: "POST",
+      anyUser: true,
       body: JSON.stringify({
         mfaPendingToken,
         totpCode: !useBackupCode && mfaMethod === "totp" ? code : null,
@@ -434,7 +439,7 @@ mfaForm.addEventListener("submit", async event => {
       })
     });
     mfaPendingToken = "";
-    setCsrf(result.csrfToken);
+    setCsrf(result.csrfToken, result.user.id);
     await finishLogin();
   } catch (error) { handleSignInError(error); }
 });
@@ -446,7 +451,7 @@ async function startTotpEnrollment(result) {
   status(message, "Preparando la verificación en dos pasos…");
   let setup;
   try {
-    setup = await api("/ui-api/session/mfa/enrollment/start", { method: "POST", body: JSON.stringify({ enrollmentToken }) });
+    setup = await api("/ui-api/session/mfa/enrollment/start", { method: "POST", anyUser: true, body: JSON.stringify({ enrollmentToken }) });
   } catch (error) { return handleSignInError(error); }
   const qr = document.querySelector("#totp-qr");
   qr.replaceChildren(qrSvg(setup.totpUri, "Código QR para configurar tu app de autenticación"));
@@ -465,9 +470,9 @@ totpForm.addEventListener("submit", async event => {
   const code = document.querySelector("#totp-code").value.trim();
   if (!/^\d{6}$/.test(code)) return status(message, "Escribe el código de 6 dígitos que muestra la app.", "error");
   try {
-    const result = await api("/ui-api/session/mfa/enrollment/complete", { method: "POST", body: JSON.stringify({ enrollmentToken, totpCode: code }) });
+    const result = await api("/ui-api/session/mfa/enrollment/complete", { method: "POST", anyUser: true, body: JSON.stringify({ enrollmentToken, totpCode: code }) });
     enrollmentToken = "";
-    setCsrf(result.csrfToken);
+    setCsrf(result.csrfToken, result.user.id);
     showBackupCodes(result.backupCodes);
   } catch (error) {
     document.querySelector("#totp-code").value = "";
@@ -508,10 +513,11 @@ async function enrollPasskey() {
   if (!window.PublicKeyCredential) return status(message, "Este navegador no admite passkeys. Usa otro navegador o dispositivo.", "error");
   try {
     status(message, "Sigue las indicaciones de tu dispositivo…");
-    const options = await api("/ui-api/session/passkey/enrollment/options", { method: "POST", body: JSON.stringify({ enrollmentToken }) });
+    const options = await api("/ui-api/session/passkey/enrollment/options", { method: "POST", anyUser: true, body: JSON.stringify({ enrollmentToken }) });
     const credential = await createPasskey(options.publicKey);
     await api("/ui-api/session/passkey/enrollment/complete", {
       method: "POST",
+      anyUser: true,
       body: JSON.stringify({ enrollmentToken, credentialJson: serializeCredential(credential), name: "Passkey" })
     });
     enrollmentToken = "";
@@ -543,11 +549,12 @@ async function signInWithPasskey() {
   try {
     status(message, "Esperando tu passkey…");
     const challenge = await api("/ui-api/session/passkey/options", {
-      method: "POST", body: JSON.stringify({ email: email.value || null, applicationCode: application.value })
+      method: "POST", anyUser: true, body: JSON.stringify({ email: email.value || null, applicationCode: application.value })
     });
     const credential = await getPasskey(challenge.publicKey);
     const result = await api("/ui-api/session/passkey/complete", {
       method: "POST",
+      anyUser: true,
       body: JSON.stringify({ interactionId: challenge.interactionId, credentialJson: serializeCredential(credential) })
     });
     await continueSignIn(result);
@@ -562,7 +569,7 @@ async function signInWithPasskey() {
 async function currentSession() {
   try {
     const session = await api("/ui-api/session");
-    setCsrf(session.csrfToken);
+    setCsrf(session.csrfToken, session.user.id);
     return session;
   } catch { return null; /* An anonymous visit is expected. */ }
 }
@@ -598,6 +605,7 @@ async function federate(hint) {
   try {
     route = await api("/ui-api/session/federation/discover", {
       method: "POST",
+      anyUser: true,
       body: JSON.stringify({ ...hint, ...targetOfSignIn() })
     });
   } catch (error) {
@@ -612,6 +620,7 @@ async function startFederation(provider) {
   try {
     const result = await api("/ui-api/session/federation/start", {
       method: "POST",
+      anyUser: true,
       body: JSON.stringify({
         providerId: provider.id,
         ...targetOfSignIn(),

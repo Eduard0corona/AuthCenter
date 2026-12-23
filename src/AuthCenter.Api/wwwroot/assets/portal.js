@@ -734,7 +734,7 @@ function reauthenticate(purpose, description) {
       try {
         const result = await api("/api/auth/reauth/password", { method: "POST", body: JSON.stringify({ password: field.value, purpose }) });
         close(result.proofToken);
-      } catch (error) { status(feedback, error.status === 429 || error.code === "ACCOUNT_LOCKED" ? errorText(error) : "La contraseña no es correcta.", "error"); }
+      } catch (error) { status(feedback, error.status === 429 || ["ACCOUNT_LOCKED", "SESSION_CHANGED"].includes(error.code) ? errorText(error) : "La contraseña no es correcta.", "error"); }
     };
     passkeyButton.onclick = async () => {
       try {

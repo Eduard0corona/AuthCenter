@@ -14,7 +14,7 @@ catch { pending = null; }
 let signedIn = false;
 try {
   const session = await api("/ui-api/session");
-  setCsrf(session.csrfToken);
+  setCsrf(session.csrfToken, session.user.id);
   signedIn = true;
   const who = session.user.email || session.user.name || "tu cuenta";
   const origin = pending?.clientDisplayName ? ` La solicitud viene de ${pending.clientDisplayName}.` : "";

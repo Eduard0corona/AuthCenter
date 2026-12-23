@@ -196,6 +196,16 @@ export async function signInWithPassword(page, { email, password }, path = "/log
   await page.getByRole("button", { name: "Continuar", exact: true }).click();
 }
 
+/** Signs another user in from a second tab of the same browser: the page keeps what it had loaded. */
+export async function signInInSecondTab(page, { email, password }, applicationCode) {
+  const csrf = (await page.context().cookies()).find(cookie => cookie.name === "__Host-AuthCenter.Csrf");
+  const session = await required(page.request, "POST", "/ui-api/session/login", {
+    data: { email, password, applicationCode },
+    headers: csrf ? { "X-AuthCenter-CSRF": csrf.value } : {}
+  });
+  expect(session.user.email).toBe(email);
+}
+
 export async function expectPortal(page, name = "Ana Prueba") {
   await expect(page).toHaveURL(/\/portal/);
   await expect(page.locator("#user-name")).toHaveText(name);
