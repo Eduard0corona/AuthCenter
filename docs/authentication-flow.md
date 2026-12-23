@@ -232,7 +232,8 @@ API -> POST /oauth/token  grant_type=urn:ietf:params:oauth:grant-type:token-exch
 API -> POST /oauth/introspect token=<token>   (client_secret_basic or client_secret_post)
 
 5. active is true only for the token's client or the APIs of the caller's application, and only
-   while the user and the single sign-on session (sid) behind the token are active.
+   while the user is active and until the single sign-on session (sid) behind the token is signed
+   out or revoked. Its expiry alone does not count, as in /oauth/userinfo and token exchange.
 ```
 
 ## OpenID Connect logout

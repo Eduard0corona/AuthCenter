@@ -134,11 +134,12 @@ public sealed class RateLimitAndCorsTests : IClassFixture<RateLimitedAuthCenterF
     public async Task AddressLimits_CountAnIPv6NetworkAsOneCaller()
     {
         // A subscriber gets a whole /64: counting each of its addresses would be no limit at all.
-        var network = $"2a01:4f8:{Random.Shared.Next(0x1000, 0xFFFF):x}:{Random.Shared.Next(0x1000, 0xFFFF):x}";
+        var site = $"2a01:4f8:{Random.Shared.Next(0x1000, 0xFFFF):x}";
+        var network = $"{site}:1200";
         Assert.NotEqual(StatusCodes.Status429TooManyRequests, await AnonymousTokenRequestAsync($"{network}::1"));
         Assert.NotEqual(StatusCodes.Status429TooManyRequests, await AnonymousTokenRequestAsync($"{network}:aaaa::2"));
         Assert.Equal(StatusCodes.Status429TooManyRequests, await AnonymousTokenRequestAsync($"{network}:bbbb:cccc::3"));
-        Assert.NotEqual(StatusCodes.Status429TooManyRequests, await AnonymousTokenRequestAsync("2a01:4f8:1:2::1"));
+        Assert.NotEqual(StatusCodes.Status429TooManyRequests, await AnonymousTokenRequestAsync($"{site}:1201::1"));
 
         // The IPv4-mapped form is the same IPv4 caller, and its neighbours are others.
         Assert.NotEqual(StatusCodes.Status429TooManyRequests, await AnonymousTokenRequestAsync("198.51.100.7"));
