@@ -35,8 +35,10 @@ approval; each has a step-by-step procedure in
       current configuration intentionally permits only the AuthCenter origin (OPS-07).
 - [ ] Register Paquetenvia: its application, the confidential client `paquetenvia-web-prod` and the
       client secret in its Key Vault, with `scripts/ops/Register-Paquetenvia.ps1` (OPS-16).
-- [ ] Configure outbound email (`Email:*` SMTP settings, sender domain with SPF, DKIM and DMARC).
-      Until then confirmations, magic links and password resets are never delivered (OPS-17).
+- [x] Configure outbound email (`Email:*` SMTP settings, sender domain with SPF, DKIM and DMARC):
+      production sends through Azure Communication Services since 2026-12-23 (OPS-17).
+- [ ] Move outbound email to another provider before Azure Communication Services Email retires on
+      2028-09-30 (OPS-17).
 
 ## Security
 

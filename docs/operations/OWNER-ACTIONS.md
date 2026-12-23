@@ -18,7 +18,7 @@ de cambio quién lo hizo y cuándo (UTC); nunca pegues secretos, cadenas de cone
 | OPS-14 | Publicar los SDK | Cuentas NuGet/npm, entorno protegido, licencia |
 | OPS-15 | Dominio propio de AuthCenter (hecho el 2026-09-27: `authcenter.info`) | Operador de App Service |
 | OPS-16 | Alta de Paquetenvia (aplicación, cliente OAuth y secreto) | Administrador de AuthCenter con MFA; Azure CLI con acceso al Key Vault de Paquetenvia |
-| OPS-17 | Correo saliente de AuthCenter (SMTP) | Cuenta del proveedor de correo, DNS de `authcenter.info`, operador de App Service |
+| OPS-17 | Correo saliente de AuthCenter (hecho el 2026-12-23: Azure Communication Services) | Cuenta del proveedor de correo, DNS de `authcenter.info`, operador de App Service |
 | OPS-18 | Activar la revisión automática con Claude (hecho el 2026-12-22) | Administrador del repositorio con suscripción de Claude |
 | UI-07 | Revisión manual con lectores de pantalla | Persona con NVDA/JAWS/VoiceOver |
 
@@ -248,17 +248,28 @@ desactivados se reactivan a mano, en la consola. Para el ambiente dev, cuando ex
   AuthCenter y regresa con sesión.
 - **Cuentas nuevas:** las personas sin cuenta usan "Crear cuenta" en ese mismo login, confirman su
   correo y regresan a Paquetenvia.
-- **Depende de OPS-17:** sin correo saliente, las cuentas nuevas no reciben la confirmación ni el
-  enlace mágico, y no pueden entrar.
+- **Depende de OPS-17** (hecho): sin correo saliente, las cuentas nuevas no reciben la confirmación ni
+  el enlace mágico, y no pueden entrar.
 
 ## OPS-17 · Correo saliente de AuthCenter
+
+**Hecho:** el 2026-12-23 producción envía con Azure Communication Services Email, y el propietario
+recibió el correo de "¿Olvidaste tu contraseña?". Quedan dos fechas por vigilar:
+
+- **Caducidad del secreto.** La contraseña SMTP es un secreto de cliente de la aplicación de Microsoft
+  Entra asociada al *SMTP Username*. Cuando caduca, dejan de salir correos. Antes de esa fecha, crea
+  otro secreto en la aplicación, guárdalo como versión nueva de `authcenter-smtp-password` en el Key
+  Vault, pulsa *Pull reference values* en el App Service, repite la comprobación y borra el anterior.
+- **Retirada del servicio.** Microsoft retira Azure Communication Services Email el 2028-09-30
+  ([guía](https://learn.microsoft.com/en-us/azure/communication-services/acs-retirement-and-breaking-changes-guide)).
+  Para cambiar de proveedor bastan las variables de abajo y los registros SPF, DKIM y DMARC.
 
 Sin SMTP, AuthCenter encola los correos pero no puede enviarlos: se agotan los reintentos y quedan
 como dead letters. Eso afecta confirmaciones de correo, enlaces mágicos, restablecimientos de
 contraseña, invitaciones, códigos por correo y avisos de seguridad. La configuración de ejemplo no
-trae servidor, y hasta ahora el despliegue no documentaba uno.
+trae servidor. Para configurar otro proveedor:
 
-1. Contrata un proveedor SMTP, por ejemplo Azure Communication Services Email, SendGrid o Mailgun.
+1. Contrata un proveedor SMTP, por ejemplo SendGrid o Mailgun.
    Verifica en él el dominio `authcenter.info` y publica en su DNS los registros SPF, DKIM y DMARC
    que indique. Sin ellos, los correos llegan a spam o se rechazan.
 2. Guarda la contraseña o clave SMTP en el Key Vault de AuthCenter y da a la identidad del App
@@ -277,6 +288,9 @@ trae servidor, y hasta ahora el despliegue no documentaba uno.
 
    Usa el puerto 587 (STARTTLS). El cliente SMTP de .NET no habla TLS implícito, así que el puerto
    465 no funciona.
+   Con Azure Communication Services: servidor `smtp.azurecomm.net`, usuario el *SMTP Username* del
+   recurso y remitente uno de los *MailFrom addresses* del dominio. La aplicación de Entra necesita el
+   rol `Communication and Email Service Owner` sobre el recurso.
 4. Espera a que la app se reinicie y a que la referencia de Key Vault indique `Resolved`.
 - **Comprobación:** en `https://authcenter.info/login`, "¿Olvidaste tu contraseña?" con tu cuenta
   entrega el correo, y su enlace abre `https://authcenter.info`. El log registra

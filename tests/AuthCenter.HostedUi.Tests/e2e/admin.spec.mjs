@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { adminToken, call, createApplication, newEmail, newPassword, signInWithPassword } from "./support.mjs";
+import { adminToken, call, createApplication, newEmail, newPassword, signInInSecondTab, signInWithPassword } from "./support.mjs";
 
 // The administration console (/admin-v2, the Vite build in src/AuthCenter.Admin/dist) against the
 // real API: sessions, CSRF, contracts and permissions are the server's, not mocks.
@@ -125,6 +125,31 @@ test("keeps working after another tab replaced the CSRF token", async ({ page })
   await page.getByLabel("Nombre visible").fill("Tras renovar CSRF");
   await page.getByRole("button", { name: "Crear atributo" }).click();
   await expect(page).toHaveURL(/\/admin-v2\/profile-schema\/[0-9a-f-]{36}$/);
+});
+
+test("what one administrator asked for is not done as another who signed in from a second tab", async ({ page, request }) => {
+  // Another administrator, whose permissions would allow the same change.
+  const applications = await call(request, "GET", "/api/applications?page=1&pageSize=100", { token });
+  const authCenter = applications.data.items.find(item => item.code === "AUTHCENTER");
+  const roles = await call(request, "GET", `/api/roles?applicationSystemId=${authCenter.id}&pageSize=100`, { token });
+  const superAdmin = roles.data.items.find(role => role.name === "SuperAdmin");
+  const other = { email: newEmail("other-admin"), password: newPassword() };
+  const user = await call(request, "POST", "/api/users", {
+    token,
+    data: { fullName: "Eva Administradora", email: other.email, password: other.password, isTemporaryPassword: false, applicationSystemId: authCenter.id, grantApplicationAccess: true, roleIds: [superAdmin.id] }
+  });
+  expect(user.ok).toBe(true);
+
+  await openConsole(page, "/admin-v2/profile-schema/new");
+  const key = `e2e_other_${randomBytes(3).toString("hex")}`;
+  await page.getByLabel("Clave").fill(key);
+  await page.getByLabel("Nombre visible").fill("Pedido por otra persona");
+  await signInInSecondTab(page, other, "AUTHCENTER");
+  await page.getByRole("button", { name: "Crear atributo" }).click();
+
+  await expect(page.getByText("La sesión cambió en otra pestaña. Recarga la página para continuar.")).toBeVisible();
+  const schema = await call(request, "GET", "/api/profile-schema", { token });
+  expect(schema.data.some(definition => definition.key === key)).toBe(false);
 });
 
 test("lists the users waiting for access approval", async ({ page, request }) => {
