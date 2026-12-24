@@ -35,6 +35,8 @@ public static class RateLimitingExtensions
     public const string FederationCallback = "federation-callback";
     public const string OAuthAuthorize = "oauth-authorize";
     public const string SamlIdentityProvider = "saml-idp";
+    public const string PhonePairing = "phone-pairing";
+    public const string PhoneDevice = "phone-device";
 
     private static RateLimitRule PerIp(int permits, TimeSpan window) => new(RateLimitDimension.Ip, permits, window);
     private static RateLimitRule PerAccount(int permits, TimeSpan window) => new(RateLimitDimension.Account, permits, window);
@@ -66,6 +68,8 @@ public static class RateLimitingExtensions
             [MagicLinkVerify] = [PerIp(10, TimeSpan.FromMinutes(1))],
             [SendMfaEmailOtp] = [PerIp(3, TimeSpan.FromMinutes(5))],
             [MfaEmailOtpEnable] = [PerIp(5, TimeSpan.FromMinutes(1))],
+            [PhonePairing] = [PerIp(5, TimeSpan.FromMinutes(1))],
+            [PhoneDevice] = [PerIp(30, TimeSpan.FromMinutes(1))],
             // Home realm discovery answers per email; the account budget limits probing one address.
             [FederationDiscover] = [PerIp(30, TimeSpan.FromMinutes(1)), PerAccount(10, TimeSpan.FromMinutes(1))],
             [FederationStart] = [PerIp(20, TimeSpan.FromMinutes(1))],

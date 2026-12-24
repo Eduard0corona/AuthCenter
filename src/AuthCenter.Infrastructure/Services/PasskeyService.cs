@@ -95,8 +95,9 @@ public sealed class PasskeyService : IPasskeyService
         {
             result = await _signIn.PerformPasskeyAttestationAsync(request.CredentialJson);
         }
-        catch (Exception exception) when (exception is PasskeyException or JsonException or FormatException)
+        catch (Exception exception) when (exception is PasskeyException or JsonException or FormatException or InvalidOperationException)
         {
+            // InvalidOperationException: this browser has no ceremony under way.
             await _audit.LogAsync("PASSKEY_REGISTRATION_FAILED", userId, ipAddress: ipAddress, userAgent: userAgent, ct: ct);
             return OperationResult<PasskeyCredentialDto>.Failure("INVALID_PASSKEY_ATTESTATION", "Passkey attestation is invalid, expired, or belongs to another ceremony.");
         }
@@ -221,6 +222,32 @@ public sealed class PasskeyService : IPasskeyService
         await _users.RecordSignInAsync(_db, user, _clock.UtcNow, ct);
         await _audit.LogAsync("PASSKEY_LOGIN_SUCCESS", user.Id, app.Code, "Passkey", Encode(assertion.Passkey.CredentialId), ipAddress, userAgent, new { phishingResistant = true, userVerified = assertion.Passkey.IsUserVerified }, ct);
         return await _sessions.IssueAsync(user, app.Id, app.Code, ipAddress, userAgent, authentication: AuthenticationContext.Passkey, ct: ct);
+    }
+
+    public async Task<JsonElement?> GetAssertionOptionsAsync(Guid userId, CancellationToken ct = default)
+    {
+        var user = await _users.FindByIdAsync(userId.ToString());
+        if (user is null || !user.IsActive || (await _users.GetPasskeysAsync(user)).Count == 0)
+            return null;
+        return JsonSerializer.Deserialize<JsonElement>(await _signIn.MakePasskeyRequestOptionsAsync(user));
+    }
+
+    public async Task<bool> VerifyAssertionAsync(Guid userId, string credentialJson, CancellationToken ct = default)
+    {
+        if (!LooksLikeCredentialJson(credentialJson))
+            return false;
+        PasskeyAssertionResult<ApplicationUser> assertion;
+        try
+        {
+            assertion = await _signIn.PerformPasskeyAssertionAsync(credentialJson);
+        }
+        catch (Exception exception) when (exception is PasskeyException or JsonException or FormatException or InvalidOperationException)
+        {
+            // InvalidOperationException: this browser has no ceremony under way.
+            return false;
+        }
+        return assertion.Succeeded && assertion.User?.Id == userId && assertion.Passkey is { IsUserVerified: true } &&
+            (await _users.AddOrUpdatePasskeyAsync(assertion.User, assertion.Passkey)).Succeeded;
     }
 
     private static PasskeyCredentialDto Map(UserPasskeyInfo passkey) => new()

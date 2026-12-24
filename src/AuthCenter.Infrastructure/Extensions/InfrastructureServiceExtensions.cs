@@ -202,6 +202,7 @@ public static class InfrastructureServiceExtensions
         services.AddHostedService<Services.Governance.GovernanceMaintenanceService>();
         services.AddScoped<IPasskeyService, PasskeyService>();
         services.AddSingleton<IPushNotificationSender, WebPushNotificationSender>();
+        services.AddScoped<IApprovalDeviceService, ApprovalDeviceService>();
         services.AddScoped<IReauthenticationService, ReauthenticationService>();
         services.AddScoped<IAuthenticationRiskService, AuthenticationRiskService>();
         services.AddScoped<IFederationService, FederationService>();

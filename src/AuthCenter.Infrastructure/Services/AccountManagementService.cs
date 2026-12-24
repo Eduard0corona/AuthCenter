@@ -349,6 +349,7 @@ public class AccountManagementService : IAccountManagementService
             return OperationResult.Failure("DELETE_ACCOUNT_FAILED", string.Join(", ", updated.Errors.Select(error => error.Description)));
         // As when an administrator deletes the account: a deleted user owns nothing and asks for nothing.
         _db.ApplicationOwners.RemoveRange(await _db.ApplicationOwners.Where(owner => owner.UserId == userId).ToListAsync(ct));
+        await _db.RemoveApprovalDevicesAsync(userId, ct);
         foreach (var pending in await _db.AccessRequests.Where(item => item.UserId == userId && item.Status == AccessRequestStatus.Pending).ToListAsync(ct))
         {
             pending.Status = AccessRequestStatus.Cancelled;
