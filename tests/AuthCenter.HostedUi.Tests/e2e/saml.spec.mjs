@@ -78,6 +78,9 @@ test("the portal opens the SAML application, and its next request needs no sign-
   expect(unsolicited).not.toContain("InResponseTo=");
   expect(textOf(unsolicited, "NameID")).toBe(user.email);
 
+  // The post is seen before its page opens, and that navigation would interrupt the next one.
+  await expect(page.getByRole("heading", { name: "Aplicación SAML" })).toBeVisible();
+
   // The browser session answers the application's own request without the login.
   const requestId = `_${randomBytes(16).toString("hex")}`;
   // The answer is a page that posts itself at once: waiting for its load event races that post.
