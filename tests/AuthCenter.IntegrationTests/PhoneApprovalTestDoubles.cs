@@ -33,24 +33,31 @@ public sealed class PhoneApprovalFactory : HttpsAuthCenterFactory
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
+        builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(VapidSettings().Select(item => KeyValuePair.Create(item.Key, (string?)item.Value))));
+        builder.ConfigureServices(services => UseDoubles(services, Push, Clock));
+    }
+
+    public static IReadOnlyDictionary<string, string> VapidSettings()
+    {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var parameters = key.ExportParameters(includePrivateParameters: true);
-        builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+        return new Dictionary<string, string>
         {
             ["PhoneApproval:VapidSubject"] = "mailto:security@example.com",
             ["PhoneApproval:VapidPublicKey"] = Base64UrlEncoder.Encode([0x04, .. parameters.Q.X!, .. parameters.Q.Y!]),
             ["PhoneApproval:VapidPrivateKey"] = Base64UrlEncoder.Encode(parameters.D!)
-        }));
-        builder.ConfigureServices(services =>
-        {
-            services.RemoveAll<IPushNotificationSender>();
-            services.AddSingleton<IPushNotificationSender>(Push);
-            services.RemoveAll<IDateTimeProvider>();
-            services.AddSingleton<IDateTimeProvider>(Clock);
-            services.RemoveAll<IPasskeyService>();
-            services.AddScoped<PasskeyService>();
-            services.AddScoped<IPasskeyService>(provider => new FakePasskeys(provider.GetRequiredService<PasskeyService>()));
-        });
+        };
+    }
+
+    public static void UseDoubles(IServiceCollection services, FakePushSender push, OffsetClock clock)
+    {
+        services.RemoveAll<IPushNotificationSender>();
+        services.AddSingleton<IPushNotificationSender>(push);
+        services.RemoveAll<IDateTimeProvider>();
+        services.AddSingleton<IDateTimeProvider>(clock);
+        services.RemoveAll<IPasskeyService>();
+        services.AddScoped<PasskeyService>();
+        services.AddScoped<IPasskeyService>(provider => new FakePasskeys(provider.GetRequiredService<PasskeyService>()));
     }
 
     public HttpClient CreateBrowser() => CreateClient(new WebApplicationFactoryClientOptions

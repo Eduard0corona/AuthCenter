@@ -37,6 +37,8 @@ public static class RateLimitingExtensions
     public const string SamlIdentityProvider = "saml-idp";
     public const string PhonePairing = "phone-pairing";
     public const string PhoneDevice = "phone-device";
+    public const string PhoneApprovalStart = "phone-approval-start";
+    public const string PhoneApprovalStatus = "phone-approval-status";
 
     private static RateLimitRule PerIp(int permits, TimeSpan window) => new(RateLimitDimension.Ip, permits, window);
     private static RateLimitRule PerAccount(int permits, TimeSpan window) => new(RateLimitDimension.Account, permits, window);
@@ -70,6 +72,9 @@ public static class RateLimitingExtensions
             [MfaEmailOtpEnable] = [PerIp(5, TimeSpan.FromMinutes(1))],
             [PhonePairing] = [PerIp(5, TimeSpan.FromMinutes(1))],
             [PhoneDevice] = [PerIp(30, TimeSpan.FromMinutes(1))],
+            [PhoneApprovalStart] = [PerIp(10, TimeSpan.FromMinutes(1))],
+            // Asked every two seconds by each browser that waits, and an office shares its address.
+            [PhoneApprovalStatus] = [PerIp(300, TimeSpan.FromMinutes(1))],
             // Home realm discovery answers per email; the account budget limits probing one address.
             [FederationDiscover] = [PerIp(30, TimeSpan.FromMinutes(1)), PerAccount(10, TimeSpan.FromMinutes(1))],
             [FederationStart] = [PerIp(20, TimeSpan.FromMinutes(1))],

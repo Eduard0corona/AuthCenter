@@ -23,11 +23,21 @@ public sealed record AuthenticationContext(IReadOnlyList<string> Methods, Authen
         AuthenticationAssuranceLevel.PhishingResistant);
 
     /// <summary>A primary method completed with a one-time second factor.</summary>
-    public static AuthenticationContext WithSecondFactor(string? primaryMethod) => new(
+    public static AuthenticationContext WithSecondFactor(string? primaryMethod) =>
+        With(primaryMethod, DomainConstants.AuthenticationMethods.OneTimePassword);
+
+    /// <summary>
+    /// A primary method completed by approving on a linked phone. The passkey was used on another
+    /// device, so nothing ties it to the page that signs in: it is not phishing resistant.
+    /// </summary>
+    public static AuthenticationContext WithPhoneApproval(string? primaryMethod) =>
+        With(primaryMethod, DomainConstants.AuthenticationMethods.MultipleChannel);
+
+    private static AuthenticationContext With(string? primaryMethod, string secondFactor) => new(
         new[]
         {
             primaryMethod ?? DomainConstants.AuthenticationMethods.Password,
-            DomainConstants.AuthenticationMethods.OneTimePassword,
+            secondFactor,
             DomainConstants.AuthenticationMethods.MultiFactor
         }.Distinct(StringComparer.Ordinal).ToArray(),
         AuthenticationAssuranceLevel.Mfa);

@@ -203,6 +203,7 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<IPasskeyService, PasskeyService>();
         services.AddSingleton<IPushNotificationSender, WebPushNotificationSender>();
         services.AddScoped<IApprovalDeviceService, ApprovalDeviceService>();
+        services.AddScoped<IPhoneApprovalService, PhoneApprovalService>();
         services.AddScoped<IReauthenticationService, ReauthenticationService>();
         services.AddScoped<IAuthenticationRiskService, AuthenticationRiskService>();
         services.AddScoped<IFederationService, FederationService>();

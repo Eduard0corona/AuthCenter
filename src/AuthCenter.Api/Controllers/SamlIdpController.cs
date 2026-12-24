@@ -101,7 +101,7 @@ public sealed class SamlIdpController : ControllerBase
     [Authorize(AuthenticationSchemes = AuthenticationSchemes.UiCookie)]
     [EnableRateLimiting(RateLimitingExtensions.Login)]
     [HttpPost("interactions/{interactionId}/step-up")]
-    public async Task<IActionResult> BeginStepUp(string interactionId, [FromServices] IAuthService auth, [FromServices] IMfaService mfa, CancellationToken ct)
+    public async Task<IActionResult> BeginStepUp(string interactionId, [FromServices] IAuthService auth, [FromServices] MfaStep mfaStep, CancellationToken ct)
     {
         var caller = HostedLoginCaller();
         if (caller.UserId is null)
@@ -114,7 +114,7 @@ public sealed class SamlIdpController : ControllerBase
         var result = await auth.BeginStepUpAsync(caller.UserId.Value, requirement.Data.ApplicationCode, required, requirement.Data.PrimaryMethod, caller.IpAddress, caller.UserAgent, ct);
         return result.ErrorCode switch
         {
-            "MFA_REQUIRED" => Ok(ApiResponse<object>.Ok(new { stepUpRequired = true, requiresMfa = true, mfaPendingToken = result.Message, mfaMethod = (await mfa.GetStatusAsync(caller.UserId.Value, ct)).Method == nameof(MfaMethod.EmailOtp) ? "email" : "totp" })),
+            "MFA_REQUIRED" => Ok(ApiResponse<object>.Ok(await mfaStep.DescribeAsync(result.Message, stepUp: true, ct))),
             "MFA_SETUP_REQUIRED" => Ok(ApiResponse<object>.Ok(new { stepUpRequired = true, requiresMfaEnrollment = true, enrollmentToken = result.Message })),
             "PASSKEY_ENROLLMENT_REQUIRED" => Ok(ApiResponse<object>.Ok(new { stepUpRequired = true, requiresPasskeyEnrollment = true, enrollmentToken = result.Message })),
             _ => BadRequest(ApiResponse<object>.Fail(result.ErrorCode, result.Message))

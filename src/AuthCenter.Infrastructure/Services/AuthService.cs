@@ -36,6 +36,7 @@ public class AuthService : IAuthService
     private readonly IEmailService _emailService;
     private readonly IActionLinkService _actionLinkService;
     private readonly IMfaService _mfaService;
+    private readonly IPhoneApprovalService _phoneApproval;
     private readonly ITransientStateStore _transientState;
     private readonly MfaSettings _mfaSettings;
     private readonly AuthCenterDbContext _db;
@@ -61,6 +62,7 @@ public class AuthService : IAuthService
         IEmailService emailService,
         IActionLinkService actionLinkService,
         IMfaService mfaService,
+        IPhoneApprovalService phoneApproval,
         ITransientStateStore transientState,
         IOptions<MfaSettings> mfaSettings,
         AuthCenterDbContext db,
@@ -85,6 +87,7 @@ public class AuthService : IAuthService
         _emailService = emailService;
         _actionLinkService = actionLinkService;
         _mfaService = mfaService;
+        _phoneApproval = phoneApproval;
         _transientState = transientState;
         _mfaSettings = mfaSettings.Value;
         _db = db;
@@ -583,7 +586,7 @@ public class AuthService : IAuthService
         // A pending sign-in allows a few attempts, so a mistyped code does not mean typing the
         // password again; it is spent by the first success or by the last failed attempt.
         var stepExpiry = _dateTimeProvider.UtcNow.AddSeconds(_mfaSettings.MfaTokenExpirySeconds);
-        if (await _transientState.IsConsumedAsync(SingleUsePurposes.Mfa, pending.TokenId, ct))
+        if (await _transientState.IsConsumedAsync(MfaStatePurposes.SignInStep, pending.TokenId, ct))
             return OperationResult<AuthResponse>.Failure("TOKEN_ALREADY_USED", "MFA token has already been used.");
 
         var user = await _userManager.FindByIdAsync(pending.UserId.ToString());
@@ -630,15 +633,18 @@ public class AuthService : IAuthService
             }
         }
 
+        var approvedOnPhone = !verified && request.PhoneApproval && await _phoneApproval.TakeApprovalAsync(pending.TokenId, ct);
+        verified |= approvedOnPhone;
+
         if (!verified)
         {
             if (attempt >= MaximumMfaAttempts)
-                await _transientState.TryConsumeAsync(SingleUsePurposes.Mfa, pending.TokenId, stepExpiry, ct);
+                await _transientState.TryConsumeAsync(MfaStatePurposes.SignInStep, pending.TokenId, stepExpiry, ct);
             await _auditService.LogAsync("MFA_VERIFY_FAILED", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { attempts = attempt }, ct);
             return OperationResult<AuthResponse>.Failure("INVALID_MFA_CODE", "The MFA code is invalid.");
         }
 
-        if (!await _transientState.TryConsumeAsync(SingleUsePurposes.Mfa, pending.TokenId, stepExpiry, ct))
+        if (!await _transientState.TryConsumeAsync(MfaStatePurposes.SignInStep, pending.TokenId, stepExpiry, ct))
             return OperationResult<AuthResponse>.Failure("TOKEN_ALREADY_USED", "MFA token has already been used.");
 
         await SecondFactorAttempts.ClearAsync(_transientState, user.Id, ct);
@@ -677,7 +683,8 @@ public class AuthService : IAuthService
         if (request.TrustDevice)
             deviceToken = await CreateTrustedDeviceAsync(user.Id, userAgent, ct);
 
-        return await BuildAuthResponseAsync(user, appSystem.Id, appSystem.Code, ipAddress, userAgent, deviceToken, AuthenticationContext.WithSecondFactor(pending.PrimaryMethod), ct);
+        return await BuildAuthResponseAsync(user, appSystem.Id, appSystem.Code, ipAddress, userAgent, deviceToken,
+            approvedOnPhone ? AuthenticationContext.WithPhoneApproval(pending.PrimaryMethod) : AuthenticationContext.WithSecondFactor(pending.PrimaryMethod), ct);
     }
 
     /// <summary>A new password also ends the devices that skip the second factor after the old one.</summary>
@@ -1133,7 +1140,7 @@ public class AuthService : IAuthService
         if (pending is null)
             return OperationResult.Failure("INVALID_MFA_TOKEN", "MFA token is invalid or expired.");
 
-        if (await _transientState.IsConsumedAsync(SingleUsePurposes.Mfa, pending.TokenId, ct))
+        if (await _transientState.IsConsumedAsync(MfaStatePurposes.SignInStep, pending.TokenId, ct))
             return OperationResult.Failure("TOKEN_ALREADY_USED", "MFA token has already been used.");
 
         var sent = await _mfaService.SendMfaEmailOtpAsync(pending.UserId, pending.TokenId, ct);
@@ -1371,7 +1378,6 @@ public class AuthService : IAuthService
 
     private static class SingleUsePurposes
     {
-        public const string Mfa = "mfa";
         public const string ForcedChange = "forced_change";
         public const string MagicLink = "magic_link";
     }

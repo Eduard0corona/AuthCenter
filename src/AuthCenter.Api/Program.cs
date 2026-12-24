@@ -67,6 +67,7 @@ try
     // CurrentUserService
     builder.Services.AddHttpContextAccessor();
     builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
+    builder.Services.AddScoped<MfaStep>();
 
     // JWT Authentication. The key ring is validated here so that a bad key fails startup rather
     // than the first request that needs to sign or verify a token.

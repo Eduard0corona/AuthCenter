@@ -54,6 +54,7 @@ public sealed class SingleSignOnPolicyTests : IClassFixture<HttpsAuthCenterFacto
 
         var stepUp = await ReadDataAsync(await PostAsync(browser, csrf, $"/oauth/interactions/{interactionId}/step-up", null));
         Assert.True(stepUp.GetProperty("requiresMfa").GetBoolean());
+        Assert.False(stepUp.GetProperty("phoneApproval").GetBoolean());
         var verified = await PostAsync(browser, csrf, "/ui-api/session/mfa", new VerifyMfaRequest
         {
             MfaPendingToken = stepUp.GetProperty("mfaPendingToken").GetString()!,

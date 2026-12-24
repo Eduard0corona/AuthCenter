@@ -10,10 +10,11 @@ public class VerifyMfaRequestValidator : AbstractValidator<VerifyMfaRequest>
         RuleFor(x => x.MfaPendingToken).NotEmpty();
 
         RuleFor(x => x)
-            .Must(x => !string.IsNullOrWhiteSpace(x.TotpCode) ||
+            .Must(x => x.PhoneApproval ||
+                !string.IsNullOrWhiteSpace(x.TotpCode) ||
                 !string.IsNullOrWhiteSpace(x.BackupCode) ||
                 !string.IsNullOrWhiteSpace(x.EmailOtpCode))
-            .WithMessage("Either TotpCode, BackupCode, or EmailOtpCode is required.");
+            .WithMessage("Either TotpCode, BackupCode, EmailOtpCode, or PhoneApproval is required.");
 
         When(x => !string.IsNullOrWhiteSpace(x.TotpCode), () =>
         {

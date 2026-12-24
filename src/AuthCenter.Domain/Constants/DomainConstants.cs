@@ -106,6 +106,9 @@ public static class DomainConstants
         public const string OneTimePassword = "otp";
         public const string MultiFactor = "mfa";
 
+        /// <summary>A second communication channel took part: the sign-in was approved on a linked phone.</summary>
+        public const string MultipleChannel = "mca";
+
         /// <summary>Proof of possession of a key: a user-verified passkey (WebAuthn).</summary>
         public const string ProofOfPossession = "pop";
 

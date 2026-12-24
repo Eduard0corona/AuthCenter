@@ -175,7 +175,7 @@ public class OAuthController : ControllerBase
     [Authorize(AuthenticationSchemes = AuthenticationSchemes.UiCookie)]
     [EnableRateLimiting(RateLimitingExtensions.Login)]
     [HttpPost("interactions/{interactionId}/step-up")]
-    public async Task<IActionResult> BeginStepUp(string interactionId, [FromServices] IMfaService mfa, CancellationToken ct)
+    public async Task<IActionResult> BeginStepUp(string interactionId, [FromServices] MfaStep mfaStep, CancellationToken ct)
     {
         var caller = CurrentCaller();
         if (caller.UserId is null) return Unauthorized();
@@ -190,7 +190,7 @@ public class OAuthController : ControllerBase
             caller.UserId.Value, requirement.Data.ApplicationCode, required, requirement.Data.PrimaryMethod, caller.IpAddress, caller.UserAgent, ct);
         return result.ErrorCode switch
         {
-            "MFA_REQUIRED" => Ok(ApiResponse<object>.Ok(new { stepUpRequired = true, requiresMfa = true, mfaPendingToken = result.Message, mfaMethod = (await mfa.GetStatusAsync(caller.UserId.Value, ct)).Method == nameof(MfaMethod.EmailOtp) ? "email" : "totp" })),
+            "MFA_REQUIRED" => Ok(ApiResponse<object>.Ok(await mfaStep.DescribeAsync(result.Message, stepUp: true, ct))),
             // The hosted login enrolls the missing factor in place, then completes the same request.
             "MFA_SETUP_REQUIRED" => Ok(ApiResponse<object>.Ok(new { stepUpRequired = true, requiresMfaEnrollment = true, enrollmentToken = result.Message })),
             "PASSKEY_ENROLLMENT_REQUIRED" => Ok(ApiResponse<object>.Ok(new { stepUpRequired = true, requiresPasskeyEnrollment = true, enrollmentToken = result.Message })),
