@@ -2,6 +2,7 @@ import {
   api, copyText, createPasskey, downloadText, formatDate, getPasskey, groupSecret, passkeyErrorMessage,
   passwordProblem, requireSessionState, serializeCredential, signOut, status
 } from "./shared.js";
+import { describeAgent } from "./agent.js";
 import { qrSvg } from "./qr.js";
 
 const message = document.querySelector("#status");
@@ -408,13 +409,6 @@ function externalLink(url, label) {
 
 function initials(value) {
   return (value || "").split(/[\s@]+/).filter(Boolean).slice(0, 2).map(part => part[0].toUpperCase()).join("");
-}
-
-function describeAgent(userAgent) {
-  if (!userAgent) return "Sesión";
-  const browser = /Edg\//.test(userAgent) ? "Edge" : /Chrome\//.test(userAgent) ? "Chrome" : /Firefox\//.test(userAgent) ? "Firefox" : /Safari\//.test(userAgent) ? "Safari" : "Navegador";
-  const system = /Windows/.test(userAgent) ? "Windows" : /Android/.test(userAgent) ? "Android" : /iPhone|iPad/.test(userAgent) ? "iOS" : /Mac OS X/.test(userAgent) ? "macOS" : /Linux/.test(userAgent) ? "Linux" : "";
-  return system ? `${browser} en ${system}` : browser;
 }
 
 // --- Actions -------------------------------------------------------------------------------

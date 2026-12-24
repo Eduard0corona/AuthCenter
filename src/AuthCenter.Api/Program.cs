@@ -435,6 +435,8 @@ try
             ctx.Request.Path.Equals("/logout.html") ||
             ctx.Request.Path.StartsWithSegments("/portal") ||
             ctx.Request.Path.Equals("/portal.html") ||
+            ctx.Request.Path.Equals("/device") ||
+            ctx.Request.Path.Equals("/device.html") ||
             ctx.Request.Path.StartsWithSegments("/admin-v2") ||
             ctx.Request.Path.StartsWithSegments("/ui"))
         {
@@ -525,6 +527,12 @@ try
     app.MapGet("/portal", () => Results.File(
         Path.Combine(app.Environment.WebRootPath, "portal.html"),
         "text/html; charset=utf-8"));
+    // Opened by the portal's QR code, by the notifications of a linked phone and from its home screen.
+    app.MapGet("/device", (HttpContext context) =>
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.File(Path.Combine(app.Environment.WebRootPath, "device.html"), "text/html; charset=utf-8");
+    });
     // Pages that emailed links open when ActionLinks points at AuthCenter itself.
     foreach (var path in HostedPages.ActionPaths)
     {
