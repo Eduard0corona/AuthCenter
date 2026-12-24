@@ -250,6 +250,8 @@ export async function openPhone(browser, options = {}) {
   const context = await browser.newContext({ ...devices["Pixel 7"], baseURL, locale: "es-ES", permissions: ["notifications"], ...options });
   await context.addInitScript(() => {
     if (!("PushManager" in window)) return;
+    // The headless shell of some Chromium versions says "denied" here although the context was granted it.
+    Object.defineProperty(Notification, "permission", { get: () => "granted" });
     PushManager.prototype.getSubscription = async () => {
       const saved = JSON.parse(localStorage.getItem("push") ?? "null");
       return saved && {
