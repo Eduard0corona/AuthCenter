@@ -77,8 +77,10 @@ test("a phone is linked from the portal with the QR code and unlinked again", as
   await expect(statusOf(page)).toContainText("Teléfono de Ana");
   await expect(page.locator("#phones-list")).toContainText("Teléfono de Ana");
 
-  page.once("dialog", dialog => dialog.accept());
+  const portalWarning = page.waitForEvent("dialog").then(async dialog => { await dialog.accept(); return dialog.message(); });
   await page.locator("#phones-list").getByRole("button", { name: "Desvincular" }).click();
+  // The passkey the phone created still signs in, which matters if the phone was lost.
+  expect(await portalWarning).toContain("passkey");
   await expect(page.locator("#phones-list")).toContainText("No tienes teléfonos vinculados.");
   await signOut(page);
   await signInWithPassword(page, user, loginPath());
@@ -103,11 +105,24 @@ test("a phone is linked by typing the code", async ({ request, browser }) => {
 test("a phone linked before confirms with the passkey it already holds", async ({ request, browser }) => {
   const user = await registerUserWithMfa(request, application.code);
   const phone = await linkPhone(browser, request, user);
-  phone.once("dialog", dialog => dialog.accept());
+  const warning = phone.waitForEvent("dialog").then(async dialog => { await dialog.accept(); return dialog.message(); });
   await phone.getByRole("button", { name: "Desvincular" }).click();
+  expect(await warning).toContain("passkey");
   await expect(statusOf(phone)).toHaveText("Teléfono desvinculado.");
   await phone.goto(`/device#code=${await pairingCode(request, user)}`);
   await phone.getByRole("button", { name: "Vincular este teléfono" }).click();
+  await expect(phone.locator("#idle-account")).toHaveText(user.email);
+});
+
+test("a phone of one account is not linked to another without unlinking it first", async ({ request, browser, playwright }) => {
+  const user = await registerUserWithMfa(request, application.code);
+  const phone = await linkPhone(browser, request, user);
+  const otherRequest = await playwright.request.newContext({ baseURL });
+  const other = await registerUserWithMfa(otherRequest, application.code);
+  await phone.goto(`/device#code=${await pairingCode(otherRequest, other)}`);
+  await otherRequest.dispose();
+  await phone.getByRole("button", { name: "Vincular este teléfono" }).click();
+  await expect(statusOf(phone)).toHaveText("Este teléfono está vinculado a otra cuenta. Desvincúlalo primero.");
   await expect(phone.locator("#idle-account")).toHaveText(user.email);
 });
 
@@ -145,7 +160,12 @@ test("a sign-in is approved on the phone without touching the computer", async (
   await expect(phone.getByRole("heading", { name: "¿Estás iniciando sesión?" })).toBeVisible();
   await expect(phone.locator("#request-application")).toHaveText(`Aplicación ${application.code}`);
   await expect(phone.locator("#request-agent")).toContainText("Chrome");
-  await expect(phone.locator("main")).not.toContainText(number);
+  // Outside the details of the sign-in, whose own digits may match the number by chance.
+  expect(await phone.locator("#request-view").evaluate(view => {
+    const copy = view.cloneNode(true);
+    copy.querySelectorAll("dd").forEach(detail => detail.remove());
+    return copy.textContent;
+  })).not.toContain(number);
   await answerOn(phone, number);
 
   await expect(phone.getByRole("heading", { name: "Inicio de sesión aprobado" })).toBeVisible();

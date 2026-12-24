@@ -60,7 +60,8 @@ public sealed class PhoneLinkingTests : IClassFixture<PhoneApprovalFactory>
         var stored = await _factory.QueryAsync(db => db.UserApprovalDevices.AsNoTracking().SingleAsync(device => device.UserId == user.Id));
         Assert.True(token.Length >= 43);
         Assert.DoesNotContain(token, stored.TokenHash, StringComparison.Ordinal);
-        Assert.Single(await _factory.MailToAsync(user), mail => mail.ApplicationName == "Phone linked");
+        // An intruder's phone leaves a passkey behind, which signs in by itself: the owner has to know.
+        Assert.Contains("passkey", Assert.Single(await _factory.MailToAsync(user), mail => mail.ApplicationName == "Phone linked").Secret, StringComparison.Ordinal);
         Assert.True(await _factory.QueryAsync(db => db.AuditLogs.AnyAsync(log => log.UserId == user.Id && log.Action == "PHONE_LINKED")));
 
         var listed = await PhoneHttp.DataAsync(await user.Client.GetAsync(Devices));

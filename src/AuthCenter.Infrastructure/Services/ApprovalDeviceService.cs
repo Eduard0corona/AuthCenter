@@ -140,7 +140,7 @@ public sealed class ApprovalDeviceService : IApprovalDeviceService
         var user = await _db.Users.AsNoTracking().FirstAsync(item => item.Id == userId, ct);
         if (!string.IsNullOrWhiteSpace(user.Email))
             await _email.SendSecurityNoticeAsync(user.Email, user.FullName, "Phone linked",
-                $"The phone \"{name}\" can now approve sign-ins to your account. If this was not you, change your password and remove the phone.", ct);
+                $"The phone \"{name}\" can now approve sign-ins to your account. If this was not you, change your password and remove the phone and its passkey, which signs in without a password.", ct);
         return OperationResult<string>.Success(token);
     }
 

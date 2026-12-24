@@ -18,7 +18,7 @@ const canUsePasskeys = "PublicKeyCredential" in window;
 
 const errorMessages = {
   INVALID_PAIRING_CODE: "El código no es válido o ya expiró. Genera otro en tu portal.",
-  PHONE_ALREADY_LINKED: "Este teléfono ya está vinculado a esa cuenta.",
+  PHONE_ALREADY_LINKED: "Este teléfono está vinculado a otra cuenta. Desvincúlalo primero.",
   PHONE_LIMIT_REACHED: "Tu cuenta ya tiene el máximo de teléfonos. Desvincula uno en tu portal.",
   INVALID_PUSH_SUBSCRIPTION: "Este navegador recibe sus notificaciones de un servicio que AuthCenter no admite. Usa Chrome, Edge, Firefox o Safari.",
   INVALID_PHONE_NAME: "Escribe un nombre de hasta 100 caracteres para este teléfono.",
@@ -283,7 +283,7 @@ element("check").addEventListener("click", async () => {
 });
 
 element("unlink").addEventListener("click", async () => {
-  if (!confirm("Este teléfono dejará de aprobar tus inicios de sesión. ¿Desvincularlo?")) return;
+  if (!confirm("Este teléfono dejará de aprobar tus inicios de sesión. Su passkey seguirá sirviendo para entrar: elimínala en el portal, en Passkeys, si ya no la quieres. ¿Desvincularlo?")) return;
   let unlinked = false;
   await run("Desvinculando…", async () => {
     await api("/ui-api/device", { method: "DELETE", anyUser: true });

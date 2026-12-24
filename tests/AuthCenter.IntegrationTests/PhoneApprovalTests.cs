@@ -199,6 +199,74 @@ public sealed class PhoneApprovalTests : IClassFixture<PhoneApprovalFactory>
     }
 
     [Fact]
+    public async Task ADeactivatedUsersPhone_WorksAgainOnlyOnceReactivated()
+    {
+        var user = await _factory.CreateUserAsync();
+        using var phone = await _factory.LinkPhoneAsync(user);
+        foreach (var active in new[] { false, true })
+        {
+            await _factory.QueryAsync(async db =>
+            {
+                (await db.Users.SingleAsync(item => item.Id == user.Id)).IsActive = active;
+                return await db.SaveChangesAsync();
+            });
+            Assert.Equal(active, (await PhoneHttp.DataAsync(await phone.GetAsync("/ui-api/device"))).GetProperty("linked").GetBoolean());
+        }
+    }
+
+    /// <summary>The user taps "No soy yo" and closes the page: the request is aborted right after it was decided.</summary>
+    [Fact]
+    public async Task ADenialWhosePageIsClosed_StillTakesEveryEffect()
+    {
+        var user = await _factory.CreateUserAsync();
+        using var browser = _factory.CreateBrowser();
+        var token = Guid.NewGuid().ToString("N");
+        await using (var setup = _factory.Services.CreateAsyncScope())
+        {
+            var db = setup.ServiceProvider.GetRequiredService<AuthCenterDbContext>();
+            db.UserApprovalDevices.Add(new UserApprovalDevice { Id = Guid.NewGuid(), UserId = user.Id, Name = "Android", TokenHash = setup.ServiceProvider.GetRequiredService<ITokenService>().HashToken(token), CreatedAt = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
+        var pending = await PasswordAsync(browser, user);
+        await StartAsync(browser, pending);
+
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            using var closed = new CancellationTokenSource();
+            var state = new CancelsOnceDecided(scope.ServiceProvider.GetRequiredService<ITransientStateStore>(), closed);
+            var approvals = ActivatorUtilities.CreateInstance<PhoneApprovalService>(scope.ServiceProvider, state);
+            var requestId = (await approvals.GetPhoneStateAsync(token)).Request!.Id;
+
+            Assert.True((await approvals.DenyAsync(token, requestId, null, null, closed.Token)).IsSuccess);
+            Assert.True(closed.IsCancellationRequested);
+        }
+
+        Assert.Equal("denied", await StatusAsync(browser, pending));
+        Assert.Equal("TOKEN_ALREADY_USED", await PhoneHttp.ErrorAsync(await CodeAsync(browser, pending, user)));
+        Assert.Equal("PHONE_APPROVAL_PAUSED", await PhoneHttp.ErrorAsync(await PostAsync(browser, "/ui-api/session/mfa/approval", new { mfaPendingToken = await PasswordAsync(browser, user) })));
+        Assert.Single(await _factory.MailToAsync(user), mail => mail.ApplicationName == "Sign-in rejected from your phone");
+        Assert.True(await AuditedAsync(user, "MFA_PHONE_APPROVAL_DENIED"));
+    }
+
+    private sealed class CancelsOnceDecided(ITransientStateStore inner, CancellationTokenSource closed) : ITransientStateStore
+    {
+        public async Task<bool> TryConsumeAsync(string purpose, string key, DateTime expiresAt, CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+            var consumed = await inner.TryConsumeAsync(purpose, key, expiresAt, ct);
+            if (purpose == "phone_request_decided")
+                await closed.CancelAsync();
+            return consumed;
+        }
+
+        public Task<bool> IsConsumedAsync(string purpose, string key, CancellationToken ct = default) => inner.IsConsumedAsync(purpose, key, ct);
+        public Task SetAsync(string purpose, string key, string value, DateTime expiresAt, CancellationToken ct = default) => inner.SetAsync(purpose, key, value, expiresAt, ct);
+        public Task<string?> GetAsync(string purpose, string key, CancellationToken ct = default) => inner.GetAsync(purpose, key, ct);
+        public Task<string?> TakeAsync(string purpose, string key, CancellationToken ct = default) => inner.TakeAsync(purpose, key, ct);
+        public Task RemoveAsync(string purpose, string key, CancellationToken ct = default) => inner.RemoveAsync(purpose, key, ct);
+    }
+
+    [Fact]
     public async Task ASixthRequestIn15Minutes_IsRefused()
     {
         var user = await _factory.CreateUserAsync();

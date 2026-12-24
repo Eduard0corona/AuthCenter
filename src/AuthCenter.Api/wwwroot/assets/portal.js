@@ -713,7 +713,7 @@ async function removePasskey(item) {
 // --- Identity providers ----------------------------------------------------------------------
 
 async function unlinkPhone(item) {
-  if (!window.confirm(`¿Desvincular ${item.name}? Ya no podrás aprobar tus inicios de sesión desde él.`)) return;
+  if (!window.confirm(`¿Desvincular ${item.name}? Ya no podrás aprobar tus inicios de sesión desde él. Su passkey seguirá sirviendo para entrar: si perdiste el teléfono, elimínala también en Passkeys.`)) return;
   await mutate(`/api/auth/approval-devices/${item.id}`, "DELETE", null, "Teléfono desvinculado.");
 }
 

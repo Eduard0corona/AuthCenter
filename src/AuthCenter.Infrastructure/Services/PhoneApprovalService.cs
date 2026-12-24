@@ -198,6 +198,8 @@ public sealed class PhoneApprovalService : IPhoneApprovalService
 
         if (!await TryDecideAsync(request, Approved, ct))
             return RequestExpired();
+        // Answered once and for all: closing the page now must not lose its record.
+        ct = CancellationToken.None;
         await SecondFactorAttempts.ClearAsync(_state, StartsPurpose, Key(device.UserId), MaxStarts, ct);
         device.LastUsedAt = _clock.UtcNow;
         await _db.SaveChangesAsync(ct);
@@ -213,6 +215,8 @@ public sealed class PhoneApprovalService : IPhoneApprovalService
         var (device, request) = found.Data!;
         if (!await TryDecideAsync(request, Denied, ct))
             return RequestExpired();
+        // Answered once and for all: closing the page now must not leave the rejection half applied.
+        ct = CancellationToken.None;
 
         // Whoever is signing in knows the password: end that sign-in, so no other factor finishes it.
         await _state.TryConsumeAsync(MfaStatePurposes.SignInStep, request.SignInId, _clock.UtcNow.AddSeconds(_mfa.MfaTokenExpirySeconds), ct);
@@ -272,7 +276,8 @@ public sealed class PhoneApprovalService : IPhoneApprovalService
         var expiresAt = _clock.UtcNow.Add(RequestLifetime);
         if (!await _state.TryConsumeAsync(DecidedPurpose, Key(request.Id), expiresAt, ct))
             return false;
-        await _state.SetAsync(ResultPurpose, Key(request.Id), result, expiresAt, ct);
+        // The answer cannot be given again, so an aborted request must still leave its result.
+        await _state.SetAsync(ResultPurpose, Key(request.Id), result, expiresAt, CancellationToken.None);
         return true;
     }
 

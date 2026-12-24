@@ -137,7 +137,10 @@ Sign in  browser  POST /ui-api/session/mfa/approval { mfaPendingToken } -> { num
 6. The session records `amr` `["pwd","mca","mfa"]` and `acr` `urn:authcenter:acr:mfa`. It is not
    phishing resistant: a page that imitates the login can show the user the real number. An
    application that requires a passkey still asks for one.
-7. Disabling or resetting MFA, deactivating the user and deleting the account unlink its phones.
+7. Disabling or resetting MFA and deleting the account unlink its phones. Deactivating the user does
+   not: its phones stop working while it is inactive and work again if it is reactivated, like its
+   other factors. Unlinking a phone never removes the passkey it created, which still signs in by
+   itself: after a loss or an intrusion, remove that passkey too.
 
 ## Login with Email/Password
 
