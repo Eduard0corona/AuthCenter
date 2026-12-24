@@ -19,6 +19,7 @@ let session = null;
 let profile = null;
 let mfa = null;
 let passkeys = [];
+let phones = [];
 let requestable = [];
 // The access review whose items are open in the approvals panel.
 let openReview = null;
@@ -41,20 +42,22 @@ const ready = new Promise(resolve => { markReady = resolve; });
 
 async function refresh() {
   try {
-    const [me, sessions, devices, passkeyItems, providers, linkable, consents, applications, mfaStatus, catalog, requests, approvals] = await Promise.all([
+    const [me, sessions, devices, passkeyItems, providers, linkable, consents, applications, mfaStatus, catalog, requests, approvals, phoneList] = await Promise.all([
       api("/api/auth/me"), api("/api/auth/sessions"), api("/api/auth/trusted-devices"), api("/api/auth/passkeys"),
       api("/api/auth/external-providers"), api("/ui-api/session/federation/linkable"), api("/oauth/consents"),
       api("/api/auth/applications"), api("/api/auth/mfa/status"), api("/api/auth/access-requests/catalog"),
-      api("/api/auth/access-requests"), api("/api/auth/approvals")
+      api("/api/auth/access-requests"), api("/api/auth/approvals"), api("/api/auth/approval-devices")
     ]);
     profile = me;
     mfa = mfaStatus;
     passkeys = passkeyItems;
+    phones = phoneList.devices;
     renderHeader();
     renderOverview(sessions, passkeys, applications, consents);
     renderPassword();
     renderMfa();
     renderPasskeys();
+    renderPhones(phoneList.configured);
     renderSessions(sessions, devices);
     renderApplications(applications);
     renderAccessRequests(catalog, requests);
@@ -140,6 +143,21 @@ function renderPasskeys() {
     button("Renombrar", "secondary", () => renamePasskey(item)),
     button("Eliminar", "danger", () => removePasskey(item))
   ], "No tienes passkeys registradas.");
+}
+
+function renderPhones(configured) {
+  document.querySelector("#phones-card").hidden = !configured;
+  // The phone answers in place of the second step: without one there is nothing to answer.
+  document.querySelector("#add-phone").hidden = !mfa.isEnabled;
+  document.querySelector("#phones-need-mfa").hidden = mfa.isEnabled;
+  renderList("phones-list", phones, item => [
+    item.name,
+    [
+      `Vinculado ${formatDate(item.createdAt)}`,
+      item.lastUsedAt ? `último uso ${formatDate(item.lastUsedAt)}` : "sin usar todavía",
+      item.notificationsEnabled ? null : "Notificaciones desactivadas"
+    ].filter(Boolean).join(" · ")
+  ], item => [button("Desvincular", "danger", () => unlinkPhone(item))], "No tienes teléfonos vinculados.");
 }
 
 function renderSessions(sessions, devices) {
@@ -694,6 +712,56 @@ async function removePasskey(item) {
 
 // --- Identity providers ----------------------------------------------------------------------
 
+async function unlinkPhone(item) {
+  if (!window.confirm(`¿Desvincular ${item.name}? Ya no podrás aprobar tus inicios de sesión desde él.`)) return;
+  await mutate(`/api/auth/approval-devices/${item.id}`, "DELETE", null, "Teléfono desvinculado.");
+}
+
+document.querySelector("#add-phone").addEventListener("click", async () => {
+  await ready;
+  const proof = await reauthenticate("factor.enroll", "Confirma tu identidad para vincular un teléfono.");
+  if (!proof) return;
+  try {
+    showPairing(await api("/api/auth/approval-devices/pairing", { method: "POST", headers: { "X-AuthCenter-Reauthentication": proof } }));
+  } catch (error) { status(message, errorText(error), "error"); }
+});
+
+// The code is used on the phone: this page learns that it was from the list of phones.
+function showPairing({ code, expiresIn }) {
+  const dialog = document.querySelector("#phone-dialog");
+  const feedback = document.querySelector("#phone-status");
+  const known = new Set(phones.map(item => item.id));
+  const expiresAt = Date.now() + expiresIn * 1000;
+  // The fragment never reaches a server or its logs.
+  document.querySelector("#phone-qr").replaceChildren(qrSvg(`${location.origin}/device#code=${code}`, "Código QR para vincular tu teléfono"));
+  document.querySelector("#phone-address").textContent = `${location.host}/device`;
+  document.querySelector("#phone-code").textContent = `${code.slice(0, 4)}-${code.slice(4)}`;
+  status(feedback, `El código vale ${Math.round(expiresIn / 60)} minutos y una sola vez.`);
+  document.querySelector("#phone-close").onclick = () => dialog.close();
+  dialog.showModal();
+
+  const poll = async () => {
+    if (!dialog.open) return;
+    let linked = null;
+    try { linked = (await api("/api/auth/approval-devices")).devices.find(item => !known.has(item.id)); }
+    catch { /* Asked again below. */ }
+    if (!dialog.open) return;
+    if (linked) {
+      dialog.close();
+      status(message, `Vinculaste ${linked.name}. En tu próximo inicio de sesión te avisaremos en él.`, "success");
+      return refresh();
+    }
+    if (Date.now() > expiresAt) {
+      document.querySelector("#phone-qr").replaceChildren();
+      document.querySelector("#phone-code").textContent = "—";
+      return status(feedback, "El código expiró. Cierra esta ventana y vuelve a empezar.", "error");
+    }
+    timer = setTimeout(poll, 3000);
+  };
+  let timer = setTimeout(poll, 3000);
+  dialog.onclose = () => clearTimeout(timer);
+}
+
 async function unlinkProvider(item) {
   if (!window.confirm(`¿Desvincular ${item.providerName || item.provider}? Ya no podrás iniciar sesión con esa cuenta.`)) return;
   await mutate(`/api/auth/external-providers/${item.id}`, "DELETE", null, "Proveedor desvinculado.");
@@ -789,6 +857,10 @@ const errorMessages = {
   INVALID_PASSKEY_ATTESTATION: "No pudimos registrar la passkey. Inténtalo de nuevo.",
   INVALID_PASSKEY_ASSERTION: "No pudimos verificar tu passkey. Inténtalo de nuevo.",
   PASSKEY_CEREMONY_EXPIRED: "La operación con passkey expiró. Inténtalo de nuevo.",
+  PHONE_LIMIT_REACHED: "Alcanzaste el número máximo de teléfonos. Desvincula uno antes de vincular otro.",
+  PHONE_NOT_FOUND: "Ese teléfono ya no está vinculado.",
+  PHONE_APPROVAL_NOT_CONFIGURED: "Este servidor no tiene activada la aprobación desde el teléfono.",
+  MFA_NOT_ENABLED: "Activa primero la verificación en dos pasos.",
   ACCESS_REQUEST_EXISTS: "Ya tienes una solicitud esperando decisión para esa aplicación.",
   ACCESS_ALREADY_ACTIVE: "Ya tienes acceso a esa aplicación. Si necesitas un rol, elígelo.",
   ROLE_ALREADY_ASSIGNED: "Ya tienes ese rol.",
