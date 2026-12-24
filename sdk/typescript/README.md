@@ -72,3 +72,7 @@ redirect URI `https://app.example.com/` y el origen `https://app.example.com` en
 
 En Node.js pasa `storage` (cualquier objeto con `getItem`, `setItem` y `removeItem`) y
 `fetch` si lo necesitas; el resto de la API es la misma.
+
+## Licencia
+
+MIT. Consulta el archivo `LICENSE` del SDK.

@@ -92,9 +92,8 @@ Leyenda: `[x]` resuelto con evidencia, `[ ]` pendiente, `[~]` en curso, `[P]` ac
   *Resuelto:* `AuthCenter.Client` 1.1.0 compila para `net8.0` (LTS, paquetes 8.0.31) y `net10.0`, con símbolos (`snupkg`) y metadatos; `@authcenter/client` 1.1.0 deja de ser privado (`publishConfig` público con provenance). Workflow `SDK release` (`.github/workflows/sdk-release.yml`): en una etiqueta `sdk-vX.Y.Z` comprueba que ambas versiones coinciden con la etiqueta, prueba, empaqueta y publica en NuGet y npm desde el entorno protegido `sdk-release`; manualmente sólo empaqueta salvo que se pida publicar. Los nombres `AuthCenter.Client` y `@authcenter/client` estaban libres al 2026-09-26. **Acción del propietario (OPS-14):** credenciales y entorno de publicación.
 - [P] **OPS-14** *(nuevo)* Publicación de los SDK: crear el entorno `sdk-release` con revisores,
   los secretos `NUGET_API_KEY` y `NPM_TOKEN` (o trusted publishing de npm), la organización npm
-  `authcenter`, reservar el ID NuGet y confirmar la licencia (`package.json` declara MIT; falta el
-  archivo `LICENSE` y `PackageLicenseExpression` en NuGet). Después, publicar con la etiqueta
-  `sdk-v1.1.0`.
+  `authcenter` y reservar el ID NuGet. Después, publicar con la etiqueta `sdk-v1.1.0`. La licencia
+  ya está decidida: MIT, sólo para los dos SDK.
   *Procedimiento:* [`docs/operations/OWNER-ACTIONS.md`](docs/operations/OWNER-ACTIONS.md#ops-14--publicación-de-los-sdk).
 
 ### B. SDK de integración
