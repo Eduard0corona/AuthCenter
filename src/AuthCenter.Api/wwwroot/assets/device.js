@@ -254,6 +254,8 @@ function finish(title, description, { password = false } = {}) {
   show("done-view");
 }
 
+element("done-close").addEventListener("click", () => refresh());
+
 element("enable-notifications").addEventListener("click", () => {
   const permission = Notification.requestPermission();
   run("Activando notificaciones…", async () => {
