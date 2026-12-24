@@ -57,6 +57,8 @@ public static class InfrastructureServiceExtensions
         services.AddSingleton<IValidateOptions<MfaSettings>, MfaSettingsValidator>();
         services.Configure<PasskeySettings>(configuration.GetSection("Passkeys"));
         services.AddSingleton<IValidateOptions<PasskeySettings>, PasskeySettingsValidator>();
+        services.Configure<PhoneApprovalSettings>(configuration.GetSection("PhoneApproval"));
+        services.AddSingleton<IValidateOptions<PhoneApprovalSettings>, PhoneApprovalSettingsValidator>();
         services.Configure<AdaptiveAuthenticationSettings>(configuration.GetSection("AdaptiveAuth"));
         services.AddSingleton<IValidateOptions<AdaptiveAuthenticationSettings>, AdaptiveAuthenticationSettingsValidator>();
         services.Configure<SamlSettings>(configuration.GetSection("Saml"));
