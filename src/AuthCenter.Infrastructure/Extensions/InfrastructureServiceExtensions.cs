@@ -97,6 +97,18 @@ public static class InfrastructureServiceExtensions
                 AllowAutoRedirect = false,
                 ConnectCallback = OutboundUrlSafety.ConnectToPublicAddressAsync
             });
+        // The browser supplies the push endpoint, so it gets the same treatment. The user is waiting for
+        // the notification: a push service that does not answer soon is a failed delivery.
+        services.AddHttpClient(WebPushNotificationSender.HttpClientName, client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(5);
+                client.MaxResponseContentBufferSize = MaximumOutboundResponseBytes;
+            })
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                ConnectCallback = OutboundUrlSafety.ConnectToPublicAddressAsync
+            });
         // Logout tokens are posted to the exact registered URI; a redirect is a failed delivery.
         services.AddHttpClient(BackchannelLogoutQueue.HttpClientName, client =>
             {
@@ -189,6 +201,7 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<IAccessReviewService, Services.Governance.AccessReviewService>();
         services.AddHostedService<Services.Governance.GovernanceMaintenanceService>();
         services.AddScoped<IPasskeyService, PasskeyService>();
+        services.AddSingleton<IPushNotificationSender, WebPushNotificationSender>();
         services.AddScoped<IReauthenticationService, ReauthenticationService>();
         services.AddScoped<IAuthenticationRiskService, AuthenticationRiskService>();
         services.AddScoped<IFederationService, FederationService>();
