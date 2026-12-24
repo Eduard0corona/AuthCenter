@@ -1,7 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { devices, expect, test } from "@playwright/test";
 import {
-  adminToken, baseURL, createApplication, expectPortal, newPassword, registerUser, signInWithPassword, statusOf
+  adminToken, answerOn, approveOn, baseURL, createApplication, expectPortal, linkPhone, newPassword, openPhone,
+  registerUser, registerUserWithMfa, signInWithPassword, statusOf
 } from "./support.mjs";
 
 // axe over the pages people use without an administrator: each step of the hosted sign-in, every
@@ -86,4 +87,71 @@ test("the pages the emailed links open are accessible", async ({ page }) => {
     await page.waitForLoadState("networkidle");
     await expectAccessible(page, path);
   }
+});
+
+// At 320 px (a 1280 px window at 400 %) nothing needs a horizontal scroll: WCAG 2.2 reflow.
+async function expectReflow(page, state) {
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 640 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth), state).toBeLessThanOrEqual(320);
+  await page.setViewportSize(viewport);
+}
+
+async function expectUsable(page, state) {
+  await expectAccessible(page, state);
+  await expectReflow(page, state);
+}
+
+test("each step of the phone's page is accessible", async ({ page, request, browser }) => {
+  const user = await registerUserWithMfa(request, mfaApp.code);
+  const unlinked = await openPhone(browser);
+  await unlinked.goto("/device");
+  await expect(unlinked.locator("#link-view")).toBeVisible();
+  await expectUsable(unlinked, "linking");
+  await unlinked.getByRole("button", { name: "Vincular este teléfono" }).click();
+  await expectUsable(unlinked, "linking without a code");
+
+  const { defaultBrowserType, ...iPhone } = devices["iPhone 15"];
+  const installing = await openPhone(browser, iPhone);
+  await installing.goto("/device#code=ABCDEFGH");
+  await expect(installing.locator("#install-view")).toBeVisible();
+  await expectUsable(installing, "installing on an iPhone");
+
+  const phone = await linkPhone(browser, request, user);
+  await expectUsable(phone, "linked");
+  const signIn = `/login?application=${mfaApp.code}&return_url=/portal`;
+  await signInWithPassword(page, user, signIn);
+  await expect(page.locator("#phone-number")).toHaveText(/^\d{2}$/);
+  await expectUsable(page, "waiting for the phone");
+  const number = await page.locator("#phone-number").textContent();
+  await approveOn(phone, number === "10" ? "11" : "10");
+  await expect(statusOf(phone)).toContainText("Te queda un intento.");
+  await expectUsable(phone, "request with a wrong number");
+  await answerOn(phone, number);
+  await expect(phone.locator("#done-view")).toBeVisible();
+  await expectUsable(phone, "approved");
+  await expectPortal(page);
+
+  await page.getByRole("link", { name: "Seguridad" }).click();
+  await expect(page.locator("#phones-list")).toContainText("Chrome en Android");
+  await expectUsable(page, "phones in the portal");
+  await page.getByRole("button", { name: "Vincular un teléfono" }).click();
+  await page.locator("#reauth-password").fill(user.password);
+  await page.getByRole("button", { name: "Confirmar", exact: true }).click();
+  await expect(page.locator("#phone-qr svg")).toBeVisible();
+  await expectUsable(page, "linking dialog");
+});
+
+test("the phone's request that expired or was rejected is accessible", async ({ page, request, browser }) => {
+  const user = await registerUserWithMfa(request, mfaApp.code);
+  const phone = await linkPhone(browser, request, user);
+  await signInWithPassword(page, user, `/login?application=${mfaApp.code}&return_url=/portal`);
+  await expect(page.locator("#phone-number")).toHaveText(/^\d{2}$/);
+  await page.route("**/mfa/approval/status", route => route.fulfill({ json: { success: true, data: { status: "expired" } } }));
+  await expect(page.getByRole("button", { name: "Enviar otra vez" })).toBeVisible();
+  await expectUsable(page, "request expired");
+  await phone.getByRole("button", { name: "Buscar inicios de sesión" }).click();
+  await phone.getByRole("button", { name: "No soy yo" }).click();
+  await expect(phone.locator("#done-view")).toBeVisible();
+  await expectUsable(phone, "rejected");
 });

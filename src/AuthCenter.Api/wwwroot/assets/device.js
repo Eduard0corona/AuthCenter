@@ -118,10 +118,21 @@ async function refresh(options) {
     if (!working && read === reads) status(message, errorText(error), "error");
     return;
   }
-  if (state.linked && !state.notificationsEnabled && !resubscribed && canNotify && state.vapidPublicKey && Notification.permission === "granted") {
+  if (state.linked && !resubscribed && canNotify && state.vapidPublicKey && Notification.permission === "granted") {
     resubscribed = true;
-    try { await enableNotifications(); } catch { /* The button to turn them on stays in sight. */ }
+    try { if (!state.notificationsEnabled || !await subscriptionWorks()) await enableNotifications(); }
+    catch { /* The button to turn them on stays in sight. */ }
   }
+}
+
+// The server only learns that a subscription ended when the push service says so. The browser may have
+// dropped it, or made it for a key the server no longer signs with.
+async function subscriptionWorks() {
+  const registration = await navigator.serviceWorker.getRegistration("/device");
+  const key = (await registration?.pushManager.getSubscription())?.options.applicationServerKey;
+  const current = new Uint8Array(fromBase64Url(state.vapidPublicKey));
+  const used = new Uint8Array(key ?? 0);
+  return used.length === current.length && used.every((value, index) => value === current[index]);
 }
 
 // One action at a time, with its buttons disabled; the page is read again when it fails, because

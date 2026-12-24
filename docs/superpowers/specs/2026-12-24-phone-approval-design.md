@@ -100,7 +100,7 @@ El servidor (vínculos, solicitudes, números, límites) sirve igual si después
 ## Puesta en producción
 
 Aplicar la migración y guardar un par de claves VAPID (la privada en Key Vault). Cambiar esas claves
-obliga a reactivar las notificaciones en cada teléfono.
+deja sin notificaciones a cada teléfono hasta que se abra AuthCenter en él.
 
 ## Queda a criterio de quien construye
 

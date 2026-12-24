@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { expect } from "@playwright/test";
+import { devices, expect } from "@playwright/test";
 
 export const baseURL = process.env.HOSTED_UI_BASE_URL;
 const mailDirectory = process.env.HOSTED_UI_MAIL_DIR;
@@ -66,6 +66,25 @@ export async function registerUser(request, applicationCode, { email = newEmail(
   if (!result.ok && !["MFA_SETUP_REQUIRED", "EMAIL_CONFIRMATION_REQUIRED"].includes(result.body?.errorCode))
     throw new Error(`Registration failed: ${result.status} ${JSON.stringify(result.body)}`);
   return { email, password, fullName };
+}
+
+/**
+ * A self-registered user whose authenticator app is already set up, in an application that asks for
+ * it while signing in. The request context keeps the user's session, which can link phones.
+ */
+export async function registerUserWithMfa(request, applicationCode) {
+  const user = await registerUser(request, applicationCode);
+  const { enrollmentToken } = await required(request, "POST", "/ui-api/session/login", { data: { email: user.email, password: user.password, applicationCode } });
+  const { secretBase32: secret } = await required(request, "POST", "/ui-api/session/mfa/enrollment/start", { data: { enrollmentToken } });
+  const { csrfToken } = await required(request, "POST", "/ui-api/session/mfa/enrollment/complete", { data: { enrollmentToken, totpCode: totp(secret) } });
+  return { ...user, secret, csrfToken };
+}
+
+/** The code that links a phone, as the portal obtains it. */
+export async function pairingCode(request, { password, csrfToken }) {
+  const headers = { "X-AuthCenter-CSRF": csrfToken };
+  const { proofToken } = await required(request, "POST", "/api/auth/reauth/password", { headers, data: { password, purpose: "factor.enroll" } });
+  return (await required(request, "POST", "/api/auth/approval-devices/pairing", { headers: { ...headers, "X-AuthCenter-Reauthentication": proofToken } })).code;
 }
 
 /** A public OAuth client of the application whose login is the hosted page. */
@@ -219,4 +238,57 @@ export async function signOut(page) {
 
 export function statusOf(page) {
   return page.locator("#status");
+}
+
+// --- Phone ------------------------------------------------------------------------------------------
+
+/**
+ * A phone's browser: its own cookies, a screen lock that works as a passkey and notifications
+ * allowed. The subscription has real keys but belongs to no push service.
+ */
+export async function openPhone(browser, options = {}) {
+  const context = await browser.newContext({ ...devices["Pixel 7"], baseURL, locale: "es-ES", permissions: ["notifications"], ...options });
+  await context.addInitScript(() => {
+    if (!("PushManager" in window)) return;
+    PushManager.prototype.getSubscription = async () => {
+      const saved = JSON.parse(localStorage.getItem("push") ?? "null");
+      return saved && {
+        endpoint: saved.endpoint,
+        options: { applicationServerKey: Uint8Array.from(saved.serverKey).buffer },
+        toJSON: () => saved,
+        unsubscribe: async () => { localStorage.removeItem("push"); return true; }
+      };
+    };
+    PushManager.prototype.subscribe = async function ({ applicationServerKey }) {
+      const base64Url = buffer => btoa(String.fromCharCode(...new Uint8Array(buffer))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+      const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+      const keys = { p256dh: base64Url(await crypto.subtle.exportKey("raw", pair.publicKey)), auth: base64Url(crypto.getRandomValues(new Uint8Array(16))) };
+      const endpoint = `https://push.invalid/${crypto.randomUUID()}`;
+      localStorage.setItem("push", JSON.stringify({ endpoint, keys, serverKey: [...new Uint8Array(applicationServerKey)] }));
+      return this.getSubscription();
+    };
+  });
+  const phone = await context.newPage();
+  await addVirtualAuthenticator(phone);
+  return phone;
+}
+
+export async function linkPhone(browser, request, user) {
+  const phone = await openPhone(browser);
+  await phone.goto(`/device#code=${await pairingCode(request, user)}`);
+  await phone.getByRole("button", { name: "Vincular este teléfono" }).click();
+  await expect(phone.locator("#idle-account")).toHaveText(user.email);
+  return phone;
+}
+
+/** Answers the sign-in that waits on the phone with the number the other screen shows. */
+export async function approveOn(phone, number) {
+  await phone.getByRole("button", { name: "Buscar inicios de sesión" }).click();
+  await answerOn(phone, number);
+}
+
+/** Types the number in the sign-in the phone is already showing. */
+export async function answerOn(phone, number) {
+  await phone.getByLabel("Número que ves en la otra pantalla").fill(number);
+  await phone.getByRole("button", { name: "Aprobar", exact: true }).click();
 }
