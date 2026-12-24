@@ -143,12 +143,13 @@ test("a phone renews by itself the subscription that no longer works", async ({ 
   // The server signs with another key: the push service refuses the subscriptions made for the former one.
   await phone.evaluate(() => localStorage.setItem("push", JSON.stringify({ ...JSON.parse(localStorage.getItem("push")), serverKey: [4, 1, 2] })));
   await reopen();
-  expect(renewals).toHaveLength(1);
+  // It goes out after the service worker is ready, which a slow machine takes longer to do.
+  await expect.poll(() => renewals.length).toBe(1);
 
   // The browser dropped it.
   await phone.evaluate(() => localStorage.removeItem("push"));
   await reopen();
-  expect(renewals).toHaveLength(2);
+  await expect.poll(() => renewals.length).toBe(2);
 });
 
 test("a sign-in is approved on the phone without touching the computer", async ({ page, request, browser }) => {
