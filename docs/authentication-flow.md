@@ -80,8 +80,9 @@ continues, in the same browser, the authorization request or return URL it was r
 ```
 POST /ui-api/session/login | passkey/complete | magic-link | federation/complete | forced-change
   -> { user, csrfToken }                                     signed in
-  -> { requiresMfa, mfaPendingToken, mfaMethod }             POST /ui-api/session/mfa
-                                                             (email factor: POST /ui-api/session/mfa/email-otp)
+  -> { requiresMfa, mfaPendingToken, mfaMethod,              POST /ui-api/session/mfa
+       phoneApproval, expiresIn }                            (email factor: POST /ui-api/session/mfa/email-otp)
+                                                             (phoneApproval: see Approving from a linked phone)
   -> { requiresMfaEnrollment, enrollmentToken }              POST /ui-api/session/mfa/enrollment/start -> totpUri, secret
                                                              POST /ui-api/session/mfa/enrollment/complete -> session + backup codes
   -> { requiresPasskeyEnrollment, enrollmentToken }          POST /ui-api/session/passkey/enrollment/options|complete,
@@ -104,6 +105,42 @@ POST /ui-api/session/login | passkey/complete | magic-link | federation/complete
 4. Direct visits read `GET /ui-api/session/login-options?applicationCode=` (password, magic link,
    federation); authorization requests read the interaction context, whose `expiresAt` the page
    uses to tell the user when the request expired.
+
+## Approving from a linked phone
+
+```
+Link     portal   POST /api/auth/approval-devices/pairing (proof factor.enroll) -> { code, expiresIn }
+         phone    /device#code=... -> POST /ui-api/device/pairing/options|complete -> cookie __Host-AuthCenter.Phone
+Sign in  browser  POST /ui-api/session/mfa/approval { mfaPendingToken } -> { number, expiresIn }; web push to the phones
+         phone    GET  /ui-api/device -> { request: application, browser, IP, time }, never the number
+         phone    POST /ui-api/device/approval/options|approve (number + passkey), or approval/deny
+         browser  POST /ui-api/session/mfa/approval/status -> pending | approved | denied | mismatch | expired
+         browser  POST /ui-api/session/mfa { mfaPendingToken, phoneApproval: true } -> signed in
+```
+
+1. It is an addition to the second factor the user already has, which keeps working: any time during
+   the wait a code can be used instead. It is offered when the server has its VAPID keys, the user has
+   MFA enabled and at least one phone linked.
+2. A phone is linked with a code from the portal (10 minutes, one use, after confirming the identity)
+   and a passkey: a new one, or the one the phone already has. The passkey makes the phone's screen
+   lock part of every approval. The phone is then known by its own cookie, stored hashed, whoever is
+   signed in on that browser. Five phones per account.
+3. The approval belongs to that pending sign-in and no other, lasts two minutes and is redeemed once.
+   The number is only shown where the user signs in and the phone has to type it, so nobody approves
+   by reflex: a second wrong number cancels the request. A new request replaces the previous one.
+4. Rejecting it ends that sign-in for every factor, pauses the requests of the account for 15 minutes
+   and tells the owner by email. Five requests in 15 minutes without an approval pause them as well.
+   A paused account signs in with a code.
+5. The notification carries only the application's name; the phone asks the server for the rest. It
+   is sent only to the known push services (`PhoneApproval:AllowedPushHosts` replaces them). When it
+   does not arrive, opening `/device` on the phone shows the same request.
+6. The session records `amr` `["pwd","mca","mfa"]` and `acr` `urn:authcenter:acr:mfa`. It is not
+   phishing resistant: a page that imitates the login can show the user the real number. An
+   application that requires a passkey still asks for one.
+7. Disabling or resetting MFA and deleting the account unlink its phones. Deactivating the user does
+   not: its phones stop working while it is inactive and work again if it is reactivated, like its
+   other factors. Unlinking a phone never removes the passkey it created, which still signs in by
+   itself: after a loss or an intrusion, remove that passkey too.
 
 ## Login with Email/Password
 
@@ -191,7 +228,7 @@ Client -> GET /oauth/authorize
 8. The access token contains application-scoped roles and permissions. `email` and `name` appear
    only when their scopes permit them. The ID token carries sid, auth_time, amr and acr; the
    access token carries auth_time, amr and acr too (RFC 9068), so an API can require "mfa" itself.
-   amr is always a JSON array (`["pwd"]`, `["pwd","otp","mfa"]`, `["fed"]`, `["pop","mfa"]`...)
+   amr is always a JSON array (`["pwd"]`, `["pwd","otp","mfa"]`, `["pwd","mca","mfa"]`, `["fed"]`, `["pop","mfa"]`...)
    taken from the authentication recorded on the session when the code was issued; request
    parameters (amr, claims, ...) never change it.
 9. `offline_access` creates a rotating refresh-token family with a fixed absolute expiration.

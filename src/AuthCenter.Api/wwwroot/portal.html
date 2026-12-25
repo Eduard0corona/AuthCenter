@@ -58,6 +58,11 @@
           <div class="section-header"><div><h3 id="passkeys-title">Passkeys</h3><p class="muted">Inicia sesión sin contraseña, con protección contra phishing.</p></div><button id="add-passkey" type="button">Agregar passkey</button></div>
           <div id="passkeys-list" class="list"></div>
         </article>
+        <article id="phones-card" class="card section" aria-labelledby="phones-title" hidden>
+          <div class="section-header"><div><h3 id="phones-title">Teléfonos</h3><p class="muted">Aprueba tus inicios de sesión desde una notificación, sin copiar un código.</p></div><button id="add-phone" type="button">Vincular un teléfono</button></div>
+          <p id="phones-need-mfa" class="muted" hidden>Activa primero la verificación en dos pasos.</p>
+          <div id="phones-list" class="list"></div>
+        </article>
       </section>
 
       <section id="sessions" class="panel" tabindex="-1" aria-labelledby="sessions-title">
@@ -159,6 +164,18 @@
       <div class="actions"><button id="code-submit" type="submit">Continuar</button><button id="code-extra" class="secondary" type="button" hidden></button><button id="code-cancel" class="secondary" type="button">Cancelar</button></div>
       <p id="code-status" class="status" role="status" aria-live="polite"></p>
     </form>
+  </dialog>
+
+  <dialog id="phone-dialog" aria-labelledby="phone-title">
+    <div class="stack">
+      <h2 id="phone-title">Vincula tu teléfono</h2>
+      <p class="muted">Escanea este código con la cámara de tu teléfono y sigue los pasos en él.</p>
+      <div id="phone-qr" class="qr"></div>
+      <p>O abre <strong id="phone-address"></strong> en tu teléfono y escribe <code id="phone-code" class="secret-value"></code></p>
+      <p class="muted">En iPhone o iPad, agrega primero la página a la pantalla de inicio (Compartir → Agregar a pantalla de inicio), ábrela desde ahí y escribe el código.</p>
+      <div class="actions"><button id="phone-close" class="secondary" type="button">Cerrar</button></div>
+      <p id="phone-status" class="status" role="status" aria-live="polite"></p>
+    </div>
   </dialog>
 
   <dialog id="codes-dialog" aria-labelledby="codes-title">

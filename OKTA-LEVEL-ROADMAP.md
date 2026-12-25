@@ -61,6 +61,7 @@ qué fase y lo que aún depende del propietario (`docs/operations/OWNER-ACTIONS.
 - [x] Implementar login passwordless phishing-resistant con user verification obligatoria.
 - [x] Implementar passkey como step-up de una sesión ya autenticada.
 - [x] Aplicar enrollment y assurance desde el motor de políticas.
+- [x] Aprobar el segundo paso desde un teléfono vinculado: notificación web, número y passkey.
 - [x] Proteger recuperación, cambio de factores y operaciones sensibles con reautenticación.
 - [x] Incorporar señales de IP, dispositivo, geovelocidad y eventos anómalos sin almacenar datos
       innecesarios.

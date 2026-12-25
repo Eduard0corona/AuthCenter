@@ -30,7 +30,16 @@ process.env.HOSTED_UI_SIGNING_KEY ??= generateKeyPairSync("rsa", {
 process.env.HOSTED_UI_SAML_PASSWORD ??= randomBytes(12).toString("base64url");
 process.env.HOSTED_UI_SAML_CERTIFICATE ??= samlCertificate(process.env.HOSTED_UI_SAML_PASSWORD);
 
+process.env.HOSTED_UI_VAPID_KEYS ??= JSON.stringify(vapidKeys());
+
 const executablePath = process.env.HOSTED_UI_CHROMIUM || undefined;
+
+/** The key pair that signs web push messages, in the form `npx web-push generate-vapid-keys` prints. */
+function vapidKeys() {
+  const { x, y, d } = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ format: "jwk" });
+  const point = Buffer.concat([Buffer.from([4]), Buffer.from(x, "base64url"), Buffer.from(y, "base64url")]);
+  return { publicKey: point.toString("base64url"), privateKey: d };
+}
 
 /** The PKCS#12 certificate AuthCenter signs its SAML assertions with, made with OpenSSL. */
 function samlCertificate(password) {
@@ -90,6 +99,11 @@ export default defineConfig({
       ActionLinks__ApplicationBaseUrls__AUTHCENTER: baseURL,
       Passkeys__RelyingPartyId: "localhost",
       Passkeys__AllowedOrigins__0: baseURL,
+      // A reserved name that never resolves: notifications fail and nothing leaves this machine.
+      PhoneApproval__AllowedPushHosts__0: "push.invalid",
+      PhoneApproval__VapidSubject: "mailto:e2e@authcenter.test",
+      PhoneApproval__VapidPublicKey: JSON.parse(process.env.HOSTED_UI_VAPID_KEYS).publicKey,
+      PhoneApproval__VapidPrivateKey: JSON.parse(process.env.HOSTED_UI_VAPID_KEYS).privateKey,
       RateLimiting__Enabled: "false",
       RateLimiting__DistributedEnabled: "false",
       Logging__LogLevel__Default: "Warning",

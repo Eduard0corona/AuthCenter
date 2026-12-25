@@ -21,10 +21,13 @@ internal static class SecondFactorAttempts
         await ReserveAsync(state, Purpose, userId.ToString("N"), Maximum, now.Add(Lockout), ct) is not null;
 
     /// <summary>A correct code starts the count again.</summary>
-    public static async Task ClearAsync(ITransientStateStore state, Guid userId, CancellationToken ct)
+    public static Task ClearAsync(ITransientStateStore state, Guid userId, CancellationToken ct) =>
+        ClearAsync(state, Purpose, userId.ToString("N"), Maximum, ct);
+
+    public static async Task ClearAsync(ITransientStateStore state, string purpose, string subject, int maximum, CancellationToken ct)
     {
-        for (var attempt = 1; attempt <= Maximum; attempt++)
-            await state.RemoveAsync(Purpose, Key(userId.ToString("N"), attempt), ct);
+        for (var attempt = 1; attempt <= maximum; attempt++)
+            await state.RemoveAsync(purpose, Key(subject, attempt), ct);
     }
 
     /// <summary>

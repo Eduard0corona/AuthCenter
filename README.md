@@ -192,6 +192,9 @@ git-ignored and its values are for local use only.
 | `Passkeys:CeremonyMinutes` | Single-use ceremony lifetime, from 1 to 10 minutes |
 | `Passkeys:ReauthenticationMinutes` | Single-use sensitive-operation proof lifetime, from 1 to 15 minutes |
 | `Passkeys:MaxCredentialsPerUser` | Per-user resource limit, from 2 to 20 |
+| `PhoneApproval:VapidPublicKey`, `PhoneApproval:VapidPrivateKey` | P-256 key pair, base64url, that signs the notifications to linked phones (`npx web-push generate-vapid-keys`). The private one is a Key Vault secret. Without both, approving from a phone is off and nothing offers it ([OPS-19](docs/operations/OWNER-ACTIONS.md)) |
+| `PhoneApproval:VapidSubject` | `mailto:` or `https:` address a push service can contact the operator at. Required with the keys |
+| `PhoneApproval:AllowedPushHosts` | Push service hosts notifications may be sent to, replacing the default list (Google, Apple, Mozilla, Microsoft). `*.` in front accepts any subdomain |
 | `AdaptiveAuth:SignalHashKey` | Key Vault secret used to HMAC minimized network/device signals |
 | `Saml:EntityId` | Stable SAML service-provider entity identifier |
 | `Saml:AssertionConsumerServiceUrl` | Exact public HTTPS SAML POST callback |
@@ -348,8 +351,9 @@ seed and key rotation, SDK publishing, outbound email, registering Paquetenvia w
 
 | Route | Purpose |
 |---|---|
-| `/login` | Hosted sign-in with application branding: password, passkeys (with or without the email), emailed sign-in links, forgotten password, enterprise federation, the second factor (authenticator, emailed code or backup code) and, when the application requires a factor the user lacks, its guided enrollment (authenticator with QR code and backup codes, or a passkey); OAuth consent and step-up; an authorization request that expires tells the user to go back to the application |
-| `/portal` | Account portal: password, two-step verification (authenticator or email, backup codes), passkeys, sessions and trusted devices, applications (**Abrir** signs in to a SAML application that accepts sign-ins started by AuthCenter; access requests with their status), approvals for application owners (access requests and access reviews), linked identity providers (link an organization's provider, unlink), consent grants, email change and account deletion. Sensitive changes ask for the password or a passkey again |
+| `/login` | Hosted sign-in with application branding: password, passkeys (with or without the email), emailed sign-in links, forgotten password, enterprise federation, the second factor (approval on a linked phone, authenticator, emailed code or backup code) and, when the application requires a factor the user lacks, its guided enrollment (authenticator with QR code and backup codes, or a passkey); OAuth consent and step-up; an authorization request that expires tells the user to go back to the application |
+| `/portal` | Account portal: password, two-step verification (authenticator or email, backup codes), passkeys, phones that approve sign-ins, sessions and trusted devices, applications (**Abrir** signs in to a SAML application that accepts sign-ins started by AuthCenter; access requests with their status), approvals for application owners (access requests and access reviews), linked identity providers (link an organization's provider, unlink), consent grants, email change and account deletion. Sensitive changes ask for the password or a passkey again |
+| `/device` | The phone's page: links the phone with the code of the portal, receives the notification of a sign-in and approves it with the number on the other screen and a passkey, or rejects it. On an iPhone or iPad it has to be added to the home screen first |
 | `/reset-password`, `/accept-invitation`, `/confirm-email`, `/confirm-email-change`, `/magic-link` | Pages the links in AuthCenter's emails open when `ActionLinks` point at AuthCenter. The single-use token leaves the address bar at once, the pages send no referrer and each action needs a click |
 | `/admin-v2/` | Administrative console: directory and profile schema, applications (with their owners), OAuth clients and API catalog, SAML applications, lifecycle, federation, roles, permissions and access policies, access governance (requests, reviews, separation of duties), System Log and Event Hooks. `/admin` redirects here |
 
@@ -465,6 +469,18 @@ CORS credentials are enabled only for explicitly configured origins. A completed
 treated as phishing-resistant MFA by application access policies, and its signature counter is
 persisted before tokens are issued.
 
+### Approving from a linked phone
+
+A user with MFA can link phones that approve the second step of the hosted sign-in: a web
+notification, the number shown on the other screen and a passkey. The codes keep working. Rules and
+sequence: [docs/authentication-flow.md](docs/authentication-flow.md#approving-from-a-linked-phone).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/auth/approval-devices` | List the current user's phones, and whether the server can notify them |
+| POST | `/api/auth/approval-devices/pairing` | One-use code that links a phone (`factor.enroll` proof) |
+| DELETE | `/api/auth/approval-devices/{id}` | Unlink a phone |
+
 ### Sessions, devices, and account
 
 | Method | Endpoint | Description |
@@ -528,7 +544,7 @@ started them (`__Host-AuthCenter.Browser`), so a link cannot be completed from a
 ID tokens carry `sid`, the real `auth_time`, `amr` (RFC 8176) and `acr`
 (`urn:authcenter:acr:1fa`, `urn:authcenter:acr:mfa`, `urn:authcenter:acr:phr`); user access tokens
 carry `auth_time`, `amr` and `acr` as well, so an API can require `mfa` in `amr`. `amr` is always a
-JSON array built from the recorded authentication (`["pwd"]`, `["pwd","otp","mfa"]`, `["fed"]`,
+JSON array built from the recorded authentication (`["pwd"]`, `["pwd","otp","mfa"]`, `["pwd","mca","mfa"]`, `["fed"]`,
 `["pop","mfa"]`), is kept on refresh and token exchange, and no request parameter changes it. Re-authenticating
 with the same account keeps the session and its `sid`; signing in with another account ends the
 previous account's session.

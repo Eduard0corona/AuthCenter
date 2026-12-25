@@ -31,7 +31,7 @@ public sealed class UiSessionController : ControllerBase
     private readonly IRefreshTokenService _refreshTokens;
     private readonly IFederationService _federation;
     private readonly IApplicationService _applications;
-    private readonly IMfaService _mfaService;
+    private readonly MfaStep _mfaStep;
     private readonly ITokenService _tokens;
     private readonly IReauthenticationService _reauthentication;
     private readonly MfaSettings _mfa;
@@ -44,7 +44,7 @@ public sealed class UiSessionController : ControllerBase
         IRefreshTokenService refreshTokens,
         IFederationService federation,
         IApplicationService applications,
-        IMfaService mfaService,
+        MfaStep mfaStep,
         ITokenService tokens,
         IReauthenticationService reauthentication,
         IOptions<MfaSettings> mfa,
@@ -56,7 +56,7 @@ public sealed class UiSessionController : ControllerBase
         _refreshTokens = refreshTokens;
         _federation = federation;
         _applications = applications;
-        _mfaService = mfaService;
+        _mfaStep = mfaStep;
         _tokens = tokens;
         _reauthentication = reauthentication;
         _mfa = mfa.Value;
@@ -305,7 +305,7 @@ public sealed class UiSessionController : ControllerBase
     private async Task<IActionResult> CompleteInteractiveStepAsync(OperationResult<AuthResponse> result)
     {
         if (!result.IsSuccess && result.ErrorCode == "MFA_REQUIRED")
-            return Ok(ApiResponse<object>.Ok(new { requiresMfa = true, mfaPendingToken = result.Message, mfaMethod = await MfaMethodAsync(result.Message), expiresIn = _mfa.MfaTokenExpirySeconds }));
+            return Ok(ApiResponse<object>.Ok(await _mfaStep.DescribeAsync(result.Message, stepUp: false, HttpContext.RequestAborted)));
         if (!result.IsSuccess && result.ErrorCode == "MFA_SETUP_REQUIRED")
             return Ok(ApiResponse<object>.Ok(new { requiresMfaEnrollment = true, enrollmentToken = result.Message, expiresIn = _mfa.MfaTokenExpirySeconds * 2 }));
         if (!result.IsSuccess && result.ErrorCode == "PASSKEY_ENROLLMENT_REQUIRED")
@@ -328,6 +328,27 @@ public sealed class UiSessionController : ControllerBase
             return Unauthorized(ApiResponse<object>.Fail(result.ErrorCode, result.Message));
         await CreateSessionAsync(result.Data!);
         return Ok(ApiResponse<object>.Ok(ToSession(result.Data!.User, UiCsrfMiddleware.IssueToken(Response, _sso.SessionLifetimeMinutes))));
+    }
+
+    /// <summary>Asks the user's linked phones to approve the pending sign-in; returns the number to type there.</summary>
+    [AllowAnonymous]
+    [EnableRateLimiting(RateLimitingExtensions.PhoneApprovalStart)]
+    [HttpPost("mfa/approval")]
+    public async Task<IActionResult> StartPhoneApproval([FromBody] PhoneApprovalStepRequest request, [FromServices] IPhoneApprovalService approvals, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        var result = await approvals.StartAsync(request.MfaPendingToken, IpAddress(), Request.Headers.UserAgent.ToString(), ct);
+        return result.IsSuccess ? Ok(ApiResponse<object>.Ok(result.Data!)) : BadRequest(ApiResponse<object>.Fail(result.ErrorCode, result.Message));
+    }
+
+    /// <summary>What the phone answered so far. An approval is redeemed at <c>mfa</c> like any other factor.</summary>
+    [AllowAnonymous]
+    [EnableRateLimiting(RateLimitingExtensions.PhoneApprovalStatus)]
+    [HttpPost("mfa/approval/status")]
+    public async Task<IActionResult> PhoneApprovalStatus([FromBody] PhoneApprovalStepRequest request, [FromServices] IPhoneApprovalService approvals, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return Ok(ApiResponse<object>.Ok(new { status = await approvals.GetStatusAsync(request.MfaPendingToken, ct) }));
     }
 
     [Authorize]
@@ -393,13 +414,5 @@ public sealed class UiSessionController : ControllerBase
     private static object ToSession(AuthenticatedUserDto user, string csrfToken) => new { user, csrfToken };
 
     // The hosted login shows "send me a code" only to users whose second factor is email.
-    private async Task<string> MfaMethodAsync(string? pendingToken)
-    {
-        var pending = string.IsNullOrWhiteSpace(pendingToken) ? null : _tokens.ValidateMfaPendingToken(pendingToken);
-        if (pending is null)
-            return "totp";
-        var status = await _mfaService.GetStatusAsync(pending.UserId, HttpContext.RequestAborted);
-        return status.Method == nameof(AuthCenter.Domain.Enums.MfaMethod.EmailOtp) ? "email" : "totp";
-    }
     private string? IpAddress() => HttpContext.Connection.RemoteIpAddress?.ToString();
 }

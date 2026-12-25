@@ -20,6 +20,7 @@ de cambio quién lo hizo y cuándo (UTC); nunca pegues secretos, cadenas de cone
 | OPS-16 | Alta de Paquetenvia (aplicación, cliente OAuth y secreto) | Administrador de AuthCenter con MFA; Azure CLI con acceso al Key Vault de Paquetenvia |
 | OPS-17 | Correo saliente de AuthCenter (hecho el 2026-12-23: Azure Communication Services) | Cuenta del proveedor de correo, DNS de `authcenter.info`, operador de App Service |
 | OPS-18 | Activar la revisión automática con Claude (hecho el 2026-12-22) | Administrador del repositorio con suscripción de Claude |
+| OPS-19 | Activar la aprobación desde el teléfono | Operador de App Service y Key Vault; un Android y un iPhone reales |
 | UI-07 | Revisión manual con lectores de pantalla | Persona con NVDA/JAWS/VoiceOver |
 
 ## OPS-01 · GitHub Actions no ejecuta
@@ -310,10 +311,45 @@ El workflow funciona cuando está en `main` y el repositorio tiene:
 - **Comprobación:** en el primer pull request listo después de fusionar el workflow, los jobs
   `review (<área>)` terminan y `claude-review` publica su comentario con los conteos.
 
+## OPS-19 · Aprobación desde el teléfono
+
+Mientras no se configuren las claves, la función está apagada y nadie la ve. Cómo funciona:
+[authentication-flow.md](../authentication-flow.md#approving-from-a-linked-phone).
+
+1. Aplica la migración `20261224085311_AddUserApprovalDevices` (OPS-03) **antes** de desplegar el código.
+2. Genera el par de claves VAPID, una sola vez por entorno:
+   ```bash
+   npx web-push generate-vapid-keys
+   ```
+   Guarda la privada como secreto en Key Vault. La pública no es secreta.
+3. En App Service agrega:
+
+   | Variable | Valor |
+   |---|---|
+   | `PhoneApproval__VapidSubject` | `mailto:` con un correo que alguien lea; los servicios de notificaciones avisan ahí si hay un problema |
+   | `PhoneApproval__VapidPublicKey` | la clave pública |
+   | `PhoneApproval__VapidPrivateKey` | `@Microsoft.KeyVault(SecretUri=https://<vault>.vault.azure.net/secrets/<secreto>)` |
+
+   Si las claves no forman un par o falta el `VapidSubject`, la aplicación no arranca.
+4. La red de salida debe permitir HTTPS hacia `fcm.googleapis.com`, `*.push.apple.com`,
+   `updates.push.services.mozilla.com` y `*.notify.windows.com`.
+- **Comprobación:** es la única prueba de que las notificaciones llegan de verdad, porque las pruebas
+  automáticas no usan los servicios de Google ni de Apple. Con una cuenta con verificación en dos pasos:
+  1. Android con Chrome: portal → Seguridad → *Vincular un teléfono*, escanea el QR y vincúlalo.
+  2. iPhone con iOS 16.4 o posterior: escanea el QR, agrega la página a la pantalla de inicio, ábrela
+     desde el icono y escribe el código.
+  3. Bloquea cada teléfono e inicia sesión en la computadora: llega la notificación, el número y el
+     desbloqueo aprueban, y la computadora entra sola.
+  4. Repite y toca *No soy yo*: la computadora vuelve al login y llega el correo de aviso.
+- **Si no llega:** el log registra `The push service {PushHost} refused a notification` con el estado.
+- **Cambiar las claves** deja de entregar notificaciones a los teléfonos ya vinculados hasta que su
+  dueño abra AuthCenter en cada uno, que se vuelve a suscribir solo. Siguen vinculados y, mientras
+  tanto, abrir la página muestra las solicitudes.
+
 ## UI-07 · Revisión manual con lectores de pantalla
 
 Las pruebas automáticas (axe, con la regla WCAG 2.2 AA `target-size`, en las 39 rutas de la consola,
-cada paso del login hospedado, los paneles del portal y las páginas de enlaces de correo; reflow a
+cada paso del login hospedado, la página del teléfono, los paneles del portal y las páginas de enlaces de correo; reflow a
 320 px; teclado y diálogos) no sustituyen una revisión humana. Con NVDA + Firefox o Chrome, y VoiceOver + Safari:
 
 1. Login hospedado completo (contraseña, segundo factor, error de credenciales, enlace por correo).

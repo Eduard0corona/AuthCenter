@@ -200,6 +200,7 @@ public class TotpService : IMfaService
 
         await SecondFactorAttempts.ClearAsync(_transientState, userId, ct);
         _db.UserMfaCredentials.Remove(credential);
+        await _db.RemoveApprovalDevicesAsync(userId, ct);
         await _db.SaveChangesAsync(ct);
         await _auditService.LogAsync("MFA_DISABLED", userId, ct: ct);
         if (await _userManager.FindByIdAsync(userId.ToString()) is { Email: not null } user)
@@ -267,6 +268,7 @@ public class TotpService : IMfaService
             return OperationResult.Success();
 
         _db.UserMfaCredentials.Remove(credential);
+        await _db.RemoveApprovalDevicesAsync(userId, ct);
         await _db.SaveChangesAsync(ct);
         await _transientState.RemoveAsync(MfaStatePurposes.EmailOtpSetup, userId.ToString(), ct);
         await _auditService.LogAsync("MFA_ADMIN_RESET", userId, ct: ct);

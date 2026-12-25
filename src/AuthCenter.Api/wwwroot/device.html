@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#2563eb">
+  <meta name="referrer" content="no-referrer">
+  <title>Aprobar inicios de sesión · AuthCenter</title>
+  <link rel="manifest" href="/device.webmanifest">
+  <link rel="icon" href="/assets/icon-192.png">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+  <link rel="stylesheet" href="/assets/app.css">
+  <script type="module" src="/assets/device.js"></script>
+</head>
+<body>
+  <main id="main" class="auth-shell">
+    <section class="auth-panel" aria-labelledby="page-title">
+      <div class="auth-content">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5.5c0 4.4-2.9 8.3-7 9.5-4.1-1.2-7-5.1-7-9.5V6z"/><path d="M9 12l2.2 2.2L15 10.3"/></svg></span>
+          <div>
+            <strong>AuthCenter</strong>
+            <div class="muted">Identidad segura para tus aplicaciones</div>
+          </div>
+        </div>
+        <h1 id="page-title" class="sr-only">Aprobar inicios de sesión desde este teléfono</h1>
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+
+        <section id="install-view" class="stack" hidden data-view aria-labelledby="install-title">
+          <h2 id="install-title" tabindex="-1">Agrega AuthCenter a tu pantalla de inicio</h2>
+          <p class="muted">El iPhone y el iPad sólo entregan notificaciones a las páginas agregadas a la pantalla de inicio.</p>
+          <ol class="steps">
+            <li>Toca <strong>Compartir</strong> en tu navegador.</li>
+            <li>Elige <strong>Agregar a pantalla de inicio</strong>.</li>
+            <li>Abre AuthCenter desde el icono nuevo<span id="install-code-step" hidden> y escribe este código: <code id="install-code" class="secret-value"></code></span></li>
+          </ol>
+        </section>
+
+        <section id="unsupported-view" class="stack" hidden data-view aria-labelledby="unsupported-title">
+          <h2 id="unsupported-title" tabindex="-1">No se puede vincular este teléfono</h2>
+          <p id="unsupported-reason" class="muted"></p>
+        </section>
+
+        <form id="link-view" class="stack" novalidate hidden data-view method="post" aria-labelledby="link-title">
+          <h2 id="link-title" tabindex="-1">Vincula este teléfono</h2>
+          <p class="muted">Cuando inicies sesión te llegará aquí una notificación, en lugar de pedirte un código. Obtén el código de vinculación en tu portal, en Seguridad.</p>
+          <label>Código de vinculación <input id="pairing-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" required></label>
+          <label>Nombre de este teléfono <input id="phone-name" autocomplete="off" maxlength="100" required></label>
+          <p class="muted">Te pediremos permiso para enviarte notificaciones y el desbloqueo de tu teléfono.</p>
+          <button type="submit">Vincular este teléfono</button>
+        </form>
+
+        <section id="idle-view" class="stack" hidden data-view aria-labelledby="idle-title">
+          <h2 id="idle-title" tabindex="-1">Este teléfono está vinculado</h2>
+          <p>Aprueba los inicios de sesión de <strong id="idle-account"></strong>.</p>
+          <div id="notifications-off" class="stack" hidden>
+            <p class="muted">Las notificaciones están desactivadas. Mientras tanto, abre esta página cuando inicies sesión.</p>
+            <button id="enable-notifications" type="button">Activar notificaciones</button>
+          </div>
+          <div class="actions"><button id="check" class="secondary" type="button">Buscar inicios de sesión</button><button id="unlink" class="secondary" type="button">Desvincular</button></div>
+        </section>
+
+        <form id="request-view" class="stack" novalidate hidden data-view method="post" aria-labelledby="request-title">
+          <h2 id="request-title" tabindex="-1">¿Estás iniciando sesión?</h2>
+          <dl class="facts">
+            <div><dt>Aplicación</dt><dd id="request-application"></dd></div>
+            <div><dt>Desde</dt><dd id="request-agent"></dd></div>
+            <div><dt>Dirección IP</dt><dd id="request-ip"></dd></div>
+            <div><dt>Hora</dt><dd id="request-time"></dd></div>
+          </dl>
+          <label>Número que ves en la otra pantalla <input id="request-number" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="2" required></label>
+          <button type="submit">Aprobar</button>
+          <button id="deny" class="danger" type="button">No soy yo</button>
+        </form>
+
+        <section id="done-view" class="stack" hidden data-view aria-labelledby="done-title">
+          <h2 id="done-title" tabindex="-1"></h2>
+          <p id="done-description"></p>
+          <a id="done-password" class="button" href="/portal#security" hidden>Cambiar mi contraseña</a>
+          <button id="done-close" class="secondary" type="button">Listo</button>
+        </section>
+      </div>
+      <footer class="auth-footer">
+        <p class="secure-note"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg> Conexión cifrada · Protegido por AuthCenter</p>
+      </footer>
+    </section>
+  </main>
+</body>
+</html>

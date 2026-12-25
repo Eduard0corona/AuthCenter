@@ -12,6 +12,7 @@ const views = [...document.querySelectorAll("[data-view]")];
 const loginForm = document.querySelector("#login-form");
 const forgotForm = document.querySelector("#forgot-form");
 const mfaForm = document.querySelector("#mfa-form");
+const phoneView = document.querySelector("#phone-view");
 const totpForm = document.querySelector("#enroll-totp-form");
 const backupView = document.querySelector("#backup-codes-view");
 const passkeyEnrollView = document.querySelector("#enroll-passkey-view");
@@ -41,6 +42,9 @@ let returnUrl = params.get("return_url");
 if (params.get("application")) application.value = params.get("application");
 let mfaPendingToken = "";
 let mfaMethod = "totp";
+let mfaExpiresAt = 0;
+// The request this page is waiting for the phone to answer; leaving its view ends the wait.
+let phoneRequest = null;
 let useBackupCode = false;
 let passwordChangeToken = "";
 let enrollmentToken = "";
@@ -81,6 +85,7 @@ function showView(view, focus) {
   for (const item of views) item.hidden = item !== view;
   document.querySelector("#restart").hidden = true;
   clearTimeout(stepTimer);
+  phoneRequest = null;
   (focus ?? view?.querySelector("input:not([type=hidden]):not([hidden]), button"))?.focus();
 }
 
@@ -381,13 +386,86 @@ document.querySelector("#register-resend").addEventListener("click", async () =>
 function showMfa(result) {
   mfaPendingToken = result.mfaPendingToken;
   mfaMethod = result.mfaMethod === "email" ? "email" : "totp";
+  mfaExpiresAt = Date.now() + result.expiresIn * 1000;
+  if (result.phoneApproval) return askPhone();
+  showCodeStep("Completa la verificación adicional.");
+}
+
+function showCodeStep(text, type = "") {
   setBackupMode(false);
   showView(mfaForm, document.querySelector("#mfa-code"));
-  expireStepAfter(result.expiresIn);
-  status(message, "Completa la verificación adicional.");
+  expireStepAfter((mfaExpiresAt - Date.now()) / 1000);
+  status(message, text, type);
   // An email factor gets its code right away; the button sends another one.
-  if (mfaMethod === "email") sendEmailCode();
+  if (mfaMethod === "email") sendEmailCode(type ? text : "Te enviamos un código a tu correo.", type || "success");
 }
+
+// The phone shows the sign-in and asks for the number on this screen, which it never receives: only
+// somebody who sees both approves it.
+async function askPhone() {
+  const number = document.querySelector("#phone-number");
+  const resend = document.querySelector("#phone-resend");
+  const request = {};
+  number.textContent = "";
+  resend.hidden = true;
+  document.querySelector("#phone-number-region").hidden = false;
+  document.querySelector("#phone-description").textContent = "Toca la notificación de AuthCenter en tu teléfono y escribe este número. Si no te llega, abre AuthCenter en el teléfono.";
+  showView(phoneView, document.querySelector("#phone-title"));
+  expireStepAfter((mfaExpiresAt - Date.now()) / 1000);
+  status(message, "Enviando la solicitud a tu teléfono…");
+  phoneRequest = request;
+  try {
+    const started = await phoneStep("/mfa/approval");
+    if (phoneRequest !== request) return;
+    number.textContent = started.number;
+    status(message, "");
+    request.expiresAt = Date.now() + started.expiresIn * 1000;
+  } catch (error) {
+    if (phoneRequest !== request) return;
+    if (["INVALID_MFA_TOKEN", "TOKEN_ALREADY_USED"].includes(error.code)) return handleSignInError(error);
+    return showCodeStep(error.code === "PHONE_APPROVAL_PAUSED"
+      ? "Pausamos por unos minutos las solicitudes a tu teléfono. Usa un código."
+      : "No pudimos enviar la solicitud a tu teléfono. Usa un código.", "error");
+  }
+
+  const answer = await phoneAnswer(request);
+  if (phoneRequest !== request) return;
+  if (answer === "denied") return backToLogin("Rechazaste este inicio de sesión desde tu teléfono.", "error");
+  let failure = null;
+  if (answer === "approved") {
+    try { return await completeMfa({ phoneApproval: true }); }
+    catch (error) { failure = error; }
+    if (phoneRequest !== request) return;
+  }
+  document.querySelector("#phone-number-region").hidden = true;
+  document.querySelector("#phone-description").textContent = "Envía otra solicitud a tu teléfono o usa un código.";
+  resend.hidden = false;
+  resend.focus();
+  if (failure && failure.code !== "INVALID_MFA_CODE") return handleSignInError(failure);
+  status(message, answer === "mismatch" ? "El número que escribiste en tu teléfono no coincidió." : "La solicitud expiró sin una respuesta.", "error");
+}
+
+// Asks every two seconds, one question at a time. A failed one says nothing about the phone's
+// answer: the wait only ends with that answer, with the request or when the user leaves this step.
+async function phoneAnswer(request) {
+  while (phoneRequest === request) {
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    if (phoneRequest !== request) break;
+    try {
+      const { status: answer } = await phoneStep("/mfa/approval/status");
+      if (answer !== "pending") return answer;
+    } catch { /* Asked again below. */ }
+    if (Date.now() > request.expiresAt) break;
+  }
+  return "expired";
+}
+
+function phoneStep(path) {
+  return api(`/ui-api/session${path}`, { method: "POST", anyUser: true, body: JSON.stringify({ mfaPendingToken }) });
+}
+
+document.querySelector("#phone-resend").addEventListener("click", askPhone);
+document.querySelector("#phone-use-code").addEventListener("click", () => showCodeStep("Completa la verificación adicional."));
 
 function setBackupMode(enabled) {
   useBackupCode = enabled;
@@ -412,12 +490,12 @@ document.querySelector("#mfa-use-backup").addEventListener("click", () => {
   document.querySelector("#mfa-code").focus();
 });
 
-document.querySelector("#mfa-send-email").addEventListener("click", () => sendEmailCode(true));
+document.querySelector("#mfa-send-email").addEventListener("click", () => sendEmailCode("Te enviamos un código nuevo."));
 
-async function sendEmailCode(again = false) {
+async function sendEmailCode(text, type = "success") {
   try {
     await api("/ui-api/session/mfa/email-otp", { method: "POST", anyUser: true, body: JSON.stringify({ mfaPendingToken }) });
-    status(message, again ? "Te enviamos un código nuevo." : "Te enviamos un código a tu correo.", "success");
+    status(message, text, type);
   } catch (error) { handleSignInError(error); }
 }
 
@@ -427,22 +505,24 @@ mfaForm.addEventListener("submit", async event => {
   const code = document.querySelector("#mfa-code").value.trim();
   if (!code) return status(message, "Escribe el código.", "error");
   try {
-    const result = await api("/ui-api/session/mfa", {
-      method: "POST",
-      anyUser: true,
-      body: JSON.stringify({
-        mfaPendingToken,
-        totpCode: !useBackupCode && mfaMethod === "totp" ? code : null,
-        emailOtpCode: !useBackupCode && mfaMethod === "email" ? code : null,
-        backupCode: useBackupCode ? code : null,
-        trustDevice: false
-      })
+    await completeMfa({
+      totpCode: !useBackupCode && mfaMethod === "totp" ? code : null,
+      emailOtpCode: !useBackupCode && mfaMethod === "email" ? code : null,
+      backupCode: useBackupCode ? code : null
     });
-    mfaPendingToken = "";
-    setCsrf(result.csrfToken, result.user.id);
-    await finishLogin();
   } catch (error) { handleSignInError(error); }
 });
+
+async function completeMfa(factor) {
+  const result = await api("/ui-api/session/mfa", {
+    method: "POST",
+    anyUser: true,
+    body: JSON.stringify({ mfaPendingToken, trustDevice: false, ...factor })
+  });
+  mfaPendingToken = "";
+  setCsrf(result.csrfToken, result.user.id);
+  await finishLogin();
+}
 
 // --- Enrolling the factor the application requires ---------------------------------------
 

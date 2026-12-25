@@ -11,6 +11,7 @@ using System.Text.RegularExpressions;
 using System.Xml;
 using AuthCenter.Contracts.Requests.Auth;
 using AuthCenter.Domain.Constants;
+using AuthCenter.Domain.Entities;
 using AuthCenter.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -255,6 +256,28 @@ public sealed class SamlIdentityProviderTests : IClassFixture<FederationAuthCent
         stepUp.Headers.Add("X-AuthCenter-CSRF", csrf);
         var requirement = await DataAsync(await browser.SendAsync(stepUp));
         Assert.True(requirement.GetProperty("stepUpRequired").GetBoolean());
+
+        // With a second factor already set up, the answer is the same step as for a password sign-in.
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>();
+        var adminId = await db.Users.Where(user => user.Email == AuthCenterWebApplicationFactory.AdminEmail).Select(user => user.Id).SingleAsync();
+        var credential = new UserMfaCredential { Id = Guid.NewGuid(), UserId = adminId, IsEnabled = true, EnabledAt = DateTime.UtcNow, CreatedAt = DateTime.UtcNow };
+        db.UserMfaCredentials.Add(credential);
+        await db.SaveChangesAsync();
+        try
+        {
+            using var again = new HttpRequestMessage(HttpMethod.Post, $"/saml/idp/interactions/{stepUpInteraction}/step-up");
+            again.Headers.Add("X-AuthCenter-CSRF", csrf);
+            var step = await DataAsync(await browser.SendAsync(again));
+            Assert.True(step.GetProperty("requiresMfa").GetBoolean());
+            Assert.Equal("totp", step.GetProperty("mfaMethod").GetString());
+            Assert.False(step.GetProperty("phoneApproval").GetBoolean());
+        }
+        finally
+        {
+            db.UserMfaCredentials.Remove(credential);
+            await db.SaveChangesAsync();
+        }
     }
 
     [Fact]

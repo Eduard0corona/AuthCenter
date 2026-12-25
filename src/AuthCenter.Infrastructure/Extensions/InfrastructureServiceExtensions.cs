@@ -57,6 +57,8 @@ public static class InfrastructureServiceExtensions
         services.AddSingleton<IValidateOptions<MfaSettings>, MfaSettingsValidator>();
         services.Configure<PasskeySettings>(configuration.GetSection("Passkeys"));
         services.AddSingleton<IValidateOptions<PasskeySettings>, PasskeySettingsValidator>();
+        services.Configure<PhoneApprovalSettings>(configuration.GetSection("PhoneApproval"));
+        services.AddSingleton<IValidateOptions<PhoneApprovalSettings>, PhoneApprovalSettingsValidator>();
         services.Configure<AdaptiveAuthenticationSettings>(configuration.GetSection("AdaptiveAuth"));
         services.AddSingleton<IValidateOptions<AdaptiveAuthenticationSettings>, AdaptiveAuthenticationSettingsValidator>();
         services.Configure<SamlSettings>(configuration.GetSection("Saml"));
@@ -88,6 +90,18 @@ public static class InfrastructureServiceExtensions
         services.AddHttpClient("EventHooks", client =>
             {
                 client.Timeout = TimeSpan.FromSeconds(10);
+                client.MaxResponseContentBufferSize = MaximumOutboundResponseBytes;
+            })
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                ConnectCallback = OutboundUrlSafety.ConnectToPublicAddressAsync
+            });
+        // The browser supplies the push endpoint, so it gets the same treatment. The user is waiting for
+        // the notification: a push service that does not answer soon is a failed delivery.
+        services.AddHttpClient(WebPushNotificationSender.HttpClientName, client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(5);
                 client.MaxResponseContentBufferSize = MaximumOutboundResponseBytes;
             })
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
@@ -187,6 +201,9 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<IAccessReviewService, Services.Governance.AccessReviewService>();
         services.AddHostedService<Services.Governance.GovernanceMaintenanceService>();
         services.AddScoped<IPasskeyService, PasskeyService>();
+        services.AddSingleton<IPushNotificationSender, WebPushNotificationSender>();
+        services.AddScoped<IApprovalDeviceService, ApprovalDeviceService>();
+        services.AddScoped<IPhoneApprovalService, PhoneApprovalService>();
         services.AddScoped<IReauthenticationService, ReauthenticationService>();
         services.AddScoped<IAuthenticationRiskService, AuthenticationRiskService>();
         services.AddScoped<IFederationService, FederationService>();

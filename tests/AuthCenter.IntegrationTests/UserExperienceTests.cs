@@ -26,6 +26,8 @@ public sealed class UserExperienceTests : IClassFixture<AuthCenterWebApplication
     [InlineData("/login.html")]
     [InlineData("/portal")]
     [InlineData("/portal.html")]
+    [InlineData("/device")]
+    [InlineData("/device.html")]
     [InlineData("/admin-v2/")]
     [InlineData("/admin-v2/event-hooks")]
     public async Task FirstPartyUiDocuments_AlwaysApplyContentSecurityPolicy(string path)
@@ -43,6 +45,24 @@ public sealed class UserExperienceTests : IClassFixture<AuthCenterWebApplication
         Assert.True(response.Headers.TryGetValues("Content-Security-Policy", out var values));
         Assert.Contains(values, value => value.Contains("default-src 'self'", StringComparison.Ordinal));
         Assert.Contains(values, value => value.Contains("frame-ancestors 'none'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task PhonePage_IsInstallableAndNeverStored()
+    {
+        var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+
+        var page = await client.GetAsync("/device");
+        var manifest = await client.GetAsync("/device.webmanifest");
+
+        Assert.True(page.Headers.CacheControl?.NoStore);
+        manifest.EnsureSuccessStatusCode();
+        Assert.Equal("application/manifest+json", manifest.Content.Headers.ContentType?.MediaType);
+        using var content = JsonDocument.Parse(await manifest.Content.ReadAsStringAsync());
+        Assert.Equal("/device", content.RootElement.GetProperty("start_url").GetString());
+        Assert.Equal("standalone", content.RootElement.GetProperty("display").GetString());
+        foreach (var icon in content.RootElement.GetProperty("icons").EnumerateArray())
+            Assert.Equal("image/png", (await client.GetAsync(icon.GetProperty("src").GetString())).Content.Headers.ContentType?.MediaType);
     }
 
     [Theory]

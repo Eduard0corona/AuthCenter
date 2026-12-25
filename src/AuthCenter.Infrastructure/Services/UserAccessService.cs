@@ -714,6 +714,7 @@ public class UserAccessService : IUserAccessService
         await _userManager.UpdateAsync(user);
         // A deleted user owns nothing and asks for nothing.
         _db.ApplicationOwners.RemoveRange(await _db.ApplicationOwners.Where(owner => owner.UserId == userId).ToListAsync(ct));
+        await _db.RemoveApprovalDevicesAsync(userId, ct);
         foreach (var request in await _db.AccessRequests.Where(item => item.UserId == userId && item.Status == AccessRequestStatus.Pending).ToListAsync(ct))
             Close(request, AccessRequestStatus.Cancelled, "The account was deleted.");
         AddAudit("USER_ANONYMIZED", userId);
