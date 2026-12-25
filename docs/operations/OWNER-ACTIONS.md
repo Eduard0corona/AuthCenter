@@ -15,7 +15,7 @@ de cambio quién lo hizo y cuándo (UTC); nunca pegues secretos, cadenas de cone
 | OPS-06 | Purgar del historial la llave RSA retirada | Autorización expresa: reescribe el historial |
 | OPS-07 | Origen real del frontend en CORS y ActionLinks | Operador de App Service |
 | OPS-10 | Borrar ramas remotas ya integradas | Autorización expresa: borra ramas |
-| OPS-14 | Publicar los SDK | Cuentas NuGet/npm, entorno protegido, licencia |
+| OPS-14 | Publicar los SDK | Cuentas NuGet/npm, entorno protegido |
 | OPS-15 | Dominio propio de AuthCenter (hecho el 2026-09-27: `authcenter.info`) | Operador de App Service |
 | OPS-16 | Alta de Paquetenvia (aplicación, cliente OAuth y secreto) | Administrador de AuthCenter con MFA; Azure CLI con acceso al Key Vault de Paquetenvia |
 | OPS-17 | Correo saliente de AuthCenter (hecho el 2026-12-23: Azure Communication Services) | Cuenta del proveedor de correo, DNS de `authcenter.info`, operador de App Service |
@@ -151,9 +151,9 @@ Cuando exista el dominio del frontend (por ejemplo `https://app.example.com`):
 
 ## OPS-14 · Publicación de los SDK
 
-1. Decide y agrega la licencia: archivo `LICENSE` en la raíz y `PackageLicenseExpression` en
-   `sdk/dotnet/AuthCenter.Client/AuthCenter.Client.csproj` (el `package.json` del SDK TypeScript
-   declara MIT; debe coincidir).
+1. **Hecho:** los dos SDK usan la licencia MIT, declarada en cada paquete y en el archivo `LICENSE`
+   de `sdk/dotnet/AuthCenter.Client` y de `sdk/typescript`. No cubre el servidor ni el resto del
+   repositorio, que siguen sin licencia.
 2. Reserva el ID `AuthCenter.Client` en nuget.org y crea la organización npm `authcenter`.
 3. *Settings → Environments → New environment* `sdk-release` con revisores requeridos; agrega los
    secretos `NUGET_API_KEY` (clave con alcance sólo a `AuthCenter.Client`) y `NPM_TOKEN` (o

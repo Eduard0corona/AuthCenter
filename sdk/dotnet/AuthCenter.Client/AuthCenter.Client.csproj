@@ -13,6 +13,7 @@
     <Description>Production OAuth/OIDC client, BFF session middleware and ASP.NET Core resource-server integration for AuthCenter.</Description>
     <RepositoryType>git</RepositoryType>
     <RepositoryUrl>https://github.com/Eduard0corona/AuthCenter</RepositoryUrl>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageTags>oauth2;openid-connect;oidc;bff;authentication;authorization</PackageTags>
     <PackageProjectUrl>https://github.com/Eduard0corona/AuthCenter/tree/main/sdk/dotnet/AuthCenter.Client</PackageProjectUrl>
@@ -33,5 +34,6 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="LICENSE" Pack="true" PackagePath="\" />
   </ItemGroup>
 </Project>

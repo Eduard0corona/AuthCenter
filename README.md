@@ -363,7 +363,8 @@ bounded colors and absolute HTTPS links.
 SDKs and executable integration examples live under `sdk/` and `samples/`. See
 [docs/integration-quickstarts.md](docs/integration-quickstarts.md), follow the
 [production integration runbook](docs/production-idp-integration.md), and run
-`./scripts/Invoke-Conformance.ps1` for the automated OIDC/SCIM profile.
+`./scripts/Invoke-Conformance.ps1` for the automated OIDC/SCIM profile. The two SDKs are MIT
+licensed; the license does not cover the rest of the repository.
 
 ### Authentication
 

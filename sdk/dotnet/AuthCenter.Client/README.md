@@ -199,3 +199,7 @@ funciona con un `Authority` con path base. También ofrece `BuildAuthorizationUr
 
 El paquete no registra logging de tokens y las respuestas de sesión/refresh/logout se marcan
 `no-store`.
+
+## Licencia
+
+MIT. Consulta el archivo `LICENSE` del SDK.
