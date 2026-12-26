@@ -12,9 +12,14 @@ vida se recomienda el BFF (`AuthCenter.Client` para .NET) o un backend propio co
 
 ## Instalación
 
+El paquete se descarga de AuthCenter, no de npmjs.com:
+
 ```sh
-npm install @authcenter/client
+npm install https://authcenter.info/sdk/npm/authcenter-client-1.1.0.tgz
 ```
+
+Queda como `@authcenter/client` en tu `package.json`. Versiones y huellas SHA-256:
+<https://authcenter.info/desarrolladores>.
 
 ## Uso en una SPA
 

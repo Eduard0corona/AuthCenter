@@ -7,6 +7,8 @@ obj/
 *.nupkg
 .nuget/
 packages/
+# The SDK packages AuthCenter hosts (scripts/release-sdk.sh).
+!src/AuthCenter.Api/wwwroot/sdk/**/*.nupkg
 project.lock.json
 project.fragment.lock.json
 artifacts/

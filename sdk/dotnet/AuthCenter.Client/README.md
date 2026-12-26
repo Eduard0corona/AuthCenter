@@ -1,13 +1,43 @@
 # AuthCenter.Client
 
 SDK para integrar aplicaciones ASP.NET Core (.NET 8 LTS y .NET 10) con AuthCenter como proveedor
-OAuth 2.0/OpenID Connect. Se instala con `dotnet add package AuthCenter.Client`. Incluye dos
-perfiles:
+OAuth 2.0/OpenID Connect. Se instala desde AuthCenter (ver "Instalación"). Incluye dos perfiles:
 
 - BFF web confidencial: Authorization Code + PKCE, sesión opaca y tokens cifrados sólo en el
   servidor.
 - API de recursos: validación RS256 por discovery/JWKS, issuer, audience, expiración, scopes y
   permisos.
+
+## Instalación
+
+El paquete se descarga de AuthCenter, no de nuget.org. Crea `nuget.config` junto a tu solución:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+    <add key="authcenter" value="https://authcenter.info/sdk/nuget/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+    <packageSource key="authcenter">
+      <package pattern="AuthCenter.Client" />
+    </packageSource>
+  </packageSourceMapping>
+</configuration>
+```
+
+La asignación de orígenes impide que otro paquete con ese nombre, publicado en nuget.org, sustituya a
+este. Después, indicando siempre la versión:
+
+```sh
+dotnet add package AuthCenter.Client --version 1.1.0
+```
+
+Versiones, huellas SHA-256 y pasos: <https://authcenter.info/desarrolladores>.
 
 ## Aplicación web/BFF
 
