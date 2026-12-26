@@ -107,6 +107,7 @@ public sealed class SdkContractTests : IClassFixture<HttpsAuthCenterFactory>
         using var whoami = JsonDocument.Parse(await browser.GetStringAsync("/whoami"));
         Assert.True(whoami.RootElement.GetProperty("isInRole").GetBoolean());
         Assert.True(whoami.RootElement.GetProperty("hasPermission").GetBoolean());
+        Assert.Equal(HttpStatusCode.Forbidden, (await browser.GetAsync("/api/orders")).StatusCode);
 
         using var refresh = new HttpRequestMessage(HttpMethod.Post, "/auth/refresh");
         refresh.Headers.Add(AuthCenterBffDefaults.AntiforgeryHeaderName, csrf);
@@ -118,6 +119,24 @@ public sealed class SdkContractTests : IClassFixture<HttpsAuthCenterFactory>
         logout.Headers.Add(AuthCenterBffDefaults.AntiforgeryHeaderName, csrf);
         Assert.Equal(HttpStatusCode.NoContent, (await browser.SendAsync(logout)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/auth/session")).StatusCode);
+    }
+
+    // A script cannot follow a redirect to another site, so it needs the status code; a page does follow it.
+    [Fact]
+    public async Task Bff_WithoutASession_AnswersScriptsWithAStatusCodeAndSendsPagesToSignIn()
+    {
+        using var admin = await CreateAdminClientAsync();
+        var (clientId, secret) = await RegisterClientAsync(admin, $"{BffOrigin}/signin-authcenter", ["openid", "profile", "email", "offline_access"], ["authorization_code", "refresh_token"]);
+        await using var bff = await StartBffAsync(clientId, secret, []);
+        using var browser = bff.GetTestClient();
+
+        using var script = await browser.GetAsync("/api/orders");
+        Assert.Equal(HttpStatusCode.Unauthorized, script.StatusCode);
+        Assert.False(script.Headers.Contains("Set-Cookie"));
+
+        using var page = await browser.GetAsync("/orders");
+        Assert.Equal(HttpStatusCode.Redirect, page.StatusCode);
+        Assert.StartsWith($"{HttpsAuthCenterFactory.Authority}/oauth/authorize?", page.Headers.Location?.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -487,6 +506,9 @@ public sealed class SdkContractTests : IClassFixture<HttpsAuthCenterFactory>
             isInRole = context.User.IsInRole(DomainConstants.Roles.SuperAdmin),
             hasPermission = context.User.HasAuthCenterPermission(DomainConstants.Permissions.UsersRead)
         }));
+        // Test-only: a call and a page that nobody may open, to see how each one is refused.
+        app.MapGet("/api/orders", () => "ok").RequireAuthorization(policy => policy.RequireClaim("nobody"));
+        app.MapGet("/orders", () => "ok").RequireAuthorization();
         await app.StartAsync();
         return app;
     }

@@ -15,7 +15,7 @@ de cambio quién lo hizo y cuándo (UTC); nunca pegues secretos, cadenas de cone
 | OPS-06 | Purgar del historial la llave RSA retirada | Autorización expresa: reescribe el historial |
 | OPS-07 | Origen real del frontend en CORS y ActionLinks | Operador de App Service |
 | OPS-10 | Borrar ramas remotas ya integradas | Autorización expresa: borra ramas |
-| OPS-14 | Publicar los SDK | Cuentas NuGet/npm, entorno protegido |
+| OPS-14 | Publicar los SDK en nuget.org y npm (pospuesto: por ahora los aloja AuthCenter) | Cuentas NuGet/npm, entorno protegido |
 | OPS-15 | Dominio propio de AuthCenter (hecho el 2026-09-27: `authcenter.info`) | Operador de App Service |
 | OPS-16 | Alta de Paquetenvia (aplicación, cliente OAuth y secreto) | Administrador de AuthCenter con MFA; Azure CLI con acceso al Key Vault de Paquetenvia |
 | OPS-17 | Correo saliente de AuthCenter (hecho el 2026-12-23: Azure Communication Services) | Cuenta del proveedor de correo, DNS de `authcenter.info`, operador de App Service |
@@ -151,17 +151,46 @@ Cuando exista el dominio del frontend (por ejemplo `https://app.example.com`):
 
 ## OPS-14 · Publicación de los SDK
 
+**Por ahora los paquetes los aloja AuthCenter** en `https://authcenter.info/desarrolladores`; no hace
+falta ninguna cuenta. Para publicar una versión nueva, siempre `X.Y.Z` sin sufijos como `-beta`:
+
+1. Sube la misma versión en `sdk/dotnet/AuthCenter.Client/AuthCenter.Client.csproj`, en
+   `sdk/typescript/package.json` (y su `package-lock.json`) y en el comando de instalación de
+   `sdk/dotnet/AuthCenter.Client/README.md`, que viaja dentro del paquete. Confirma los cambios en git.
+2. Ejecuta `./scripts/release-sdk.sh`. Necesita el SDK de .NET que fija `sdk/dotnet/global.json`,
+   [descargado de Microsoft](https://dotnet.microsoft.com/download/dotnet/10.0), porque el de algunas
+   distribuciones de Linux compila distinto. Comprueba el paso 1, prueba los dos SDK, los empaqueta, los
+   copia a `src/AuthCenter.Api/wwwroot/sdk` y anota en `scripts/release-sdk.tree` de qué código salen. Si
+   después cambias algo en `sdk/`, confírmalo y repite este paso. CI lo exige, y vuelve a construir los
+   paquetes para comprobar que salen de ese código. Cuando la versión ya está en `main`, el script se
+   niega a sobrescribirla: las aplicaciones guardan su huella y dejarían de poder instalarla.
+3. Actualiza en `wwwroot/desarrolladores.html` la versión, la fecha, el tamaño y las huellas que imprime
+   el script, y la versión en `docs/integration-quickstarts.md`. Una prueba falla si no describen la
+   última versión alojada.
+4. Al fusionar en `main`, el despliegue comprueba que cada paquete se descarga idéntico. Yarn 4 no
+   instala una versión hasta un día después de construirla: así se protege de paquetes recién publicados.
+
+**Pospuesto: nuget.org y npm.** No hacen falta para instalar los paquetes, pero los nombres
+`AuthCenter.Client` y `@authcenter` siguen libres. Quien instala con la configuración de la página está a
+salvo, porque los pide sólo a AuthCenter; quien no la use recibiría el paquete de quien los registre
+antes. Conviene reservarlos aunque sigas distribuyendo desde AuthCenter:
+
 1. **Hecho:** los dos SDK usan la licencia MIT, declarada en cada paquete y en el archivo `LICENSE`
    de `sdk/dotnet/AuthCenter.Client` y de `sdk/typescript`. No cubre el servidor ni el resto del
    repositorio, que siguen sin licencia.
-2. Reserva el ID `AuthCenter.Client` en nuget.org y crea la organización npm `authcenter`.
+2. Crea la organización npm `authcenter`: con eso nadie más puede publicar `@authcenter/…`. Crea la
+   cuenta de nuget.org; ahí un nombre es de quien publica primero, así que `AuthCenter.Client` queda tuyo
+   con el paso 4.
 3. *Settings → Environments → New environment* `sdk-release` con revisores requeridos; agrega los
    secretos `NUGET_API_KEY` (clave con alcance sólo a `AuthCenter.Client`) y `NPM_TOKEN` (o
    configura *trusted publishing* de npm para el workflow `sdk-release.yml`).
-4. Crea la etiqueta `sdk-v1.1.0` sobre el commit a publicar; el workflow comprueba que ambas versiones
-   coinciden, prueba, empaqueta y publica tras la aprobación del entorno.
-- **Comprobación:** `dotnet add package AuthCenter.Client --version 1.1.0` y
-  `npm view @authcenter/client@1.1.0` resuelven; los paquetes muestran la licencia.
+4. Crea la etiqueta `sdk-vX.Y.Z` de la última versión alojada sobre el commit que la aloja y aprueba el
+   entorno. El workflow comprueba entonces que todo coincide, prueba los SDK, los reconstruye para
+   compararlos y publica **los mismos archivos que aloja AuthCenter**, para que los archivos de bloqueo
+   de las aplicaciones valgan con los dos orígenes. nuget.org añade su firma a la copia que entrega: su
+   SHA-256 no es el de la página.
+- **Comprobación:** `dotnet add package AuthCenter.Client --version X.Y.Z` (sin el origen de
+  AuthCenter) y `npm view @authcenter/client@X.Y.Z` resuelven; los paquetes muestran la licencia.
 
 ## OPS-15 · Dominio propio de AuthCenter
 
@@ -184,6 +213,8 @@ pasos con su nombre.
    verificación del despliegue entra por él. Un host que no esté en la lista recibe
    `HTTP Error 400. The request hostname is invalid.` antes de llegar a AuthCenter.
 3. Espera a que la app se reinicie con los valores nuevos.
+4. Escribe el dominio en las páginas públicas, las guías de los SDK y sus pruebas:
+   `git grep -l authcenter.info` dice en qué archivos.
 - **Comprobación:** `https://authcenter.info/.well-known/openid-configuration` responde 200 con
   `"issuer": "https://authcenter.info"` y todos los endpoints en ese dominio, y
   `https://<app>.azurewebsites.net/health/live` sigue en 200. El job `deploy` repite esta
@@ -192,7 +223,8 @@ pasos con su nombre.
   para el host anterior dejan de servir. También cambian el entity ID SAML por defecto
   (`{Jwt:Issuer}/saml/idp/metadata`) y el callback de federación
   (`{Oidc:PublicOrigin}/api/federation/oidc/callback`), que deben actualizar las aplicaciones SAML y
-  los proveedores ya registrados.
+  los proveedores ya registrados. Las aplicaciones que instalan los SDK cambian la dirección en su
+  `nuget.config` o su `.npmrc`.
 
 ## OPS-16 · Alta de Paquetenvia
 

@@ -1,0 +1,183 @@
+/* AuthCenter's public site: the landing page and the developers' page. Independent of app.css, whose
+   colours belong to each application. */
+@font-face { font-family: "Atkinson Hyperlegible Next"; src: url("fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: "Atkinson Hyperlegible Mono"; src: url("fonts/atkinson-hyperlegible-mono-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+
+:root {
+  --facade: #1d3fbb;
+  --door: #12298a;
+  --light: #ffd466;
+  --ink: #0f1b3d;
+  --ink-soft: #46527a;
+  --paper: #ffffff;
+  --shade: #eef2fc;
+  --rule: #c9d3ee;
+  --gutter: clamp(1.25rem, 5vw, 4.5rem);
+  color-scheme: light;
+  font-family: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  font-size: 1.125rem;
+  line-height: 1.55;
+  -webkit-text-size-adjust: 100%;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; color: var(--ink); background: var(--paper); }
+h1, h2, h3, p, ul, ol, dl, dd, figure, pre { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+h1, h2, h3 { line-height: 1.1; text-wrap: balance; overflow-wrap: break-word; }
+h1 { font-size: clamp(2.5rem, 1.4rem + 4.9vw, 5rem); font-weight: 750; letter-spacing: -.03em; line-height: 1; }
+h2 { font-size: clamp(1.75rem, 1.3rem + 1.9vw, 2.75rem); font-weight: 700; letter-spacing: -.02em; }
+h3 { font-size: 1.3rem; font-weight: 700; }
+p { max-width: 62ch; text-wrap: pretty; }
+a { color: var(--facade); text-underline-offset: .2em; }
+:focus-visible { outline: 3px solid var(--facade); outline-offset: 3px; border-radius: 2px; }
+.site-header :focus-visible, .facade :focus-visible, .dev-head :focus-visible, .contact :focus-visible { outline-color: var(--light); }
+[tabindex="-1"]:focus { outline: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip-link { position: fixed; left: 1rem; top: 1rem; clip-path: inset(50%); z-index: 10; padding: .7rem 1rem; color: var(--ink); background: var(--light); font-weight: 700; }
+.skip-link:focus { clip-path: none; }
+
+button, .button {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 3rem; padding: .6rem 1.4rem;
+  border: 2px solid transparent; border-radius: 3px; font: inherit; font-weight: 700; line-height: 1.2; text-decoration: none; cursor: pointer;
+}
+.light { color: var(--ink); background: var(--light); }
+.light:hover { background: #ffe29a; }
+
+.plain { color: var(--ink); background: #fff; }
+.plain:hover { background: var(--shade); }
+.outline { color: #fff; border-color: #fff; }
+.outline:hover { color: var(--facade); background: #fff; }
+.actions { display: flex; flex-wrap: wrap; gap: .8rem; }
+
+/* --- Header, footer and bands --------------------------------------------------------------- */
+
+.site-header, .site-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem 2rem; padding: 1rem var(--gutter); }
+.site-header nav, .site-footer nav { display: flex; flex-wrap: wrap; gap: 0 1.6rem; }
+.site-header a, .site-footer a { display: inline-flex; align-items: center; min-height: 2.75rem; color: inherit; text-decoration: none; }
+.site-header nav a:hover, .site-footer a:hover { text-decoration: underline; }
+.site-header nav a[aria-current] { font-weight: 700; }
+.site-header { color: #fff; background: var(--facade); }
+.site-name { font-size: 1.3rem; font-weight: 750; letter-spacing: -.01em; }
+.site-footer { border-top: 1px solid var(--rule); font-size: 1rem; }
+.band { padding: clamp(3.5rem, 8vw, 7rem) var(--gutter); }
+.shade { background: var(--shade); }
+.split, .guide, .guide ol, .guide ol > li, .downloads, .downloads article, .captures { grid-template-columns: minmax(0, 1fr); }
+.split { display: grid; gap: 2.5rem clamp(2rem, 6vw, 6rem); }
+.split > div:first-child { display: grid; gap: 1.2rem; align-content: start; }
+
+/* --- The facade ----------------------------------------------------------------------------- */
+
+.facade { color: #fff; background: var(--facade); overflow: hidden; }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.6rem 4rem; padding: clamp(2rem, 4vw, 3.5rem) var(--gutter) clamp(2.5rem, 4vw, 3.5rem); }
+.hero-side { display: grid; gap: 1.6rem; }
+.hero h1 { max-width: 15ch; }
+.hero p { max-width: 46ch; font-size: 1.3rem; line-height: 1.45; }
+.street { position: relative; padding: 0 var(--gutter); }
+.street::after { content: ""; position: absolute; inset: auto 0 0; height: 3.5rem; background: #0c1d66; }
+.doors-control { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.4rem; margin-bottom: 1.8rem; }
+.doors { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(5, minmax(0, 11rem)); justify-content: space-between; gap: clamp(.75rem, 3vw, 3rem); }
+.door { display: grid; gap: .7rem; padding-bottom: 3.5rem; position: relative; }
+.sign { text-align: center; font-weight: 700; font-size: clamp(.95rem, .8rem + .5vw, 1.2rem); overflow-wrap: anywhere; }
+.frame { position: relative; display: block; aspect-ratio: 5 / 8; border-radius: 999px 999px 0 0; background: var(--light); perspective: 60rem; }
+.leaf { position: absolute; inset: 0; border-radius: inherit; background: var(--door); transform-origin: left; transition: transform .7s cubic-bezier(.3, .7, .2, 1); }
+.leaf::before { content: ""; position: absolute; inset: 9% 12% auto; aspect-ratio: 1.6; border-radius: 999px 999px 0 0; background: var(--facade); }
+.leaf::after { content: ""; position: absolute; right: 11%; top: 58%; width: .7rem; aspect-ratio: 1; border-radius: 50%; background: var(--light); }
+/* The light each open door throws on the pavement. */
+.door::after { content: ""; position: absolute; left: 0; right: -20%; bottom: 0; height: 3.5rem; background: var(--light); clip-path: polygon(0 0, 83.33% 0, 100% 100%, 10% 100%); opacity: 0; transition: opacity .5s; }
+[data-open] .leaf { transform: rotateY(72deg); }
+[data-open] .door::after { opacity: .85; }
+[data-open] .door:nth-child(2) .leaf { transition-delay: .07s; }
+[data-open] .door:nth-child(3) .leaf { transition-delay: .14s; }
+[data-open] .door:nth-child(4) .leaf { transition-delay: .21s; }
+[data-open] .door:nth-child(5) .leaf { transition-delay: .28s; }
+@media (scripting: none) {
+  .leaf { transform: rotateY(72deg); }
+  .door::after { opacity: .85; }
+}
+
+/* --- Landing sections ------------------------------------------------------------------------ */
+
+.compare { width: 100%; border-collapse: collapse; text-align: left; line-height: 1.4; }
+.compare th, .compare td { padding: 1rem 1rem 1rem 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+.compare thead th { padding-top: 0; color: var(--ink-soft); font-weight: 500; }
+.compare thead th:last-child { color: var(--facade); font-weight: 700; }
+.compare td:nth-child(2) { color: var(--ink-soft); }
+.compare td:last-child { font-weight: 600; }
+.captures { display: grid; gap: 2.5rem; margin-top: 2.5rem; }
+.captures figure { display: grid; gap: 1rem; align-content: start; }
+.captures img { display: block; width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 6px; background: #fff; }
+.captures figcaption { max-width: 56ch; }
+.features { display: grid; gap: 1.8rem 3rem; }
+.features dt { margin-bottom: .3rem; font-size: 1.2rem; font-weight: 700; line-height: 1.25; }
+.features dd { color: var(--ink-soft); }
+.steps { display: grid; gap: 2rem 3rem; margin-top: 2.5rem; counter-reset: step; }
+.steps li { display: grid; gap: .5rem; align-content: start; counter-increment: step; }
+.steps li::before { content: counter(step); color: var(--facade); font-size: 3rem; font-weight: 750; line-height: 1; }
+.contact { display: grid; gap: 1.2rem; color: #fff; background: var(--facade); }
+.contact p { font-size: 1.3rem; }
+.contact a { color: var(--light); font-weight: 700; overflow-wrap: anywhere; }
+
+/* --- Developers ------------------------------------------------------------------------------ */
+
+.dev-head { display: grid; gap: 1.4rem; padding: clamp(2.5rem, 5vw, 4rem) var(--gutter); color: #fff; background: var(--facade); }
+.dev-head h1 { font-size: clamp(2.25rem, 1.5rem + 3vw, 3.75rem); max-width: 18ch; }
+.dev-head p { font-size: 1.2rem; }
+.dev-head ul { display: flex; flex-wrap: wrap; gap: .8rem; }
+.guide { display: grid; gap: 2.5rem; }
+.guide > * { min-width: 0; }
+.guide ol { display: grid; gap: 2.5rem; counter-reset: step; }
+.guide ol > li { display: grid; gap: .9rem; min-width: 0; counter-increment: step; }
+.guide ol > li > h3::before { content: counter(step) ". "; color: var(--facade); }
+.guide .intro { display: grid; gap: 1rem; align-content: start; }
+code { font-family: "Atkinson Hyperlegible Mono", ui-monospace, Consolas, monospace; font-size: .92em; }
+p code, li code, dd code, td code { overflow-wrap: anywhere; }
+.code { position: relative; }
+.code pre { overflow-x: auto; padding: 1.1rem 1.2rem; border-radius: 4px; color: #eaf0ff; background: var(--ink); line-height: 1.5; tab-size: 2; }
+.code pre code { font-size: .95rem; overflow-wrap: normal; }
+/* A single command or hash is read whole, not scrolled. */
+.code .line { white-space: pre-wrap; }
+.code .line code { overflow-wrap: anywhere; }
+.code .copy { min-height: 2.5rem; margin-top: .5rem; padding: .3rem .9rem; font-size: 1rem; color: var(--facade); border-color: var(--facade); background: transparent; }
+.code .copy:hover { color: #fff; background: var(--facade); }
+.values { display: grid; gap: .9rem; }
+.values dt { font-weight: 700; }
+.values dd { color: var(--ink-soft); }
+h2 + p { margin-top: 1.2rem; }
+.split h2 + p, .intro h2 + p, .contact h2 + p { margin-top: 0; }
+.downloads { display: grid; gap: 2.5rem; margin-top: 2rem; }
+.downloads article { display: grid; gap: .9rem; align-content: start; min-width: 0; }
+.downloads .button { justify-self: start; color: #fff; background: var(--facade); }
+.downloads .button:hover { background: var(--door); }
+
+@media (max-width: 40rem) {
+  .doors { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .door:nth-child(n + 4) { display: none; }
+  .compare thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .compare, .compare tbody, .compare tr, .compare th, .compare td { display: block; }
+  .compare tr { padding: 1.1rem 0; border-bottom: 1px solid var(--rule); }
+  .compare th, .compare td { padding: .15rem 0; border: 0; }
+  .compare th { font-size: 1.2rem; }
+  /* The column headings, which no longer stand above the cells. */
+  .compare td:nth-child(2)::before { content: "Por su cuenta: "; }
+  .compare td:last-child::before { content: "Con AuthCenter: "; color: var(--facade); }
+}
+@media (min-width: 48rem) {
+  .features { grid-template-columns: 1fr 1fr; }
+  .steps { grid-template-columns: repeat(3, 1fr); }
+  .downloads { grid-template-columns: 1fr 1fr; }
+}
+@media (min-width: 64rem) {
+  .split { grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); }
+  .captures { grid-template-columns: 1fr 1fr; }
+  .guide { grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); column-gap: clamp(2rem, 6vw, 6rem); }
+  .hero { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); align-items: end; }
+  .hero h1 { max-width: 18ch; font-size: clamp(3.25rem, 1.5rem + 2.8vw, 4.75rem); }
+}
+/* High contrast drops the background colours, which are all that draws the doors. */
+@media (forced-colors: active) {
+  .frame, .leaf { border: 2px solid; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .leaf, .door::after { transition: none; }
+}

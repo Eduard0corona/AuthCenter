@@ -12,9 +12,23 @@ vida se recomienda el BFF (`AuthCenter.Client` para .NET) o un backend propio co
 
 ## Instalación
 
+El paquete se descarga de AuthCenter, no de npmjs.com. Agrega esta línea al `.npmrc` que está junto a tu
+`package.json` (créalo si no existe):
+
+```ini
+@authcenter:registry=https://authcenter.info/sdk/npm/
+```
+
+Con ella, npm pide los paquetes `@authcenter` sólo a AuthCenter, así que otro publicado con ese nombre en
+npmjs.com no puede sustituir a este. Después:
+
 ```sh
 npm install @authcenter/client
 ```
+
+Yarn 4 no lee `.npmrc`: pon la misma dirección en `.yarnrc.yml`, en `npmScopes.authcenter.npmRegistryServer`.
+
+Versiones y huellas SHA-256: <https://authcenter.info/desarrolladores>.
 
 ## Uso en una SPA
 
@@ -36,6 +50,8 @@ await client.signInRedirect({ returnTo: "/pedidos" });
 try {
   const { tokens, claims, returnTo } = await client.handleCallback();
   // claims: sub, email, name, sid, auth_time, amr, acr… ya validados.
+  // El código sirve una sola vez: fuera de la barra de direcciones, recargar la página no lo repite.
+  history.replaceState(null, "", returnTo ?? "/");
 } catch (error) {
   if (error instanceof AuthCenterError && error.code === "login_required") { /* prompt=none sin sesión */ }
 }

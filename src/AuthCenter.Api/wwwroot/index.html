@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>AuthCenter: un solo acceso para todas tus aplicaciones</title>
+  <meta name="description" content="AuthCenter identifica a tus usuarios una vez y los deja entrar en todas tus aplicaciones, con verificación en dos pasos, passkeys y un registro de cada acceso.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="AuthCenter: un solo acceso para todas tus aplicaciones">
+  <meta property="og:description" content="Tus usuarios se identifican una vez y entran en todas. Tú decides quién pasa y ves cada acceso.">
+  <meta property="og:url" content="https://authcenter.info/">
+  <link rel="canonical" href="https://authcenter.info/">
+  <link rel="icon" href="/assets/site/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/assets/fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/assets/site.css">
+  <script type="module" src="/assets/site.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Saltar al contenido</a>
+  <header class="site-header">
+    <a class="site-name" href="/">AuthCenter</a>
+    <nav aria-label="Principal"><a href="/desarrolladores">Desarrolladores</a><a href="/login">Iniciar sesión</a></nav>
+  </header>
+  <main id="main" tabindex="-1">
+  <div class="facade" id="facade">
+    <div class="hero">
+      <h1>La puerta principal de todas tus aplicaciones</h1>
+      <div class="hero-side">
+        <p>Tus usuarios se identifican una vez, de forma segura, y entran en todas. Tú decides quién pasa y ves cada acceso.</p>
+        <div class="actions">
+          <a class="button light" href="mailto:hola@eduardocorona.org?subject=Me%20interesa%20AuthCenter">Hablemos</a>
+          <a class="button outline" href="/desarrolladores">Ver cómo se integra</a>
+        </div>
+      </div>
+    </div>
+    <div class="street">
+      <div class="doors-control" hidden>
+        <button id="doors-toggle" class="plain" type="button">Ver qué pasa al iniciar sesión</button>
+        <p id="doors-status" role="status">Cada aplicación, con su puerta cerrada.</p>
+      </div>
+      <ul class="doors" aria-label="Aplicaciones de ejemplo">
+        <li class="door"><span class="sign">Ventas</span><span class="frame" aria-hidden="true"><span class="leaf"></span></span></li>
+        <li class="door"><span class="sign">Inventario</span><span class="frame" aria-hidden="true"><span class="leaf"></span></span></li>
+        <li class="door"><span class="sign">Facturación</span><span class="frame" aria-hidden="true"><span class="leaf"></span></span></li>
+        <li class="door"><span class="sign">Personal</span><span class="frame" aria-hidden="true"><span class="leaf"></span></span></li>
+        <li class="door"><span class="sign">Soporte</span><span class="frame" aria-hidden="true"><span class="leaf"></span></span></li>
+      </ul>
+    </div>
+  </div>
+
+    <section class="band">
+      <div class="split">
+        <div>
+          <h2>Hoy cada aplicación tiene su propia cerradura</h2>
+          <p>Cada una guarda sus contraseñas, sus usuarios y sus reglas. Cuando alguien entra a la empresa hay que darle una llave por aplicación. Cuando se va, hay que acordarse de recogerlas todas.</p>
+        </div>
+        <table class="compare">
+          <caption class="sr-only">Qué cambia con AuthCenter</caption>
+          <thead><tr><td></td><th scope="col">Cada aplicación por su cuenta</th><th scope="col">Con AuthCenter</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Entrar</th><td>Una contraseña distinta en cada aplicación</td><td>Una sola sesión para todas</td></tr>
+            <tr><th scope="row">Dar de baja</th><td>Aplicación por aplicación</td><td>Desactivas la cuenta una vez y deja de entrar en todas</td></tr>
+            <tr><th scope="row">Proteger</th><td>Lo que cada aplicación haya programado</td><td>Las mismas reglas y el mismo segundo paso donde tú lo exijas</td></tr>
+            <tr><th scope="row">Revisar</th><td>Registros repartidos, si existen</td><td>Un registro de quién entró, a qué y cuándo</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="band shade">
+      <h2>Una entrada para tus usuarios, un mostrador para ti</h2>
+      <div class="captures">
+        <figure>
+          <img src="/assets/site/login.webp" width="1200" height="800" alt="Pantalla de inicio de sesión de AuthCenter con correo, contraseña y passkey" loading="lazy">
+          <figcaption><strong>Lo que ven tus usuarios.</strong> Entran con contraseña, con una passkey o con la cuenta de su organización. La página lleva el nombre, el logo y los colores de tu aplicación.</figcaption>
+        </figure>
+        <figure>
+          <img src="/assets/site/console.webp" width="1200" height="800" alt="Consola de administración de AuthCenter con la lista de usuarios de una organización de ejemplo" loading="lazy">
+          <figcaption><strong>Lo que ves tú.</strong> Usuarios, grupos, aplicaciones y permisos en una consola. Datos de ejemplo.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="band">
+      <div class="split">
+        <div>
+          <h2>Seguridad que no tienes que programar</h2>
+          <p>Todo esto ya funciona en AuthCenter. Tus aplicaciones lo reciben al conectarse, sin construirlo cada una.</p>
+        </div>
+        <dl class="features">
+          <div><dt>Passkeys y segundo paso</dt><dd>Huella, rostro o llave de seguridad, y códigos de una app de autenticación. Lo exiges por aplicación.</dd></div>
+          <div><dt>La cuenta de tu organización</dt><dd>Si ya tienes un proveedor de identidad con OpenID Connect o SAML, tus usuarios entran con él.</dd></div>
+          <div><dt>Permisos por aplicación</dt><dd>Roles y grupos que deciden quién entra a cada una y qué puede hacer dentro.</dd></div>
+          <div><dt>Accesos que se piden y se revisan</dt><dd>Los responsables aprueban solicitudes y revisan cada cierto tiempo quién sigue necesitando acceso.</dd></div>
+          <div><dt>Cierre coordinado</dt><dd>Al cerrar sesión, AuthCenter avisa a las aplicaciones que aceptan ese aviso, como las que usan nuestro paquete para .NET, y ellas cierran también la suya.</dd></div>
+          <div><dt>Registro de actividad</dt><dd>Inicios de sesión y cambios de administración, con su fecha y su autor, listos para consultar o exportar.</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="band shade">
+      <h2>Cómo se empieza</h2>
+      <ol class="steps">
+        <li><h3>Nos escribes</h3><p>Cuéntanos qué aplicaciones tienes y cómo entra hoy la gente.</p></li>
+        <li><h3>Conectamos la primera</h3><p>Registramos tu aplicación y tu equipo la integra con nuestros paquetes para .NET o TypeScript.</p></li>
+        <li><h3>Sumas las demás</h3><p>Cada aplicación que conectas se abre con la misma sesión.</p></li>
+      </ol>
+    </section>
+
+    <section class="band contact">
+      <h2>¿Cuántas puertas tienes que cuidar?</h2>
+      <p>Escríbenos a <a href="mailto:hola@eduardocorona.org?subject=Me%20interesa%20AuthCenter">hola@eduardocorona.org</a> y lo vemos juntos.</p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <span>AuthCenter</span>
+    <nav aria-label="Pie de página"><a href="/desarrolladores">Desarrolladores</a><a href="/login">Iniciar sesión</a><a href="mailto:hola@eduardocorona.org">hola@eduardocorona.org</a></nav>
+  </footer>
+</body>
+</html>

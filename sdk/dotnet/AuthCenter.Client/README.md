@@ -1,13 +1,45 @@
 # AuthCenter.Client
 
 SDK para integrar aplicaciones ASP.NET Core (.NET 8 LTS y .NET 10) con AuthCenter como proveedor
-OAuth 2.0/OpenID Connect. Se instala con `dotnet add package AuthCenter.Client`. Incluye dos
-perfiles:
+OAuth 2.0/OpenID Connect. Se instala desde AuthCenter (ver "Instalación"). Incluye dos perfiles:
 
 - BFF web confidencial: Authorization Code + PKCE, sesión opaca y tokens cifrados sólo en el
   servidor.
 - API de recursos: validación RS256 por discovery/JWKS, issuer, audience, expiración, scopes y
   permisos.
+
+## Instalación
+
+El paquete se descarga de AuthCenter, no de nuget.org. Crea `nuget.config` junto a tu solución, o añade
+estas líneas al que ya tengas:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+    <add key="authcenter" value="https://authcenter.info/sdk/nuget/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+    <packageSource key="authcenter">
+      <package pattern="AuthCenter.Client" />
+    </packageSource>
+  </packageSourceMapping>
+</configuration>
+```
+
+La asignación de orígenes impide que otro paquete con ese nombre, publicado en nuget.org, sustituya a
+este. Si usas un origen privado, agrega también su `packageSource` con los nombres de sus paquetes: sin
+él, NuGet deja de buscarlos ahí. Después, indicando siempre la versión:
+
+```sh
+dotnet add package AuthCenter.Client --version 1.1.0
+```
+
+Versiones, huellas SHA-256 y pasos: <https://authcenter.info/desarrolladores>.
 
 ## Aplicación web/BFF
 
@@ -62,6 +94,9 @@ El SDK publica:
 | GET | `/auth/logout?sid=…` | Cierre global: además termina la sesión SSO en AuthCenter y vuelve por `/signout-callback-authcenter`. Usa el `logoutUrl` de `/auth/session` |
 | POST | `/auth/backchannel-logout` | Recibe el logout token de AuthCenter y cierra las sesiones locales de ese `sid` |
 | GET | `/auth/error` | Error genérico sin datos del proveedor; incluye `error` sólo para códigos OIDC accionables |
+
+Sin sesión, una página protegida lleva a AuthCenter para identificarse. Una llamada bajo `/api`, o que
+acepte `application/json`, recibe un 401, y un 403 si al usuario le falta permiso.
 
 ### Cierre de sesión
 

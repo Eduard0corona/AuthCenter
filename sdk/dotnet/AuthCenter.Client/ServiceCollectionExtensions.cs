@@ -14,6 +14,8 @@ namespace AuthCenter.Client;
 
 public static class ServiceCollectionExtensions
 {
+    private const string ChallengeScheme = "AuthCenter.Bff.Challenge";
+
     /// <summary>
     /// Low-level client from configuration, for example the <c>AuthCenter</c> section:
     /// <c>Authority</c>, <c>ClientId</c>, optional <c>ClientSecret</c> and <c>Scopes</c>.
@@ -199,8 +201,12 @@ public static class ServiceCollectionExtensions
             authentication.DefaultScheme = AuthCenterBffDefaults.CookieScheme;
             authentication.DefaultAuthenticateScheme = AuthCenterBffDefaults.CookieScheme;
             authentication.DefaultSignInScheme = AuthCenterBffDefaults.CookieScheme;
-            authentication.DefaultChallengeScheme = AuthCenterBffDefaults.OpenIdConnectScheme;
+            authentication.DefaultChallengeScheme = ChallengeScheme;
         })
+        // Without a session, a page goes to AuthCenter to sign in. A script cannot follow it there: the
+        // cookie scheme answers it with a status code.
+        .AddPolicyScheme(ChallengeScheme, displayName: null, policy => policy.ForwardDefaultSelector = context =>
+            IsScriptCall(context.Request) ? AuthCenterBffDefaults.CookieScheme : AuthCenterBffDefaults.OpenIdConnectScheme)
         .AddCookie(AuthCenterBffDefaults.CookieScheme, cookie =>
         {
             cookie.Cookie.Name = options.CookieName;
@@ -256,9 +262,7 @@ public static class ServiceCollectionExtensions
 
     private static Task WriteStatusOrRedirect(RedirectContext<CookieAuthenticationOptions> context, int statusCode)
     {
-        if (context.Request.Path.StartsWithSegments("/api") ||
-            context.Request.Path.StartsWithSegments("/auth") ||
-            context.Request.Headers.Accept.Any(value => value?.Contains("application/json", StringComparison.OrdinalIgnoreCase) == true))
+        if (IsScriptCall(context.Request))
         {
             context.Response.StatusCode = statusCode;
             return Task.CompletedTask;
@@ -267,6 +271,11 @@ public static class ServiceCollectionExtensions
         context.Response.Redirect(context.RedirectUri);
         return Task.CompletedTask;
     }
+
+    private static bool IsScriptCall(HttpRequest request) =>
+        request.Path.StartsWithSegments("/api") ||
+        request.Path.StartsWithSegments("/auth") ||
+        request.Headers.Accept.Any(value => value?.Contains("application/json", StringComparison.OrdinalIgnoreCase) == true);
 
     private static string Required(IConfiguration configuration, string key) =>
         Optional(configuration, key) ?? throw new InvalidOperationException($"Set {Path(configuration, key)} in the application configuration.");

@@ -13,6 +13,12 @@ public static class HostedPages
         "/reset-password", "/accept-invitation", "/confirm-email", "/confirm-email-change", MagicLinkPath
     ];
 
+    /// <summary>The public site: the landing page, the developers' page and their documents.</summary>
+    public static readonly string[] SitePaths = ["/", "/index.html", "/desarrolladores", "/desarrolladores.html"];
+
+    /// <summary>Link previews and monitors ask for the public site with HEAD.</summary>
+    public static readonly string[] ReadMethods = ["GET", "HEAD"];
+
     /// <summary>Paths answered with data for a program, not with a page of the hosted interface.</summary>
     public static readonly string[] ApiPrefixes = ["/api", "/ui-api", "/oauth", "/saml", "/scim"];
 }

@@ -1,14 +1,17 @@
 name: SDK release
 
 # Publishes AuthCenter.Client (NuGet) and @authcenter/client (npm) from a tag sdk-vX.Y.Z whose
-# version matches both packages. Manual runs build and pack only unless publish is chosen.
+# version matches both packages. They are the files AuthCenter already hosts (scripts/release-sdk.sh),
+# not new builds of the same source, so that the applications' lock files accept either origin. Before
+# publishing them, the workflow builds them again and checks that the contents are the same.
+# Manual runs only test and check the packages unless publish is chosen.
 on:
   push:
     tags: [ "sdk-v*" ]
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the packages (otherwise build, test and pack only)
+        description: Publish the packages (otherwise test and check them only)
         type: boolean
         default: false
 
@@ -41,6 +44,11 @@ jobs:
             8.0.x
             10.0.x
 
+      - name: Setup the .NET SDK that builds the packages
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: sdk/dotnet/global.json
+
       - name: Setup Node.js 24
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -60,22 +68,34 @@ jobs:
             echo "Tag ${GITHUB_REF_NAME} does not match version ${dotnet_version}." >&2
             exit 1
           fi
+          hosted=src/AuthCenter.Api/wwwroot/sdk
+          nupkg="$hosted/nuget/flat/authcenter.client/$dotnet_version/authcenter.client.$dotnet_version.nupkg"
+          tgz="$hosted/npm/authcenter-client-$npm_version.tgz"
+          if ! sha256sum "$nupkg" "$tgz"; then
+            echo "AuthCenter does not host version ${dotnet_version}: run scripts/release-sdk.sh first." >&2
+            exit 1
+          fi
+          if [ "$(git rev-parse HEAD:sdk)" != "$(cat scripts/release-sdk.tree)" ]; then
+            echo "sdk/ changed after version ${dotnet_version} was built: tag the commit that hosts it." >&2
+            exit 1
+          fi
+          echo "NUPKG=./$nupkg" >> "$GITHUB_ENV"
+          echo "TGZ=./$tgz" >> "$GITHUB_ENV"
 
       - name: Test the .NET SDK
         run: dotnet test tests/AuthCenter.UnitTests/AuthCenter.UnitTests.csproj --configuration Release
 
-      - name: Pack AuthCenter.Client (net8.0 and net10.0)
-        run: dotnet pack sdk/dotnet/AuthCenter.Client/AuthCenter.Client.csproj --configuration Release -p:ContinuousIntegrationBuild=true --output "${{ runner.temp }}/nuget"
-
-      - name: Build and test @authcenter/client
-        working-directory: sdk/typescript
-        run: npm ci && npm test
+      # The npm provenance says that the package comes from this workflow and this source: here it is proved.
+      - name: Test @authcenter/client, build both packages again and compare them
+        run: ./scripts/verify-sdk.sh
 
       - name: Upload packages
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: authcenter-sdk-packages
-          path: ${{ runner.temp }}/nuget/*
+          path: |
+            ${{ env.NUPKG }}
+            ${{ env.TGZ }}
           if-no-files-found: error
           retention-days: 7
 
@@ -83,11 +103,10 @@ jobs:
         if: github.event_name == 'push' || inputs.publish
         env:
           NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
-        run: dotnet nuget push "${{ runner.temp }}/nuget/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+        run: dotnet nuget push "$NUPKG" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
 
       - name: Publish to npm
         if: github.event_name == 'push' || inputs.publish
-        working-directory: sdk/typescript
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --provenance --access public
+        run: npm publish "$TGZ" --provenance --access public

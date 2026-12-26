@@ -80,8 +80,10 @@ test("the portal opens the SAML application, and its next request needs no sign-
 
   // The browser session answers the application's own request without the login.
   const requestId = `_${randomBytes(16).toString("hex")}`;
-  // The answer is a page that posts itself at once: waiting for its load event races that post.
-  await page.goto(`/saml/idp/sso?${new URLSearchParams({ SAMLRequest: authnRequest(requestId) })}`, { waitUntil: "commit" });
+  // The answer is a page that posts itself at once, sometimes before the browser reports this navigation
+  // as committed. That interruption is the expected post; what it carries is checked below.
+  await page.goto(`/saml/idp/sso?${new URLSearchParams({ SAMLRequest: authnRequest(requestId) })}`, { waitUntil: "commit" })
+    .catch(error => { if (!/interrupted by another navigation to "https:\/\/sp-/.test(error.message)) throw error; });
   const answered = decode((await acs.next()).get("SAMLResponse"));
   expect(answered).toContain(`InResponseTo="${requestId}"`);
   expect(textOf(answered, "NameID")).toBe(user.email);

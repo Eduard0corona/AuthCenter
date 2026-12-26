@@ -35,6 +35,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The parent commit tells whether a change publishes SDK packages.
+          fetch-depth: 2
 
       - name: Scan tracked source for secrets
         shell: bash
@@ -50,6 +52,38 @@ jobs:
           tar --extract --gzip --file "$archive" --directory /tmp gitleaks
           /tmp/gitleaks dir . --redact=100 --no-banner --no-color --max-target-megabytes 50
 
+      # The installers of the applications keep the hash of a package, so a published one never changes.
+      # scripts/release-sdk.sh notes which source the packages come from: the pull request that publishes a
+      # version must carry that same source, and later changes to the SDKs wait for the next one.
+      - name: Check the hosted SDK packages
+        id: sdk
+        shell: bash
+        run: |
+          replaced="$(git diff --name-only --no-renames --diff-filter=MDT HEAD^1 HEAD -- 'src/AuthCenter.Api/wwwroot/sdk/*.nupkg' 'src/AuthCenter.Api/wwwroot/sdk/*.tgz')"
+          if [ -n "$replaced" ]; then
+            echo "$replaced"
+            echo "::error::These packages are already published. Raise the version instead of changing them."
+            exit 1
+          fi
+          if [ "$(git rev-parse HEAD:sdk)" != "$(cat scripts/release-sdk.tree)" ]; then
+            if [ "$GITHUB_EVENT_NAME" != pull_request ] || git diff --quiet HEAD^1 HEAD -- src/AuthCenter.Api/wwwroot/sdk; then
+              echo "::warning::The hosted packages lack changes made in sdk/. To publish them, raise the version and run scripts/release-sdk.sh."
+            else
+              echo "::error::sdk/ changed after these packages were built. Run scripts/release-sdk.sh again."
+              exit 1
+            fi
+          fi
+          added="$(git diff --name-only --no-renames --diff-filter=A HEAD^1 HEAD -- 'src/AuthCenter.Api/wwwroot/sdk/*.nupkg' 'src/AuthCenter.Api/wwwroot/sdk/*.tgz')"
+          if [ -n "$added" ]; then
+            version="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' sdk/dotnet/AuthCenter.Client/AuthCenter.Client.csproj)"
+            if [ "$(wc -l <<< "$added")" != 2 ] || [ "$(grep --count --fixed-strings --regexp="/authcenter.client.$version.nupkg" --regexp="/authcenter-client-$version.tgz" <<< "$added")" != 2 ]; then
+              echo "$added"
+              echo "::error::Only the packages of the current version, $version, can be published."
+              exit 1
+            fi
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Setup .NET 10
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
@@ -64,6 +98,17 @@ jobs:
             sdk/typescript/package-lock.json
             src/AuthCenter.Admin/package-lock.json
             tests/AuthCenter.HostedUi.Tests/package-lock.json
+
+      - name: Setup the .NET SDK that builds the packages
+        if: steps.sdk.outputs.published == 'true'
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: sdk/dotnet/global.json
+
+      # Nobody can review a binary: the packages of a new version must be what their source gives.
+      - name: Build the new SDK packages again and compare them
+        if: steps.sdk.outputs.published == 'true'
+        run: ./scripts/verify-sdk.sh
 
       - name: Restore dependencies
         run: dotnet restore
@@ -277,7 +322,7 @@ jobs:
             sleep 10
           done
 
-          for ui_path in login portal login.html portal.html reset-password magic-link admin-v2/; do
+          for ui_path in "" desarrolladores login portal login.html portal.html reset-password magic-link admin-v2/; do
             headers="$(curl --silent --show-error --dump-header - --output /dev/null \
               --max-time 20 "${APP_URL%/}/${ui_path}")"
             if ! grep --quiet --ignore-case '^content-type: text/html' <<< "$headers"; then
@@ -286,6 +331,24 @@ jobs:
             fi
             if ! grep --quiet --ignore-case '^content-security-policy:' <<< "$headers"; then
               echo "The ${ui_path} UI document is missing Content-Security-Policy." >&2
+              exit 1
+            fi
+          done
+
+          # Applications install the SDKs from here and pin their hashes: every package must arrive intact.
+          sdk_packages="$(cd app/wwwroot && find sdk -name '*.nupkg' -o -name '*.tgz')"
+          test -n "$sdk_packages"
+          while read -r package; do
+            if ! curl --fail --silent --show-error --max-time 60 "${APP_URL%/}/${package}" | cmp - "app/wwwroot/${package}"; then
+              echo "The hosted SDK package ${package} is missing or differs from the published one." >&2
+              exit 1
+            fi
+          done <<< "$sdk_packages"
+          # The indexes that name them. npm escapes the slash of a scoped name, which a proxy may alter.
+          for index in nuget/index.json nuget/registration/authcenter.client/index.json npm/@authcenter%2fclient; do
+            sdk_index="$(curl --fail --silent --show-error --max-time 20 "${APP_URL%/}/sdk/${index}")"
+            if ! grep --quiet '"https://[^"]*/sdk/' <<< "$sdk_index"; then
+              echo "The SDK index ${index} does not name its packages by their public address." >&2
               exit 1
             fi
           done

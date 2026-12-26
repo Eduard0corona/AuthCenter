@@ -17,8 +17,8 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageTags>oauth2;openid-connect;oidc;bff;authentication;authorization</PackageTags>
     <PackageProjectUrl>https://github.com/Eduard0corona/AuthCenter/tree/main/sdk/dotnet/AuthCenter.Client</PackageProjectUrl>
-    <IncludeSymbols>true</IncludeSymbols>
-    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <!-- The symbols travel inside the assembly: AuthCenter's package source has no symbol server. -->
+    <DebugType>embedded</DebugType>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <Deterministic>true</Deterministic>
   </PropertyGroup>
