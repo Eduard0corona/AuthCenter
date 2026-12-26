@@ -420,22 +420,24 @@ try
 
     app.Use(async (ctx, next) =>
     {
+        // Routing answers "/page/" like "/page", so the headers of a page must not depend on that slash.
+        var requestPath = ctx.Request.Path.Value is { Length: > 1 } value ? new PathString(value.TrimEnd('/')) : ctx.Request.Path;
         // Emailed links carry single-use tokens in the query: they must never leak as a referrer.
-        var tokenPage = HostedPages.ActionPaths.Any(path => ctx.Request.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
+        var tokenPage = HostedPages.ActionPaths.Any(path => requestPath.Equals(path, StringComparison.OrdinalIgnoreCase));
         ctx.Response.Headers.Append("X-Content-Type-Options", "nosniff");
         ctx.Response.Headers.Append("X-Frame-Options", "DENY");
         ctx.Response.Headers.Append("Referrer-Policy", tokenPage ? "no-referrer" : "strict-origin-when-cross-origin");
         ctx.Response.Headers.Append("Permissions-Policy", "camera=(), geolocation=(), microphone=(), payment=(), usb=()");
         if (tokenPage ||
-            HostedPages.SitePaths.Contains(ctx.Request.Path.Value, StringComparer.OrdinalIgnoreCase) ||
-            ctx.Request.Path.StartsWithSegments("/login") ||
-            ctx.Request.Path.Equals("/login.html") ||
-            ctx.Request.Path.Equals("/logout") ||
-            ctx.Request.Path.Equals("/logout.html") ||
-            ctx.Request.Path.StartsWithSegments("/portal") ||
-            ctx.Request.Path.Equals("/portal.html") ||
-            ctx.Request.Path.StartsWithSegments("/admin-v2") ||
-            ctx.Request.Path.StartsWithSegments("/ui"))
+            HostedPages.SitePaths.Contains(requestPath.Value, StringComparer.OrdinalIgnoreCase) ||
+            requestPath.StartsWithSegments("/login") ||
+            requestPath.Equals("/login.html") ||
+            requestPath.Equals("/logout") ||
+            requestPath.Equals("/logout.html") ||
+            requestPath.StartsWithSegments("/portal") ||
+            requestPath.Equals("/portal.html") ||
+            requestPath.StartsWithSegments("/admin-v2") ||
+            requestPath.StartsWithSegments("/ui"))
         {
             ctx.Response.Headers.Append("Content-Security-Policy", "default-src 'self'; connect-src 'self'; img-src 'self' data: https:; script-src 'self'; style-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'");
         }
@@ -492,7 +494,10 @@ try
                     ? "public,max-age=31536000,immutable"
                     : requestPath.StartsWithSegments(SdkFeed.Prefix)
                         ? SdkFeed.CacheControl(requestPath)
-                        : "public,max-age=86400";
+                        // These keep their name between deployments: a new page must not run with the old ones.
+                        : Path.GetExtension(context.File.Name) is ".js" or ".css"
+                            ? "no-cache"
+                            : "public,max-age=86400";
         }
     });
     if (string.Equals(adminFrontendRoot, developmentAdminFrontendRoot, StringComparison.OrdinalIgnoreCase))
@@ -517,31 +522,24 @@ try
     app.UseAuthorization();
     app.UseMiddleware<AdministrativeMutationAuditMiddleware>();
     app.MapControllers();
-    app.MapMethods("/", HostedPages.ReadMethods, () => Results.File(
-        Path.Combine(app.Environment.WebRootPath, "index.html"),
-        "text/html; charset=utf-8"));
-    app.MapMethods("/desarrolladores", HostedPages.ReadMethods, () => Results.File(
-        Path.Combine(app.Environment.WebRootPath, "desarrolladores.html"),
-        "text/html; charset=utf-8"));
-    app.MapSdkFeed(app.Configuration["Oidc:PublicOrigin"]);
-    app.MapGet("/login", () => Results.File(
-        Path.Combine(app.Environment.WebRootPath, "login.html"),
-        "text/html; charset=utf-8"));
-    app.MapGet("/logout", () => Results.File(
-        Path.Combine(app.Environment.WebRootPath, "logout.html"),
-        "text/html; charset=utf-8"));
-    app.MapGet("/portal", () => Results.File(
-        Path.Combine(app.Environment.WebRootPath, "portal.html"),
-        "text/html; charset=utf-8"));
+    // A page names the scripts, styles and packages of its deployment: like the .html files above, no
+    // browser keeps a copy that it could show after the next one.
+    IResult Page(HttpContext context, string file)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.File(Path.Combine(app.Environment.WebRootPath, file), "text/html; charset=utf-8");
+    }
+    app.MapMethods("/", HostedPages.ReadMethods, (HttpContext context) => Page(context, "index.html"));
+    app.MapMethods("/desarrolladores", HostedPages.ReadMethods, (HttpContext context) => Page(context, "desarrolladores.html"));
+    app.MapSdkFeed();
+    app.MapGet("/login", (HttpContext context) => Page(context, "login.html"));
+    app.MapGet("/logout", (HttpContext context) => Page(context, "logout.html"));
+    app.MapGet("/portal", (HttpContext context) => Page(context, "portal.html"));
     // Pages that emailed links open when ActionLinks points at AuthCenter itself.
     foreach (var path in HostedPages.ActionPaths)
     {
         var page = path == HostedPages.MagicLinkPath ? "login.html" : "account.html";
-        app.MapGet(path, (HttpContext context) =>
-        {
-            context.Response.Headers.CacheControl = "no-store";
-            return Results.File(Path.Combine(app.Environment.WebRootPath, page), "text/html; charset=utf-8");
-        });
+        app.MapGet(path, (HttpContext context) => Page(context, page));
     }
     // The first console was retired; its bookmarks open the current one.
     app.MapGet("/admin", () => Results.Redirect("/admin-v2/"));

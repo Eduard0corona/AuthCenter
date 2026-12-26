@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -36,13 +36,28 @@ test("one sign-in opens every door and one sign-out closes them", async ({ page 
   const leaf = page.locator(".leaf").last();
   const closed = await leaf.evaluate(element => getComputedStyle(element).transform);
 
-  await page.getByRole("button", { name: "Iniciar sesión una vez" }).click();
+  await page.getByRole("button", { name: "Ver qué pasa al iniciar sesión" }).click();
   await expect(status).toHaveText("Una sesión, y todas abiertas.");
   await expect.poll(() => leaf.evaluate(element => getComputedStyle(element).transform)).not.toBe(closed);
 
-  await page.getByRole("button", { name: "Cerrar sesión" }).click();
-  await expect(status).toHaveText("Una sesión cerrada, y todas cerradas.");
+  await page.getByRole("button", { name: "Ver qué pasa al cerrarla" }).click();
+  await expect(status).toHaveText("Sin sesión, para abrir cualquiera hay que identificarse otra vez.");
   await expect.poll(() => leaf.evaluate(element => getComputedStyle(element).transform)).toBe(closed);
+});
+
+test("high contrast, a phone and a larger text size lose nothing of the landing page", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await expect(page.locator(".leaf").first()).not.toHaveCSS("border-top-width", "0px");
+  const labels = await page.locator(".compare tbody tr").first().locator("td").evaluateAll(cells => cells.map(cell => getComputedStyle(cell, "::before").content));
+  expect(labels[0]).toContain("Por su cuenta:");
+  expect(labels[1]).toContain("Con AuthCenter:");
+
+  await page.evaluate(() => { document.documentElement.style.fontSize = "27px"; });
+  for (const text of await page.locator("h1, .sign:visible").all()) {
+    expect(await text.evaluate(element => element.scrollWidth - element.clientWidth), "cut by a larger text size").toBeLessThanOrEqual(0);
+  }
 });
 
 test("the landing page leads to the sign-in, the developers and the mailbox", async ({ page }) => {
@@ -58,13 +73,18 @@ test("a command is copied exactly, or left selected when the browser refuses", a
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/desarrolladores");
   const command = await page.locator("#dotnet-install").textContent();
-  await page.getByRole("button", { name: "Copiar: Instalar en .NET" }).click();
-  await expect(page.getByRole("button", { name: "Copiado: Instalar en .NET" })).toBeVisible();
+  const status = page.getByRole("status");
+  const copyDotnet = page.getByRole("button", { name: "Copiar: Instalar en .NET" });
+  await copyDotnet.click();
+  await expect(copyDotnet).toHaveText("Copiado");
+  await expect(status).toHaveText("Copiado: Instalar en .NET");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(command);
 
   await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error("denied")); });
-  await page.getByRole("button", { name: "Copiar: Instalar en TypeScript" }).click();
-  await expect(page.getByRole("button", { name: "Seleccionado: Instalar en TypeScript" })).toBeVisible();
+  const copyTypeScript = page.getByRole("button", { name: "Copiar: Instalar en TypeScript" });
+  await copyTypeScript.click();
+  await expect(copyTypeScript).toHaveText("Seleccionado");
+  await expect(status).toHaveText("Seleccionado: Instalar en TypeScript");
   expect(await page.evaluate(() => getSelection().toString())).toBe(await page.locator("#npm-install").textContent());
 });
 
@@ -88,7 +108,15 @@ test("the commands of the page install both packages, and its code compiles", as
   const directory = await mkdtemp(path.join(tmpdir(), "authcenter-sdk-"));
   try {
     const web = path.join(directory, "web");
-    const options = { cwd: web, env: { ...process.env, NUGET_PACKAGES: path.join(directory, "packages"), DOTNET_CLI_TELEMETRY_OPTOUT: "1" } };
+    // Caches of its own: the user's would hand over a package this server no longer serves.
+    const env = {
+      ...process.env,
+      NUGET_PACKAGES: path.join(directory, "packages"),
+      NUGET_HTTP_CACHE_PATH: path.join(directory, "nuget-cache"),
+      npm_config_cache: path.join(directory, "npm-cache"),
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    };
+    const options = { cwd: web, env };
     await run("dotnet", ["new", "web", "--output", web, "--no-restore"]);
     // The test server has no TLS, which NuGet only accepts when told so.
     await writeFile(path.join(web, "nuget.config"), here(await text("nuget-config")).replace(/(key="authcenter" value="http:[^"]*")/, '$1 allowInsecureConnections="true"'));
@@ -98,12 +126,27 @@ test("the commands of the page install both packages, and its code compiles", as
       await writeFile(path.join(web, "Program.cs"), await text(id));
       await run("dotnet", ["build", "--nologo"], options);
     }
+    // NuGet asks every source about every package: ours must not break the solution's other commands.
+    await run("dotnet", ["list", "package", "--vulnerable"], options);
 
-    await writeFile(path.join(directory, "package.json"), JSON.stringify({ private: true, type: "module" }));
-    const [npm, ...npmParameters] = here(await text("npm-install")).split(" ");
-    await run(npm, npmParameters, { cwd: directory });
-    const { stdout } = await run("node", ["--input-type=module", "--eval", 'import { AuthCenterClient } from "@authcenter/client"; console.log(typeof AuthCenterClient);'], { cwd: directory });
-    expect(stdout.trim()).toBe("function");
+    // A new TypeScript project, with the page's code in it.
+    const browser = path.join(directory, "browser");
+    await mkdir(browser);
+    await writeFile(path.join(browser, "package.json"), JSON.stringify({ private: true, type: "module" }));
+    await writeFile(path.join(browser, ".npmrc"), here(await text("npmrc")));
+    // On Windows npm is a script, which only a shell starts.
+    const npm = parameters => run("npm", parameters, { cwd: browser, env, shell: process.platform === "win32" });
+    await npm((await text("npm-install")).split(" ").slice(1));
+    const { devDependencies } = JSON.parse(await readFile(new URL("../../../sdk/typescript/package.json", import.meta.url), "utf8"));
+    await npm(["install", "--save-dev", `typescript@${devDependencies.typescript}`]);
+    await writeFile(path.join(browser, "client.ts"), await text("ts-client"));
+    await writeFile(path.join(browser, "session.ts"), `import { authCenter } from "./client.js";\n${await text("ts-session")}`);
+    await npm(["exec", "--", "tsc", "--init"]);
+    await npm(["exec", "--", "tsc", "--noEmit"]);
+    for (const script of ['import("@authcenter/client").then(client => console.log(typeof client.AuthCenterClient))', 'console.log(typeof require("@authcenter/client").AuthCenterClient)']) {
+      const { stdout } = await run("node", ["--input-type=commonjs", "--eval", script], { cwd: browser });
+      expect(stdout.trim()).toBe("function");
+    }
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

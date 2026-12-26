@@ -35,6 +35,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The parent commit tells whether a change publishes SDK packages.
+          fetch-depth: 2
 
       - name: Scan tracked source for secrets
         shell: bash
@@ -49,6 +51,27 @@ jobs:
           echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum --check --strict
           tar --extract --gzip --file "$archive" --directory /tmp gitleaks
           /tmp/gitleaks dir . --redact=100 --no-banner --no-color --max-target-megabytes 50
+
+      # The installers of the applications keep the hash of a package, so a published one never changes.
+      # scripts/release-sdk.sh notes which source the packages come from: the pull request that publishes a
+      # version must carry that same source, and later changes to the SDKs wait for the next one.
+      - name: Check the hosted SDK packages
+        shell: bash
+        run: |
+          replaced="$(git diff --name-only --no-renames --diff-filter=MD HEAD^1 HEAD -- 'src/AuthCenter.Api/wwwroot/sdk/*.nupkg' 'src/AuthCenter.Api/wwwroot/sdk/*.tgz')"
+          if [ -n "$replaced" ]; then
+            echo "$replaced"
+            echo "::error::These packages are already published. Raise the version instead of changing them."
+            exit 1
+          fi
+          if [ "$(git rev-parse HEAD:sdk)" != "$(cat scripts/release-sdk.tree)" ]; then
+            if [ "$GITHUB_EVENT_NAME" != pull_request ] || git diff --quiet HEAD^1 HEAD -- src/AuthCenter.Api/wwwroot/sdk; then
+              echo "::warning::The hosted packages lack changes made in sdk/. To publish them, raise the version and run scripts/release-sdk.sh."
+            else
+              echo "::error::sdk/ changed after these packages were built. Run scripts/release-sdk.sh again."
+              exit 1
+            fi
+          fi
 
       - name: Setup .NET 10
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
@@ -299,7 +322,14 @@ jobs:
               exit 1
             fi
           done <<< "$sdk_packages"
-          curl --fail --silent --show-error --max-time 20 "${APP_URL%/}/sdk/nuget/index.json" | grep --quiet PackageBaseAddress
+          # The indexes that name them. npm escapes the slash of a scoped name, which a proxy may alter.
+          for index in nuget/index.json nuget/registration/authcenter.client/index.json npm/@authcenter%2fclient; do
+            sdk_index="$(curl --fail --silent --show-error --max-time 20 "${APP_URL%/}/sdk/${index}")"
+            if ! grep --quiet '"https://[^"]*/sdk/' <<< "$sdk_index"; then
+              echo "The SDK index ${index} does not name its packages by their public address." >&2
+              exit 1
+            fi
+          done
 
           # The retired /admin console redirects to the current one.
           admin_redirect="$(curl --silent --show-error --output /dev/null --write-out '%{http_code} %{redirect_url}' --max-time 20 "${APP_URL%/}/admin")"

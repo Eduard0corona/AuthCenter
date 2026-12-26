@@ -49,9 +49,10 @@ Una sola instancia puede usar los defaults en memoria sólo para desarrollo o un
 
 ## 3. Integración del BFF
 
-Instala `AuthCenter.Client`, registra `AddAuthCenterBff`, coloca `UseAuthentication` antes de
-`UseAuthorization` y mapea `MapAuthCenterBff`. El ejemplo ejecutable está en
-`samples/dotnet-web`.
+Instala `AuthCenter.Client` con el `nuget.config` de
+[Desarrolladores](https://authcenter.info/desarrolladores#dotnet), que lo pide sólo a AuthCenter;
+registra `AddAuthCenterBff`, coloca `UseAuthentication` antes de `UseAuthorization` y mapea
+`MapAuthCenterBff`. El ejemplo ejecutable está en `samples/dotnet-web`.
 
 El frontend usa esta secuencia:
 

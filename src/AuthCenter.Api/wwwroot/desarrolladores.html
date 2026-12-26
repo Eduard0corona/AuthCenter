@@ -33,11 +33,12 @@
       <div class="split">
         <div>
           <h2>Antes de instalar</h2>
-          <p>Quien administra AuthCenter registra tu aplicación y te da un identificador. Dale estas direcciones, con tu dominio en lugar de <code>app.example.com</code>.</p>
+          <p>Quien administra AuthCenter registra tu aplicación y te da un identificador. Dale estos datos, con tu dominio en lugar de <code>app.example.com</code>.</p>
+          <p>Para probar en tu equipo, pon en su lugar la dirección exacta en la que arranca tu aplicación, como <code>https://localhost:7001</code> o <code>http://localhost:5173</code>. En .NET, arráncala con <code>dotnet run --launch-profile https</code>. Omite el aviso de cierre: AuthCenter no puede llegar hasta ahí.</p>
         </div>
         <dl class="values">
-          <div><dt>Aplicación .NET con servidor</dt><dd>Regreso: <code>https://app.example.com/signin-authcenter</code></dd><dd>Después de salir: <code>https://app.example.com/signout-callback-authcenter</code></dd><dd>Aviso de cierre: <code>https://app.example.com/auth/backchannel-logout</code></dd><dd>Recibes también un secreto. Guárdalo fuera del código.</dd></div>
-          <div><dt>Aplicación en el navegador, sin servidor</dt><dd>Regreso: <code>https://app.example.com/callback</code></dd><dd>Después de salir: <code>https://app.example.com/</code></dd><dd>Origen permitido: <code>https://app.example.com</code></dd></div>
+          <div><dt>Aplicación .NET con servidor</dt><dd>Regreso: <code>https://app.example.com/signin-authcenter</code></dd><dd>Después de salir: <code>https://app.example.com/signout-callback-authcenter</code></dd><dd>Aviso de cierre: <code>https://app.example.com/auth/backchannel-logout</code></dd><dd>Scopes: <code>openid</code>, <code>profile</code>, <code>email</code> y <code>offline_access</code></dd><dd>Recibes también un secreto. Guárdalo fuera del código.</dd></div>
+          <div><dt>Aplicación en el navegador, sin servidor</dt><dd>Regreso: <code>https://app.example.com/callback</code></dd><dd>Después de salir: <code>https://app.example.com/</code></dd><dd>Origen permitido: <code>https://app.example.com</code></dd><dd>Scopes: <code>openid</code>, <code>profile</code> y <code>email</code></dd></div>
         </dl>
       </div>
     </section>
@@ -47,10 +48,11 @@
         <div class="intro">
           <h2>.NET</h2>
           <p><code>AuthCenter.Client</code> funciona con ASP.NET Core en .NET 8 y .NET 10.</p>
-          <p>El paquete añade a tu aplicación <code>/auth/login</code>, <code>/auth/session</code>, <code>/auth/refresh</code> y <code>/auth/logout</code>. El navegador sólo guarda una cookie.</p>
+          <p>El paquete añade a tu aplicación <code>/auth/login</code>, <code>/auth/session</code>, <code>/auth/refresh</code> y <code>/auth/logout</code>. Los tokens se quedan en tu servidor: el navegador sólo recibe cookies.</p>
         </div>
         <ol>
           <li><h3>Agrega el origen del paquete</h3><p>Guarda este archivo como <code>nuget.config</code> junto a tu solución. Pide <code>AuthCenter.Client</code> sólo a AuthCenter, para que nadie pueda sustituirlo desde nuget.org.</p>
+          <p>Si ya tienes ese archivo, añádele estas líneas. Si usas un origen privado, agrega también su <code>packageSource</code> con los nombres de sus paquetes: sin él, NuGet deja de buscarlos ahí.</p>
           <div class="code" data-name="nuget.config"><pre tabindex="0" aria-label="nuget.config"><code id="nuget-config">&lt;?xml version="1.0" encoding="utf-8"?&gt;
 &lt;configuration&gt;
   &lt;packageSources&gt;
@@ -78,7 +80,7 @@
           <p>El secreto va aparte. En tu equipo, con los secretos de usuario; en producción, en tu almacén de secretos.</p>
           <div class="code" data-name="Secreto en desarrollo"><pre tabindex="0" aria-label="Secreto en desarrollo"><code>dotnet user-secrets init
 dotnet user-secrets set "AuthCenter:ClientSecret" "&lt;tu-secreto&gt;"</code></pre></div></li>
-          <li><h3>Conecta</h3><p>En <code>Program.cs</code>. Para entrar, lleva al usuario a <code>/auth/login?return_url=/</code>.</p>
+          <li><h3>Conecta</h3><p>En <code>Program.cs</code>. Para entrar, lleva al usuario a <code>/auth/login?return_url=/</code>. Para salir, llévalo al <code>logoutUrl</code> que entrega <code>/auth/session</code>: cierra también su sesión en AuthCenter. Sin sesión, <code>/api/me</code> responde 401.</p>
           <div class="code" data-name="Program.cs"><pre tabindex="0" aria-label="Program.cs"><code id="dotnet-program">using AuthCenter.Client;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -90,6 +92,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapAuthCenterBff();
+app.MapGet("/", (HttpContext context) =&gt; $"Hola, {context.User.FindFirst("name")?.Value ?? "visitante"}");
 app.MapGet("/api/me", (HttpContext context) =&gt; new { name = context.User.FindFirst("name")?.Value })
     .RequireAuthorization();
 
@@ -122,8 +125,10 @@ app.Run();</code></pre></div></li>
           <p>Úsalo cuando tu aplicación no tenga servidor. Conserva los tokens en memoria, nunca en <code>localStorage</code>.</p>
         </div>
         <ol>
+          <li><h3>Agrega el origen del paquete</h3><p>Guarda esta línea en el <code>.npmrc</code> que está junto a tu <code>package.json</code>. Pide los paquetes <code>@authcenter</code> sólo a AuthCenter, para que nadie pueda sustituirlos desde npmjs.com.</p>
+          <div class="code" data-name=".npmrc"><pre class="line" tabindex="0" aria-label=".npmrc"><code id="npmrc">@authcenter:registry=https://authcenter.info/sdk/npm/</code></pre></div></li>
           <li><h3>Instala</h3>
-          <div class="code" data-name="Instalar en TypeScript"><pre class="line" tabindex="0" aria-label="Instalar en TypeScript"><code id="npm-install">npm install https://authcenter.info/sdk/npm/authcenter-client-1.1.0.tgz</code></pre></div></li>
+          <div class="code" data-name="Instalar en TypeScript"><pre class="line" tabindex="0" aria-label="Instalar en TypeScript"><code id="npm-install">npm install @authcenter/client</code></pre></div></li>
           <li><h3>Configura</h3>
           <div class="code" data-name="Cliente de AuthCenter"><pre tabindex="0" aria-label="Cliente de AuthCenter"><code id="ts-client">import { AuthCenterClient } from "@authcenter/client";
 
@@ -133,12 +138,14 @@ export const authCenter = new AuthCenterClient({
   redirectUri: `${location.origin}/callback`,
   postLogoutRedirectUri: `${location.origin}/`
 });</code></pre></div></li>
-          <li><h3>Entra y sal</h3>
-          <div class="code" data-name="Entrar y salir"><pre tabindex="0" aria-label="Entrar y salir"><code>// En el botón de entrar
+          <li><h3>Entra y sal</h3><p>Al volver de AuthCenter, muestra la página que indique <code>returnTo</code>.</p>
+          <div class="code" data-name="Entrar y salir"><pre tabindex="0" aria-label="Entrar y salir"><code id="ts-session">// En el botón de entrar
 await authCenter.signInRedirect({ returnTo: "/pedidos" });
 
 // En la página /callback
 const { tokens, claims, returnTo } = await authCenter.handleCallback();
+// Quita de la dirección el código, que sirve una sola vez
+history.replaceState(null, "", returnTo ?? "/");
 
 // En el botón de salir
 await authCenter.signOutRedirect({ idTokenHint: tokens.id_token });</code></pre></div></li>
@@ -152,17 +159,17 @@ await authCenter.signOutRedirect({ idTokenHint: tokens.id_token });</code></pre>
       <div class="downloads">
         <article>
           <h3>AuthCenter.Client 1.1.0</h3>
-          <p>Paquete NuGet, 118 KB. Publicado el 26 de diciembre de 2026 con licencia MIT.</p>
+          <p>Paquete NuGet, 172 KB. Versión del 26 de diciembre de 2026, con licencia MIT.</p>
           <a class="button" href="/sdk/nuget/flat/authcenter.client/1.1.0/authcenter.client.1.1.0.nupkg" download>Descargar .nupkg</a>
           <p>Huella SHA-256:</p>
-          <div class="code" data-name="SHA-256 del paquete .NET"><pre class="line" tabindex="0" aria-label="SHA-256 del paquete .NET"><code>e0c8871b0b84518396125deb120571e36bb5c45df1e01251e0852fed08c59cbe</code></pre></div>
+          <div class="code" data-name="SHA-256 del paquete .NET"><pre class="line" tabindex="0" aria-label="SHA-256 del paquete .NET"><code>f8ba42b34929c371076a653b01aaaa0f825c72d0ac9444f8019c12439caf131e</code></pre></div>
         </article>
         <article>
           <h3>@authcenter/client 1.1.0</h3>
-          <p>Paquete npm, 9 KB. Publicado el 26 de diciembre de 2026 con licencia MIT.</p>
+          <p>Paquete npm, 9 KB. Versión del 26 de diciembre de 2026, con licencia MIT.</p>
           <a class="button" href="/sdk/npm/authcenter-client-1.1.0.tgz" download>Descargar .tgz</a>
           <p>Huella SHA-256:</p>
-          <div class="code" data-name="SHA-256 del paquete TypeScript"><pre class="line" tabindex="0" aria-label="SHA-256 del paquete TypeScript"><code>6c052e2a9876f429b73823ced0af96d48c87d08ec0d2136e932881c09393ed51</code></pre></div>
+          <div class="code" data-name="SHA-256 del paquete TypeScript"><pre class="line" tabindex="0" aria-label="SHA-256 del paquete TypeScript"><code>3c27adc9b273596c424c0905d8cf19fa43ce0d1c7185cc147747c8c2085c385d</code></pre></div>
         </article>
       </div>
     </section>
@@ -183,6 +190,7 @@ await authCenter.signOutRedirect({ idTokenHint: tokens.id_token });</code></pre>
       <h2>¿Te falta algo para conectarla?</h2>
       <p>Escribe a <a href="mailto:hola@eduardocorona.org?subject=Integrar%20con%20AuthCenter">hola@eduardocorona.org</a>.</p>
     </section>
+    <p id="copy-status" class="sr-only" role="status"></p>
   </main>
 
   <footer class="site-footer">

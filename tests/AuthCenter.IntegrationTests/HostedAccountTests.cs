@@ -33,6 +33,7 @@ public sealed class HostedAccountTests : IClassFixture<HttpsAuthCenterFactory>
     [InlineData("/confirm-email", "/assets/account.js")]
     [InlineData("/confirm-email-change", "/assets/account.js")]
     [InlineData("/magic-link", "/assets/login.js")]
+    [InlineData("/magic-link/", "/assets/login.js")]
     public async Task EmailedLinkPages_AreServedWithoutLeakingTheirTokens(string path, string script)
     {
         using var browser = CreateBrowser();

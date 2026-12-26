@@ -21,16 +21,19 @@ hosts ilustrativos y no contienen credenciales.
 
 | Paquete | Plataforma | Instalación |
 |---|---|---|
-| `AuthCenter.Client` | ASP.NET Core .NET 8 LTS y .NET 10 | Origen `https://authcenter.info/sdk/nuget/index.json` en `nuget.config` y `dotnet add package AuthCenter.Client --version 1.1.0` |
-| `@authcenter/client` | Navegador y Node.js ≥ 20, sin dependencias | `npm install https://authcenter.info/sdk/npm/authcenter-client-1.1.0.tgz` |
+| `AuthCenter.Client` | ASP.NET Core .NET 8 LTS y .NET 10 | Con el [`nuget.config` de AuthCenter](https://authcenter.info/desarrolladores#dotnet): `dotnet add package AuthCenter.Client --version 1.1.0` |
+| `@authcenter/client` | Navegador y Node.js ≥ 20, sin dependencias | Con el [`.npmrc` de AuthCenter](https://authcenter.info/desarrolladores#typescript): `npm install @authcenter/client` |
 
-AuthCenter aloja los dos paquetes, que todavía no están en nuget.org ni en npm. La página
-[Desarrolladores](https://authcenter.info/desarrolladores) tiene el `nuget.config` completo, listo para
-copiar, y la huella SHA-256 de cada archivo. El origen NuGet sólo sirve paquetes por versión exacta: no
-ofrece búsqueda, por eso el comando lleva siempre `--version`. La versión de los dos paquetes siempre
-coincide; para publicar una nueva, consulta
-[OPS-14](operations/OWNER-ACTIONS.md#ops-14--publicación-de-los-sdk). Referencia: [SDK .NET](../sdk/dotnet/AuthCenter.Client/README.md) y
-[SDK TypeScript](../sdk/typescript/README.md).
+AuthCenter aloja los dos paquetes, que todavía no están en nuget.org ni en npm. **Copia antes el
+`nuget.config` o el `.npmrc`** de la página [Desarrolladores](https://authcenter.info/desarrolladores):
+hacen que esos nombres se pidan sólo a AuthCenter. Sin ellos la instalación falla o, si alguien
+registrara esos nombres en nuget.org o en npm, instalaría un paquete ajeno. La página da también la
+huella SHA-256 de cada archivo.
+
+En .NET indica siempre la versión: sin ella, `dotnet add package` busca la última también en nuget.org.
+La versión de los dos paquetes siempre coincide; para publicar una nueva, consulta
+[OPS-14](operations/OWNER-ACTIONS.md#ops-14--publicación-de-los-sdk). Referencia:
+[SDK .NET](../sdk/dotnet/AuthCenter.Client/README.md) y [SDK TypeScript](../sdk/typescript/README.md).
 
 ## Registro del cliente
 
