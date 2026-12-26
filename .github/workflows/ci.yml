@@ -56,9 +56,10 @@ jobs:
       # scripts/release-sdk.sh notes which source the packages come from: the pull request that publishes a
       # version must carry that same source, and later changes to the SDKs wait for the next one.
       - name: Check the hosted SDK packages
+        id: sdk
         shell: bash
         run: |
-          replaced="$(git diff --name-only --no-renames --diff-filter=MD HEAD^1 HEAD -- 'src/AuthCenter.Api/wwwroot/sdk/*.nupkg' 'src/AuthCenter.Api/wwwroot/sdk/*.tgz')"
+          replaced="$(git diff --name-only --no-renames --diff-filter=MDT HEAD^1 HEAD -- 'src/AuthCenter.Api/wwwroot/sdk/*.nupkg' 'src/AuthCenter.Api/wwwroot/sdk/*.tgz')"
           if [ -n "$replaced" ]; then
             echo "$replaced"
             echo "::error::These packages are already published. Raise the version instead of changing them."
@@ -71,6 +72,16 @@ jobs:
               echo "::error::sdk/ changed after these packages were built. Run scripts/release-sdk.sh again."
               exit 1
             fi
+          fi
+          added="$(git diff --name-only --no-renames --diff-filter=A HEAD^1 HEAD -- 'src/AuthCenter.Api/wwwroot/sdk/*.nupkg' 'src/AuthCenter.Api/wwwroot/sdk/*.tgz')"
+          if [ -n "$added" ]; then
+            version="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' sdk/dotnet/AuthCenter.Client/AuthCenter.Client.csproj)"
+            if [ "$(wc -l <<< "$added")" != 2 ] || [ "$(grep --count --fixed-strings --regexp="/authcenter.client.$version.nupkg" --regexp="/authcenter-client-$version.tgz" <<< "$added")" != 2 ]; then
+              echo "$added"
+              echo "::error::Only the packages of the current version, $version, can be published."
+              exit 1
+            fi
+            echo "published=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Setup .NET 10
@@ -87,6 +98,17 @@ jobs:
             sdk/typescript/package-lock.json
             src/AuthCenter.Admin/package-lock.json
             tests/AuthCenter.HostedUi.Tests/package-lock.json
+
+      - name: Setup the .NET SDK that builds the packages
+        if: steps.sdk.outputs.published == 'true'
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: sdk/dotnet/global.json
+
+      # Nobody can review a binary: the packages of a new version must be what their source gives.
+      - name: Build the new SDK packages again and compare them
+        if: steps.sdk.outputs.published == 'true'
+        run: ./scripts/verify-sdk.sh
 
       - name: Restore dependencies
         run: dotnet restore

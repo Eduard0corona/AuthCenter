@@ -52,11 +52,7 @@ done
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 dotnet test tests/AuthCenter.UnitTests/AuthCenter.UnitTests.csproj --configuration Release
-# Packing reuses what earlier builds left: assemblies that name the folders of this computer, and the
-# output of deleted sources.
-rm -rf sdk/dotnet/AuthCenter.Client/{bin,obj} sdk/typescript/dist
-dotnet pack "$project" --configuration Release -p:ContinuousIntegrationBuild=true -p:RepositoryBranch=main --output "$work"
-(cd sdk/typescript && npm ci && npm test && npm pack --pack-destination "$work")
+./scripts/pack-sdk.sh HEAD "$work"
 
 mkdir -p "$(dirname "$nupkg")" "$(dirname "$tgz")"
 cp "$work/AuthCenter.Client.$version.nupkg" "$nupkg"

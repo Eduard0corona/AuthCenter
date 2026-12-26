@@ -157,10 +157,13 @@ falta ninguna cuenta. Para publicar una versión nueva, siempre `X.Y.Z` sin sufi
 1. Sube la misma versión en `sdk/dotnet/AuthCenter.Client/AuthCenter.Client.csproj`, en
    `sdk/typescript/package.json` (y su `package-lock.json`) y en el comando de instalación de
    `sdk/dotnet/AuthCenter.Client/README.md`, que viaja dentro del paquete. Confirma los cambios en git.
-2. Ejecuta `./scripts/release-sdk.sh`. Comprueba el paso 1, prueba los dos SDK, los empaqueta, los copia a
-   `src/AuthCenter.Api/wwwroot/sdk` y anota en `scripts/release-sdk.tree` de qué código salen. Si después
-   cambias algo en `sdk/`, confírmalo y repite este paso; CI lo exige. Cuando la versión ya está en `main`
-   el script se niega a sobrescribirla: las aplicaciones guardan su huella y dejarían de poder instalarla.
+2. Ejecuta `./scripts/release-sdk.sh`. Necesita el SDK de .NET que fija `sdk/dotnet/global.json`,
+   [descargado de Microsoft](https://dotnet.microsoft.com/download/dotnet/10.0), porque el de algunas
+   distribuciones de Linux compila distinto. Comprueba el paso 1, prueba los dos SDK, los empaqueta, los
+   copia a `src/AuthCenter.Api/wwwroot/sdk` y anota en `scripts/release-sdk.tree` de qué código salen. Si
+   después cambias algo en `sdk/`, confírmalo y repite este paso. CI lo exige, y vuelve a construir los
+   paquetes para comprobar que salen de ese código. Cuando la versión ya está en `main`, el script se
+   niega a sobrescribirla: las aplicaciones guardan su huella y dejarían de poder instalarla.
 3. Actualiza en `wwwroot/desarrolladores.html` la versión, la fecha, el tamaño y las huellas que imprime
    el script, y la versión en `docs/integration-quickstarts.md`. Una prueba falla si no describen la
    última versión alojada.
@@ -182,9 +185,10 @@ antes. Conviene reservarlos aunque sigas distribuyendo desde AuthCenter:
    secretos `NUGET_API_KEY` (clave con alcance sólo a `AuthCenter.Client`) y `NPM_TOKEN` (o
    configura *trusted publishing* de npm para el workflow `sdk-release.yml`).
 4. Crea la etiqueta `sdk-vX.Y.Z` de la última versión alojada sobre el commit que la aloja y aprueba el
-   entorno. El workflow comprueba entonces que todo coincide, prueba los SDK y publica **los mismos
-   archivos que aloja AuthCenter**, para que los archivos de bloqueo de las aplicaciones valgan con los
-   dos orígenes. nuget.org añade su firma a la copia que entrega: su SHA-256 no es el de la página.
+   entorno. El workflow comprueba entonces que todo coincide, prueba los SDK, los reconstruye para
+   compararlos y publica **los mismos archivos que aloja AuthCenter**, para que los archivos de bloqueo
+   de las aplicaciones valgan con los dos orígenes. nuget.org añade su firma a la copia que entrega: su
+   SHA-256 no es el de la página.
 - **Comprobación:** `dotnet add package AuthCenter.Client --version X.Y.Z` (sin el origen de
   AuthCenter) y `npm view @authcenter/client@X.Y.Z` resuelven; los paquetes muestran la licencia.
 

@@ -48,7 +48,8 @@ se comporten distinto.
   exigen direcciones absolutas. El resto son archivos.
 - Los paquetes de una versión se generan una sola vez, se guardan en el repositorio y no se reemplazan:
   los instaladores guardan su huella. `scripts/release-sdk.sh` se niega a sobrescribir una versión que
-  ya esté en `main`, y CI falla si un cambio la modifica o la borra. Se sirven con caché de un año; los
+  ya esté en `main`, y CI falla si un cambio la modifica o la borra.
+  CI también reconstruye cada versión nueva desde su código y compara el contenido. Se sirven con caché de un año; los
   índices, con cinco minutos.
 - Un `nuget.config` asigna `AuthCenter.Client` sólo a este origen, y un `.npmrc` hace lo mismo con
   `@authcenter`. Así nadie puede suplantarlos publicando esos nombres en nuget.org o en npmjs.com.
