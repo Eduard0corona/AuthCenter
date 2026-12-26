@@ -9,18 +9,20 @@ import { totp } from "./e2e/totp.mjs";
 const PERIOD = 30_000;
 const START = 1_800_000_000_000; // The start of a period.
 
-// RFC 6238, for the secret "12345678901234567890" the vectors of the standard use.
-const SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+// The digits the test vectors of RFC 6238 use, and the base32 text an authenticator app receives.
+const DIGITS = "12345678901234567890";
+const BASE32 = Array.from(Buffer.from(DIGITS), byte => byte.toString(2).padStart(8, "0")).join("")
+  .replace(/.{5}/g, bits => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[parseInt(bits, 2)]);
 function codeOf(step) {
   const counter = Buffer.alloc(8);
   counter.writeBigUInt64BE(BigInt(step));
-  const hmac = createHmac("sha1", "12345678901234567890").update(counter).digest();
+  const hmac = createHmac("sha1", DIGITS).update(counter).digest();
   return String((hmac.readUInt32BE(hmac[19] & 0x0f) & 0x7fffffff) % 1_000_000).padStart(6, "0");
 }
 const stepAt = (time, code) => [-1, 0, 1].map(offset => Math.floor(time / PERIOD) + offset).find(step => codeOf(step) === code);
 
 /** Each test needs its own secret, whose used codes are remembered: spaces are ignored. */
-const secretFor = index => SECRET.replace(/(.{4})/, `$1${" ".repeat(index)}`);
+const secretFor = index => BASE32.replace(/(.{4})/, `$1${" ".repeat(index)}`);
 
 /** Waits for a code while the controlled clock advances, and says when it was given. */
 async function codeWhile(t, secret) {
