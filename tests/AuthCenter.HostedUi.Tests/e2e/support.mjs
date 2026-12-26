@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -139,42 +139,6 @@ export function codeIn(mail) {
   const match = />\s*(\d{6})\s*</.exec(mail.html);
   if (!match) throw new Error(`The "${mail.purpose}" email has no code.`);
   return match[1];
-}
-
-// --- Authenticator app ------------------------------------------------------------------------
-
-const usedSteps = new Map();
-
-/**
- * A TOTP code (RFC 6238, SHA-1, 6 digits) for a time step not used before with this secret:
- * AuthCenter accepts each step once, and the current, next and previous ones are all valid.
- */
-export function totp(secret) {
-  const key = base32(secret.replace(/\s+/g, ""));
-  const used = usedSteps.get(secret) ?? new Set();
-  usedSteps.set(secret, used);
-  const current = Math.floor(Date.now() / 30_000);
-  const step = [current, current + 1, current - 1].find(candidate => !used.has(candidate));
-  if (step === undefined) throw new Error("Every time step inside the verification window was already used.");
-  used.add(step);
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(step));
-  const hmac = createHmac("sha1", key).update(counter).digest();
-  const offset = hmac[hmac.length - 1] & 0x0f;
-  return String((hmac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
-}
-
-function base32(value) {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  let bits = "";
-  for (const character of value.toUpperCase().replace(/=+$/, "")) {
-    const index = alphabet.indexOf(character);
-    if (index < 0) throw new Error(`Invalid base32 character ${character}.`);
-    bits += index.toString(2).padStart(5, "0");
-  }
-  const bytes = [];
-  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
-  return Buffer.from(bytes);
 }
 
 // --- Browser helpers ------------------------------------------------------------------------------
