@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
 import {
   adminToken, authorizeUrl, baseURL, call, createApplication, createClient, expectPortal, linkIn, newPassword,
-  registerUser, signInInSecondTab, signInWithPassword, signOut, statusOf, totp, waitForMail
+  registerUser, signInInSecondTab, signInWithPassword, signOut, statusOf, waitForMail
 } from "./support.mjs";
+import { totp } from "./totp.mjs";
 
 let token;
 let openApp;
@@ -182,7 +183,7 @@ test("an application that requires MFA guides the enrollment and asks for the fa
   await page.locator("#totp-code").fill("000000");
   await page.getByRole("button", { name: "Activar y continuar" }).click();
   await expect(statusOf(page)).toContainText("El código no es válido");
-  await page.locator("#totp-code").fill(totp(secret));
+  await page.locator("#totp-code").fill(await totp(secret));
   await page.getByRole("button", { name: "Activar y continuar" }).click();
 
   const codes = page.locator("#backup-codes-list li");
@@ -197,7 +198,7 @@ test("an application that requires MFA guides the enrollment and asks for the fa
   await signOut(page);
   await signInWithPassword(page, user, loginPath);
   await expect(page.getByRole("heading", { name: "Verificación en dos pasos" })).toBeVisible();
-  await page.locator("#mfa-code").fill(totp(secret));
+  await page.locator("#mfa-code").fill(await totp(secret));
   await page.getByRole("button", { name: "Verificar", exact: true }).click();
   await expectPortal(page);
 
@@ -225,7 +226,7 @@ test("an authorization request for an MFA application enrolls the factor in plac
   await page.getByRole("button", { name: "Continuar", exact: true }).click();
   await page.getByText("¿No puedes escanearlo? Escribe la clave").click();
   const secret = (await page.locator("#totp-secret").textContent()).replace(/\s+/g, "");
-  await page.locator("#totp-code").fill(totp(secret));
+  await page.locator("#totp-code").fill(await totp(secret));
   await page.getByRole("button", { name: "Activar y continuar" }).click();
   await page.getByLabel("Guardé mis códigos en un lugar seguro").check();
   await page.getByRole("button", { name: "Continuar", exact: true }).click();

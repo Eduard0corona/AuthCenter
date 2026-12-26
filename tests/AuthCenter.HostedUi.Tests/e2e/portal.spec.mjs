@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
 import {
   addVirtualAuthenticator, adminToken, baseURL, call, createApplication, expectPortal, linkIn, newEmail, newPassword,
-  registerUser, signInInSecondTab, signInWithPassword, signOut, statusOf, totp, waitForMail
+  registerUser, signInInSecondTab, signInWithPassword, signOut, statusOf, waitForMail
 } from "./support.mjs";
+import { totp } from "./totp.mjs";
 
 let token;
 let openApp;
@@ -51,7 +52,7 @@ test("the authenticator app is enabled, its backup codes regenerated and then di
   await expect(page.locator("#code-qr svg")).toBeVisible();
   await page.getByText("¿No puedes escanearlo? Escribe la clave").click();
   const secret = (await page.locator("#code-secret-value").textContent()).replace(/\s+/g, "");
-  await page.locator("#code-input").fill(totp(secret));
+  await page.locator("#code-input").fill(await totp(secret));
   await page.getByRole("button", { name: "Activar", exact: true }).click();
   await expect(page.locator("#codes-list li")).toHaveCount(8);
   await page.getByRole("button", { name: "Listo", exact: true }).click();
@@ -59,7 +60,7 @@ test("the authenticator app is enabled, its backup codes regenerated and then di
   await expect(page.locator("#posture-title")).toHaveText("Tu cuenta tiene protección reforzada");
 
   await page.getByRole("button", { name: "Generar códigos de respaldo nuevos" }).click();
-  await page.locator("#code-input").fill(totp(secret));
+  await page.locator("#code-input").fill(await totp(secret));
   await page.getByRole("button", { name: "Generar", exact: true }).click();
   await expect(page.locator("#codes-list li")).toHaveCount(8);
   await page.getByRole("button", { name: "Listo", exact: true }).click();
@@ -68,7 +69,7 @@ test("the authenticator app is enabled, its backup codes regenerated and then di
   await page.locator("#code-input").fill("123456");
   await page.locator("#code-dialog").getByRole("button", { name: "Desactivar", exact: true }).click();
   await expect(page.locator("#code-status")).toHaveText("El código no es válido. Inténtalo de nuevo.");
-  await page.locator("#code-input").fill(totp(secret));
+  await page.locator("#code-input").fill(await totp(secret));
   await page.locator("#code-dialog").getByRole("button", { name: "Desactivar", exact: true }).click();
   await expect(page.locator("#mfa-summary")).toContainText("Inactiva");
   await expect(statusOf(page)).toHaveText("Verificación en dos pasos desactivada.");
