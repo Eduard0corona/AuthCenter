@@ -15,7 +15,7 @@ de cambio quién lo hizo y cuándo (UTC); nunca pegues secretos, cadenas de cone
 | OPS-06 | Purgar del historial la llave RSA retirada | Autorización expresa: reescribe el historial |
 | OPS-07 | Origen real del frontend en CORS y ActionLinks | Operador de App Service |
 | OPS-10 | Borrar ramas remotas ya integradas | Autorización expresa: borra ramas |
-| OPS-14 | Publicar los SDK | Cuentas NuGet/npm, entorno protegido |
+| OPS-14 | Publicar los SDK en nuget.org y npm (pospuesto: por ahora los aloja AuthCenter) | Cuentas NuGet/npm, entorno protegido |
 | OPS-15 | Dominio propio de AuthCenter (hecho el 2026-09-27: `authcenter.info`) | Operador de App Service |
 | OPS-16 | Alta de Paquetenvia (aplicación, cliente OAuth y secreto) | Administrador de AuthCenter con MFA; Azure CLI con acceso al Key Vault de Paquetenvia |
 | OPS-17 | Correo saliente de AuthCenter (hecho el 2026-12-23: Azure Communication Services) | Cuenta del proveedor de correo, DNS de `authcenter.info`, operador de App Service |
@@ -151,17 +151,36 @@ Cuando exista el dominio del frontend (por ejemplo `https://app.example.com`):
 
 ## OPS-14 · Publicación de los SDK
 
+**Por ahora los paquetes los aloja AuthCenter** en `https://authcenter.info/desarrolladores`; no hace
+falta ninguna cuenta. Para publicar una versión nueva:
+
+1. Sube la misma versión en `sdk/dotnet/AuthCenter.Client/AuthCenter.Client.csproj` y en
+   `sdk/typescript/package.json` (y su `package-lock.json`), y confirma los cambios en git.
+2. Ejecuta `./scripts/release-sdk.sh`. Prueba, empaqueta y copia los dos paquetes a
+   `src/AuthCenter.Api/wwwroot/sdk`. Se niega a sobrescribir una versión publicada: las aplicaciones
+   guardan su huella y dejarían de poder instalarla.
+3. Actualiza en `wwwroot/desarrolladores.html` la versión, la fecha, el tamaño y las huellas que imprime
+   el script, y la versión en los README de los SDK y en `docs/integration-quickstarts.md`. Una prueba
+   falla si la página no describe la última versión alojada.
+4. Al fusionar en `main`, el despliegue comprueba que cada paquete se descarga idéntico.
+
+**Pospuesto: nuget.org y npm.** Sólo hace falta para que otros encuentren los paquetes buscando. Una
+versión que ya aloje AuthCenter debe publicarse con **los mismos archivos**, no con otros recién
+construidos por el workflow `SDK release`: si no, la misma versión tendría dos huellas. Lo más sencillo es
+estrenar los registros públicos con una versión nueva.
+
 1. **Hecho:** los dos SDK usan la licencia MIT, declarada en cada paquete y en el archivo `LICENSE`
    de `sdk/dotnet/AuthCenter.Client` y de `sdk/typescript`. No cubre el servidor ni el resto del
    repositorio, que siguen sin licencia.
-2. Reserva el ID `AuthCenter.Client` en nuget.org y crea la organización npm `authcenter`.
+2. Crea la cuenta de nuget.org (el ID `AuthCenter.Client` queda tuyo con la primera publicación) y la
+   organización npm `authcenter`.
 3. *Settings → Environments → New environment* `sdk-release` con revisores requeridos; agrega los
    secretos `NUGET_API_KEY` (clave con alcance sólo a `AuthCenter.Client`) y `NPM_TOKEN` (o
    configura *trusted publishing* de npm para el workflow `sdk-release.yml`).
-4. Crea la etiqueta `sdk-v1.1.0` sobre el commit a publicar; el workflow comprueba que ambas versiones
+4. Crea la etiqueta `sdk-vX.Y.Z` de la versión nueva sobre el commit a publicar; el workflow comprueba que ambas versiones
    coinciden, prueba, empaqueta y publica tras la aprobación del entorno.
-- **Comprobación:** `dotnet add package AuthCenter.Client --version 1.1.0` y
-  `npm view @authcenter/client@1.1.0` resuelven; los paquetes muestran la licencia.
+- **Comprobación:** `dotnet add package AuthCenter.Client --version X.Y.Z` (sin el origen de
+  AuthCenter) y `npm view @authcenter/client@X.Y.Z` resuelven; los paquetes muestran la licencia.
 
 ## OPS-15 · Dominio propio de AuthCenter
 

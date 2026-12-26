@@ -427,6 +427,7 @@ try
         ctx.Response.Headers.Append("Referrer-Policy", tokenPage ? "no-referrer" : "strict-origin-when-cross-origin");
         ctx.Response.Headers.Append("Permissions-Policy", "camera=(), geolocation=(), microphone=(), payment=(), usb=()");
         if (tokenPage ||
+            HostedPages.SitePaths.Contains(ctx.Request.Path.Value, StringComparer.OrdinalIgnoreCase) ||
             ctx.Request.Path.StartsWithSegments("/login") ||
             ctx.Request.Path.Equals("/login.html") ||
             ctx.Request.Path.Equals("/logout") ||
@@ -481,6 +482,7 @@ try
     });
     app.UseStaticFiles(new StaticFileOptions
     {
+        ContentTypeProvider = SdkFeed.ContentTypes,
         OnPrepareResponse = context =>
         {
             var requestPath = context.Context.Request.Path;
@@ -488,7 +490,9 @@ try
                 ? "no-store"
                 : requestPath.StartsWithSegments("/admin-v2/assets")
                     ? "public,max-age=31536000,immutable"
-                    : "public,max-age=86400";
+                    : requestPath.StartsWithSegments(SdkFeed.Prefix)
+                        ? SdkFeed.CacheControl(requestPath)
+                        : "public,max-age=86400";
         }
     });
     if (string.Equals(adminFrontendRoot, developmentAdminFrontendRoot, StringComparison.OrdinalIgnoreCase))
@@ -513,7 +517,13 @@ try
     app.UseAuthorization();
     app.UseMiddleware<AdministrativeMutationAuditMiddleware>();
     app.MapControllers();
-    app.MapGet("/", () => Results.Redirect("/login"));
+    app.MapMethods("/", HostedPages.ReadMethods, () => Results.File(
+        Path.Combine(app.Environment.WebRootPath, "index.html"),
+        "text/html; charset=utf-8"));
+    app.MapMethods("/desarrolladores", HostedPages.ReadMethods, () => Results.File(
+        Path.Combine(app.Environment.WebRootPath, "desarrolladores.html"),
+        "text/html; charset=utf-8"));
+    app.MapSdkFeed(app.Configuration["Oidc:PublicOrigin"]);
     app.MapGet("/login", () => Results.File(
         Path.Combine(app.Environment.WebRootPath, "login.html"),
         "text/html; charset=utf-8"));

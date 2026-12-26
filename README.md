@@ -348,6 +348,9 @@ seed and key rotation, SDK publishing, outbound email, registering Paquetenvia w
 
 | Route | Purpose |
 |---|---|
+| `/` | Public landing page for customers |
+| `/desarrolladores` | Public page for integrators: how to install and set up the SDKs, with their downloads |
+| `/sdk/nuget/index.json`, `/sdk/npm/*.tgz` | The published SDK packages: a static NuGet v3 source (exact versions, no search) and npm tarballs. A published version never changes |
 | `/login` | Hosted sign-in with application branding: password, passkeys (with or without the email), emailed sign-in links, forgotten password, enterprise federation, the second factor (authenticator, emailed code or backup code) and, when the application requires a factor the user lacks, its guided enrollment (authenticator with QR code and backup codes, or a passkey); OAuth consent and step-up; an authorization request that expires tells the user to go back to the application |
 | `/portal` | Account portal: password, two-step verification (authenticator or email, backup codes), passkeys, sessions and trusted devices, applications (**Abrir** signs in to a SAML application that accepts sign-ins started by AuthCenter; access requests with their status), approvals for application owners (access requests and access reviews), linked identity providers (link an organization's provider, unlink), consent grants, email change and account deletion. Sensitive changes ask for the password or a passkey again |
 | `/reset-password`, `/accept-invitation`, `/confirm-email`, `/confirm-email-change`, `/magic-link` | Pages the links in AuthCenter's emails open when `ActionLinks` point at AuthCenter. The single-use token leaves the address bar at once, the pages send no referrer and each action needs a click |
@@ -364,7 +367,9 @@ SDKs and executable integration examples live under `sdk/` and `samples/`. See
 [docs/integration-quickstarts.md](docs/integration-quickstarts.md), follow the
 [production integration runbook](docs/production-idp-integration.md), and run
 `./scripts/Invoke-Conformance.ps1` for the automated OIDC/SCIM profile. The two SDKs are MIT
-licensed; the license does not cover the rest of the repository.
+licensed; the license does not cover the rest of the repository. AuthCenter hosts their packages:
+`./scripts/release-sdk.sh` builds a new version into `src/AuthCenter.Api/wwwroot/sdk` (see
+[OPS-14](docs/operations/OWNER-ACTIONS.md)).
 
 ### Authentication
 
