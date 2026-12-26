@@ -96,7 +96,8 @@ export interface SignInResult {
 }
 
 export interface EndSessionOptions {
-  idTokenHint?: string;
+  /** The id_token of the sign-in, as its token set gives it: it may be undefined. */
+  idTokenHint?: string | undefined;
   postLogoutRedirectUri?: string;
   state?: string;
 }

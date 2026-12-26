@@ -10,7 +10,8 @@ OAuth 2.0/OpenID Connect. Se instala desde AuthCenter (ver "Instalación"). Incl
 
 ## Instalación
 
-El paquete se descarga de AuthCenter, no de nuget.org. Crea `nuget.config` junto a tu solución:
+El paquete se descarga de AuthCenter, no de nuget.org. Crea `nuget.config` junto a tu solución, o añade
+estas líneas al que ya tengas:
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
@@ -31,7 +32,8 @@ El paquete se descarga de AuthCenter, no de nuget.org. Crea `nuget.config` junto
 ```
 
 La asignación de orígenes impide que otro paquete con ese nombre, publicado en nuget.org, sustituya a
-este. Después, indicando siempre la versión:
+este. Si usas un origen privado, agrega también su `packageSource` con los nombres de sus paquetes: sin
+él, NuGet deja de buscarlos ahí. Después, indicando siempre la versión:
 
 ```sh
 dotnet add package AuthCenter.Client --version 1.1.0
@@ -92,6 +94,9 @@ El SDK publica:
 | GET | `/auth/logout?sid=…` | Cierre global: además termina la sesión SSO en AuthCenter y vuelve por `/signout-callback-authcenter`. Usa el `logoutUrl` de `/auth/session` |
 | POST | `/auth/backchannel-logout` | Recibe el logout token de AuthCenter y cierra las sesiones locales de ese `sid` |
 | GET | `/auth/error` | Error genérico sin datos del proveedor; incluye `error` sólo para códigos OIDC accionables |
+
+Sin sesión, una página protegida lleva a AuthCenter para identificarse. Una llamada bajo `/api`, o que
+acepte `application/json`, recibe un 401, y un 403 si al usuario le falta permiso.
 
 ### Cierre de sesión
 
