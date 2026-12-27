@@ -47,6 +47,13 @@ public sealed class PrivilegeBoundaryTests(AuthCenterWebApplicationFactory facto
     [Fact] public Task Administrator_CannotHandOutSystemRolesThroughGroups() => _scenarios.Administrator_CannotHandOutSystemRolesThroughGroups();
     [Theory, InlineData("remove-permission"), InlineData("replace-permissions"), InlineData("deactivate-role"), InlineData("deactivate-permission")]
     public Task ReducingARole_EndsTheSessionsOfThoseWhoHoldIt(string change) => _scenarios.ReducingARole_EndsTheSessionsOfThoseWhoHoldIt(change);
+    [Theory]
+    [InlineData("withdraw-access", false), InlineData("remove-permission", false), InlineData("deactivate-role", false)]
+    [InlineData("withdraw-access", true), InlineData("remove-permission", true), InlineData("deactivate-role", true)]
+    public Task LosingAccess_EndsWhatWasIssuedBeforeTheBrowserMovedToAnotherApplication(string change, bool accessToken) =>
+        _scenarios.LosingAccess_EndsWhatWasIssuedBeforeTheBrowserMovedToAnotherApplication(change, accessToken);
+    [Theory, InlineData(false), InlineData(true)]
+    public Task ReturningToAnApplication_DoesNotReviveWhatWasIssuedBefore(bool accessToken) => _scenarios.ReturningToAnApplication_DoesNotReviveWhatWasIssuedBefore(accessToken);
     [Fact] public Task TheLastSuperAdmin_CannotDeleteTheirOwnAccount() => _scenarios.TheLastSuperAdmin_CannotDeleteTheirOwnAccount();
     [Fact] public Task PasswordChange_EndsTheOtherSessions_AndForgetsTrustedDevices() => _scenarios.PasswordChange_EndsTheOtherSessions_AndForgetsTrustedDevices();
     [Fact] public Task PasswordReset_ForgetsTrustedDevices() => _scenarios.PasswordReset_ForgetsTrustedDevices();
@@ -82,6 +89,13 @@ public sealed class PrivilegeBoundaryRelationalTests
         await scenarios.ReducingARole_EndsTheSessionsOfThoseWhoHoldIt("replace-permissions");
         await scenarios.ReducingARole_EndsTheSessionsOfThoseWhoHoldIt("deactivate-role");
         await scenarios.ReducingARole_EndsTheSessionsOfThoseWhoHoldIt("deactivate-permission");
+        foreach (var accessToken in new[] { false, true })
+        {
+            await scenarios.LosingAccess_EndsWhatWasIssuedBeforeTheBrowserMovedToAnotherApplication("withdraw-access", accessToken);
+            await scenarios.LosingAccess_EndsWhatWasIssuedBeforeTheBrowserMovedToAnotherApplication("remove-permission", accessToken);
+            await scenarios.LosingAccess_EndsWhatWasIssuedBeforeTheBrowserMovedToAnotherApplication("deactivate-role", accessToken);
+            await scenarios.ReturningToAnApplication_DoesNotReviveWhatWasIssuedBefore(accessToken);
+        }
         await scenarios.TheLastSuperAdmin_CannotDeleteTheirOwnAccount();
         await scenarios.PasswordChange_EndsTheOtherSessions_AndForgetsTrustedDevices();
         await scenarios.PasswordReset_ForgetsTrustedDevices();
@@ -329,6 +343,48 @@ internal sealed class PrivilegeBoundaryScenarios(WebApplicationFactory<Program> 
         Assert.False(await RefreshesAsync(sessions[direct.Email]));
         Assert.False(await RefreshesAsync(sessions[viaGroup.Email]));
         Assert.True(await RefreshesAsync(sessions[bystander.Email]));
+    }
+
+    /// <summary>
+    /// Single sign-on keeps one session per browser, which follows the person from one application to
+    /// the next. What the first application's sign-in issued must still end with the access to it.
+    /// </summary>
+    public async Task LosingAccess_EndsWhatWasIssuedBeforeTheBrowserMovedToAnotherApplication(string change, bool accessToken)
+    {
+        var application = await CreateApplicationAsync();
+        var (user, roleId, permissionId) = await CreateUserReaderAsync(application.Id);
+        var console = await HostedLoginAsync(user, DomainConstants.SystemCodes.AuthCenter);
+        var kept = await CredentialAsync(console, accessToken);
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(kept, "/api/users"));
+
+        var other = await HostedLoginAsync(user, application.Code, console);
+        Assert.Equal(console.SessionId, other.SessionId);
+        await ReduceAsync(change, user.Id, roleId, permissionId);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(kept, "/api/users"));
+        // The other application's sign-in, on the same session, is not affected.
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(await CredentialAsync(other, accessToken: false), "/ui-api/session"));
+    }
+
+    public async Task ReturningToAnApplication_DoesNotReviveWhatWasIssuedBefore(bool accessToken)
+    {
+        var application = await CreateApplicationAsync();
+        var (user, roleId, permissionId) = await CreateUserReaderAsync(application.Id);
+        var console = await HostedLoginAsync(user, DomainConstants.SystemCodes.AuthCenter);
+        var kept = await CredentialAsync(console, accessToken);
+        var other = await HostedLoginAsync(user, application.Code, console);
+        await ReduceAsync("deactivate-role", user.Id, roleId, permissionId);
+        // Credentials say when they were issued in whole seconds.
+        await Task.Delay(1100);
+
+        // Without the role the person may still sign in to the console: the session is the console's again.
+        var again = await HostedLoginAsync(user, DomainConstants.SystemCodes.AuthCenter, other);
+
+        Assert.Equal(console.SessionId, again.SessionId);
+        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(kept, "/api/users"));
+        var current = await CredentialAsync(again, accessToken);
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(current, "/api/auth/sessions"));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(current, "/api/users"));
     }
 
     public async Task TheLastSuperAdmin_CannotDeleteTheirOwnAccount()
@@ -622,6 +678,89 @@ internal sealed class PrivilegeBoundaryScenarios(WebApplicationFactory<Program> 
         var auth = await LoginAsync(client, adminEmail, adminPassword, DomainConstants.SystemCodes.AuthCenter);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
         return new SignedIn(client, auth);
+    }
+
+    /// <summary>A sign-in on the hosted login, as one browser holds it at that moment.</summary>
+    private sealed record BrowserSession(string Cookies, string Csrf, Guid SessionId, AuthenticatedUserDto User);
+
+    private HttpClient CreateHostedClient() =>
+        _factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost"), HandleCookies = false });
+
+    /// <summary>Signs in on the hosted login, in the browser that holds <paramref name="browser"/> if given.</summary>
+    private async Task<BrowserSession> HostedLoginAsync(Account account, string applicationCode, BrowserSession? browser = null)
+    {
+        using var client = CreateHostedClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/ui-api/session/login")
+        {
+            Content = JsonContent.Create(new LoginRequest { Email = account.Email, Password = account.Password, ApplicationCode = applicationCode })
+        };
+        if (browser is not null)
+        {
+            request.Headers.Add("Cookie", browser.Cookies);
+            request.Headers.Add("X-AuthCenter-CSRF", browser.Csrf);
+        }
+        var response = await client.SendAsync(request);
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        var data = (await response.Content.ReadFromJsonAsync<ApiResponse<JsonElement>>())!.Data;
+        var cookies = string.Join("; ", response.Headers.GetValues("Set-Cookie").Select(cookie => cookie.Split(';')[0]));
+
+        using var current = new HttpRequestMessage(HttpMethod.Get, "/ui-api/session");
+        current.Headers.Add("Cookie", cookies);
+        var session = (await (await client.SendAsync(current)).Content.ReadFromJsonAsync<ApiResponse<JsonElement>>())!.Data;
+        return new BrowserSession(cookies, data.GetProperty("csrfToken").GetString()!, session.GetProperty("sessionId").GetGuid(),
+            session.GetProperty("user").Deserialize<AuthenticatedUserDto>(JsonSerializerOptions.Web)!);
+    }
+
+    /// <summary>
+    /// The header that presents a sign-in: its cookie, or the first-party access token issued with it.
+    /// The hosted login keeps that token to itself, so the same one is issued again here.
+    /// </summary>
+    private async Task<(string Name, string Value)> CredentialAsync(BrowserSession session, bool accessToken)
+    {
+        if (!accessToken)
+            return ("Cookie", session.Cookies);
+        var user = await UserAsync(session.User.Id);
+        using var scope = _factory.Services.CreateScope();
+        return ("Authorization", "Bearer " + scope.ServiceProvider.GetRequiredService<ITokenService>().GenerateAccessToken(
+            user, [.. session.User.Roles], [.. session.User.Permissions], [.. session.User.Applications], session.SessionId));
+    }
+
+    private async Task<HttpStatusCode> StatusAsync((string Name, string Value) credential, string path)
+    {
+        using var client = CreateHostedClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Add(credential.Name, credential.Value);
+        return (await client.SendAsync(request)).StatusCode;
+    }
+
+    /// <summary>Someone with access to an application and to the console, where a role lets them read users.</summary>
+    private async Task<(Account User, Guid RoleId, Guid PermissionId)> CreateUserReaderAsync(Guid applicationId)
+    {
+        var authCenterId = await AuthCenterIdAsync();
+        var user = await CreateUserAsync(authCenterId);
+        await AddAccessAsync(user.Id, applicationId);
+        var (roleId, _) = await CreateRoleAsync(authCenterId, user.Id);
+        var permissionId = await DbAsync(async db =>
+        {
+            var id = await db.Permissions.Where(permission => permission.Code == DomainConstants.Permissions.UsersRead).Select(permission => permission.Id).SingleAsync();
+            db.RolePermissions.Add(new RolePermission { RoleId = roleId, PermissionId = id, CreatedAt = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+            return id;
+        });
+        return (user, roleId, permissionId);
+    }
+
+    /// <summary>An administrator takes away the access to the console, or what a role gives there.</summary>
+    private async Task ReduceAsync(string change, Guid userId, Guid roleId, Guid permissionId)
+    {
+        using var admin = await SignInAsync();
+        var response = change switch
+        {
+            "withdraw-access" => await admin.Client.DeleteAsync($"/api/users/{userId}/applications/{await AuthCenterIdAsync()}"),
+            "remove-permission" => await admin.Client.DeleteAsync($"/api/roles/{roleId}/permissions/{permissionId}"),
+            _ => await admin.Client.PatchAsync($"/api/roles/{roleId}/deactivate", null)
+        };
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
     }
 
     private static async Task<AuthResponse> LoginAsync(HttpClient client, string email, string password, string applicationCode)

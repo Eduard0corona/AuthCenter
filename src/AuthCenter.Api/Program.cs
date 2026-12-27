@@ -26,6 +26,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using Serilog;
@@ -117,21 +118,8 @@ try
             };
             options.Events.OnValidatePrincipal = async context =>
             {
-                var subject = context.Principal?.FindFirst(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Sub)?.Value
-                    ?? context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
-                var session = context.Principal?.FindFirst(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Sid)?.Value
-                    ?? context.Principal?.FindFirst("sid")?.Value;
-                if (!Guid.TryParse(subject, out var userId) || !Guid.TryParse(session, out var sessionId))
-                {
+                if (!await FirstPartySessionCheck.IsCurrentAsync(context.HttpContext, context.Principal, context.Properties.IssuedUtc))
                     context.RejectPrincipal();
-                    return;
-                }
-                var db = context.HttpContext.RequestServices.GetRequiredService<AuthCenterDbContext>();
-                var active = await db.RefreshTokens.AsNoTracking().AnyAsync(item =>
-                    item.Id == sessionId && item.UserId == userId && item.RevokedAt == null &&
-                    item.ExpiresAt > DateTime.UtcNow && item.User.IsActive,
-                    context.HttpContext.RequestAborted);
-                if (!active) context.RejectPrincipal();
             };
         });
 
@@ -157,30 +145,8 @@ try
             {
                 OnTokenValidated = async context =>
                 {
-                    var subject = context.Principal?.FindFirst(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Sub)?.Value
-                        ?? context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
-                    var session = context.Principal?.FindFirst(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Sid)?.Value
-                        ?? context.Principal?.FindFirst("sid")?.Value;
-
-                    if (!Guid.TryParse(subject, out var userId) || !Guid.TryParse(session, out var sessionId))
-                    {
-                        context.Fail("The access token is not bound to an active session.");
-                        return;
-                    }
-
-                    var db = context.HttpContext.RequestServices.GetRequiredService<AuthCenterDbContext>();
-                    var now = DateTime.UtcNow;
-                    var active = await db.RefreshTokens
-                        .AsNoTracking()
-                        .AnyAsync(token => token.Id == sessionId
-                            && token.UserId == userId
-                            && token.RevokedAt == null
-                            && token.ExpiresAt > now
-                            && token.User.IsActive,
-                            context.HttpContext.RequestAborted);
-
-                    if (!active)
-                        context.Fail("The session has been revoked or is inactive.");
+                    if (!await FirstPartySessionCheck.IsCurrentAsync(context.HttpContext, context.Principal, (context.SecurityToken as JsonWebToken)?.IssuedAt))
+                        context.Fail("The access token is not bound to an active session, or the session has moved on.");
                 }
             };
         });

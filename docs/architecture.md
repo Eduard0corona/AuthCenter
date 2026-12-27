@@ -75,6 +75,7 @@ No layer may reference a layer above it. Infrastructure must not reference Api.
 - **Configuration validation**: non-development environments fail fast when critical connection, JWT, and CORS settings are missing or still use placeholder values.
 - **Integration testing**: API integration tests run against EF Core InMemory and seed the same default `AUTHCENTER` application, roles, permissions, and admin flow used by the application seed.
 - **Application-scoped tokens**: login and refresh issue JWT roles, permissions, and application claims scoped to the requested application, preventing cross-application permission leakage.
+- **One session, one current credential**: a browser keeps the same single sign-on session (and `sid`) while the person moves between applications, and withdrawing access ends the sessions last used for that application. The hosted-login cookie and the first-party access token are therefore valid only for the session's latest sign-in: `FirstPartySessionCheck` refuses one issued for another application or before that sign-in, so a kept copy cannot outlive the access it describes.
 - **Effective group entitlements**: group membership grants access only through an explicit
   application assignment; group roles must belong to that application. Role and permission queries
   union direct and group-derived entitlements, and entitlement changes revoke affected sessions.
