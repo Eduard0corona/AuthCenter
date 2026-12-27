@@ -281,8 +281,6 @@ test("appoints an administrator and explains when the account is not eligible", 
   await confirm(dialog, "Nombrar", { email: "nadie@acme.test", reason: "Se quedó sola." });
   await expect(dialog.getByRole("alert")).toContainText("una cuenta de AuthCenter activa y con el correo confirmado");
   await expect(dialog.getByRole("alert")).not.toContainText("English");
-  // Without scrolling: on a phone it is below the fields.
-  await expect(dialog.getByRole("alert")).toBeInViewport({ ratio: 1 });
   await expect(dialog.getByLabel("Correo de la persona")).toHaveValue("nadie@acme.test");
   await expect(dialog.getByLabel("Motivo")).toHaveValue("Se quedó sola.");
   api.refuseWith = "PANEL_ACCESS_WITHDRAWN";
@@ -295,6 +293,19 @@ test("appoints an administrator and explains when the account is not eligible", 
   await expect(page.getByRole("table", { name: "Equipo" })).toContainText("Eva Nueva");
   await expect(page.getByText("Nadie puede administrar esta empresa")).toHaveCount(0);
   expect(api.changes.at(-1)).toEqual({ action: "administrators", body: { email: "eva.nueva@acme.test", reason: "Se quedó sola." }, proof: "single-use-proof" });
+});
+
+test("the failure of a dialog taller than the screen is brought into view", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  await openConsole(page, `/organizations/${birchId}`);
+  await page.getByRole("button", { name: "Nombrar administrador" }).click();
+  const dialog = page.getByRole("dialog", { name: "Nombrar administrador de Birch" });
+  await dialog.getByLabel("Correo de la persona").fill("nadie@acme.test");
+  await dialog.getByLabel("Motivo").fill("Se quedó sola.");
+  await dialog.getByLabel("Tu contraseña actual").fill("Secret123!");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("alert")).toContainText("una cuenta de AuthCenter activa");
+  await expect(dialog.getByRole("alert")).toBeInViewport({ ratio: 1 });
 });
 
 test("until the current version is read no action is offered, and a failed read says so", async ({ page }) => {
