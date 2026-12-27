@@ -419,6 +419,13 @@ public sealed class SqlServerHardeningTests
     private static ServiceProvider BuildDataProtectionProvider(string connectionString)
     {
         var services = new ServiceCollection();
+        // Entity Framework keeps one model for the whole process: built without this, it has no
+        // passkeys, and any test that runs later and needs them fails.
+        services.Configure<Microsoft.AspNetCore.Identity.IdentityOptions>(identity =>
+        {
+            identity.Stores.SchemaVersion = Microsoft.AspNetCore.Identity.IdentitySchemaVersions.Version3;
+            identity.Stores.MaxLengthForKeys = 450;
+        });
         services.AddDbContext<AuthCenterDbContext>(options => options.UseSqlServer(connectionString));
         services.AddDataProtection()
             .SetApplicationName("AuthCenter.RelationalTests")
