@@ -214,6 +214,9 @@ git-ignored and its values are for local use only.
 | `Governance:AccessRequestLifetimeDays` | Days a portal access request waits for a decision before it expires (default 30, from 1 to 365) |
 | `Governance:MaxPendingRequestsPerUser` | Portal requests a user may have waiting at once (default 10) |
 | `Governance:MaintenanceIntervalMinutes` | Minutes between the runs that expire requests and complete or repeat access reviews (default 15); `Governance:MaintenanceEnabled` turns them off |
+| `Organizations:Enabled` | Self-service for customer organizations: whether new people may register in the `/empresas/` panel and create organizations (default off). Off, the existing ones keep working. Read OPS-19 in [OWNER-ACTIONS.md](docs/operations/OWNER-ACTIONS.md) before turning it on |
+| `Organizations:TermsVersion`, `Organizations:TermsUrl`, `Organizations:DataProcessingUrl` | Version (up to 50 characters) and absolute `https` addresses of the terms and data processing conditions that whoever creates an organization accepts. Startup fails if one is missing while self-service is on |
+| `Organizations:MaxPerPerson` | Whoever already administers this many organizations, not counting closed ones, cannot create another (default 3, from 1 to 100) |
 | `Email:DevelopmentPickupDirectory` | Development and tests only: write each email as a JSON file in this directory instead of sending it. Startup fails if it is set in any other environment |
 
 The API fails fast in every environment when `Jwt:RsaPrivateKeyPem` is missing, invalid, or still uses a placeholder. Outside `Development` and `Testing`, it also fails when:

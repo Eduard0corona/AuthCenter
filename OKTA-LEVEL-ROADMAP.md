@@ -102,9 +102,11 @@ qué fase y lo que aún depende del propietario (`docs/operations/OWNER-ACTIONS.
 
 ## Decisiones de arquitectura
 
-- La primera topología objetivo es una organización que centraliza varios proyectos hermanos. La
-  frontera fuerte actual es `ApplicationSystem`; no se añadirá multi-tenancy SaaS hasta existir un
-  caso real de organizaciones administradoras independientes.
+- Las empresas externas se separan sobre `ApplicationSystem`: una empresa es dueña de sus aplicaciones
+  y sólo ve y cambia lo suyo; las que no tienen empresa dueña son internas. Las cuentas son
+  compartidas y no hay directorios de usuarios separados: si un cliente exige uno propio, habrá que
+  migrar a sus usuarios. Diseño aprobado el 2026-12-27:
+  [autoservicio para empresas externas](docs/superpowers/specs/2026-12-27-organization-self-service-design.md).
 - Se priorizan estándares abiertos (OIDC, OAuth, WebAuthn, SAML y SCIM) sobre integraciones
   propietarias.
 - Las políticas y eventos serán datos versionados, no condicionales hardcodeados.
