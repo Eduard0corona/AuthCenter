@@ -117,9 +117,12 @@ public sealed class OrganizationStatusChanges(
         using (ExternalApplicationWriteGuard.Allow())
         {
             await db.SaveChangesAsync(ct);
-            // Once they are off, so that no client gets a new grant behind the ones that end.
-            foreach (var application in applications.Where(_ => turnsOff))
-                await refreshTokens.RevokeApplicationGrantsAsync(application.Id, ct);
+            if (turnsOff)
+            {
+                // Once they are off, so that no client gets a new grant behind the ones that end.
+                foreach (var application in applications)
+                    await refreshTokens.RevokeApplicationGrantsAsync(application.Id, ct);
+            }
         }
         return applications;
     }

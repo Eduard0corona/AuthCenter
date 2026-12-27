@@ -3,6 +3,7 @@ using System.Net.Mail;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using AuthCenter.Application.Interfaces;
+using AuthCenter.Application.Models;
 using AuthCenter.Infrastructure.Settings;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -88,24 +89,32 @@ public class SmtpEmailService : IEmailService
         await SendAsync(toEmail, toName, $"{subject} - AuthCenter", body, "Security notice", ct);
     }
 
-    public async Task SendNotificationAsync(string toEmail, string toName, string subject, string detail, string actionUrl, string actionLabel, CancellationToken ct = default)
+    public async Task SendNotificationAsync(string toEmail, string toName, string subject, string detail, string actionUrl, string actionLabel, EmailLanguage language, CancellationToken ct = default)
     {
         var encoder = HtmlEncoder.Default;
+        var (greeting, footer) = FixedText(language);
         var safeLink = encoder.Encode(actionUrl);
         var body = $"""
         <html><body style="font-family:sans-serif;max-width:600px;margin:auto">
           <h2>{encoder.Encode(subject)}</h2>
-          <p>Hello <strong>{encoder.Encode(toName)}</strong>,</p>
+          <p>{greeting} <strong>{encoder.Encode(toName)}</strong>,</p>
           <p>{encoder.Encode(detail)}</p>
           <p><a href="{safeLink}" style="background:#0066cc;color:white;padding:12px 20px;border-radius:4px;text-decoration:none">
             {encoder.Encode(actionLabel)}
           </a></p>
           <p style="word-break:break-all;font-size:13px;color:#555">{safeLink}</p>
-          <hr/><p style="color:#888;font-size:12px">AuthCenter - centralized identity service</p>
+          <hr/><p style="color:#888;font-size:12px">{footer}</p>
         </body></html>
         """;
         await SendAsync(toEmail, toName, $"{subject} - AuthCenter", body, "Access governance", ct);
     }
+
+    /// <summary>What the template says by itself, already safe as HTML.</summary>
+    private static (string Greeting, string Footer) FixedText(EmailLanguage language) => language switch
+    {
+        EmailLanguage.Spanish => ("Hola", "AuthCenter - servicio centralizado de identidad"),
+        _ => ("Hello", "AuthCenter - centralized identity service")
+    };
 
     private async Task SendAsync(
         string toEmail,

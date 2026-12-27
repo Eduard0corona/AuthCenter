@@ -1,3 +1,5 @@
+using AuthCenter.Application.Models;
+
 namespace AuthCenter.Application.Interfaces;
 
 public interface IEmailService
@@ -13,5 +15,9 @@ public interface IEmailService
     Task SendSecurityNoticeAsync(string toEmail, string toName, string subject, string detail, CancellationToken ct = default);
 
     /// <summary>Tells the user something that waits for them (an access request to decide, a review) with a link to act on it.</summary>
-    Task SendNotificationAsync(string toEmail, string toName, string subject, string detail, string actionUrl, string actionLabel, CancellationToken ct = default);
+    Task SendNotificationAsync(string toEmail, string toName, string subject, string detail, string actionUrl, string actionLabel, CancellationToken ct = default) =>
+        SendNotificationAsync(toEmail, toName, subject, detail, actionUrl, actionLabel, EmailLanguage.English, ct);
+
+    /// <summary>The same, with the greeting and the footer in the language the caller wrote the rest in.</summary>
+    Task SendNotificationAsync(string toEmail, string toName, string subject, string detail, string actionUrl, string actionLabel, EmailLanguage language, CancellationToken ct = default);
 }

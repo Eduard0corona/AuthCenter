@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using AuthCenter.Application.Interfaces;
+using AuthCenter.Application.Models;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
@@ -304,6 +305,51 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
         Assert.Equal("Administrator", RoleOf(await DataAsync(await AppointAsync(host, console, organization, person.Email)), person));
     }
 
+    /// <summary>A message that cannot be saved must not stay in the way of the next ones.</summary>
+    [Fact]
+    public async Task AppointAdministrator_AFailedEmail_DoesNotStopTheOthers()
+    {
+        await using var factory = hosts.SwitchedOn.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.AddScoped<OutboxEmailService>();
+            services.Replace(ServiceDescriptor.Scoped(provider =>
+            {
+                var email = DispatchProxy.Create<IEmailService, FirstCannotBeSaved>();
+                var proxy = (FirstCannotBeSaved)(object)email;
+                proxy.Database = provider.GetRequiredService<AuthCenterDbContext>();
+                proxy.Outbox = provider.GetRequiredService<OutboxEmailService>();
+                return email;
+            }));
+        }));
+        var host = InMemory with { Factory = factory };
+        var person = await CreatePersonAsync(factory);
+        var organization = await CreateOrganizationAsync(factory, await CreatePersonAsync(factory), (await CreatePersonAsync(factory), Reader));
+        var name = await InDatabaseAsync(factory, db => db.Organizations.Where(item => item.Id == organization).Select(item => item.Name).SingleAsync());
+        using var console = await ConsoleAsync(host);
+
+        await DataAsync(await AppointAsync(host, console, organization, person.Email));
+
+        Assert.Equal(2, (await MailAsync(factory, name)).Select(mail => mail.ToEmail).Distinct().Count());
+    }
+
+    /// <summary>The outbox, except that the first message of the request breaks a rule of the database.</summary>
+    public class FirstCannotBeSaved : DispatchProxy
+    {
+        private bool _failed;
+
+        public AuthCenterDbContext Database { get; set; } = null!;
+        public IEmailService Outbox { get; set; } = null!;
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (_failed)
+                return targetMethod!.Invoke(Outbox, args);
+            _failed = true;
+            Database.OutboxMessages.Add(new OutboxMessage { Id = Guid.NewGuid(), Type = "email.v1", ProtectedPayload = null!, CreatedAt = DateTime.UtcNow, NextAttemptAt = DateTime.UtcNow });
+            return Database.SaveChangesAsync();
+        }
+    }
+
     /// <summary>A service that fails whatever it is asked.</summary>
     public class Unavailable : DispatchProxy
     {
@@ -513,6 +559,52 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
         Assert.Empty(await AuditsAsync(factory, organization));
     }
 
+    /// <summary>
+    /// Revoking reads the tokens in the order of their ids. While it waits for the one being rotated,
+    /// the replacement appears behind it.
+    /// </summary>
+    [RelationalFact]
+    public async Task EndingTheGrants_AlsoEndsAReplacementThatAppearsBehindIt()
+    {
+        var factory = SqlServer.Factory;
+        var person = await CreatePersonAsync(factory);
+        var application = await CreateApplicationAsync(factory, await CreateOrganizationAsync(factory, person));
+        var family = Guid.NewGuid();
+        // SQL Server orders them by the last group first.
+        RefreshToken Token(string lastGroup, bool revoked = false) => new()
+        {
+            Id = Guid.Parse($"{Guid.NewGuid().ToString()[..24]}{lastGroup}"), UserId = person.Id, ApplicationCode = application.Code, TokenHash = Guid.NewGuid().ToString("N"),
+            OAuthClientId = application.ClientId, TokenFamilyId = family, CreatedAt = DateTime.UtcNow, ExpiresAt = DateTime.UtcNow.AddDays(1),
+            RevokedAt = revoked ? DateTime.UtcNow : null
+        };
+        var rotated = Token("ffffffffffff");
+        await InDatabaseAsync(factory, db =>
+        {
+            // Older ones between both, which it has already passed when it waits.
+            db.RefreshTokens.AddRange([rotated, .. Enumerable.Range(0, 5).Select(index => Token($"88888888888{index}", revoked: true))]);
+            return db.SaveChangesAsync();
+        });
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>();
+        await using var revoking = factory.Services.CreateAsyncScope();
+
+        await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            await db.RefreshTokens.Where(token => token.Id == rotated.Id).ExecuteUpdateAsync(setters => setters.SetProperty(token => token.RevokedAt, DateTime.UtcNow));
+            var revocation = revoking.ServiceProvider.GetRequiredService<IRefreshTokenService>().RevokeApplicationGrantsAsync(application.Id);
+            Assert.NotSame(revocation, await Task.WhenAny(revocation, Task.Delay(TimeSpan.FromSeconds(3))));
+            db.RefreshTokens.Add(Token("000000000000"));
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+            await revocation;
+        });
+
+        Assert.Equal((7, 0), await InDatabaseAsync(factory, async stored => (
+            await stored.RefreshTokens.CountAsync(token => token.OAuthClientId == application.ClientId),
+            await stored.RefreshTokens.CountAsync(token => token.OAuthClientId == application.ClientId && token.RevokedAt == null))));
+    }
+
     /// <summary>Deleting an account takes the person's lock and then the organization's; the other order would deadlock with it.</summary>
     [RelationalFact]
     public async Task Appointing_WaitsForThePerson_BeforeItLocksTheOrganization()
@@ -719,6 +811,7 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
             Assert.Contains(organizationName, mail.Secret);
             Assert.Contains("El administrador de AuthCenter", mail.Secret);
             Assert.EndsWith("/empresas/", mail.ActionUrl);
+            Assert.Equal(EmailLanguage.Spanish, mail.Language);
         });
     }
 

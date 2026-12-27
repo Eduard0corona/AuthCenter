@@ -232,10 +232,13 @@ public class RefreshTokenService : IRefreshTokenService
         {
             // The codes first: this waits for whoever is exchanging one, and then sees the token they got.
             await codes.ExecuteUpdateAsync(setters => setters.SetProperty(code => code.IsUsed, true), ct);
-            // Again until none is left: a token rotated at the same time leaves another one behind.
-            while (await tokens.ExecuteUpdateAsync(setters => setters.SetProperty(token => token.RevokedAt, now), ct) > 0)
+            // While any is left, however many a pass revoked: one that waits for a token being rotated
+            // then finds it revoked, and may already be past the place where its replacement appeared.
+            do
             {
+                await tokens.ExecuteUpdateAsync(setters => setters.SetProperty(token => token.RevokedAt, now), ct);
             }
+            while (await tokens.AnyAsync(ct));
             return;
         }
 

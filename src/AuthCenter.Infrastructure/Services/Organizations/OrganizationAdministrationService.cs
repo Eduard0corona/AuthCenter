@@ -1,5 +1,6 @@
 using AuthCenter.Application.Common;
 using AuthCenter.Application.Interfaces;
+using AuthCenter.Application.Models;
 using AuthCenter.Contracts.Requests.Organizations;
 using AuthCenter.Contracts.Responses;
 using AuthCenter.Contracts.Responses.Organizations;
@@ -178,10 +179,13 @@ public sealed class OrganizationAdministrationService(
                     $"El administrador de AuthCenter nombró a {appointment.PersonName} administrador de la empresa «{appointment.OrganizationName}».",
                     $"{oidc.Value.NormalizedPublicOrigin}/empresas/",
                     "Abrir el panel de empresas",
+                    EmailLanguage.Spanish,
                     CancellationToken.None);
             }
             catch (Exception exception)
             {
+                // A message that could not be saved would be tried again with each of the next ones.
+                db.ChangeTracker.Clear();
                 logger.LogError(exception, "Could not queue the email about the new administrator of organization {OrganizationId}.", organizationId);
             }
         }
