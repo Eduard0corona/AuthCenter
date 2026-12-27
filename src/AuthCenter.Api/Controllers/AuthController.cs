@@ -595,6 +595,8 @@ public class AuthController : ControllerBase
         if (userId is null) return Unauthorized();
 
         var result = await _accountManagementService.DeleteAccountAsync(userId.Value, request, ct);
+        if (result.ErrorCode == "SOLE_ORGANIZATION_ADMINISTRATOR")
+            return Conflict(ApiResponse.Fail(result.ErrorCode, result.Message, result.Details));
         if (!result.IsSuccess)
             return BadRequest(ApiResponse.Fail(result.ErrorCode, result.Message));
         return Ok(ApiResponse.Ok("Account deleted successfully."));

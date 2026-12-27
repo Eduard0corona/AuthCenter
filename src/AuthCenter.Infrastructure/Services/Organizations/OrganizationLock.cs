@@ -5,15 +5,15 @@ namespace AuthCenter.Infrastructure.Services.Organizations;
 
 /// <summary>
 /// Serializes the changes that depend on what else an organization, or a person, has: one at a time
-/// until the caller's transaction ends. Whoever needs several organizations takes them in order of
-/// id, after <see cref="SuperAdminInvariantLock"/>.
+/// until the caller's transaction ends. Whoever needs several takes <see cref="SuperAdminInvariantLock"/>
+/// first, then the person, then the organizations in order of id.
 /// </summary>
 public static class OrganizationLock
 {
     public static Task AcquireAsync(AuthCenterDbContext db, Guid organizationId, CancellationToken ct = default) =>
         AcquireAsync(db, $"AuthCenter.Organization.{organizationId:N}", ct);
 
-    /// <summary>For what is counted per person: the organizations they create.</summary>
+    /// <summary>For what is counted per person: the organizations they create. Deleting the account takes it too.</summary>
     public static Task AcquireForPersonAsync(AuthCenterDbContext db, Guid userId, CancellationToken ct = default) =>
         AcquireAsync(db, $"AuthCenter.OrganizationsOfPerson.{userId:N}", ct);
 

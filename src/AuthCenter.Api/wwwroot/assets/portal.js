@@ -813,6 +813,10 @@ const errorMessages = {
 
 function errorText(error) {
   if (error.status === 429) return "Demasiados intentos. Espera un momento e inténtalo de nuevo.";
+  if (error.code === "SOLE_ORGANIZATION_ADMINISTRATOR" && error.details?.length) {
+    const organizations = new Intl.ListFormat("es").format(error.details);
+    return `Eres el único administrador de ${organizations}. Nombra a otro o cierra la empresa antes de borrar tu cuenta.`;
+  }
   return errorMessages[error.code] ?? error.message;
 }
 

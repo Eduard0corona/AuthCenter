@@ -39,6 +39,7 @@ async function send(path, options, csrf, renew) {
     const error = new Error(payload?.message || payload?.error?.message || `Request failed (${response.status})`);
     error.code = payload?.errorCode || payload?.error?.code || "REQUEST_FAILED";
     error.status = response.status;
+    error.details = payload?.details || [];
     throw error;
   }
   return payload?.data ?? payload;

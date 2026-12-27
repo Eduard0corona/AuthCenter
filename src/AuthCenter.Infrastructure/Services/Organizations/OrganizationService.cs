@@ -112,7 +112,7 @@ public sealed class OrganizationService(
                 return OperationResult<OrganizationMemberDto>.Failure(VersionedUpdates.ConflictCode, "The member changed after it was loaded.");
             if (role != member.Role)
             {
-                if (role != OrganizationMemberRole.Administrator && !await HasAnotherActiveAdministratorAsync(access, memberUserId, ct))
+                if (role != OrganizationMemberRole.Administrator && !await OrganizationMemberships.HasAnotherActiveAdministratorAsync(db, access.OrganizationId, memberUserId, ct))
                     return OperationResult<OrganizationMemberDto>.Failure(LastAdministrator.Code, LastAdministrator.Message);
 
                 AddAudit("ORGANIZATION_MEMBER_ROLE_CHANGED", access.OrganizationId, access.UserId, nameof(OrganizationMember), member.Id,
@@ -141,12 +141,10 @@ public sealed class OrganizationService(
 
             if (await FindMemberAsync(access, memberUserId, ct) is not { } member)
                 return OperationResult.Failure(MemberNotFound.Code, MemberNotFound.Message);
-            if (member.Role == OrganizationMemberRole.Administrator && !await HasAnotherActiveAdministratorAsync(access, memberUserId, ct))
+            if (member.Role == OrganizationMemberRole.Administrator && !await OrganizationMemberships.HasAnotherActiveAdministratorAsync(db, access.OrganizationId, memberUserId, ct))
                 return OperationResult.Failure(LastAdministrator.Code, LastAdministrator.Message);
 
-            db.OrganizationMembers.Remove(member);
-            AddAudit("ORGANIZATION_MEMBER_REMOVED", access.OrganizationId, access.UserId, nameof(OrganizationMember), member.Id,
-                new { userId = memberUserId, role = member.Role.ToString() });
+            OrganizationMemberships.Remove(db, member, access.UserId, clock.UtcNow);
             await db.SaveChangesAsync(ct);
             if (transaction is not null)
                 await transaction.CommitAsync(ct);
@@ -186,11 +184,6 @@ public sealed class OrganizationService(
     private Task<OrganizationMember?> FindMemberAsync(OrganizationAccess access, Guid memberUserId, CancellationToken ct) =>
         db.OrganizationMembers.Include(member => member.User)
             .SingleOrDefaultAsync(member => member.OrganizationId == access.OrganizationId && member.UserId == memberUserId, ct);
-
-    /// <summary>Only an administrator who can sign in counts.</summary>
-    private Task<bool> HasAnotherActiveAdministratorAsync(OrganizationAccess access, Guid exceptUserId, CancellationToken ct) =>
-        db.OrganizationMembers.AnyAsync(member => member.OrganizationId == access.OrganizationId && member.UserId != exceptUserId
-            && member.Role == OrganizationMemberRole.Administrator && member.User.IsActive, ct);
 
     private void AddAudit(string action, Guid organizationId, Guid actorId, string entityName, Guid entityId, object metadata) =>
         db.AuditLogs.Add(new AuditLog

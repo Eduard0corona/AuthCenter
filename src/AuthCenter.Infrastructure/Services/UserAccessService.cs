@@ -12,6 +12,7 @@ using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services.Organizations;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -684,10 +685,13 @@ public class UserAccessService : IUserAccessService
 
     private async Task<OperationResult> AdminDeleteUserCoreAsync(Guid userId, CancellationToken ct = default)
     {
+        var organizationIds = await OrganizationMemberships.OrganizationIdsAsync(_db, userId, ct);
         await using var transaction = _db.Database.IsRelational()
             ? await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct)
             : null;
         await SuperAdminInvariantLock.AcquireAsync(_db, ct);
+        // An organization may be left without an administrator here: the lock only keeps its members' own changes apart.
+        var memberships = await OrganizationMemberships.LockAsync(_db, userId, organizationIds, ct);
         var user = await _userManager.FindByIdAsync(userId.ToString());
         if (user is null)
             return OperationResult.Failure("USER_NOT_FOUND", "User not found.");
@@ -716,6 +720,8 @@ public class UserAccessService : IUserAccessService
         _db.ApplicationOwners.RemoveRange(await _db.ApplicationOwners.Where(owner => owner.UserId == userId).ToListAsync(ct));
         foreach (var request in await _db.AccessRequests.Where(item => item.UserId == userId && item.Status == AccessRequestStatus.Pending).ToListAsync(ct))
             Close(request, AccessRequestStatus.Cancelled, "The account was deleted.");
+        foreach (var membership in memberships)
+            OrganizationMemberships.Remove(_db, membership, _currentUser.UserId, now);
         AddAudit("USER_ANONYMIZED", userId);
         await _db.SaveChangesAsync(ct);
         await _refreshTokens.RevokeAllForUserAsync(userId, ct);
