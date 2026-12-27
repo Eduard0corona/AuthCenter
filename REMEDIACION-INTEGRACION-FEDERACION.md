@@ -95,7 +95,7 @@ Leyenda: `[x]` resuelto con evidencia, `[ ]` pendiente, `[~]` en curso, `[P]` ac
   los secretos `NUGET_API_KEY` y `NPM_TOKEN` (o trusted publishing de npm), la organización npm
   `authcenter` y la cuenta de nuget.org. Después, etiquetar `sdk-vX.Y.Z` la última versión alojada.
   Conviene no tardar: los dos nombres siguen libres. La licencia ya está decidida: MIT, sólo para los
-  dos SDK.
+  dos SDK y los ejemplos de `samples/`.
   *Procedimiento:* [`docs/operations/OWNER-ACTIONS.md`](docs/operations/OWNER-ACTIONS.md#ops-14--publicación-de-los-sdk).
 
 ### B. SDK de integración
