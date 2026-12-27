@@ -51,7 +51,10 @@ public sealed class AdminApiMetadataController(IHostEnvironment environment, ICo
             ["POST /api/governance/access-reviews"] = "AUTHCENTER_GOVERNANCE_WRITE", ["POST /api/governance/access-reviews/{id}/items/{itemId}/decision"] = "AUTHCENTER_GOVERNANCE_WRITE",
             ["POST /api/governance/access-reviews/{id}/cancel"] = "AUTHCENTER_GOVERNANCE_WRITE", ["GET /api/governance/sod-rules"] = "AUTHCENTER_GOVERNANCE_READ",
             ["POST /api/governance/sod-rules"] = "AUTHCENTER_GOVERNANCE_WRITE", ["PUT /api/governance/sod-rules/{id}"] = "AUTHCENTER_GOVERNANCE_WRITE",
-            ["DELETE /api/governance/sod-rules/{id}"] = "AUTHCENTER_GOVERNANCE_WRITE", ["GET /api/governance/sod-violations"] = "AUTHCENTER_GOVERNANCE_READ"
+            ["DELETE /api/governance/sod-rules/{id}"] = "AUTHCENTER_GOVERNANCE_WRITE", ["GET /api/governance/sod-violations"] = "AUTHCENTER_GOVERNANCE_READ",
+            ["GET /api/organization-administration"] = "AUTHCENTER_ORGANIZATIONS_READ", ["GET /api/organization-administration/{id}"] = "AUTHCENTER_ORGANIZATIONS_READ",
+            ["POST /api/organization-administration/{id}/suspend"] = "AUTHCENTER_ORGANIZATIONS_WRITE", ["POST /api/organization-administration/{id}/reactivate"] = "AUTHCENTER_ORGANIZATIONS_WRITE",
+            ["POST /api/organization-administration/{id}/reopen"] = "AUTHCENTER_ORGANIZATIONS_WRITE", ["POST /api/organization-administration/{id}/administrators"] = "AUTHCENTER_ORGANIZATIONS_WRITE"
         }
     }));
 }

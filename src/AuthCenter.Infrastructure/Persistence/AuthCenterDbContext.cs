@@ -60,6 +60,8 @@ public class AuthCenterDbContext : IdentityDbContext<ApplicationUser, Applicatio
     public DbSet<EventHookDelivery> EventHookDeliveries => Set<EventHookDelivery>();
     public DbSet<ApplicationBrandingSettings> ApplicationBrandingSettings => Set<ApplicationBrandingSettings>();
     public DbSet<OAuthConsentGrant> OAuthConsentGrants => Set<OAuthConsentGrant>();
+    public DbSet<Organization> Organizations => Set<Organization>();
+    public DbSet<OrganizationMember> OrganizationMembers => Set<OrganizationMember>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

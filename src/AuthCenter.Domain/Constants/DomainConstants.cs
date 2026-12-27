@@ -13,6 +13,9 @@ public static class DomainConstants
     public static class SystemCodes
     {
         public const string AuthCenter = "AUTHCENTER";
+
+        /// <summary>The first-party panel where organizations manage themselves.</summary>
+        public const string Organizations = "AUTHCENTER_ORGANIZATIONS";
     }
 
     public static class Permissions
@@ -60,6 +63,11 @@ public static class DomainConstants
         public const string GovernanceRead = "AUTHCENTER_GOVERNANCE_READ";
         public const string GovernanceWrite = "AUTHCENTER_GOVERNANCE_WRITE";
 
+        // AuthCenter's administration of organizations, not a member's role in one. Migration
+        // AddOrganizations grants them to SuperAdmin only.
+        public const string OrganizationsRead = "AUTHCENTER_ORGANIZATIONS_READ";
+        public const string OrganizationsWrite = "AUTHCENTER_ORGANIZATIONS_WRITE";
+
         public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
         {
             UsersRead, UsersWrite, ApplicationsRead, ApplicationsWrite, RolesRead, RolesWrite,
@@ -67,7 +75,8 @@ public static class DomainConstants
             GroupsRead, GroupsWrite, AccessPoliciesRead, AccessPoliciesWrite,
             ProfileSchemasRead, ProfileSchemasWrite,
             EventHooksRead, EventHooksWrite, FederationRead, FederationWrite, ProvisioningRead, ProvisioningWrite,
-            SamlAppsRead, SamlAppsWrite, GovernanceRead, GovernanceWrite
+            SamlAppsRead, SamlAppsWrite, GovernanceRead, GovernanceWrite,
+            OrganizationsRead, OrganizationsWrite
         };
     }
 

@@ -221,6 +221,13 @@ public class ApplicationService : IApplicationService
                     role.IsActive, ct))
             return OperationResult<ApplicationDto>.Failure("DEFAULT_ROLE_INVALID", "Default role must be active and belong to this application.");
 
+        // Anyone can create an account on the organizations panel, so it keeps its safeguards.
+        if (app.Code == DomainConstants.SystemCodes.Organizations &&
+            (mode != ApplicationRegistrationMode.Open || !request.RequireEmailConfirmation || !request.RequireMfa))
+            return OperationResult<ApplicationDto>.Failure(
+                "SYSTEM_APPLICATION_REQUIRED",
+                "The organizations panel requires open registration, email confirmation and MFA.");
+
         // The registration settings live in their own row: the application's version covers both.
         if (!app.TryAdvance(request.Version))
             return OperationResult<ApplicationDto>.Failure(VersionedUpdates.ConflictCode, "The application changed after it was loaded.");
@@ -272,6 +279,12 @@ public class ApplicationService : IApplicationService
             return OperationResult.Failure(
                 "SYSTEM_APPLICATION_REQUIRED",
                 "The first-party AuthCenter application cannot be deactivated.");
+        }
+        if (string.Equals(app.Code, DomainConstants.SystemCodes.Organizations, StringComparison.OrdinalIgnoreCase))
+        {
+            return OperationResult.Failure(
+                "SYSTEM_APPLICATION_REQUIRED",
+                "The first-party organizations panel cannot be deactivated.");
         }
         var now = _dateTimeProvider.UtcNow;
         if (_db.Database.IsRelational())
