@@ -107,10 +107,11 @@ POST /ui-api/session/login | passkey/complete | magic-link | federation/complete
    uses to tell the user when the request expired.
 5. `requiresJoin` is only for the organizations panel (`AUTHCENTER_ORGANIZATIONS`): someone with an
    account and a confirmed email, whom nobody gave or withdrew access to it before, is asked first.
-   It is offered while self-service is on, and always to members of an organization; the MFA enrollment
-   may also answer it. `joinToken` is single-use and expires with twice the MFA window; a spent
-   one answers `INVALID_JOIN_TOKEN` (401). Accepting continues with any of the steps above, and the
-   access is granted only when the session is created: a sign-in left halfway grants nothing.
+   It is offered while self-service is on, and always to members of an organization that is not
+   closed; the MFA enrollment may also answer it. `joinToken` is single-use and expires with twice
+   the MFA window; a spent one answers `INVALID_JOIN_TOKEN` (401). Accepting continues with any of
+   the steps above, and the access is granted only when the session is created: a sign-in left
+   halfway grants nothing.
 
 ## Login with Email/Password
 

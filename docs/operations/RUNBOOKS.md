@@ -68,7 +68,10 @@ az webapp config set -g <resource-group> -n <app-name> `
    script y vuelve a ejecutar el job `deploy` (*Re-run failed jobs*).
 3. `database-schema: Degraded` significa que la base va por delante del código (tras revertir un
    despliegue): el código anterior funciona si las migraciones nuevas son compatibles hacia atrás,
-   que es la regla para escribirlas. Planea el siguiente despliegue hacia adelante.
+   que es la regla para escribirlas. Planea el siguiente despliegue hacia adelante. Si el código
+   anterior no conoce el panel de empresas, lo trata como una aplicación abierta al registro: apágalo
+   con `UPDATE ApplicationSystems SET IsActive = 0 WHERE Code = 'AUTHCENTER_ORGANIZATIONS';` y vuelve a
+   ponerlo en `1` al desplegar otra vez (`OWNER-ACTIONS.md`, OPS-19).
 
 ## Key Vault
 

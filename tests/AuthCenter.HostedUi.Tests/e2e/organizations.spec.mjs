@@ -19,6 +19,19 @@ test.beforeAll(async ({ playwright }) => {
   await request.dispose();
 });
 
+// The browser is shared by every test: the ones they open besides their own page are closed after each.
+const extraContexts = [];
+
+async function newBrowserPage(browser) {
+  const context = await browser.newContext();
+  extraContexts.push(context);
+  return await context.newPage();
+}
+
+test.afterEach(async () => {
+  await Promise.all(extraContexts.splice(0).map(context => context.close()));
+});
+
 const newName = () => `Peñafiel ${randomBytes(4).toString("hex")} S.A. de C.V.`;
 
 async function expectAccessible(page) {
@@ -85,8 +98,7 @@ async function openOwnOrganization(page, fullName = "Ana Fundadora") {
 
 /** The page of the organization in the console, found by its name, in a browser of its own. */
 async function openInConsole(browser, name) {
-  const context = await browser.newContext();
-  const page = await context.newPage();
+  const page = await newBrowserPage(browser);
   await signInWithPassword(page, admin, "/login?application=AUTHCENTER&return_url=%2Fadmin-v2%2Forganizations");
   await page.getByLabel("Buscar").fill(name);
   await page.getByRole("link", { name: `Abrir ${name}` }).click();
@@ -208,7 +220,7 @@ test("the administrator suspends an organization, whose panel shows the reason, 
 
 test("a second administrator appointed from the console becomes a reader and is removed with the panel open", async ({ page, browser }) => {
   const owner = await openOwnOrganization(page);
-  const secondPage = await (await browser.newContext()).newPage();
+  const secondPage = await newBrowserPage(browser);
   const second = await registerConfirmed(secondPage, otherApp.code, "Eva Socia");
 
   const consolePage = await openInConsole(browser, owner.organization);

@@ -356,13 +356,29 @@ nadie nuevo puede registrarse ni crear empresas, y las que ya existan siguen fun
    escriben, como iniciar sesión, esperan. Si la tabla es grande, elige una ventana con poco uso.
 2. Aplica `AddOrganizations` como indica OPS-03. La migración también registra la aplicación del panel
    (`AUTHCENTER_ORGANIZATIONS`) y da a SuperAdmin los permisos de la sección «Empresas».
-3. Despliega. Después del primer despliegue abre a mano `https://authcenter.info/empresas/`.
+3. Despliega **enseguida**. La versión anterior no sabe que esa aplicación es el panel: la trata como
+   una cualquiera, abierta al registro. Después del primer despliegue abre a mano
+   `https://authcenter.info/empresas/`.
+4. Si vuelves a una versión anterior del código, apaga el panel en la base por el mismo motivo:
+
+   ```sql
+   UPDATE ApplicationSystems SET IsActive = 0 WHERE Code = 'AUTHCENTER_ORGANIZATIONS';
+   ```
+
+   Al desplegar otra vez la versión nueva, enciéndelo:
+
+   ```sql
+   UPDATE ApplicationSystems SET IsActive = 1 WHERE Code = 'AUTHCENTER_ORGANIZATIONS';
+   ```
 - **Comprobación:** esa dirección lleva a un inicio de sesión de «AuthCenter para empresas» que no
   ofrece crear cuenta, y la consola muestra «Empresas» a un SuperAdmin.
 
 **Antes de encenderlo.** No conviene hacerlo antes de la entrega 5 del
 [diseño](../superpowers/specs/2026-12-27-organization-self-service-design.md): hasta entonces una empresa
-puede registrarse, pero no tiene todo lo que necesita para trabajar sola.
+puede registrarse, pero no tiene todo lo que necesita para trabajar sola. Antes también hay que cambiar
+el código de `GET /api/admin-metadata`: hoy responde a cualquier cuenta con sesión, así que lo vería la
+gente de las empresas. Da nombres de permisos y códigos de error, ningún dato de clientes, pero debería
+exigir una sesión de la consola.
 
 1. Redacta los términos del servicio y las condiciones de tratamiento de datos, y pide su revisión
    legal: AuthCenter guardaría datos de usuarios de terceros.
