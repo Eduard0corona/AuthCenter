@@ -12,6 +12,10 @@ public class ApplicationDto
     public bool IsActive { get; init; }
     public DateTime CreatedAt { get; init; }
     public DateTime? UpdatedAt { get; init; }
+
+    /// <summary>The organization that owns it; null for an internal one.</summary>
+    public Guid? OrganizationId { get; init; }
+    public string? OrganizationName { get; init; }
     public ApplicationRegistrationSettingsDto? RegistrationSettings { get; init; }
     public ApplicationBrandingDto? Branding { get; init; }
 }

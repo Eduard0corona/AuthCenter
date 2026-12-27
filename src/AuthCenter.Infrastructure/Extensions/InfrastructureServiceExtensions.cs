@@ -191,6 +191,8 @@ public static class InfrastructureServiceExtensions
         services.AddHostedService<Services.Governance.GovernanceMaintenanceService>();
         services.AddScoped<IOrganizationAccessService, Services.Organizations.OrganizationAccessService>();
         services.AddScoped<IOrganizationService, Services.Organizations.OrganizationService>();
+        services.AddScoped<Services.Organizations.OrganizationStatusChanges>();
+        services.AddScoped<IOrganizationAdministrationService, Services.Organizations.OrganizationAdministrationService>();
         services.AddScoped<IPasskeyService, PasskeyService>();
         services.AddScoped<IReauthenticationService, ReauthenticationService>();
         services.AddScoped<IAuthenticationRiskService, AuthenticationRiskService>();

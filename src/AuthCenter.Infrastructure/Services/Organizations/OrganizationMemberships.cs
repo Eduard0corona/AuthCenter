@@ -1,4 +1,5 @@
-using System.Text.Json;
+using System.Linq.Expressions;
+using AuthCenter.Contracts.Responses.Organizations;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
@@ -10,26 +11,31 @@ namespace AuthCenter.Infrastructure.Services.Organizations;
 internal static class OrganizationMemberships
 {
     /// <summary>Only an administrator who can sign in counts.</summary>
+    public static readonly Expression<Func<OrganizationMember, bool>> IsActiveAdministrator = member =>
+        member.Role == OrganizationMemberRole.Administrator && member.User.IsActive;
+
+    public static readonly Expression<Func<OrganizationMember, OrganizationMemberDto>> ToDto = member => new OrganizationMemberDto
+    {
+        UserId = member.UserId,
+        FullName = member.User.FullName,
+        Email = member.User.Email ?? string.Empty,
+        Role = member.Role.ToString(),
+        IsActive = member.User.IsActive,
+        JoinedAt = member.CreatedAt,
+        Version = member.Version
+    };
+
     public static Task<bool> HasAnotherActiveAdministratorAsync(
         AuthCenterDbContext db, Guid organizationId, Guid exceptUserId, CancellationToken ct) =>
-        db.OrganizationMembers.AnyAsync(member => member.OrganizationId == organizationId && member.UserId != exceptUserId
-            && member.Role == OrganizationMemberRole.Administrator && member.User.IsActive, ct);
+        db.OrganizationMembers.Where(IsActiveAdministrator)
+            .AnyAsync(member => member.OrganizationId == organizationId && member.UserId != exceptUserId, ct);
 
     /// <summary>Removes the member and records it; the caller saves both in its transaction.</summary>
     public static void Remove(AuthCenterDbContext db, OrganizationMember member, Guid? actorId, DateTime now)
     {
         db.OrganizationMembers.Remove(member);
-        db.AuditLogs.Add(new AuditLog
-        {
-            Id = Guid.NewGuid(),
-            Action = "ORGANIZATION_MEMBER_REMOVED",
-            OrganizationId = member.OrganizationId,
-            UserId = actorId,
-            EntityName = nameof(OrganizationMember),
-            EntityId = member.Id.ToString(),
-            MetadataJson = JsonSerializer.Serialize(new { userId = member.UserId, role = member.Role.ToString() }),
-            CreatedAt = now
-        });
+        db.AddAudit("ORGANIZATION_MEMBER_REMOVED", member.OrganizationId, actorId, nameof(OrganizationMember), member.Id,
+            new { userId = member.UserId, role = member.Role.ToString() }, now);
     }
 
     /// <summary>

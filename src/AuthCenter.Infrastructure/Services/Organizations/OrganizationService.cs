@@ -1,5 +1,3 @@
-using System.Linq.Expressions;
-using System.Text.Json;
 using AuthCenter.Application.Common;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Application.Models;
@@ -17,6 +15,7 @@ namespace AuthCenter.Infrastructure.Services.Organizations;
 public sealed class OrganizationService(
     AuthCenterDbContext db,
     IOrganizationAccessService authorization,
+    OrganizationStatusChanges statusChanges,
     IDateTimeProvider clock,
     IOptions<OrganizationSettings> options) : IOrganizationService
 {
@@ -77,8 +76,8 @@ public sealed class OrganizationService(
                 Role = OrganizationMemberRole.Administrator,
                 CreatedAt = now
             });
-            AddAudit("ORGANIZATION_CREATED", organization.Id, userId, nameof(Organization), organization.Id,
-                new { organization.Name, organization.AcceptedTermsVersion });
+            db.AddAudit("ORGANIZATION_CREATED", organization.Id, userId, nameof(Organization), organization.Id,
+                new { organization.Name, organization.AcceptedTermsVersion }, now);
             await db.SaveChangesAsync(ct);
             if (transaction is not null)
                 await transaction.CommitAsync(ct);
@@ -92,7 +91,7 @@ public sealed class OrganizationService(
         await db.OrganizationMembers.AsNoTracking()
             .Where(member => member.OrganizationId == access.OrganizationId)
             .OrderBy(member => member.User.FullName).ThenBy(member => member.UserId)
-            .Select(ToMemberDto)
+            .Select(OrganizationMemberships.ToDto)
             .ToListAsync(ct);
 
     public Task<OperationResult<OrganizationMemberDto>> ChangeMemberAsync(
@@ -115,15 +114,15 @@ public sealed class OrganizationService(
                 if (role != OrganizationMemberRole.Administrator && !await OrganizationMemberships.HasAnotherActiveAdministratorAsync(db, access.OrganizationId, memberUserId, ct))
                     return OperationResult<OrganizationMemberDto>.Failure(LastAdministrator.Code, LastAdministrator.Message);
 
-                AddAudit("ORGANIZATION_MEMBER_ROLE_CHANGED", access.OrganizationId, access.UserId, nameof(OrganizationMember), member.Id,
-                    new { userId = memberUserId, from = member.Role.ToString(), to = role.ToString() });
+                db.AddAudit("ORGANIZATION_MEMBER_ROLE_CHANGED", access.OrganizationId, access.UserId, nameof(OrganizationMember), member.Id,
+                    new { userId = memberUserId, from = member.Role.ToString(), to = role.ToString() }, clock.UtcNow);
                 member.Role = role;
                 await db.SaveChangesAsync(ct);
             }
 
             var changed = await db.OrganizationMembers.AsNoTracking()
                 .Where(item => item.OrganizationId == access.OrganizationId && item.UserId == memberUserId)
-                .Select(ToMemberDto)
+                .Select(OrganizationMemberships.ToDto)
                 .SingleAsync(ct);
             if (transaction is not null)
                 await transaction.CommitAsync(ct);
@@ -150,6 +149,13 @@ public sealed class OrganizationService(
                 await transaction.CommitAsync(ct);
             return OperationResult.Success();
         });
+
+    public Task<OperationResult> CloseAsync(OrganizationAccess access, CancellationToken ct = default) =>
+        statusChanges.ApplyAsync(access.OrganizationId, OrganizationStatusChange.Closure, access.UserId, reason: null, async () =>
+        {
+            var current = await RecheckAdministratorAsync(access, ct);
+            return current.IsSuccess ? OperationResult.Success() : OperationResult.Failure(current.ErrorCode, current.Message);
+        }, ct);
 
     private static readonly (string Code, string Message) MemberNotFound =
         ("ORGANIZATION_MEMBER_NOT_FOUND", "Member not found in this organization.");
@@ -185,19 +191,6 @@ public sealed class OrganizationService(
         db.OrganizationMembers.Include(member => member.User)
             .SingleOrDefaultAsync(member => member.OrganizationId == access.OrganizationId && member.UserId == memberUserId, ct);
 
-    private void AddAudit(string action, Guid organizationId, Guid actorId, string entityName, Guid entityId, object metadata) =>
-        db.AuditLogs.Add(new AuditLog
-        {
-            Id = Guid.NewGuid(),
-            Action = action,
-            OrganizationId = organizationId,
-            UserId = actorId,
-            EntityName = entityName,
-            EntityId = entityId.ToString(),
-            MetadataJson = JsonSerializer.Serialize(metadata),
-            CreatedAt = clock.UtcNow
-        });
-
     private static OrganizationDto ToDto(Organization organization, OrganizationMemberRole role) => new()
     {
         Id = organization.Id,
@@ -207,16 +200,5 @@ public sealed class OrganizationService(
         Role = role.ToString(),
         CreatedAt = organization.CreatedAt,
         Version = organization.Version
-    };
-
-    private static readonly Expression<Func<OrganizationMember, OrganizationMemberDto>> ToMemberDto = member => new OrganizationMemberDto
-    {
-        UserId = member.UserId,
-        FullName = member.User.FullName,
-        Email = member.User.Email ?? string.Empty,
-        Role = member.Role.ToString(),
-        IsActive = member.User.IsActive,
-        JoinedAt = member.CreatedAt,
-        Version = member.Version
     };
 }

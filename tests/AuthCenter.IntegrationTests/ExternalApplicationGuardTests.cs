@@ -24,7 +24,7 @@ namespace AuthCenter.IntegrationTests;
 /// The applications of an organization are read-only for the administration console and SCIM. The
 /// administrative writes come from the running application: a new one fails here until it is in
 /// <see cref="ApplicationWrites"/>, with a valid request, or in <see cref="OtherWrites"/>, with the
-/// reason why it does not touch an application.
+/// reason why it does not touch an application or is entitled to.
 /// </summary>
 public sealed class ExternalApplicationGuardTests(AuthCenterWebApplicationFactory factory) : IClassFixture<AuthCenterWebApplicationFactory>
 {
@@ -161,7 +161,7 @@ public sealed class ExternalApplicationGuardTests(AuthCenterWebApplicationFactor
         ["DELETE api/governance/sod-rules/{id:guid}"] = [new(s => $"api/governance/sod-rules/{s.Duties.Id}")]
     };
 
-    /// <summary>The administrative writes that do not touch an application, and why.</summary>
+    /// <summary>The administrative writes that do not touch an application, or are entitled to, and why.</summary>
     private static readonly Dictionary<string, string> OtherWrites = new(StringComparer.OrdinalIgnoreCase)
     {
         ["POST api/applications"] = "Creates an internal application: the request cannot name an organization.",
@@ -185,7 +185,11 @@ public sealed class ExternalApplicationGuardTests(AuthCenterWebApplicationFactor
         ["DELETE api/users/{id:guid}/mfa"] = "Changes the person's credentials.",
         ["DELETE api/users/{id:guid}"] = "Deletes the person, wherever they have access: what they owned and asked for goes with them.",
         ["POST api/federation/providers/{id:guid}/test"] = "Reads the provider's metadata and stores nothing.",
-        ["POST api/saml/service-providers/parse-metadata"] = "Reads the document in the request and stores nothing."
+        ["POST api/saml/service-providers/parse-metadata"] = "Reads the document in the request and stores nothing.",
+        ["POST api/organization-administration/{id:guid}/suspend"] = "Turns off every application of the organization, on purpose: it is how the administrator intervenes.",
+        ["POST api/organization-administration/{id:guid}/reactivate"] = "Turns the applications the suspension turned off back on, on purpose.",
+        ["POST api/organization-administration/{id:guid}/reopen"] = "Turns the applications closing turned off back on, on purpose.",
+        ["POST api/organization-administration/{id:guid}/administrators"] = "Changes who is in the organization, not its applications."
     };
 
     [Fact]

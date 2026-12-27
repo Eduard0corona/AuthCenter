@@ -21,6 +21,8 @@ public sealed class AdminApiMetadataController(IHostEnvironment environment, ICo
             ["SOD_CONFLICT"] = "The change would give a user two roles a separation of duties rule keeps apart.",
             ["SELF_APPROVAL_FORBIDDEN"] = "Nobody decides their own access request.", ["SELF_REVIEW_FORBIDDEN"] = "Nobody reviews their own access.",
             ["EXTERNAL_APPLICATION_READ_ONLY"] = "The application belongs to an organization, which alone can change it.",
+            ["ORGANIZATION_NOT_FOUND"] = "The organization does not exist.", ["ORGANIZATION_STATE_INVALID"] = "The status of the organization does not allow the change.",
+            ["USER_NOT_ELIGIBLE"] = "The person has no active account with a confirmed email.", ["USER_ALREADY_ADMINISTRATOR"] = "The person already administers the organization.",
             ["INTERNAL_ERROR"] = "An unexpected server error occurred; provide traceId to support."
         },
         StepUpPurposes = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -28,7 +30,8 @@ public sealed class AdminApiMetadataController(IHostEnvironment environment, ICo
             ["admin.user.delete"] = "Delete a user", ["admin.mfa.reset"] = "Reset MFA", ["admin.super-admin.remove"] = "Remove privileged access",
             ["admin.oauth-client.rotate-secret"] = "Rotate an OAuth client secret", ["admin.access-policy.publish"] = "Publish an access policy",
             ["admin.federation.change"] = "Change federation configuration", ["admin.provisioning-token.rotate"] = "Rotate a provisioning token",
-            ["admin.provisioning-token.revoke"] = "Revoke a provisioning token", ["admin.event-hook.rotate-secret"] = "Rotate an event hook signing secret"
+            ["admin.provisioning-token.revoke"] = "Revoke a provisioning token", ["admin.event-hook.rotate-secret"] = "Rotate an event hook signing secret",
+            ["admin.organization.change"] = "Suspend, reactivate, reopen or staff an organization"
         },
         OperationPermissions = new Dictionary<string, string>(StringComparer.Ordinal)
         {

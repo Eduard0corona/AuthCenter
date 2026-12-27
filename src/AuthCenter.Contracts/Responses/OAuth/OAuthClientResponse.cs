@@ -9,6 +9,10 @@ public class OAuthClientResponse
     public Guid ApplicationSystemId { get; init; }
     public string ApplicationCode { get; init; } = string.Empty;
     public string ApplicationName { get; init; } = string.Empty;
+
+    /// <summary>The organization that owns the application; null for an internal one.</summary>
+    public Guid? OrganizationId { get; init; }
+    public string? OrganizationName { get; init; }
     public string ClientId { get; init; } = string.Empty;
     public string DisplayName { get; init; } = string.Empty;
     public int ClientType { get; init; }      // 0 = Confidential, 1 = Public

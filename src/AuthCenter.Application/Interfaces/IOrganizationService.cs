@@ -17,4 +17,10 @@ public interface IOrganizationService
     Task<IReadOnlyList<OrganizationMemberDto>> GetMembersAsync(OrganizationAccess access, CancellationToken ct = default);
     Task<OperationResult<OrganizationMemberDto>> ChangeMemberAsync(OrganizationAccess access, Guid memberUserId, ChangeOrganizationMemberRequest request, CancellationToken ct = default);
     Task<OperationResult> RemoveMemberAsync(OrganizationAccess access, Guid memberUserId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Turns its applications off, ends what their clients were granted and hides it from its members.
+    /// Only AuthCenter's administrator can reopen it.
+    /// </summary>
+    Task<OperationResult> CloseAsync(OrganizationAccess access, CancellationToken ct = default);
 }

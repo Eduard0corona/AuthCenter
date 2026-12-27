@@ -56,3 +56,37 @@ public sealed class OrganizationMemberDto
     /// <summary>Send it back when changing the member: a change of an older version is rejected with 409.</summary>
     public long Version { get; init; }
 }
+
+/// <summary>An organization as AuthCenter's administrator sees it in the list.</summary>
+public class OrganizationListItemDto
+{
+    public Guid Id { get; init; }
+    public string Name { get; init; } = string.Empty;
+
+    /// <summary>Active, Suspended or Closed.</summary>
+    public string Status { get; init; } = string.Empty;
+
+    /// <summary>Whether an administrator with an active account is left.</summary>
+    public bool HasAdministrator { get; init; }
+    public int MemberCount { get; init; }
+    public int ApplicationCount { get; init; }
+    public DateTime CreatedAt { get; init; }
+}
+
+public sealed class OrganizationDetailDto : OrganizationListItemDto
+{
+    /// <summary>Why it is suspended; null in any other status.</summary>
+    public string? StatusReason { get; init; }
+    public DateTime? StatusChangedAt { get; init; }
+    public string AcceptedTermsVersion { get; init; } = string.Empty;
+    public IReadOnlyList<OrganizationMemberDto> Members { get; init; } = [];
+    public IReadOnlyList<OrganizationApplicationDto> Applications { get; init; } = [];
+}
+
+public sealed class OrganizationApplicationDto
+{
+    public Guid Id { get; init; }
+    public string Code { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public bool IsActive { get; init; }
+}

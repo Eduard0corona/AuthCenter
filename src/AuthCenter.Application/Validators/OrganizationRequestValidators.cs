@@ -25,3 +25,26 @@ public sealed class ChangeOrganizationMemberRequestValidator : AbstractValidator
             .WithMessage("The role must be Administrator or Reader.");
     }
 }
+
+public sealed class ChangeOrganizationStatusRequestValidator : AbstractValidator<ChangeOrganizationStatusRequest>
+{
+    public ChangeOrganizationStatusRequestValidator() => RuleFor(request => request.Reason).IsReason();
+}
+
+public sealed class AppointOrganizationAdministratorRequestValidator : AbstractValidator<AppointOrganizationAdministratorRequest>
+{
+    public AppointOrganizationAdministratorRequestValidator()
+    {
+        RuleFor(request => request.Email).NotEmpty().EmailAddress();
+        RuleFor(request => request.Reason).IsReason();
+    }
+}
+
+internal static class OrganizationReasonRules
+{
+    private const int MaxLength = 500;
+
+    public static void IsReason<T>(this IRuleBuilder<T, string> rule) => rule
+        .Must(reason => reason?.Trim().Length is >= 1 and <= MaxLength)
+        .WithMessage($"A reason of 1 to {MaxLength} characters is required.");
+}

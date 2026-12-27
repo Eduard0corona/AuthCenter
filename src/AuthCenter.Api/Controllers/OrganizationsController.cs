@@ -21,6 +21,7 @@ namespace AuthCenter.Api.Controllers;
 public sealed class OrganizationsController(IOrganizationService organizations, IReauthenticationService reauthentication) : ControllerBase
 {
     private const string MemberChangePurpose = "organization.member.change";
+    private const string ClosePurpose = "organization.close";
 
     [HttpGet]
     [OrganizationAccess(OrganizationAccessLevel.PanelSession)]
@@ -68,6 +69,17 @@ public sealed class OrganizationsController(IOrganizationService organizations, 
         if (!await HasProofAsync(access, MemberChangePurpose, ct))
             return ReauthenticationRequired(MemberChangePurpose);
         var result = await organizations.RemoveMemberAsync(access, userId, ct);
+        return result.IsSuccess ? Ok(ApiResponse.Ok()) : OrganizationResponses.Failure(result.ErrorCode, result.Message);
+    }
+
+    [HttpPost("{organizationId:guid}/close")]
+    [OrganizationAccess(OrganizationAccessLevel.Administrator)]
+    public async Task<IActionResult> Close(CancellationToken ct)
+    {
+        var access = HttpContext.GetOrganizationAccess();
+        if (!await HasProofAsync(access, ClosePurpose, ct))
+            return ReauthenticationRequired(ClosePurpose);
+        var result = await organizations.CloseAsync(access, ct);
         return result.IsSuccess ? Ok(ApiResponse.Ok()) : OrganizationResponses.Failure(result.ErrorCode, result.Message);
     }
 
