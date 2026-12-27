@@ -43,6 +43,7 @@ Consecuencia aceptada: si un cliente exige después un directorio propio, habrá
 
 - Autoservicio completo, sin aprobación previa.
 - Una aplicación pasa a producción al verificar su dominio, sin visto bueno manual.
+- Al salir de una aplicación externa, la persona elige si cierra también AuthCenter.
 
 ## Conceptos
 
@@ -146,8 +147,6 @@ inicio de sesión rechazan sus códigos, porque se saltarían la aceptación. Go
 sólo existen en esos endpoints, no en el login hospedado, así que esta versión no los ofrece.
 
 ### Cerrar sesión
-
-> **Pendiente de decisión del dueño.** Lo que sigue es la propuesta.
 
 Hoy, salir de una aplicación conectada con su `id_token_hint` cierra sin preguntar la sesión completa de
 AuthCenter y la de todas las demás aplicaciones. Con empresas distintas, salir de la tienda de una sacaría
