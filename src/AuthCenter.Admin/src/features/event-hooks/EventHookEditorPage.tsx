@@ -122,7 +122,8 @@ function EventHookEditorPage({ create }: { create: boolean }) {
       actions={<>{create ? null : <><HistoryLink entityName="EventHook" entityId={hookId} /><Link className="button button--secondary" to={`/event-hooks/deliveries?hook=${hookId}`}>Ver entregas</Link></>}<Link className="button button--secondary" to="/event-hooks">Volver al listado</Link></>}
     />
     <ExternalApplicationNotice owner={owner} />
-    {mayWrite && owners.failed ? <OwnersUnavailable onRetry={owners.retry} /> : null}
+    {/* Whose the applications are does not matter for a hook of the whole platform. */}
+    {mayWrite && !canWrite && owners.failed ? <OwnersUnavailable onRetry={owners.retry} /> : null}
     {feedback ? <p className="alert alert--success" role="status">{feedback}</p> : null}
     {save.error ? <div className="alert alert--error" role="alert"><p>{errorMessage(save.error, HOOK_ERRORS)}</p>{conflict ? <button className="button button--small button--secondary" type="button" onClick={() => void reloadCurrent()}>Cargar la versión actual</button> : null}</div> : null}
     <form className="settings-form" onSubmit={(event) => void form.handleSubmit((values) => { setFeedback(""); return save.mutateAsync(values); })(event)}>
