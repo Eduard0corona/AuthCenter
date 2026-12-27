@@ -353,7 +353,14 @@ public class DirectoryGroupService : IDirectoryGroupService
             .ToListAsync(ct);
         if (applications.Count != applicationIds.Count)
             return OperationResult<DirectoryGroupDto>.Failure("APP_NOT_FOUND", "One or more applications were not found.");
-        if (applications.Any(application => !application.IsActive))
+        var existingApplicationIds = group.ApplicationAssignments.Select(assignment => assignment.ApplicationSystemId).ToHashSet();
+        var existingRoleIds = group.RoleAssignments.Select(assignment => assignment.RoleId).ToHashSet();
+        // What the group has in an application of an organization stays as it is, active or not: it cannot be removed here.
+        var keptApplicationIds = applications
+            .Where(application => application.OrganizationId is not null && existingApplicationIds.Contains(application.Id))
+            .Select(application => application.Id)
+            .ToHashSet();
+        if (applications.Any(application => !application.IsActive && !keptApplicationIds.Contains(application.Id)))
             return OperationResult<DirectoryGroupDto>.Failure("APP_INACTIVE", "Inactive applications cannot be assigned.");
 
         var roles = await _db.Roles
@@ -361,15 +368,14 @@ public class DirectoryGroupService : IDirectoryGroupService
             .ToListAsync(ct);
         if (roles.Count != roleIds.Count)
             return OperationResult<DirectoryGroupDto>.Failure("ROLE_NOT_FOUND", "One or more roles were not found.");
-        if (roles.Any(role => !role.IsActive || !role.ApplicationSystemId.HasValue))
+        if (roles.Any(role => !role.ApplicationSystemId.HasValue ||
+                !role.IsActive && !(keptApplicationIds.Contains(role.ApplicationSystemId.Value) && existingRoleIds.Contains(role.Id))))
             return OperationResult<DirectoryGroupDto>.Failure("ROLE_INVALID", "Only active application roles can be assigned to groups.");
         if (roles.Any(role => role.IsSystemRole && role.DisplayName == DomainConstants.Roles.SuperAdmin))
             return OperationResult<DirectoryGroupDto>.Failure("SUPER_ADMIN_GROUP_ASSIGNMENT_FORBIDDEN", "SuperAdmin must be assigned directly to a named user.");
         if (roles.Any(role => !applicationIds.Contains(role.ApplicationSystemId!.Value)))
             return OperationResult<DirectoryGroupDto>.Failure("GROUP_APP_ACCESS_REQUIRED", "Every role requires its application to be assigned in the same operation.");
 
-        var existingApplicationIds = group.ApplicationAssignments.Select(assignment => assignment.ApplicationSystemId).ToHashSet();
-        var existingRoleIds = group.RoleAssignments.Select(assignment => assignment.RoleId).ToHashSet();
         if (roles.Any(role => role.IsSystemRole && !existingRoleIds.Contains(role.Id)) && !await _access.CanAssignSystemRolesAsync(ct))
         {
             var forbidden = SystemRoleForbidden();

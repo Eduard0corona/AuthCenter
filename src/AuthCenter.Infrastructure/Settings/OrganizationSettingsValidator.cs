@@ -1,3 +1,4 @@
+using AuthCenter.Domain.Entities;
 using Microsoft.Extensions.Options;
 
 namespace AuthCenter.Infrastructure.Settings;
@@ -9,6 +10,8 @@ public sealed class OrganizationSettingsValidator : IValidateOptions<Organizatio
         var failures = new List<string>();
         if (options.MaxPerPerson is < 1 or > 100)
             failures.Add("Organizations:MaxPerPerson must be between 1 and 100.");
+        if (options.TermsVersion?.Length > Organization.TermsVersionMaxLength)
+            failures.Add($"Organizations:TermsVersion must have at most {Organization.TermsVersionMaxLength} characters.");
         if (options.Enabled)
         {
             // Whoever creates an organization accepts these documents, so they have to exist.

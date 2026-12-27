@@ -171,7 +171,7 @@ function renderAccessRequests(catalog, requests) {
   form.hidden = catalog.length === 0;
   document.querySelector("#request-access-help").textContent = catalog.length
     ? "Pide acceso a otra aplicación, o un rol en una que ya usas. Sus responsables deciden y te avisamos por correo."
-    : "Ninguna aplicación acepta solicitudes de acceso por ahora.";
+    : "Por ahora no hay aplicaciones a las que puedas pedir acceso.";
   const select = document.querySelector("#request-application");
   const selected = select.value;
   select.replaceChildren(...catalog.map(item => {

@@ -4,6 +4,8 @@ using AuthCenter.Application.Models;
 using AuthCenter.Contracts.Requests.Organizations;
 using AuthCenter.Contracts.Responses;
 using AuthCenter.Contracts.Responses.Organizations;
+using AuthCenter.Domain.Common;
+using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
@@ -145,6 +147,11 @@ public sealed class OrganizationAdministrationService(
         var member = await db.OrganizationMembers.SingleOrDefaultAsync(item => item.OrganizationId == id && item.UserId == person.Id, ct);
         if (member is { Role: OrganizationMemberRole.Administrator })
             return OperationResult<Appointment>.Failure("USER_ALREADY_ADMINISTRATOR", "The person is already an administrator of the organization.");
+        // They could not sign in to the panel, and joining does not undo a withdrawal.
+        if (await db.UserApplicationAccesses.AnyAsync(access => access.UserId == person.Id && !access.IsActive &&
+                access.ApplicationSystem.Code == DomainConstants.SystemCodes.Organizations &&
+                !access.ApplicationSystem.GroupAssignments.Any(assignment => assignment.Group.IsActive && assignment.Group.Memberships.Any(membership => membership.UserId == person.Id)), ct))
+            return OperationResult<Appointment>.Failure("PANEL_ACCESS_WITHDRAWN", "The person's access to the organizations panel was withdrawn. Restore it first.");
         var now = clock.UtcNow;
         var from = member?.Role.ToString();
         if (member is null)
@@ -168,6 +175,10 @@ public sealed class OrganizationAdministrationService(
     /// <summary>The appointment is already made: neither a failed email nor a caller that left undoes it or hides it.</summary>
     private async Task NotifyTeamAsync(Guid organizationId, Appointment appointment)
     {
+        // The account's name is whatever the person wrote: a link in it would look like AuthCenter's own.
+        var appointed = OrganizationNameRules.IsAllowed(appointment.PersonName)
+            ? $"nombró a {appointment.PersonName} administrador"
+            : "nombró un nuevo administrador";
         foreach (var (address, name) in appointment.Team)
         {
             try
@@ -176,7 +187,7 @@ public sealed class OrganizationAdministrationService(
                     address,
                     name,
                     $"Nuevo administrador de {appointment.OrganizationName}",
-                    $"El administrador de AuthCenter nombró a {appointment.PersonName} administrador de la empresa «{appointment.OrganizationName}».",
+                    $"El administrador de AuthCenter {appointed} de la empresa «{appointment.OrganizationName}».",
                     $"{oidc.Value.NormalizedPublicOrigin}/empresas/",
                     "Abrir el panel de empresas",
                     EmailLanguage.Spanish,

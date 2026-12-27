@@ -389,6 +389,16 @@ public class UserAccessService : IUserAccessService
             .Where(application => application.OrganizationId is not null && existingAccess.Any(access => access.ApplicationSystemId == application.Id && access.IsActive))
             .Select(application => application.Id)
             .ToHashSet();
+        // Nor is what they have there without an active access, such as the role of a registration that
+        // waits for approval: whether the request mentions it or not, this neither gives nor removes it.
+        var untouchedRoleIds = await _db.Roles
+            .Where(role => existingRoleIds.Contains(role.Id) && role.ApplicationSystem != null && role.ApplicationSystem.OrganizationId != null &&
+                !applicationIds.Contains(role.ApplicationSystemId!.Value) &&
+                !_db.UserApplicationAccesses.Any(access => access.UserId == userId && access.ApplicationSystemId == role.ApplicationSystemId && access.IsActive))
+            .Select(role => role.Id)
+            .ToListAsync(ct);
+        roleIds.ExceptWith(untouchedRoleIds);
+        existingRoleIds = existingRoleIds.Except(untouchedRoleIds).ToList();
         if (applications.Any(application => !application.IsActive && !keptApplicationIds.Contains(application.Id)))
             return OperationResult<UserDto>.Failure("APP_INACTIVE", "Inactive applications cannot be assigned directly.");
 
@@ -435,10 +445,11 @@ public class UserAccessService : IUserAccessService
         _db.UserApplicationAccesses.AddRange(applicationIds
             .Where(id => existingAccess.All(access => access.ApplicationSystemId != id))
             .Select(id => new UserApplicationAccess { Id = Guid.NewGuid(), UserId = userId, ApplicationSystemId = id, IsActive = true, CreatedAt = now }));
-        _db.UserRoles.RemoveRange(_db.UserRoles.Where(userRole => userRole.UserId == userId && !roleIds.Contains(userRole.RoleId)));
+        _db.UserRoles.RemoveRange(_db.UserRoles.Where(userRole => userRole.UserId == userId && removedRoleIds.Contains(userRole.RoleId)));
         _db.UserRoles.AddRange(roleIds.Where(id => !existingRoleIds.Contains(id)).Select(id => new IdentityUserRole<Guid> { UserId = userId, RoleId = id }));
         AddAudit("USER_DIRECT_ACCESS_REPLACED", userId, new { applicationCount = applicationIds.Count, roleCount = roleIds.Count });
-        await CloseGrantedRequestsAsync(userId, applicationIds, roleIds, ct);
+        // Nothing was granted in the ones that stay as they were.
+        await CloseGrantedRequestsAsync(userId, applicationIds.Except(keptApplicationIds).ToList(), roleIds, ct);
         await _db.SaveChangesAsync(ct);
         await _refreshTokens.RevokeAllForUserAsync(userId, ct);
         if (transaction is not null)

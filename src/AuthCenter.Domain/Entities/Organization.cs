@@ -6,6 +6,8 @@ namespace AuthCenter.Domain.Entities;
 /// <summary>An external company that owns applications and manages its own members.</summary>
 public class Organization : IVersionedEntity
 {
+    public const int TermsVersionMaxLength = 50;
+
     public Guid Id { get; set; }
     public long Version { get; set; }
     public string Name { get; set; } = string.Empty;

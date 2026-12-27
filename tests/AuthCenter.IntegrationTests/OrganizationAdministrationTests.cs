@@ -44,6 +44,8 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
     [Fact] public Task SuspendingAClosedOne_StillBlocksItsAdministrators() => SuspendClosedAsync(InMemory);
     [Fact] public Task AppointAdministrator_PromotesOrAdds_AndEmailsTheWholeTeam() => AppointAsync(InMemory);
     [Fact] public Task AppointAdministrator_NeedsAnActiveConfirmedAccount() => RefuseIneligibleAsync(InMemory);
+    [Fact] public Task AppointAdministrator_RefusesWhomThePanelWasWithdrawnFrom() => RefuseWithdrawnAsync(InMemory);
+    [Fact] public Task AppointAdministrator_LeavesALinkInTheNameOutOfTheEmail() => AppointNameWithLinkAsync(InMemory);
     [Fact] public Task WithoutAdministrator_IsMarkedAndFiltered() => WithoutAdministratorAsync(InMemory);
     [Fact] public Task EachChange_NeedsReasonProofAndPermission() => RequirementsAsync(InMemory);
     [Fact] public Task EachChange_IsAudited() => AuditAsync(InMemory);
@@ -59,6 +61,7 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
         await SuspendClosedAsync(SqlServer);
         await AppointAsync(SqlServer);
         await RefuseIneligibleAsync(SqlServer);
+        await RefuseWithdrawnAsync(SqlServer);
         await WithoutAdministratorAsync(SqlServer);
         await RequirementsAsync(SqlServer);
         await AuditAsync(SqlServer);
@@ -290,6 +293,63 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
         Assert.Single(answers);
         Assert.Equal(1, await InDatabaseAsync(factory, db => db.OrganizationMembers.CountAsync(member => member.OrganizationId == organization)));
         Assert.Empty(await AuditsAsync(factory, organization));
+    }
+
+    private static async Task RefuseWithdrawnAsync(Host host)
+    {
+        var factory = host.Factory;
+        var withdrawn = await CreatePersonAsync(factory);
+        var throughGroup = await CreatePersonAsync(factory);
+        var organization = await CreateOrganizationAsync(factory, await CreatePersonAsync(factory), (withdrawn, Reader));
+        var panel = await InDatabaseAsync(factory, db => db.ApplicationSystems.Where(item => item.Code == DomainConstants.SystemCodes.Organizations).Select(item => item.Id).SingleAsync());
+        await InDatabaseAsync(factory, async db =>
+        {
+            var now = DateTime.UtcNow;
+            var group = new DirectoryGroup { Id = Guid.NewGuid(), Name = $"Group {Guid.NewGuid():N}", NormalizedName = $"GROUP {Guid.NewGuid():N}", IsActive = true, CreatedAt = now };
+            db.DirectoryGroups.Add(group);
+            db.GroupApplicationAssignments.Add(new GroupApplicationAssignment { GroupId = group.Id, ApplicationSystemId = panel, CreatedAt = now });
+            db.UserGroupMemberships.Add(new UserGroupMembership { GroupId = group.Id, UserId = throughGroup.Id, CreatedAt = now });
+            foreach (var person in new[] { withdrawn, throughGroup })
+                db.UserApplicationAccesses.Add(new UserApplicationAccess { Id = Guid.NewGuid(), UserId = person.Id, ApplicationSystemId = panel, IsActive = false, CreatedAt = now, RevokedAt = now });
+            return await db.SaveChangesAsync();
+        });
+        using var console = await ConsoleAsync(host);
+
+        var refused = await AppointAsync(host, console, organization, withdrawn.Email);
+
+        Assert.Equal((HttpStatusCode.Conflict, "PANEL_ACCESS_WITHDRAWN"), (refused.StatusCode, await ErrorCodeAsync(refused)));
+        Assert.Equal(Reader, await InDatabaseAsync(factory, db => db.OrganizationMembers.Where(member => member.OrganizationId == organization && member.UserId == withdrawn.Id).Select(member => member.Role).SingleAsync()));
+        Assert.Empty(await AuditsAsync(factory, organization));
+
+        // Once an administrator gives it back they can be appointed, and so can who has it through a group.
+        await InDatabaseAsync(factory, async db =>
+        {
+            var access = await db.UserApplicationAccesses.SingleAsync(item => item.UserId == withdrawn.Id && item.ApplicationSystemId == panel);
+            (access.IsActive, access.RevokedAt) = (true, null);
+            return await db.SaveChangesAsync();
+        });
+        Assert.Equal("Administrator", RoleOf(await DataAsync(await AppointAsync(host, console, organization, withdrawn.Email)), withdrawn));
+        Assert.Equal("Administrator", RoleOf(await DataAsync(await AppointAsync(host, console, organization, throughGroup.Email)), throughGroup));
+    }
+
+    private static async Task AppointNameWithLinkAsync(Host host)
+    {
+        var factory = host.Factory;
+        var person = await CreatePersonAsync(factory);
+        await InDatabaseAsync(factory, async db =>
+        {
+            (await db.Users.SingleAsync(item => item.Id == person.Id)).FullName = "Gana en evil.com";
+            return await db.SaveChangesAsync();
+        });
+        var organization = await CreateOrganizationAsync(factory, await CreatePersonAsync(factory));
+        var name = await InDatabaseAsync(factory, db => db.Organizations.Where(item => item.Id == organization).Select(item => item.Name).SingleAsync());
+        using var console = await ConsoleAsync(host);
+
+        await DataAsync(await AppointAsync(host, console, organization, person.Email));
+
+        var mails = await MailAsync(factory, name);
+        Assert.Equal(2, mails.Count);
+        Assert.All(mails, mail => Assert.Equal($"El administrador de AuthCenter nombró un nuevo administrador de la empresa «{name}».", mail.Secret));
     }
 
     [Fact]

@@ -13,7 +13,7 @@ public sealed class OrganizationConfiguration : IEntityTypeConfiguration<Organiz
         builder.HasKey(organization => organization.Id);
         builder.Property(organization => organization.Name).HasMaxLength(OrganizationNameRules.MaxLength).IsRequired();
         builder.Property(organization => organization.StatusReason).HasMaxLength(500);
-        builder.Property(organization => organization.AcceptedTermsVersion).HasMaxLength(50).IsRequired();
+        builder.Property(organization => organization.AcceptedTermsVersion).HasMaxLength(Organization.TermsVersionMaxLength).IsRequired();
         builder.HasIndex(organization => organization.Status);
     }
 }

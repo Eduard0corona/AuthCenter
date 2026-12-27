@@ -16,7 +16,7 @@ public static class OrganizationResponses
             "ORGANIZATIONS_DISABLED" or "EMAIL_NOT_CONFIRMED" or "REAUTHENTICATION_REQUIRED" => StatusCodes.Status403Forbidden,
         "ORGANIZATION_SUSPENDED" or "ORGANIZATION_LIMIT_REACHED" or "TERMS_CHANGED" or
             "LAST_ORGANIZATION_ADMINISTRATOR" or "CONCURRENCY_CONFLICT" or "ORGANIZATION_STATE_INVALID" or
-            "USER_NOT_ELIGIBLE" or "USER_ALREADY_ADMINISTRATOR" => StatusCodes.Status409Conflict,
+            "USER_NOT_ELIGIBLE" or "USER_ALREADY_ADMINISTRATOR" or "PANEL_ACCESS_WITHDRAWN" => StatusCodes.Status409Conflict,
         _ => StatusCodes.Status400BadRequest
     };
 }

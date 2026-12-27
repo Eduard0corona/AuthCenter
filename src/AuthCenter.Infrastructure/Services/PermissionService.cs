@@ -106,9 +106,11 @@ public class PermissionService : IPermissionService
 
     public async Task<OperationResult> ActivateAsync(Guid id, CancellationToken ct = default)
     {
-        var permission = await _db.Permissions.FindAsync([id], ct)
+        var permission = await _db.Permissions.Include(item => item.ApplicationSystem).FirstOrDefaultAsync(item => item.Id == id, ct)
             ?? throw new NotFoundException(nameof(Permission), id);
 
+        // An active one has nothing to save, and it would be audited anyway.
+        ExternalApplicationWriteGuard.EnsureWritable(permission.ApplicationSystem);
         permission.IsActive = true;
         await _db.SaveChangesAsync(ct);
         await AuditAsync("PERMISSION_ACTIVATED", permission, ct);

@@ -23,6 +23,7 @@ public sealed class AdminApiMetadataController(IHostEnvironment environment, ICo
             ["EXTERNAL_APPLICATION_READ_ONLY"] = "The application belongs to an organization, which alone can change it.",
             ["ORGANIZATION_NOT_FOUND"] = "The organization does not exist.", ["ORGANIZATION_STATE_INVALID"] = "The status of the organization does not allow the change.",
             ["USER_NOT_ELIGIBLE"] = "The person has no active account with a confirmed email.", ["USER_ALREADY_ADMINISTRATOR"] = "The person already administers the organization.",
+            ["PANEL_ACCESS_WITHDRAWN"] = "The person's access to the organizations panel was withdrawn; restore it before appointing them.",
             ["INTERNAL_ERROR"] = "An unexpected server error occurred; provide traceId to support."
         },
         StepUpPurposes = new Dictionary<string, string>(StringComparer.Ordinal)

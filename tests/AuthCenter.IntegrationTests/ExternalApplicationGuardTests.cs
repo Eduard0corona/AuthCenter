@@ -10,11 +10,13 @@ using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.DependencyInjection;
 using static AuthCenter.IntegrationTests.OrganizationTestClients;
 
@@ -54,8 +56,17 @@ public sealed class ExternalApplicationGuardTests(AuthCenterWebApplicationFactor
         ["PUT api/roles/{id:guid}"] = [new(s => $"api/roles/{s.FreeRole.Id}", _ => new { name = "Renamed" })],
         ["POST api/roles/{roleId:guid}/permissions/{permissionId:guid}"] = [new(s => $"api/roles/{s.AssignedRole.Id}/permissions/{s.FreePermission.Id}")],
         ["DELETE api/roles/{roleId:guid}/permissions/{permissionId:guid}"] = [new(s => $"api/roles/{s.AssignedRole.Id}/permissions/{s.GrantedPermission.Id}")],
-        ["PUT api/roles/{roleId:guid}/permissions"] = [new(s => $"api/roles/{s.AssignedRole.Id}/permissions", s => new { permissionIds = new[] { s.FreePermission.Id } })],
-        ["PATCH api/roles/{id:guid}/activate"] = [new(s => $"api/roles/{s.InactiveRole.Id}/activate")],
+        ["PUT api/roles/{roleId:guid}/permissions"] =
+        [
+            new(s => $"api/roles/{s.AssignedRole.Id}/permissions", s => new { permissionIds = new[] { s.FreePermission.Id } }),
+            // Nothing to save, but it would be audited as a change.
+            new(s => $"api/roles/{s.AssignedRole.Id}/permissions", s => new { permissionIds = new[] { s.GrantedPermission.Id } })
+        ],
+        ["PATCH api/roles/{id:guid}/activate"] =
+        [
+            new(s => $"api/roles/{s.InactiveRole.Id}/activate"),
+            new(s => $"api/roles/{s.AssignedRole.Id}/activate")
+        ],
         ["PATCH api/roles/{id:guid}/deactivate"] =
         [
             new(s => $"api/roles/{s.AssignedRole.Id}/deactivate"),
@@ -64,7 +75,11 @@ public sealed class ExternalApplicationGuardTests(AuthCenterWebApplicationFactor
         ],
         ["POST api/permissions"] = [new(_ => "api/permissions", s => new { applicationSystemId = s.Application.Id, code = $"NEW_{Guid.NewGuid():N}".ToUpperInvariant(), name = "New" })],
         ["PUT api/permissions/{id:guid}"] = [new(s => $"api/permissions/{s.FreePermission.Id}", _ => new { name = "Renamed" })],
-        ["PATCH api/permissions/{id:guid}/activate"] = [new(s => $"api/permissions/{s.InactivePermission.Id}/activate")],
+        ["PATCH api/permissions/{id:guid}/activate"] =
+        [
+            new(s => $"api/permissions/{s.InactivePermission.Id}/activate"),
+            new(s => $"api/permissions/{s.GrantedPermission.Id}/activate")
+        ],
         ["PATCH api/permissions/{id:guid}/deactivate"] =
         [
             new(s => $"api/permissions/{s.GrantedPermission.Id}/deactivate"),
@@ -328,6 +343,103 @@ public sealed class ExternalApplicationGuardTests(AuthCenterWebApplicationFactor
         Assert.True(await added.InDatabaseAsync(db => db.UserRoles.AnyAsync(item => item.UserId == external.Holder.Id && item.RoleId == added.AssignedRole.Id)));
     }
 
+    /// <summary>What a person may have in an external application that is not a plain active access.</summary>
+    public enum Loose
+    {
+        RoleWithoutAccess,
+        RoleWithWithdrawnAccess,
+        PendingRegistrationWithItsRole,
+        PendingRequestForAnAccessTheyHave,
+        PendingRequestForARoleTheyHave
+    }
+
+    /// <param name="roleSent">The console leaves out the roles of an application that is not selected; another client may send them.</param>
+    [Theory]
+    [InlineData(Loose.RoleWithoutAccess, false)]
+    [InlineData(Loose.RoleWithoutAccess, true)]
+    [InlineData(Loose.RoleWithWithdrawnAccess, false)]
+    [InlineData(Loose.RoleWithWithdrawnAccess, true)]
+    [InlineData(Loose.PendingRegistrationWithItsRole, false)]
+    [InlineData(Loose.PendingRegistrationWithItsRole, true)]
+    [InlineData(Loose.PendingRequestForAnAccessTheyHave, true)]
+    [InlineData(Loose.PendingRequestForARoleTheyHave, true)]
+    public async Task SavingAPersonsAccess_LeavesWhatIsLooseInAnExternalApplication(Loose loose, bool roleSent)
+    {
+        var external = await ExternalApplicationScenario.CreateAsync(factory);
+        var added = await ExternalApplicationScenario.CreateAsync(factory, external: false);
+        var person = loose switch
+        {
+            Loose.PendingRegistrationWithItsRole => external.Waiting,
+            Loose.PendingRequestForAnAccessTheyHave or Loose.PendingRequestForARoleTheyHave => external.Holder,
+            _ => external.Newcomer
+        };
+        await external.InDatabaseAsync(async db =>
+        {
+            if (person == external.Holder)
+            {
+                (await db.AccessRequests.SingleAsync(item => item.UserId == person.Id)).RequestedRoleId = loose == Loose.PendingRequestForARoleTheyHave ? external.AssignedRole.Id : null;
+                return await db.SaveChangesAsync();
+            }
+            db.UserRoles.Add(new IdentityUserRole<Guid> { UserId = person.Id, RoleId = external.AssignedRole.Id });
+            if (loose == Loose.RoleWithWithdrawnAccess)
+                db.UserApplicationAccesses.Add(new UserApplicationAccess { Id = Guid.NewGuid(), UserId = person.Id, ApplicationSystemId = external.Application.Id, IsActive = false, CreatedAt = DateTime.UtcNow, RevokedAt = DateTime.UtcNow });
+            return await db.SaveChangesAsync();
+        });
+        using var admin = await AdminClientAsync();
+        var before = await external.SnapshotAsync();
+        var held = person == external.Holder;
+
+        // The console sends the applications the person has active access to, and only the roles of those.
+        var applications = held ? new[] { external.Application.Id, added.Application.Id } : [added.Application.Id];
+        var roles = held ? new[] { external.AssignedRole.Id, external.InactiveRole.Id, added.AssignedRole.Id }
+            : roleSent ? [external.AssignedRole.Id, added.AssignedRole.Id] : [added.AssignedRole.Id];
+        await AssertOkAsync(await admin.PutAsJsonAsync($"/api/users/{person.Id}/access", new { applicationSystemIds = applications, roleIds = roles }));
+
+        foreach (var table in new[] { "tokens", "audit events", "messages" })
+            before.Remove(table);
+        Assert.Empty(await external.ChangesSinceAsync(before));
+        Assert.True(await added.InDatabaseAsync(db => db.UserApplicationAccesses.AnyAsync(item => item.UserId == person.Id && item.ApplicationSystemId == added.Application.Id && item.IsActive)));
+        Assert.True(await added.InDatabaseAsync(db => db.UserRoles.AnyAsync(item => item.UserId == person.Id && item.RoleId == added.AssignedRole.Id)));
+
+        // Another role of the external application is still not given with it.
+        var given = await admin.PutAsJsonAsync($"/api/users/{person.Id}/access", new { applicationSystemIds = applications, roleIds = roles.Append(external.FreeRole.Id) });
+        Assert.False(given.IsSuccessStatusCode);
+        Assert.Empty(await external.ChangesSinceAsync(before));
+    }
+
+    /// <param name="active">Its organization may be suspended, or have turned the role off: that must not lock the group's other accesses.</param>
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task SavingAGroupsAccess_KeepsItsExternalApplications(bool active)
+    {
+        var external = await ExternalApplicationScenario.CreateAsync(factory, arrange: scenario => scenario.Application.IsActive = scenario.AssignedRole.IsActive = active);
+        var added = await ExternalApplicationScenario.CreateAsync(factory, external: false);
+        using var admin = await AdminClientAsync();
+        var before = await external.SnapshotAsync();
+        var path = $"/api/groups/{external.LinkedGroup.Id}/access";
+
+        await AssertOkAsync(await admin.PutAsJsonAsync(path, new
+        {
+            applicationSystemIds = new[] { external.Application.Id, added.Application.Id },
+            roleIds = new[] { external.AssignedRole.Id, added.AssignedRole.Id }
+        }));
+
+        before.Remove("audit events");
+        Assert.Empty(await external.ChangesSinceAsync(before));
+        Assert.True(await added.InDatabaseAsync(db => db.GroupApplicationAssignments.AnyAsync(item => item.GroupId == external.LinkedGroup.Id && item.ApplicationSystemId == added.Application.Id)));
+        Assert.True(await added.InDatabaseAsync(db => db.GroupRoleAssignments.AnyAsync(item => item.GroupId == external.LinkedGroup.Id && item.RoleId == added.AssignedRole.Id)));
+
+        // Neither another group can be given it, nor this one another of its roles.
+        Assert.False((await admin.PutAsJsonAsync($"/api/groups/{external.FreeGroup.Id}/access", new { applicationSystemIds = new[] { external.Application.Id }, roleIds = Array.Empty<Guid>() })).IsSuccessStatusCode);
+        Assert.False((await admin.PutAsJsonAsync(path, new
+        {
+            applicationSystemIds = new[] { external.Application.Id, added.Application.Id },
+            roleIds = new[] { external.AssignedRole.Id, external.InactiveRole.Id, added.AssignedRole.Id }
+        })).IsSuccessStatusCode);
+        // Ending the sessions is undone with the transaction, which this database does not have.
+        before.Remove("tokens");
+        Assert.Empty(await external.ChangesSinceAsync(before));
+    }
+
     [Fact]
     public async Task RemovingAnExternalApplicationFromAPerson_IsRejected()
     {
@@ -368,6 +480,42 @@ public sealed class ExternalApplicationGuardTests(AuthCenterWebApplicationFactor
         foreach (var table in new[] { "owners", "requests", "tokens", "people", "audit events", "messages" })
             before.Remove(table);
         Assert.Empty(await external.ChangesSinceAsync(before));
+    }
+
+    /// <summary>
+    /// The references through which an entity may belong to an application and that the guard does not
+    /// follow, and why that is safe. The guard reads the owner of an entity from its own
+    /// ApplicationSystemId or, when it has none, from what it refers to that has one.
+    /// </summary>
+    private static readonly Dictionary<string, string> ReferencesNotFollowed = new()
+    {
+        ["AccessRequest.RequestedRoleId"] = "Requests are created only with a role of the application they are for, which is followed.",
+        ["ApplicationAccessPolicyRule.PolicyVersionId+ApplicationSystemId"] = "The key itself makes the version one of the application the rule names, which is followed."
+    };
+
+    [Fact]
+    public async Task EveryReferenceToAnApplication_IsFollowedByTheGuardOrListed()
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var model = scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>().Model;
+        const string owner = nameof(OAuthClient.ApplicationSystemId);
+        var application = model.FindEntityType(typeof(ApplicationSystem))!;
+        // Whatever reaches an application through any chain of references.
+        var ofAnApplication = new HashSet<IEntityType> { application };
+        while (model.GetEntityTypes().Where(type => !ofAnApplication.Contains(type) && type.GetForeignKeys().Any(key => ofAnApplication.Contains(key.PrincipalEntityType))).ToList() is { Count: > 0 } more)
+            ofAnApplication.UnionWith(more);
+
+        var notFollowed = ofAnApplication.Where(type => type != application)
+            .SelectMany(type => type.GetForeignKeys()
+                .Where(key => ofAnApplication.Contains(key.PrincipalEntityType))
+                .Where(key => key.PrincipalEntityType == application
+                    ? key.Properties is not [{ Name: owner }]
+                    : type.FindProperty(owner) is not null || key.Properties.Count != 1 || key.PrincipalEntityType.FindProperty(owner) is null)
+                .Select(key => $"{type.ClrType.Name}.{string.Join('+', key.Properties.Select(property => property.Name))}"))
+            .Order().ToList();
+
+        Assert.Equal(ReferencesNotFollowed.Keys.Order(), notFollowed);
+        Assert.All(ReferencesNotFollowed.Values, reason => Assert.False(string.IsNullOrWhiteSpace(reason)));
     }
 
     [Fact]

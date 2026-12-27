@@ -37,6 +37,21 @@ public sealed class OrganizationSettingsValidatorTests
         Assert.Contains(setting, result.FailureMessage);
     }
 
+    /// <summary>Longer than its column, every creation would fail.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TermsVersion_FitsWhereItIsStored(bool enabled)
+    {
+        OrganizationSettings Settings(int length) => new() { Enabled = enabled, TermsVersion = new string('1', length), TermsUrl = Https, DataProcessingUrl = Https };
+
+        Assert.True(Validate(Settings(50)).Succeeded);
+        var result = Validate(Settings(51));
+
+        Assert.True(result.Failed);
+        Assert.Contains("Organizations:TermsVersion", result.FailureMessage);
+    }
+
     [Theory]
     [InlineData(0, false)]
     [InlineData(1, true)]
