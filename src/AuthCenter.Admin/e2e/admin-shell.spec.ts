@@ -410,6 +410,64 @@ test("replaces inherited group access atomically and previews its impact", async
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 
+test("does not offer to save a group's access while its roles could not be loaded", async ({ page }) => {
+  const payloads: unknown[] = [];
+  let rolesAvailable = false;
+  await page.route(`**/api/groups/${groupId}/access`, async (route) => {
+    payloads.push(route.request().postDataJSON());
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ success: true, data: group }) });
+  });
+  await page.route("**/api/roles?**", (route) => rolesAvailable
+    ? route.fallback()
+    : route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ success: false, errorCode: "INTERNAL_ERROR", message: "Unexpected error" }) }));
+
+  await page.goto(`/admin-v2/groups/${groupId}`);
+  const access = page.getByRole("region", { name: "Acceso heredado" });
+  await expect(access.getByRole("alert")).toContainText("No pudimos cargar los roles");
+  await expect(access.getByRole("checkbox", { name: /TienditApp/ })).toBeDisabled();
+  await expect(access.getByText("No hay roles delegables disponibles.")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Guardar acceso heredado" })).toHaveCount(0);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+
+  rolesAvailable = true;
+  await access.getByRole("button", { name: "Reintentar" }).click();
+  await expect(access.getByRole("checkbox", { name: /Operator/ })).toBeChecked();
+  await expect(access.getByRole("alert")).toHaveCount(0);
+  await page.getByRole("button", { name: "Guardar acceso heredado" }).click();
+  await expect(page.getByRole("status")).toContainText(/at.mica/);
+  expect(payloads).toEqual([{ applicationSystemIds: [applicationId], roleIds: [roleId] }]);
+});
+
+test("does not offer to save a group's access while its roles are loading", async ({ page }) => {
+  let release = () => undefined as void;
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/roles?**", async (route) => { await released; await route.fallback(); });
+
+  await page.goto(`/admin-v2/groups/${groupId}`);
+  await expect(page.getByRole("checkbox", { name: /TienditApp/ })).toBeVisible();
+  await expect(page.getByText("Cargando roles…")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Guardar acceso heredado" })).toHaveCount(0);
+
+  release();
+  await expect(page.getByRole("checkbox", { name: /Operator/ })).toBeChecked();
+  await expect(page.getByRole("button", { name: "Guardar acceso heredado" })).toBeVisible();
+});
+
+test("keeps a group's role that the roles list does not have", async ({ page }) => {
+  let accessPayload: unknown = null;
+  await page.route(`**/api/groups/${groupId}/access`, async (route) => {
+    accessPayload = route.request().postDataJSON();
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ success: true, data: group }) });
+  });
+  // A list read before the role was created: the group already has the role, the list does not.
+  await page.route("**/api/roles?**", async (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ success: true, data: { items: [], totalCount: 0, page: 1, pageSize: 100, totalPages: 0 } }) }));
+
+  await page.goto(`/admin-v2/groups/${groupId}`);
+  await page.getByRole("button", { name: "Guardar acceso heredado" }).click();
+  await expect(page.getByRole("status")).toContainText(/at.mica/);
+  expect(accessPayload).toEqual({ applicationSystemIds: [applicationId], roleIds: [roleId] });
+});
+
 test("removes a group member with an explicit session-revocation warning", async ({ page }) => {
   let removedUserId: string | null = null;
   await page.route(`**/api/groups/${groupId}/members/user-1`, async (route) => {
@@ -456,6 +514,23 @@ test("replaces direct user access atomically", async ({ page }) => {
   });
   await page.goto("/admin-v2/users/user-1");
   await page.getByRole("group", { name: "Roles" }).getByRole("checkbox", { name: /^Operator/ }).check();
+  await page.getByRole("button", { name: "Guardar acceso directo" }).click();
+  await expect(page.getByRole("status")).toContainText("sesiones anteriores fueron revocadas");
+  expect(accessPayload).toEqual({ applicationSystemIds: [applicationId], roleIds: [roleId] });
+});
+
+test("keeps a user's direct roles when the roles could not be loaded", async ({ page }) => {
+  let accessPayload: unknown = null;
+  const direct = { ...userDetail, roleAssignments: userDetail.roleAssignments.map((assignment) => ({ ...assignment, isDirect: true })) };
+  await page.route("**/api/users/user-1", async (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ success: true, data: direct }) }));
+  await page.route("**/api/users/user-1/access", async (route) => {
+    accessPayload = route.request().postDataJSON();
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ success: true, data: direct }) });
+  });
+  await page.route("**/api/roles?**", async (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ success: false, errorCode: "INTERNAL_ERROR", message: "Unexpected error" }) }));
+
+  await page.goto("/admin-v2/users/user-1");
+  await expect(page.getByRole("group", { name: "Roles" }).getByRole("checkbox", { name: /^Operator/ })).toBeChecked();
   await page.getByRole("button", { name: "Guardar acceso directo" }).click();
   await expect(page.getByRole("status")).toContainText("sesiones anteriores fueron revocadas");
   expect(accessPayload).toEqual({ applicationSystemIds: [applicationId], roleIds: [roleId] });
