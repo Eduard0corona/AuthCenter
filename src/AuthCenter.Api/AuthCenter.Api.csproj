@@ -47,6 +47,11 @@
         <RelativePath>wwwroot\admin-v2\%(_AdminFrontendAsset.RecursiveDir)%(_AdminFrontendAsset.Filename)%(_AdminFrontendAsset.Extension)</RelativePath>
         <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       </ResolvedFileToPublish>
+      <_OrganizationsFrontendAsset Include="$(AdminFrontendRoot)\dist-organizations\**\*" />
+      <ResolvedFileToPublish Include="@(_OrganizationsFrontendAsset)">
+        <RelativePath>wwwroot\empresas\%(_OrganizationsFrontendAsset.RecursiveDir)%(_OrganizationsFrontendAsset.Filename)%(_OrganizationsFrontendAsset.Extension)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
     </ItemGroup>
   </Target>
 

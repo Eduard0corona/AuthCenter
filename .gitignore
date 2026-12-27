@@ -14,6 +14,7 @@ project.fragment.lock.json
 artifacts/
 node_modules/
 dist/
+dist-organizations/
 *.tsbuildinfo
 coverage/
 playwright-report/

@@ -309,18 +309,6 @@ try
         .AddCheck<DatabaseSchemaHealthCheck>("database-schema", tags: ["ready", "db"]);
 
     var app = builder.Build();
-    var publishedAdminFrontendRoot = Path.Combine(app.Environment.WebRootPath, "admin-v2");
-    var developmentAdminFrontendRoot = Path.GetFullPath(Path.Combine(
-        app.Environment.ContentRootPath,
-        "..",
-        "AuthCenter.Admin",
-        "dist"));
-    var adminFrontendRoot = Directory.Exists(publishedAdminFrontendRoot)
-        ? publishedAdminFrontendRoot
-        : (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing")) &&
-          Directory.Exists(developmentAdminFrontendRoot)
-            ? developmentAdminFrontendRoot
-            : null;
 
     // Validated after the host is built so that every configuration source is in play, including
     // ones contributed by the host itself.
@@ -437,7 +425,7 @@ try
             requestPath.Equals("/logout.html") ||
             requestPath.StartsWithSegments("/portal") ||
             requestPath.Equals("/portal.html") ||
-            requestPath.StartsWithSegments("/admin-v2") ||
+            HostedPages.FrontendPrefixes.Any(prefix => requestPath.StartsWithSegments(prefix)) ||
             requestPath.StartsWithSegments("/ui"))
         {
             ctx.Response.Headers.Append("Content-Security-Policy", "default-src 'self'; connect-src 'self'; img-src 'self' data: https:; script-src 'self'; style-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'");
@@ -467,22 +455,8 @@ try
 
     app.UseHttpsRedirection();
     app.UseResponseCompression();
-    app.Use(async (context, next) =>
-    {
-        if (string.Equals(context.Request.Path.Value, "/admin-v2", StringComparison.Ordinal))
-        {
-            context.Response.Redirect("/admin-v2/");
-            return;
-        }
-
-        if (context.Request.Path.StartsWithSegments("/admin-v2") &&
-            !context.Request.Path.StartsWithSegments("/admin-v2/assets"))
-        {
-            context.Response.Headers.CacheControl = "no-store";
-        }
-
-        await next();
-    });
+    HostFrontend(HostedPages.ConsolePrefix, "dist", "index.html");
+    HostFrontend(HostedPages.OrganizationsPrefix, "dist-organizations", "organizations.html");
     app.UseStaticFiles(new StaticFileOptions
     {
         ContentTypeProvider = SdkFeed.ContentTypes,
@@ -491,32 +465,14 @@ try
             var requestPath = context.Context.Request.Path;
             context.Context.Response.Headers.CacheControl = context.File.Name.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
                 ? "no-store"
-                : requestPath.StartsWithSegments("/admin-v2/assets")
-                    ? "public,max-age=31536000,immutable"
-                    : requestPath.StartsWithSegments(SdkFeed.Prefix)
-                        ? SdkFeed.CacheControl(requestPath)
-                        // These keep their name between deployments: a new page must not run with the old ones.
-                        : Path.GetExtension(context.File.Name) is ".js" or ".css"
-                            ? "no-cache"
-                            : "public,max-age=86400";
+                : requestPath.StartsWithSegments(SdkFeed.Prefix)
+                    ? SdkFeed.CacheControl(requestPath)
+                    // These keep their name between deployments: a new page must not run with the old ones.
+                    : Path.GetExtension(context.File.Name) is ".js" or ".css"
+                        ? "no-cache"
+                        : "public,max-age=86400";
         }
     });
-    if (string.Equals(adminFrontendRoot, developmentAdminFrontendRoot, StringComparison.OrdinalIgnoreCase))
-    {
-        app.UseStaticFiles(new StaticFileOptions
-        {
-            FileProvider = new PhysicalFileProvider(developmentAdminFrontendRoot),
-            RequestPath = "/admin-v2",
-            OnPrepareResponse = context =>
-            {
-                context.Context.Response.Headers.CacheControl = context.File.Name.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
-                    ? "no-store"
-                    : context.Context.Request.Path.StartsWithSegments("/admin-v2/assets")
-                        ? "public,max-age=31536000,immutable"
-                        : "public,max-age=86400";
-            }
-        });
-    }
     app.UseCors();
     app.UseAuthentication();
     app.UseMiddleware<UiCsrfMiddleware>();
@@ -546,13 +502,6 @@ try
     // The first console was retired; its bookmarks open the current one.
     app.MapGet("/admin", () => Results.Redirect("/admin-v2/"));
     app.MapGet("/admin.html", () => Results.Redirect("/admin-v2/"));
-    app.MapFallback("/admin-v2/{*path:nonfile}", () =>
-    {
-        IResult result = adminFrontendRoot is not null
-            ? Results.File(Path.Combine(adminFrontendRoot, "index.html"), "text/html; charset=utf-8")
-            : Results.NotFound();
-        return result;
-    });
     app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
     var readinessHost = app.Configuration["HealthChecks:ReadinessHost"];
     if (!string.IsNullOrWhiteSpace(readinessHost))
@@ -566,6 +515,52 @@ try
     }
 
     await app.RunAsync();
+
+    // A single-page application of src/AuthCenter.Admin: the copy the publication put under wwwroot or,
+    // while developing and testing, the last build in its own folder. Its document answers every route of
+    // the page; the assets are named after their content, so they never change.
+    void HostFrontend(string prefix, string buildFolder, string document)
+    {
+        var assets = $"{prefix}/assets";
+        app.Use(async (context, next) =>
+        {
+            if (string.Equals(context.Request.Path.Value, prefix, StringComparison.Ordinal))
+            {
+                context.Response.Redirect($"{prefix}/");
+                return;
+            }
+
+            if (context.Request.Path.StartsWithSegments(prefix) && !context.Request.Path.StartsWithSegments(assets))
+                context.Response.Headers.CacheControl = "no-store";
+
+            await next();
+        });
+
+        var published = Path.Combine(app.Environment.WebRootPath, prefix.TrimStart('/'));
+        var built = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "..", "AuthCenter.Admin", buildFolder));
+        var root = Directory.Exists(published)
+            ? published
+            : (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing")) && Directory.Exists(built)
+                ? built
+                : null;
+        if (root is not null)
+        {
+            app.UseStaticFiles(new StaticFileOptions
+            {
+                FileProvider = new PhysicalFileProvider(root),
+                RequestPath = prefix,
+                OnPrepareResponse = context =>
+                    context.Context.Response.Headers.CacheControl = context.File.Name.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
+                        ? "no-store"
+                        : context.Context.Request.Path.StartsWithSegments(assets)
+                            ? "public,max-age=31536000,immutable"
+                            : "public,max-age=86400"
+            });
+        }
+        app.MapFallback($"{prefix}/{{*path:nonfile}}", () => root is null
+            ? Results.NotFound()
+            : Results.File(Path.Combine(root, document), "text/html; charset=utf-8"));
+    }
 }
 catch (Exception ex) when (ex is not HostAbortedException)
 {

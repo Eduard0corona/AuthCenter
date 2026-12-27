@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createContext, type PropsWithChildren, useContext, useMemo } from "react";
-import { ADMIN_APPLICATION_CODE, ApiError, apiRequest, redirectToLoginOnce, setCsrfToken } from "../api/client";
+import { ApiError, apiRequest, redirectToLoginOnce, setCsrfToken } from "../api/client";
 import type { SessionResponse, SessionUser } from "../api/types";
 import { PageState } from "../components/PageState";
 
@@ -13,17 +13,32 @@ interface SessionContextValue {
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
-export function SessionProvider({ children }: PropsWithChildren) {
+/** What the person reads while there is no session to show. */
+export interface SessionTexts {
+  waiting: string;
+  signIn: string;
+  failureTitle: string;
+  failure: string;
+}
+
+interface SessionProviderProps extends PropsWithChildren {
+  /** The application the session has to be issued for. */
+  applicationCode: string;
+  texts: SessionTexts;
+  signedOutUrl?: string;
+}
+
+export function SessionProvider({ applicationCode, texts, signedOutUrl = "/login", children }: SessionProviderProps) {
   const session = useQuery({
     queryKey: ["session"],
     queryFn: async () => {
       const value = await apiRequest<SessionResponse>("/ui-api/session");
       setCsrfToken(value.csrfToken, value.user.id);
       // A single sign-on session opened by another application carries that application's roles
-      // and permissions. The console needs an AuthCenter sign-in, which joins the same session.
-      if (!value.user.applications.includes(ADMIN_APPLICATION_CODE)) {
+      // and permissions. This frontend needs a sign-in to its own, which joins the same session.
+      if (!value.user.applications.includes(applicationCode)) {
         redirectToLoginOnce();
-        throw new ApiError(401, "AUTHCENTER_SIGN_IN_REQUIRED", "Inicia sesión en AuthCenter para abrir la consola.");
+        throw new ApiError(401, "AUTHCENTER_SIGN_IN_REQUIRED", texts.signIn);
       }
       return value;
     },
@@ -32,7 +47,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
   });
   const { mutate: mutateLogout, isPending: signingOut } = useMutation({
     mutationFn: () => apiRequest<void>("/ui-api/session/logout", { method: "POST" }),
-    onSettled: () => window.location.replace("/login")
+    onSettled: () => window.location.replace(signedOutUrl)
   });
   const value = useMemo<SessionContextValue | null>(() => {
     if (!session.data) return null;
@@ -44,10 +59,10 @@ export function SessionProvider({ children }: PropsWithChildren) {
     };
   }, [mutateLogout, session.data, signingOut]);
 
-  if (session.isPending) return <PageState title="Validando sesión" detail="Preparando la consola administrativa." busy />;
+  if (session.isPending) return <PageState title="Validando sesión" detail={texts.waiting} busy />;
   if (session.error instanceof ApiError && session.error.kind === "authentication")
-    return <PageState title="Redirigiendo" detail="Inicia sesión en AuthCenter para abrir la consola." busy />;
-  if (session.isError || !value) return <PageState title="No pudimos abrir la consola" detail="Actualiza la página o inicia sesión nuevamente." tone="error" />;
+    return <PageState title="Redirigiendo" detail={texts.signIn} busy />;
+  if (session.isError || !value) return <PageState title={texts.failureTitle} detail={texts.failure} tone="error" />;
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 

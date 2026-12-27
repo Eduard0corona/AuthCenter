@@ -748,3 +748,41 @@ export interface AccessReviewItem {
   canDecide: boolean;
   version: number;
 }
+
+export type OrganizationRole = "Administrator" | "Reader";
+
+export interface OrganizationSummary {
+  id: string;
+  name: string;
+  status: "Active" | "Suspended";
+  /** Of whoever asks. */
+  role: OrganizationRole;
+}
+
+/** Where the organizations panel starts. */
+export interface OrganizationHome {
+  canCreate: boolean;
+  /** Why creating one would be refused now. */
+  creationBlockedCode: string | null;
+  termsVersion: string | null;
+  termsUrl: string | null;
+  dataProcessingUrl: string | null;
+  organizations: OrganizationSummary[];
+}
+
+export interface Organization extends OrganizationSummary {
+  statusReason: string | null;
+  createdAt: string;
+  version: number;
+}
+
+export interface OrganizationMember {
+  userId: string;
+  fullName: string;
+  email: string;
+  role: OrganizationRole;
+  /** An administrator whose account is not active does not count as one. */
+  isActive: boolean;
+  joinedAt: string;
+  version: number;
+}

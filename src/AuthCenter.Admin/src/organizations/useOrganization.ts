@@ -1,0 +1,55 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { useOutletContext } from "react-router-dom";
+import type { Organization } from "../api/types";
+import { describeError, homeKey, isNoLongerMember, isOutdated, organizationKey } from "./organizations";
+
+/** Why the person stops seeing an organization they had open. */
+export type Departure = "notMember" | "left" | "closed";
+
+export interface OrganizationContext {
+  organization: Organization;
+  /** An administrator of an active organization; anyone else sees no controls. */
+  canManage: boolean;
+  /** Leaves the organization's pages and drops what is known about it. */
+  depart: (departure: Departure) => void;
+}
+
+/** The organization of the page, from the shell around it. */
+export function useOrganization(): OrganizationContext {
+  return useOutletContext<OrganizationContext>();
+}
+
+/** Changes to the open organization: a refusal that proves the page outdated reads everything again. */
+export function useOrganizationChanges() {
+  const { organization, depart } = useOrganization();
+  const queryClient = useQueryClient();
+  const [refusal, setRefusal] = useState("");
+
+  async function refresh(): Promise<void> {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: organizationKey(organization.id) }),
+      queryClient.invalidateQueries({ queryKey: homeKey })
+    ]);
+  }
+
+  /** Whether it was made. The failures that can be corrected on the spot (the password, the connection) are thrown. */
+  async function attempt(change: () => Promise<void>): Promise<boolean> {
+    setRefusal("");
+    try {
+      await change();
+      return true;
+    } catch (error) {
+      if (isNoLongerMember(error)) {
+        depart("notMember");
+        return false;
+      }
+      if (!isOutdated(error)) throw error;
+      await refresh();
+      setRefusal(describeError(error));
+      return false;
+    }
+  }
+
+  return { attempt, refresh, refusal };
+}

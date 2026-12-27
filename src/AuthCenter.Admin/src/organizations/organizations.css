@@ -1,0 +1,52 @@
+/* Layout of the organizations panel; colours, controls and cards are the console's (../styles.css). */
+.panel-content { max-width: 56rem; }
+.panel-focus:focus { outline: none; }
+.panel-brand { display: flex; align-items: center; gap: .7rem; color: var(--slate-600); font-size: .9rem; text-decoration: none; white-space: nowrap; }
+.panel-brand strong { color: var(--slate-950); }
+.panel-account { padding: .5rem .35rem; color: var(--slate-700); font-size: .88rem; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.panel-account:hover { color: var(--blue-700); text-decoration: underline; }
+
+.panel-nav { display: flex; flex-wrap: wrap; gap: .25rem 1.4rem; margin-bottom: 1.75rem; border-bottom: 1px solid var(--slate-200); }
+.panel-nav a { padding: .55rem 0; border-bottom: 2px solid transparent; color: var(--slate-600); font-size: .9rem; font-weight: 600; text-decoration: none; }
+.panel-nav a:hover { color: var(--slate-950); }
+.panel-nav a.active { border-color: var(--blue-700); color: var(--blue-700); }
+.panel-nav a:last-child { margin-left: auto; }
+
+.panel-notice { margin-bottom: 1.5rem; }
+.settings-panel > .panel-notice { margin: 0; }
+.panel-notice p { margin: 0; }
+.panel-notice p + p { margin-top: .35rem; }
+.panel-form-title { margin: 0; font-size: 1rem; }
+.panel-field-error { margin: .4rem 0 0; font-size: .82rem; }
+.panel-hint { margin: 1.25rem 0 0; font-size: .88rem; }
+
+.panel-list { display: grid; gap: .65rem; margin: 0 0 1.25rem; padding: 0; list-style: none; }
+.panel-list strong { overflow-wrap: anywhere; }
+.panel-member { display: grid; grid-template-columns: minmax(0, 1fr) 7rem 19.5rem; align-items: center; gap: .75rem 1rem; padding: .9rem 1rem; border: 1px solid var(--slate-200); border-radius: .75rem; background: var(--white); }
+.panel-member:not(:has(.panel-member__actions)) { grid-template-columns: minmax(0, 1fr) auto; }
+.panel-member__person { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .5rem; min-width: 0; }
+.panel-member__person .cell-detail { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
+.panel-member__role { color: var(--slate-600); font-size: .86rem; }
+.panel-member__actions { justify-content: flex-end; margin: 0; font-size: .86rem; text-align: right; }
+
+.panel-details { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; }
+.panel-close { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.panel-close h2 { margin-bottom: .25rem; font-size: 1rem; }
+.panel-close p { margin: 0; color: var(--slate-600); font-size: .88rem; }
+
+@media (max-width: 760px) {
+  .panel-member { grid-template-columns: minmax(0, 1fr) auto; }
+  .panel-member__actions { grid-column: 1 / -1; justify-content: flex-start; text-align: left; }
+  .panel-details, .panel-close { grid-template-columns: 1fr; }
+  .topbar__actions { gap: .5rem; }
+  .topbar__actions .button { padding: .5rem .7rem; white-space: nowrap; }
+}
+
+@media (max-width: 480px) {
+  .panel-brand { line-height: 1.25; }
+  .panel-brand strong { display: block; }
+}
+/* Only the shield is left; the link keeps its name for screen readers. */
+@media (max-width: 379px) {
+  .panel-brand > span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
