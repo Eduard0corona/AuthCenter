@@ -60,8 +60,12 @@ public sealed class BackchannelLogoutQueue
             .Where(item => item.OAuthClient.ApplicationSystemId == applicationSystemId &&
                 item.OAuthClient.IsActive &&
                 item.OAuthClient.BackchannelLogoutUri != null &&
-                // Replaced is not signed out: the session went on in another token.
-                _db.RefreshTokens.Any(session => session.Id == item.SessionId && (session.RevokedAt == null || session.ReplacedByTokenHash != null)))
+                _db.RefreshTokens.Any(session => session.Id == item.SessionId && (session.RevokedAt == null ||
+                    // Replaced is not signed out: the session went on in the other tokens of its family, until
+                    // the last one was revoked. Without any, how it went on was not recorded: it is told.
+                    session.ReplacedByTokenHash != null && (
+                        _db.RefreshTokens.Any(token => token.TokenFamilyId == (session.TokenFamilyId ?? session.Id) && token.OAuthClientId == null && token.RevokedAt == null) ||
+                        !_db.RefreshTokens.Any(token => token.TokenFamilyId == (session.TokenFamilyId ?? session.Id) && token.OAuthClientId == null && token.Id != session.Id)))))
             .Select(item => new Payload(item.OAuthClient.ClientId, item.UserId, item.SessionId))
             .ToListAsync(ct);
         return Add(targets);

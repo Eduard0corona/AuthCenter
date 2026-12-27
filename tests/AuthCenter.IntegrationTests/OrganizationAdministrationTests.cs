@@ -38,6 +38,7 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
     private Host SqlServer => new(hosts.SqlServer, SqlServerWebApplicationFactory.AdminEmail, SqlServerWebApplicationFactory.AdminPassword);
 
     [Fact] public Task Suspend_TurnsOffItsApplications_AndEndsOnlyTheirSessions() => SuspendAsync(InMemory);
+    [Fact] public Task Suspend_TellsTheSessionsThatWentOnAfterRotating_NotTheEndedOnes() => SuspendRotatedAsync(InMemory);
     [Fact] public Task Suspend_LeavesThePanelReadOnly_WithTheReason() => ReadOnlyPanelAsync(InMemory);
     [Fact] public Task Reactivate_RestoresOnlyWhatTheSuspensionTurnedOff() => ReactivateAsync(InMemory);
     [Fact] public Task Close_HidesItFromThePanel_AndOnlyAnAdministratorReopensIt() => CloseAndReopenAsync(InMemory);
@@ -55,6 +56,7 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
     public async Task TheseScenarios_RunOnSqlServer()
     {
         await SuspendAsync(SqlServer);
+        await SuspendRotatedAsync(SqlServer);
         await ReadOnlyPanelAsync(SqlServer);
         await ReactivateAsync(SqlServer);
         await CloseAndReopenAsync(SqlServer);
@@ -165,6 +167,33 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
         Assert.Equal(("Active", null), (reactivated.GetProperty("status").GetString(), reactivated.GetProperty("statusReason").GetString()));
         Assert.Equal((true, false), await StateAsync(factory, on));
         Assert.Equal((false, false), await StateAsync(factory, off));
+    }
+
+    private static async Task SuspendRotatedAsync(Host host)
+    {
+        var factory = host.Factory;
+        var (goesOn, signedOut, unknown) = (await CreatePersonAsync(factory), await CreatePersonAsync(factory), await CreatePersonAsync(factory));
+        var organization = await CreateOrganizationAsync(factory, goesOn);
+        var application = await CreateApplicationAsync(factory, organization);
+        var sessions = new List<TestSession>();
+        foreach (var person in new[] { goesOn, signedOut, unknown })
+        {
+            var session = await OpenSessionAsync(factory, person, application);
+            await GrantAsync(factory, application, person, session.Id);
+            sessions.Add(session);
+        }
+        // The session keeps the identifier of its first token, whatever becomes of the ones that follow.
+        await RotateAsync(factory, sessions[0], family: true, ended: false);
+        await RotateAsync(factory, sessions[1], family: true, ended: true);
+        // Before families were recorded: how it went on is not known, so it is told.
+        await RotateAsync(factory, sessions[2], family: false, ended: true);
+        using var console = await ConsoleAsync(host);
+
+        await DataAsync(await ChangeAsync(host, console, organization, "suspend"));
+
+        Assert.Equal(
+            new[] { (application.ClientId, goesOn.Id, sessions[0].Id), (application.ClientId, unknown.Id, sessions[2].Id) }.OrderBy(notice => notice.Item3),
+            (await LogoutNoticesAsync(factory, application)).OrderBy(notice => notice.SessionId));
     }
 
     // --- Closing and reopening --------------------------------------------------------------------
@@ -801,6 +830,25 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
         var hash = Hash(factory, issued.RefreshToken);
         return new TestSession(await InDatabaseAsync(factory, db => db.RefreshTokens.Where(token => token.TokenHash == hash).Select(token => token.Id).SingleAsync()), issued.AccessToken);
     }
+
+    /// <summary>Replaces the token of the session twice, as refreshing it does; when ended, the last one is revoked too.</summary>
+    private static Task RotateAsync(WebApplicationFactory<Program> factory, TestSession session, bool family, bool ended) => InDatabaseAsync(factory, async db =>
+    {
+        var now = DateTime.UtcNow;
+        var first = await db.RefreshTokens.SingleAsync(token => token.Id == session.Id);
+        var hashes = new[] { Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N") };
+        (first.RevokedAt, first.ReplacedByTokenHash) = (now, hashes[0]);
+        for (var i = 0; i < hashes.Length; i++)
+        {
+            var last = i == hashes.Length - 1;
+            db.Add(new RefreshToken
+            {
+                Id = Guid.NewGuid(), UserId = first.UserId, ApplicationCode = first.ApplicationCode, TokenHash = hashes[i], TokenFamilyId = family ? first.Id : null, SessionId = first.SessionId,
+                CreatedAt = now, ExpiresAt = now.AddDays(1), AbsoluteExpiresAt = now.AddDays(1), RevokedAt = !last || ended ? now : null, ReplacedByTokenHash = last ? null : hashes[i + 1]
+            });
+        }
+        return await db.SaveChangesAsync();
+    });
 
     /// <summary>What a client holds after signing the person in through the session, and a code it has not redeemed yet.</summary>
     private static async Task<TestGrant> GrantAsync(WebApplicationFactory<Program> factory, TestApplication application, OrganizationPerson person, Guid sessionId)
