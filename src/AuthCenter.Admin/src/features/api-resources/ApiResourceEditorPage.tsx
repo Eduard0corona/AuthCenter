@@ -3,19 +3,21 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useFieldArray, useForm } from "react-hook-form";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { useApplicationsCatalog } from "../../api/catalog";
+import { isAssignable, useApplicationsCatalog } from "../../api/catalog";
 import { apiRequest } from "../../api/client";
 import { errorMessage } from "../../api/errors";
 import type { ApiResource } from "../../api/types";
 import { useSession } from "../../auth/session";
 import { Breadcrumbs } from "../../components/Breadcrumbs";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { ExternalApplicationNotice } from "../../components/ExternalApplicationNotice";
 import { Field } from "../../components/Field";
 import { HistoryLink } from "../../components/HistoryLink";
 import { SaveError } from "../../components/SaveError";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
 import { StatusBadge } from "../../components/StatusBadge";
+import { useApplicationOwners } from "../../hooks/useApplicationOwners";
 import { apiResourceDefaults, apiResourceSchema, createApiResourcePayload, newApiResourceSchema, removedScopes, updateApiResourcePayload, type ApiResourceFormValues } from "./api-resource";
 
 const RESOURCE_ERRORS: Record<string, string> = {
@@ -31,7 +33,6 @@ export default function ApiResourceEditorRoute({ create = false }: { create?: bo
 
 function ApiResourceEditorPage({ create }: { create: boolean }) {
   const { permissions } = useSession();
-  const canWrite = permissions.has("AUTHCENTER_OAUTH_CLIENTS_WRITE");
   const canReadApplications = permissions.has("AUTHCENTER_APPLICATIONS_READ");
   const { resourceId = "" } = useParams();
   const navigate = useNavigate();
@@ -47,6 +48,9 @@ function ApiResourceEditorPage({ create }: { create: boolean }) {
   const form = useForm<ApiResourceFormValues>({ resolver: zodResolver(create ? newApiResourceSchema : apiResourceSchema), defaultValues: apiResourceDefaults() });
   const scopes = useFieldArray({ control: form.control, name: "scopes" });
   const current = resource.data;
+  const owners = useApplicationOwners(!create);
+  const owner = owners.ownerOf(current?.applicationSystemId);
+  const canWrite = permissions.has("AUTHCENTER_OAUTH_CLIENTS_WRITE") && !owner;
   const { reset } = form;
   useEffect(() => { if (current) reset(apiResourceDefaults(current)); }, [current, reset]);
 
@@ -63,7 +67,7 @@ function ApiResourceEditorPage({ create }: { create: boolean }) {
     }
   });
 
-  if (!create && resource.isPending) return <PageState title="Cargando API" busy />;
+  if (!create && (resource.isPending || owners.loading)) return <PageState title="Cargando API" busy />;
   if (!create && resource.isError) return <PageState title="No pudimos cargar el API" detail={errorMessage(resource.error, RESOURCE_ERRORS)} tone="error" action={<Link className="button" to="/api-resources">Volver</Link>} />;
   if (create && !canReadApplications) return <PageState title="No puedes registrar APIs" detail="Necesitas AUTHCENTER_APPLICATIONS_READ para elegir la aplicación dueña del API." tone="error" action={<Link className="button" to="/api-resources">Volver</Link>} />;
   const title = create ? "Nuevo API" : current?.displayName ?? "API";
@@ -84,6 +88,7 @@ function ApiResourceEditorPage({ create }: { create: boolean }) {
       description={create ? "El identificador es la audiencia (aud) de los tokens y no cambia después de crearlo." : canWrite ? "Edita la descripción y el catálogo de scopes. Los permisos del token salen de la aplicación dueña." : "Consulta el API y sus scopes. Tu acceso es de sólo lectura."}
       actions={<>{create ? null : <HistoryLink entityName="ApiResource" entityId={resourceId} />}<Link className="button button--secondary" to="/api-resources">Volver al listado</Link></>}
     />
+    <ExternalApplicationNotice owner={owner} />
     {feedback ? <p className="alert alert--success" role="status">{feedback}</p> : null}
     <SaveError error={save.error} messages={RESOURCE_ERRORS} onReload={() => { save.reset(); void resource.refetch().then((fresh) => { if (fresh.data) reset(apiResourceDefaults(fresh.data)); }); }} />
     <form className="settings-form" onSubmit={(event) => void form.handleSubmit(submit)(event)}>
@@ -92,7 +97,7 @@ function ApiResourceEditorPage({ create }: { create: boolean }) {
           <div className="settings-panel__heading"><div><h2 id="api-identity">Identidad</h2><p>Los clientes piden el API con <code>resource=&lt;identificador&gt;</code> y reciben un access token con esa audiencia.</p></div>{current ? <StatusBadge active={current.isActive} /> : null}</div>
           <div className="form-grid">
             {create
-              ? <Field label="Aplicación dueña" error={errors.applicationSystemId?.message} help="Sus roles y permisos van en los tokens de este API."><select {...form.register("applicationSystemId")}><option value="">Selecciona una aplicación</option>{applications.data?.filter((application) => application.isActive).map((application) => <option key={application.id} value={application.id}>{application.name} ({application.code})</option>)}</select></Field>
+              ? <Field label="Aplicación dueña" error={errors.applicationSystemId?.message} help="Sus roles y permisos van en los tokens de este API."><select {...form.register("applicationSystemId")}><option value="">Selecciona una aplicación</option>{applications.data?.filter(isAssignable).map((application) => <option key={application.id} value={application.id}>{application.name} ({application.code})</option>)}</select></Field>
               : <Field label="Aplicación dueña"><input value={`${current?.applicationName ?? ""} (${current?.applicationCode ?? ""})`} readOnly /></Field>}
             <Field label="Identificador (audiencia)" error={errors.identifier?.message} help={create ? "URI https: o urn: sin fragmento. Ej.: https://api.example.com/orders" : undefined}><input {...form.register("identifier")} readOnly={!create} className="mono" spellCheck={false} autoComplete="off" placeholder="https://api.example.com/orders" /></Field>
             <Field label="Nombre" error={errors.displayName?.message}><input {...form.register("displayName")} autoComplete="off" placeholder="Orders API" /></Field>

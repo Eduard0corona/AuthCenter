@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { useApplicationsCatalog, useRolesCatalog } from "../../api/catalog";
+import { isInternal, useApplicationsCatalog, useRolesCatalog } from "../../api/catalog";
 import { apiRequest } from "../../api/client";
 import { errorMessage } from "../../api/errors";
 import type { SeparationOfDutiesRule } from "../../api/types";
@@ -45,7 +45,9 @@ export default function SodRuleEditorPage({ create = false }: { create?: boolean
     if (current) reset({ name: current.name, description: current.description ?? "", firstRoleId: current.firstRole.id, secondRoleId: current.secondRole.id, isActive: current.isActive });
   }, [current, reset]);
   const codes = new Map(applications.data?.map((application) => [application.id, application.code]));
+  const external = new Set(applications.data?.filter((application) => !isInternal(application)).map((application) => application.id));
   const roleOptions = (roles.data ?? [])
+    .filter((role) => !external.has(role.applicationSystemId ?? "") || role.id === current?.firstRole.id || role.id === current?.secondRole.id)
     .map((role) => ({ id: role.id, label: `${role.applicationSystemId ? `${codes.get(role.applicationSystemId) ?? "?"} · ` : ""}${role.name}${role.isActive ? "" : " (inactivo)"}` }))
     .sort((left, right) => left.label.localeCompare(right.label, "es"));
 

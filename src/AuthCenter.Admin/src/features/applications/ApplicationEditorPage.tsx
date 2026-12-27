@@ -3,13 +3,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useForm, type UseFormRegisterReturn } from "react-hook-form";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { fetchAllAsPage } from "../../api/catalog";
+import { applicationOwner, fetchAllAsPage } from "../../api/catalog";
 import { apiRequest } from "../../api/client";
 import { errorMessage } from "../../api/errors";
 import type { ApplicationBranding, ApplicationSummary, RoleSummary } from "../../api/types";
 import { useSession } from "../../auth/session";
 import { Breadcrumbs } from "../../components/Breadcrumbs";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { ExternalApplicationNotice } from "../../components/ExternalApplicationNotice";
 import { HistoryLink } from "../../components/HistoryLink";
 import { SaveError } from "../../components/SaveError";
 import { PageHeader } from "../../components/PageHeader";
@@ -23,7 +24,6 @@ const BrandingDialog = lazy(() => import("./BrandingDialog").then((module) => ({
 
 export default function ApplicationEditorPage({ create = false }: { create?: boolean }) {
   const { permissions } = useSession();
-  const canWrite = permissions.has("AUTHCENTER_APPLICATIONS_WRITE");
   const canReadRoles = permissions.has("AUTHCENTER_ROLES_READ");
   const { applicationId } = useParams();
   const navigate = useNavigate();
@@ -36,6 +36,8 @@ export default function ApplicationEditorPage({ create = false }: { create?: boo
     enabled: !create && Boolean(applicationId),
     queryFn: ({ signal }) => apiRequest<ApplicationSummary>(`/api/applications/${applicationId}`, { signal })
   });
+  const owner = applicationOwner(application.data);
+  const canWrite = permissions.has("AUTHCENTER_APPLICATIONS_WRITE") && !owner;
   const form = useForm<ApplicationFormValues>({ resolver: zodResolver(applicationSchema), defaultValues: applicationDefaults() });
   const availableRoles = useQuery({
     queryKey: ["roles", "application-default", applicationId],
@@ -115,6 +117,7 @@ export default function ApplicationEditorPage({ create = false }: { create?: boo
         description={create ? "Registra una aplicación y define sus métodos de acceso iniciales." : canWrite ? "Configura registro, autenticación y postura de seguridad desde una ruta enlazable." : "Consulta la configuración efectiva. Tu acceso actual es de sólo lectura."}
         actions={<>{create ? null : <HistoryLink entityName="ApplicationSystem" entityId={current?.id} />}<Link className="button button--secondary" to="/applications">Volver al listado</Link></>}
       />
+      <ExternalApplicationNotice owner={owner} />
       {feedback ? <p className="alert alert--success" role="status">{feedback}</p> : null}
       <SaveError error={save.error} onReload={() => { save.reset(); void application.refetch().then((fresh) => { if (fresh.data) form.reset(applicationDefaults(fresh.data)); }); }} />
       <form className="settings-form" onSubmit={(event) => void form.handleSubmit((values) => save.mutateAsync(values))(event)}>
@@ -158,10 +161,10 @@ export default function ApplicationEditorPage({ create = false }: { create?: boo
         {canWrite ? <div className="form-footer">
           <Link className="button button--secondary" to="/applications">Cancelar</Link>
           <button className="button" type="submit" disabled={save.isPending}>{save.isPending ? "Guardando…" : create ? "Crear aplicación" : "Guardar configuración"}</button>
-        </div> : <p className="muted">Solicita el permiso AUTHCENTER_APPLICATIONS_WRITE para modificar esta configuración.</p>}
+        </div> : owner ? null : <p className="muted">Solicita el permiso AUTHCENTER_APPLICATIONS_WRITE para modificar esta configuración.</p>}
       </form>
 
-      {current && permissions.has("AUTHCENTER_GOVERNANCE_READ") ? <ApplicationGovernancePanel applicationId={current.id} /> : null}
+      {current && permissions.has("AUTHCENTER_GOVERNANCE_READ") ? <ApplicationGovernancePanel applicationId={current.id} readOnly={Boolean(owner)} /> : null}
 
       {current && canWrite ? <section className="settings-panel settings-panel--actions" aria-labelledby="application-actions">
         <div className="settings-panel__heading"><div><h2 id="application-actions">Operación</h2><p>El branding mantiene el contrato completo; la aplicación del sistema no puede desactivarse.</p></div></div>

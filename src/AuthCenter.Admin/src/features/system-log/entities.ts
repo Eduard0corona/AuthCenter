@@ -22,6 +22,7 @@ const ENTITY_ROUTES: Record<string, EntityRoute> = {
   SamlServiceProvider: { label: "Aplicación SAML", permission: "AUTHCENTER_SAML_APPS_READ", path: (id) => `/saml-apps/${id}` },
   AccessRequest: { label: "Solicitud de acceso", permission: "AUTHCENTER_GOVERNANCE_READ", path: () => "/access-requests?status=all" },
   AccessReviewCampaign: { label: "Revisión de acceso", permission: "AUTHCENTER_GOVERNANCE_READ", path: (id) => `/access-reviews/${id}` },
+  Organization: { label: "Empresa", permission: "AUTHCENTER_ORGANIZATIONS_READ", path: (id) => `/organizations/${id}` },
   SeparationOfDutiesRule: { label: "Regla de segregación de funciones", permission: "AUTHCENTER_GOVERNANCE_READ", path: (id) => `/sod-rules/${id}` }
 };
 

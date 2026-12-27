@@ -3,23 +3,24 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { fetchAllAsPage } from "../../api/catalog";
+import { fetchAllAsPage, isAssignable } from "../../api/catalog";
 import { apiRequest, ApiError } from "../../api/client";
 import { errorMessage } from "../../api/errors";
 import type { ApplicationSummary, ProfileAttributeDefinition, ProfileMapping, ProfileMappingSimulation } from "../../api/types";
 import { useSession } from "../../auth/session";
 import { Breadcrumbs } from "../../components/Breadcrumbs";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { ExternalApplicationNotice } from "../../components/ExternalApplicationNotice";
 import { HistoryLink } from "../../components/HistoryLink";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
 import { StatusBadge } from "../../components/StatusBadge";
+import { useApplicationOwners } from "../../hooks/useApplicationOwners";
 import { formatDate } from "../../utils/format";
 import { formatSimulatedValue, parseSourceDocument, profileMappingCreatePayload, profileMappingDefaults, profileMappingFromResponse, profileMappingSchema, profileMappingUpdatePayload, sampleSourceDocument, type ProfileMappingFormValues } from "./profile-mapping";
 
 export default function ProfileMappingEditorPage({ create = false }: { create?: boolean }) {
   const { permissions } = useSession();
-  const canWrite = permissions.has("AUTHCENTER_USERS_WRITE");
   const canReadApplications = permissions.has("AUTHCENTER_APPLICATIONS_READ");
   const canReadSchema = permissions.has("AUTHCENTER_PROFILE_SCHEMAS_READ");
   const { mappingId = "" } = useParams();
@@ -47,6 +48,9 @@ export default function ProfileMappingEditorPage({ create = false }: { create?: 
   });
   const form = useForm<ProfileMappingFormValues>({ resolver: zodResolver(profileMappingSchema), defaultValues: profileMappingDefaults() });
   const current = mapping.data;
+  const owners = useApplicationOwners(!create);
+  const owner = owners.ownerOf(current?.applicationSystemId);
+  const canWrite = permissions.has("AUTHCENTER_USERS_WRITE") && !owner;
   const { reset } = form;
   useEffect(() => { if (current) reset(profileMappingFromResponse(current)); }, [current, reset]);
 
@@ -78,7 +82,7 @@ export default function ProfileMappingEditorPage({ create = false }: { create?: 
     }
   });
 
-  if (!create && mapping.isPending) return <PageState title="Cargando profile mapping" busy />;
+  if (!create && (mapping.isPending || owners.loading)) return <PageState title="Cargando profile mapping" busy />;
   if (!create && mapping.isError) return <PageState title="No pudimos cargar el profile mapping" detail={errorMessage(mapping.error)} tone="error" action={<Link className="button" to="/profile-mappings">Volver</Link>} />;
   if (!canReadSchema) return <PageState title="No puedes administrar profile mappings" detail="Necesitas AUTHCENTER_PROFILE_SCHEMAS_READ para seleccionar el atributo destino del perfil universal." tone="forbidden" action={<Link className="button" to="/profile-mappings">Volver</Link>} />;
   if (create && !canReadApplications) return <PageState title="No puedes crear profile mappings" detail="Necesitas AUTHCENTER_APPLICATIONS_READ para seleccionar la aplicación de origen." tone="forbidden" action={<Link className="button" to="/profile-mappings">Volver</Link>} />;
@@ -96,6 +100,7 @@ export default function ProfileMappingEditorPage({ create = false }: { create?: 
   return <>
     <Breadcrumbs items={[{ label: "Profile mappings", to: "/profile-mappings" }, { label: title }]} />
     <PageHeader eyebrow={create ? "Alta" : current?.applicationName ?? "Lifecycle"} title={title} description={create ? "Vincula una ruta del documento SCIM con un atributo activo del perfil universal." : canWrite ? "Ajusta la ruta, el atributo destino o la autoridad del mapping y verifica su efecto con una simulación." : "Consulta el mapping y simula la transformación. No tienes permisos de escritura."} actions={<>{create ? null : <HistoryLink entityName="ProfileMapping" entityId={mappingId} />}<Link className="button button--secondary" to="/profile-mappings">Volver al listado</Link></>} />
+    <ExternalApplicationNotice owner={owner} />
     {feedback ? <p className="alert alert--success" role="status">{feedback}</p> : null}
     {conflict ? <p className="alert alert--error" role="alert">El mapping cambió desde que lo cargaste. Recarga para ver la versión vigente antes de volver a guardar. <button className="button button--small button--secondary" type="button" onClick={() => { save.reset(); void mapping.refetch(); }}>Recargar</button></p> : null}
     {formError ? <p className="alert alert--error" role="alert">{errorMessage(formError)}</p> : null}
@@ -105,7 +110,7 @@ export default function ProfileMappingEditorPage({ create = false }: { create?: 
         <section className="settings-panel" aria-labelledby="profile-mapping-definition">
           <div className="settings-panel__heading"><div><h2 id="profile-mapping-definition">Definición</h2><p>El origen siempre es SCIM. Las rutas usan propiedades separadas por punto y admiten extensiones URN.</p></div>{current ? <StatusBadge active={current.isActive} /> : null}</div>
           <div className="form-grid">
-            {create ? <Field label="Aplicación" error={form.formState.errors.applicationSystemId?.message}><select {...form.register("applicationSystemId")}><option value="">Selecciona una aplicación</option>{applications.data?.items.filter((application) => application.isActive).map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}</select></Field>
+            {create ? <Field label="Aplicación" error={form.formState.errors.applicationSystemId?.message}><select {...form.register("applicationSystemId")}><option value="">Selecciona una aplicación</option>{applications.data?.items.filter(isAssignable).map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}</select></Field>
               : <Field label="Aplicación" error={undefined} help="La aplicación de un mapping no se puede cambiar; crea uno nuevo si es necesario."><input value={current?.applicationName ?? ""} readOnly /></Field>}
             <Field label="Ruta de origen SCIM" error={form.formState.errors.sourcePath?.message} help="Una ruta SCIM, por ejemplo name.givenName, emails[type eq &quot;work&quot;].value o urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department"><input {...form.register("sourcePath")} className="mono" autoComplete="off" spellCheck={false} placeholder="name.givenName" /></Field>
             <Field label="Atributo destino" error={form.formState.errors.targetAttributeDefinitionId?.message}><select {...form.register("targetAttributeDefinitionId")}><option value="">Selecciona un atributo</option>{schema.data?.filter((definition) => definition.isActive).map((definition) => <option key={definition.id} value={definition.id}>{definition.displayName} ({definition.key})</option>)}</select></Field>

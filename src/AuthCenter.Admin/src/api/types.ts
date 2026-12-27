@@ -108,6 +108,9 @@ export interface ApplicationSummary {
   updatedAt: string | null;
   registrationSettings?: ApplicationRegistrationSettings | null;
   branding: ApplicationBranding | null;
+  /** The organization that owns it; without one, it is internal. */
+  organizationId?: string | null;
+  organizationName?: string | null;
 }
 
 export interface RoleSummary {
@@ -243,6 +246,9 @@ export interface OAuthClientSummary {
   applicationSystemId: string;
   applicationCode: string;
   applicationName: string;
+  /** The organization that owns its application. */
+  organizationId?: string | null;
+  organizationName?: string | null;
   clientId: string;
   displayName: string;
   clientType: 0 | 1;
@@ -785,4 +791,27 @@ export interface OrganizationMember {
   isActive: boolean;
   joinedAt: string;
   version: number;
+}
+
+export type OrganizationStatus = "Active" | "Suspended" | "Closed";
+
+/** An organization as the administration console sees it. */
+export interface OrganizationListItem {
+  id: string;
+  name: string;
+  status: OrganizationStatus;
+  /** Whether somebody with an active account can manage it. */
+  hasAdministrator: boolean;
+  memberCount: number;
+  applicationCount: number;
+  createdAt: string;
+}
+
+export interface OrganizationDetail extends OrganizationListItem {
+  /** Only while it is suspended. */
+  statusReason: string | null;
+  statusChangedAt: string | null;
+  acceptedTermsVersion: string;
+  members: OrganizationMember[];
+  applications: { id: string; code: string; name: string; isActive: boolean }[];
 }

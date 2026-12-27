@@ -15,6 +15,7 @@ const GENERIC_MESSAGES: Record<string, string> = {
   SELF_REVIEW_FORBIDDEN: "Nadie revisa su propio acceso.",
   ACCESS_NOT_PENDING: "El acceso fue revocado, no solicitado: otórgalo de nuevo en lugar de aprobarlo.",
   LAST_SUPER_ADMIN: "La operación dejaría a AuthCenter sin ningún SuperAdmin activo. Asigna el rol a otra persona antes.",
+  EXTERNAL_APPLICATION_READ_ONLY: "Es de la aplicación de una empresa: sólo su equipo la cambia.",
   INTERNAL_ERROR: "AuthCenter no pudo completar la operación."
 };
 

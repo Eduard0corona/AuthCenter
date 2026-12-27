@@ -11,11 +11,13 @@ import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
 import { Pagination } from "../../components/Pagination";
 import { StatusBadge } from "../../components/StatusBadge";
+import { useApplicationOwners } from "../../hooks/useApplicationOwners";
 import { buildQuery, formatDate } from "../../utils/format";
 
 export default function SamlAppsPage() {
   const { permissions } = useSession();
   const canWrite = permissions.has("AUTHCENTER_SAML_APPS_WRITE");
+  const { ownerOf } = useApplicationOwners();
   const canReadApplications = permissions.has("AUTHCENTER_APPLICATIONS_READ");
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Number(params.get("page")) || 1);
@@ -63,7 +65,7 @@ export default function SamlAppsPage() {
             <td>{provider.applicationName}<span className="cell-detail mono">{provider.applicationCode}</span></td>
             <td>{formatDate(provider.updatedAt ?? provider.createdAt)}</td>
             <td><StatusBadge active={provider.isActive} activeLabel="Activa" inactiveLabel="Inactiva" /></td>
-            <td className="table-action"><Link className="button button--small button--secondary" to={`/saml-apps/${provider.id}`}>{canWrite ? "Editar" : "Consultar"}</Link></td>
+            <td className="table-action"><Link className="button button--small button--secondary" to={`/saml-apps/${provider.id}`}>{canWrite && !ownerOf(provider.applicationSystemId) ? "Editar" : "Consultar"}</Link></td>
           </tr>)}</tbody>
         </table>
       </div>

@@ -3,16 +3,18 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { useForm, type UseFormRegisterReturn } from "react-hook-form";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { fetchAllAsPage } from "../../api/catalog";
+import { fetchAllAsPage, isAssignable } from "../../api/catalog";
 import { apiRequest } from "../../api/client";
 import { errorMessage } from "../../api/errors";
 import type { ApplicationSummary, ProvisioningTokenCreated, ProvisioningTokenMetadata } from "../../api/types";
 import { useSession } from "../../auth/session";
 import { Breadcrumbs } from "../../components/Breadcrumbs";
+import { ExternalApplicationNotice } from "../../components/ExternalApplicationNotice";
 import { HistoryLink } from "../../components/HistoryLink";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
 import { ReauthenticationDialog } from "../../components/ReauthenticationDialog";
+import { useApplicationOwners } from "../../hooks/useApplicationOwners";
 import { formatDate } from "../../utils/format";
 import { SecretRevealDialog } from "../oauth-clients/SecretRevealDialog";
 import { defaultExpiration, provisioningScopes, scimBaseUrl, provisioningTokenDefaults, provisioningTokenPayload, provisioningTokenRotationPayload, provisioningTokenRotationSchema, provisioningTokenSchema, type ProvisioningTokenFormValues, type ProvisioningTokenRotationValues } from "./provisioning-token";
@@ -30,7 +32,6 @@ export default function ProvisioningTokenEditorRoute({ create = false }: { creat
 
 function ProvisioningTokenEditorPage({ create }: { create: boolean }) {
   const { permissions } = useSession();
-  const canWrite = permissions.has("AUTHCENTER_PROVISIONING_WRITE");
   const canReadApplications = permissions.has("AUTHCENTER_APPLICATIONS_READ");
   const { tokenId = "" } = useParams();
   const navigate = useNavigate();
@@ -52,6 +53,9 @@ function ProvisioningTokenEditorPage({ create }: { create: boolean }) {
   const form = useForm<ProvisioningTokenFormValues>({ resolver: zodResolver(provisioningTokenSchema), defaultValues: provisioningTokenDefaults() });
   const rotationForm = useForm<ProvisioningTokenRotationValues>({ resolver: zodResolver(provisioningTokenRotationSchema), defaultValues: { expiresAt: defaultExpiration() } });
   const current = token.data;
+  const owners = useApplicationOwners(!create);
+  const owner = owners.ownerOf(current?.applicationSystemId);
+  const canWrite = permissions.has("AUTHCENTER_PROVISIONING_WRITE") && !owner;
 
   const save = useMutation({
     mutationFn: (values: ProvisioningTokenFormValues) => apiRequest<ProvisioningTokenCreated>("/api/provisioning-tokens", { method: "POST", body: JSON.stringify(provisioningTokenPayload(values)) }),
@@ -79,7 +83,7 @@ function ProvisioningTokenEditorPage({ create }: { create: boolean }) {
     }
   });
 
-  if (!create && token.isPending) return <PageState title="Cargando provisioning token" busy />;
+  if (!create && (token.isPending || owners.loading)) return <PageState title="Cargando provisioning token" busy />;
   if (!create && token.isError) return <PageState title="No pudimos cargar el provisioning token" detail={errorMessage(token.error)} tone="error" action={<Link className="button" to="/provisioning-tokens">Volver</Link>} />;
   if (create && !canReadApplications) return <PageState title="No puedes crear provisioning tokens" detail="Necesitas AUTHCENTER_APPLICATIONS_READ para seleccionar la aplicación propietaria." tone="error" action={<Link className="button" to="/provisioning-tokens">Volver</Link>} />;
   const title = create ? "Nuevo provisioning token" : current?.name ?? "Provisioning token";
@@ -93,6 +97,7 @@ function ProvisioningTokenEditorPage({ create }: { create: boolean }) {
   return <>
     <Breadcrumbs items={[{ label: "Provisioning tokens", to: "/provisioning-tokens" }, { label: title }]} />
     <PageHeader eyebrow={create ? "Alta" : current?.applicationName ?? "Integraciones"} title={title} description={create ? "Emite una credencial SCIM con el alcance mínimo y una expiración explícita." : canWrite ? "Consulta el uso y rota o revoca la credencial. Su valor original nunca se recupera." : "Consulta los metadatos de la credencial. El secreto no está disponible."} actions={<>{create ? null : <HistoryLink entityName="ProvisioningToken" entityId={tokenId} />}<Link className="button button--secondary" to="/provisioning-tokens">Volver al listado</Link></>} />
+    <ExternalApplicationNotice owner={owner} />
     {feedback ? <p className="alert alert--success" role="status">{feedback}</p> : null}
     {save.error ? <p className="alert alert--error" role="alert">{errorMessage(save.error)}</p> : null}
     {create ? <form className="settings-form" onSubmit={(event) => void form.handleSubmit((values) => save.mutateAsync(values))(event)}>
@@ -100,7 +105,7 @@ function ProvisioningTokenEditorPage({ create }: { create: boolean }) {
         <section className="settings-panel" aria-labelledby="provisioning-token-identity">
           <div className="settings-panel__heading"><div><h2 id="provisioning-token-identity">Identidad y vigencia</h2><p>El nombre, la aplicación y los scopes quedan asociados a esta credencial.</p></div></div>
           <div className="form-grid">
-            <Field label="Aplicación" error={form.formState.errors.applicationSystemId?.message}><select {...form.register("applicationSystemId")}><option value="">Selecciona una aplicación</option>{applications.data?.items.filter((application) => application.isActive).map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}</select></Field>
+            <Field label="Aplicación" error={form.formState.errors.applicationSystemId?.message}><select {...form.register("applicationSystemId")}><option value="">Selecciona una aplicación</option>{applications.data?.items.filter(isAssignable).map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}</select></Field>
             <Field label="Nombre" error={form.formState.errors.name?.message}><input {...form.register("name")} autoComplete="off" placeholder="Sincronización de directorio" /></Field>
             <Field label="Expira" error={form.formState.errors.expiresAt?.message} help="Máximo un año; la fecha se enviará en UTC."><input type="datetime-local" {...form.register("expiresAt")} /></Field>
           </div>

@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { fetchAllAsPage } from "../../api/catalog";
+import { applicationOwner, fetchAllAsPage } from "../../api/catalog";
 import { apiRequest, ApiError } from "../../api/client";
 import { errorMessage } from "../../api/errors";
 import type { ApplicationSummary, DirectoryGroupSummary, FederationProvider, FederationRouteResult, FederationRoutingRule, ProfileAttributeDefinition } from "../../api/types";
 import { useSession } from "../../auth/session";
+import { ExternalApplicationNotice } from "../../components/ExternalApplicationNotice";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
 import { ReauthenticationDialog } from "../../components/ReauthenticationDialog";
@@ -20,7 +21,6 @@ type PendingAction =
 
 export default function FederationPage() {
   const { permissions } = useSession();
-  const canWrite = permissions.has("AUTHCENTER_FEDERATION_WRITE");
   const canReadGroups = permissions.has("AUTHCENTER_GROUPS_READ");
   const canReadSchema = permissions.has("AUTHCENTER_PROFILE_SCHEMAS_READ");
   const [params, setParams] = useSearchParams();
@@ -36,6 +36,8 @@ export default function FederationPage() {
   const applications = useQuery({ queryKey: ["applications", "federation"], queryFn: ({ signal }) => fetchAllAsPage<ApplicationSummary>("/api/applications", signal) });
   const applicationId = params.get("applicationId") ?? applications.data?.items.find((application) => application.isActive)?.id ?? "";
   const application = applications.data?.items.find((item) => item.id === applicationId);
+  const owner = applicationOwner(application);
+  const canWrite = permissions.has("AUTHCENTER_FEDERATION_WRITE") && !applications.isLoading && !owner;
   const providers = useQuery({ queryKey: ["federation-providers", applicationId], enabled: Boolean(applicationId), queryFn: ({ signal }) => apiRequest<FederationProvider[]>(`/api/federation/providers?applicationSystemId=${applicationId}`, { signal }) });
   const rules = useQuery({ queryKey: ["federation-routing-rules", applicationId], enabled: Boolean(applicationId), queryFn: ({ signal }) => apiRequest<FederationRoutingRule[]>(`/api/federation/routing-rules?applicationSystemId=${applicationId}`, { signal }) });
   const groups = useQuery({ queryKey: ["groups", "federation"], enabled: canReadGroups, queryFn: ({ signal }) => fetchAllAsPage<DirectoryGroupSummary>("/api/groups?isActive=true", signal) });
@@ -85,6 +87,7 @@ export default function FederationPage() {
       <label className="field"><span>Aplicación</span><select value={applicationId} onChange={(event) => selectApplication(event.target.value)}><option value="">Selecciona una aplicación</option>{applications.data?.items.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       <label className="field"><span>Código</span><input value={application?.code ?? ""} readOnly className="mono" /></label>
     </section>
+    <ExternalApplicationNotice owner={owner} />
     {feedback ? <p className="alert alert--success" role="status">{feedback}</p> : null}
     {conflict ? <p className="alert alert--error" role="alert">Una routing rule cambió desde que la cargaste. Recarga para ver la versión vigente. <button className="button button--small button--secondary" type="button" onClick={() => { saveRule.reset(); reorder.reset(); void rules.refetch(); }}>Recargar</button></p> : actionError ? <p className="alert alert--error" role="alert">{errorMessage(actionError)}</p> : null}
     {!applicationId && applications.data ? <PageState title="Selecciona una aplicación" detail="La federación se configura por aplicación." /> : null}

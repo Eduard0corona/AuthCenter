@@ -10,6 +10,8 @@ const UserEditorPage = lazy(() => import("../features/users/UserEditorPage"));
 const UserProvisioningPage = lazy(() => import("../features/users/UserProvisioningPage"));
 const ApplicationsPage = lazy(() => import("../features/applications/ApplicationsPage"));
 const ApplicationEditorPage = lazy(() => import("../features/applications/ApplicationEditorPage"));
+const OrganizationsPage = lazy(() => import("../features/organizations/OrganizationsPage"));
+const OrganizationDetailPage = lazy(() => import("../features/organizations/OrganizationDetailPage"));
 const OAuthClientsPage = lazy(() => import("../features/oauth-clients/OAuthClientsPage"));
 const OAuthClientEditorPage = lazy(() => import("../features/oauth-clients/OAuthClientEditorPage"));
 const SamlAppsPage = lazy(() => import("../features/saml-apps/SamlAppsPage"));
@@ -60,6 +62,8 @@ export function AppRouter() {
           <Route path="applications" element={<PermissionRoute permission="AUTHCENTER_APPLICATIONS_READ"><ApplicationsPage /></PermissionRoute>} />
           <Route path="applications/new" element={<PermissionRoute permission="AUTHCENTER_APPLICATIONS_WRITE"><ApplicationEditorPage create /></PermissionRoute>} />
           <Route path="applications/:applicationId" element={<PermissionRoute permission="AUTHCENTER_APPLICATIONS_READ"><ApplicationEditorPage /></PermissionRoute>} />
+          <Route path="organizations" element={<PermissionRoute permission="AUTHCENTER_ORGANIZATIONS_READ"><OrganizationsPage /></PermissionRoute>} />
+          <Route path="organizations/:organizationId" element={<PermissionRoute permission="AUTHCENTER_ORGANIZATIONS_READ"><OrganizationDetailPage /></PermissionRoute>} />
           <Route path="saml-apps" element={<PermissionRoute permission="AUTHCENTER_SAML_APPS_READ"><SamlAppsPage /></PermissionRoute>} />
           <Route path="saml-apps/new" element={<PermissionRoute permission="AUTHCENTER_SAML_APPS_WRITE"><SamlAppEditorPage create /></PermissionRoute>} />
           <Route path="saml-apps/:providerId" element={<PermissionRoute permission="AUTHCENTER_SAML_APPS_READ"><SamlAppEditorPage /></PermissionRoute>} />
