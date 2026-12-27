@@ -246,13 +246,15 @@ public class RoleService : IRoleService
 
     public async Task<OperationResult> DeactivateAsync(Guid id, CancellationToken ct = default)
     {
-        var role = await _db.Roles.FindAsync([id], ct);
+        var role = await _db.Roles.Include(item => item.ApplicationSystem).FirstOrDefaultAsync(item => item.Id == id, ct);
         if (role is null)
             return OperationResult.Failure("ROLE_NOT_FOUND", "Role not found.");
 
         if (role.IsSystemRole)
             return OperationResult.Failure("SYSTEM_ROLE", "System roles cannot be deactivated.");
 
+        // An inactive one has nothing to save, and the sessions of its holders would end anyway.
+        ExternalApplicationWriteGuard.EnsureWritable(role.ApplicationSystem);
         role.IsActive = false;
         await _db.SaveChangesAsync(ct);
         await _db.RevokeRoleHolderSessionsAsync([role.Id], _currentUser.UserId, _dateTimeProvider.UtcNow, ct);

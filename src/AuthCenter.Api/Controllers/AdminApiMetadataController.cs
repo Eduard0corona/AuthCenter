@@ -20,6 +20,7 @@ public sealed class AdminApiMetadataController(IHostEnvironment environment, ICo
             ["LAST_SUPER_ADMIN"] = "The operation would remove the last effective SuperAdmin.", ["SYSTEM_ROLE_ASSIGNMENT_FORBIDDEN"] = "The system role cannot be assigned by this caller.",
             ["SOD_CONFLICT"] = "The change would give a user two roles a separation of duties rule keeps apart.",
             ["SELF_APPROVAL_FORBIDDEN"] = "Nobody decides their own access request.", ["SELF_REVIEW_FORBIDDEN"] = "Nobody reviews their own access.",
+            ["EXTERNAL_APPLICATION_READ_ONLY"] = "The application belongs to an organization, which alone can change it.",
             ["INTERNAL_ERROR"] = "An unexpected server error occurred; provide traceId to support."
         },
         StepUpPurposes = new Dictionary<string, string>(StringComparer.Ordinal)

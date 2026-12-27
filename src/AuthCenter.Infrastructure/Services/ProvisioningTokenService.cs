@@ -92,7 +92,10 @@ public sealed class ProvisioningTokenService : IProvisioningTokenService
         var scopes = (JsonSerializer.Deserialize<string[]>(token.ScopesJson) ?? []).ToHashSet(StringComparer.Ordinal);
         if (!scopes.Contains(requiredScope))
             return new(null, token.Id, ProvisioningTokenCheck.InsufficientScope);
-        token.LastUsedAt = now; await _db.SaveChangesAsync(ct);
+        token.LastUsedAt = now;
+        // The token of an external application still reads: that it was used is not a change of the application.
+        using (ExternalApplicationWriteGuard.Allow())
+            await _db.SaveChangesAsync(ct);
         return new(new ProvisioningPrincipal(token.Id, token.ApplicationSystemId, scopes), token.Id, null);
     }
 

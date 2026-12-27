@@ -291,6 +291,8 @@ public class ApplicationService : IApplicationService
                 "SYSTEM_APPLICATION_REQUIRED",
                 "The first-party organizations panel cannot be deactivated.");
         }
+        // The tokens are revoked before the application is saved.
+        ExternalApplicationWriteGuard.EnsureWritable(app);
         var now = _dateTimeProvider.UtcNow;
         if (_db.Database.IsRelational())
         {

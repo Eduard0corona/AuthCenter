@@ -63,6 +63,7 @@ public sealed partial class ScimService
 
     public async Task<OperationResult<ScimResource>> CreateGroupAsync(ProvisioningPrincipal principal, JsonElement payload, CancellationToken ct = default)
     {
+        await EnsureWritableAsync(principal, ct);
         var input = ReadGroup(payload);
         if (!input.IsSuccess)
             return Failure<ScimResource>(input.ErrorCode, input.Message);
@@ -125,6 +126,7 @@ public sealed partial class ScimService
 
     public async Task<OperationResult> DeleteGroupAsync(ProvisioningPrincipal principal, Guid id, string? ifMatch, CancellationToken ct = default)
     {
+        await EnsureWritableAsync(principal, ct);
         var appId = principal.ApplicationSystemId;
         var row = await GroupRows(appId, tracked: true).SingleOrDefaultAsync(candidate => candidate.Group.Id == id, ct);
         if (row is null)
@@ -151,6 +153,7 @@ public sealed partial class ScimService
         ProvisioningPrincipal principal, Guid id, string? ifMatch,
         Func<IReadOnlyCollection<Guid>, GroupChanges, (string Code, string Message)?> collect, CancellationToken ct)
     {
+        await EnsureWritableAsync(principal, ct);
         var appId = principal.ApplicationSystemId;
         var row = await GroupRows(appId, tracked: true).SingleOrDefaultAsync(candidate => candidate.Group.Id == id, ct);
         if (row is null)

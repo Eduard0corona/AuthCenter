@@ -522,6 +522,7 @@ try
     app.UseMiddleware<UiCsrfMiddleware>();
     app.UseAuthorization();
     app.UseMiddleware<AdministrativeMutationAuditMiddleware>();
+    app.UseMiddleware<ExternalApplicationGuardMiddleware>();
     app.MapControllers();
     // A page names the scripts, styles and packages of its deployment: like the .html files above, no
     // browser keeps a copy that it could show after the next one.

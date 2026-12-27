@@ -229,6 +229,8 @@ public class DirectoryGroupService : IDirectoryGroupService
                 assignment => assignment.GroupId == groupId && assignment.ApplicationSystemId == applicationSystemId, ct))
             return OperationResult.Failure("APP_ALREADY_ASSIGNED", "Application is already assigned to this group.");
 
+        // The sessions end before the change is saved.
+        ExternalApplicationWriteGuard.EnsureWritable(application);
         await RevokeMemberSessionsAsync(groupId, application.Code, ct);
         _db.GroupApplicationAssignments.Add(new GroupApplicationAssignment
         {
@@ -253,6 +255,8 @@ public class DirectoryGroupService : IDirectoryGroupService
         if (assignment is null)
             return OperationResult.Failure("APP_NOT_ASSIGNED", "Application is not assigned to this group.");
 
+        // The sessions end before the change is saved.
+        ExternalApplicationWriteGuard.EnsureWritable(assignment.ApplicationSystem);
         await RevokeMemberSessionsAsync(groupId, assignment.ApplicationSystem.Code, ct);
         var roleAssignments = await _db.GroupRoleAssignments
             .Where(item => item.GroupId == groupId && item.Role.ApplicationSystemId == applicationSystemId)
@@ -288,6 +292,8 @@ public class DirectoryGroupService : IDirectoryGroupService
         if (await _separationOfDuties.CheckGroupAsync(groupId, [roleId], null, ct) is { } conflict)
             return OperationResult.Failure(SeparationOfDutiesConflict.ErrorCode, conflict.Message, conflict.Details);
 
+        // The sessions end before the change is saved.
+        ExternalApplicationWriteGuard.EnsureWritable(role.ApplicationSystem);
         await RevokeMemberSessionsAsync(groupId, role.ApplicationSystem.Code, ct);
         _db.GroupRoleAssignments.Add(new GroupRoleAssignment
         {
@@ -310,6 +316,8 @@ public class DirectoryGroupService : IDirectoryGroupService
         if (assignment is null)
             return OperationResult.Failure("ROLE_NOT_ASSIGNED", "Role is not assigned to this group.");
 
+        // The sessions end before the change is saved.
+        ExternalApplicationWriteGuard.EnsureWritable(assignment.Role.ApplicationSystem);
         if (assignment.Role.ApplicationSystem is not null)
             await RevokeMemberSessionsAsync(groupId, assignment.Role.ApplicationSystem.Code, ct);
         _db.GroupRoleAssignments.Remove(assignment);

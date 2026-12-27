@@ -117,9 +117,11 @@ public class PermissionService : IPermissionService
 
     public async Task<OperationResult> DeactivateAsync(Guid id, CancellationToken ct = default)
     {
-        var permission = await _db.Permissions.FindAsync([id], ct)
+        var permission = await _db.Permissions.Include(item => item.ApplicationSystem).FirstOrDefaultAsync(item => item.Id == id, ct)
             ?? throw new NotFoundException(nameof(Permission), id);
 
+        // An inactive one has nothing to save, and the sessions of its holders would end anyway.
+        ExternalApplicationWriteGuard.EnsureWritable(permission.ApplicationSystem);
         permission.IsActive = false;
         await _db.SaveChangesAsync(ct);
         var roleIds = await _db.RolePermissions.Where(item => item.PermissionId == id).Select(item => item.RoleId).ToListAsync(ct);

@@ -382,17 +382,24 @@ public class UserAccessService : IUserAccessService
         var applications = await _db.ApplicationSystems.Where(application => applicationIds.Contains(application.Id)).ToListAsync(ct);
         if (applications.Count != applicationIds.Count)
             return OperationResult<UserDto>.Failure("APP_NOT_FOUND", "One or more applications were not found.");
-        if (applications.Any(application => !application.IsActive))
+        // What the user has in an application of an organization stays as it is, active or not: it cannot be removed here.
+        var existingAccess = await _db.UserApplicationAccesses.Where(access => access.UserId == userId).ToListAsync(ct);
+        var existingRoleIds = await _db.UserRoles.Where(userRole => userRole.UserId == userId).Select(userRole => userRole.RoleId).ToListAsync(ct);
+        var keptApplicationIds = applications
+            .Where(application => application.OrganizationId is not null && existingAccess.Any(access => access.ApplicationSystemId == application.Id && access.IsActive))
+            .Select(application => application.Id)
+            .ToHashSet();
+        if (applications.Any(application => !application.IsActive && !keptApplicationIds.Contains(application.Id)))
             return OperationResult<UserDto>.Failure("APP_INACTIVE", "Inactive applications cannot be assigned directly.");
 
         var roles = await _db.Roles.Where(role => roleIds.Contains(role.Id)).ToListAsync(ct);
         if (roles.Count != roleIds.Count)
             return OperationResult<UserDto>.Failure("ROLE_NOT_FOUND", "One or more roles were not found.");
-        if (roles.Any(role => !role.IsActive || !role.ApplicationSystemId.HasValue))
+        if (roles.Any(role => !role.ApplicationSystemId.HasValue ||
+                !role.IsActive && !(keptApplicationIds.Contains(role.ApplicationSystemId.Value) && existingRoleIds.Contains(role.Id))))
             return OperationResult<UserDto>.Failure("ROLE_INVALID", "Only active application roles can be assigned directly.");
         if (roles.Any(role => !applicationIds.Contains(role.ApplicationSystemId!.Value)))
             return OperationResult<UserDto>.Failure("ROLE_APP_ACCESS_REQUIRED", "Every direct role requires direct application access in the same operation.");
-        var existingRoleIds = await _db.UserRoles.Where(userRole => userRole.UserId == userId).Select(userRole => userRole.RoleId).ToListAsync(ct);
         var existingSystemRoleIds = await _db.Roles.Where(role => role.IsSystemRole && existingRoleIds.Contains(role.Id)).Select(role => role.Id).ToListAsync(ct);
         var requestedSystemRoleIds = roles.Where(role => role.IsSystemRole).Select(role => role.Id).ToHashSet();
         if (!requestedSystemRoleIds.SetEquals(existingSystemRoleIds) && !await CurrentUserIsEffectiveSuperAdminAsync(ct))
@@ -411,7 +418,6 @@ public class UserAccessService : IUserAccessService
         if (await _separationOfDuties.CheckUserAsync(userId, addedRoleIds, removedRoleIds, ct) is { } conflict)
             return OperationResult<UserDto>.Failure(SeparationOfDutiesConflict.ErrorCode, conflict.Message, conflict.Details);
 
-        var existingAccess = await _db.UserApplicationAccesses.Where(access => access.UserId == userId).ToListAsync(ct);
         var now = _dateTimeProvider.UtcNow;
         foreach (var access in existingAccess)
         {
@@ -449,6 +455,8 @@ public class UserAccessService : IUserAccessService
         var application = await _db.ApplicationSystems.FirstOrDefaultAsync(candidate => candidate.Id == applicationSystemId, ct);
         if (application is null)
             return OperationResult.Failure("APP_NOT_FOUND", "Application not found.");
+        // Granting again what the user has saves nothing, and their sessions would end anyway.
+        ExternalApplicationWriteGuard.EnsureWritable(application);
         if (isActive && !application.IsActive)
             return OperationResult.Failure("APP_INACTIVE", "Inactive applications cannot be assigned.");
         var existing = await _db.UserApplicationAccesses
@@ -723,7 +731,9 @@ public class UserAccessService : IUserAccessService
         foreach (var membership in memberships)
             OrganizationMemberships.Remove(_db, membership, _currentUser.UserId, now);
         AddAudit("USER_ANONYMIZED", userId);
-        await _db.SaveChangesAsync(ct);
+        // Deleting an account is up to AuthCenter, also when it had something in an external application.
+        using (ExternalApplicationWriteGuard.Allow())
+            await _db.SaveChangesAsync(ct);
         await _refreshTokens.RevokeAllForUserAsync(userId, ct);
         if (transaction is not null)
             await transaction.CommitAsync(ct);
