@@ -204,10 +204,12 @@ public sealed class OrganizationTests(ApplicationJoinHosts hosts) : IClassFixtur
         var administrator = await CreatePersonAsync(factory);
         var member = await CreatePersonAsync(factory);
         var organization = await CreateOrganizationAsync(factory, administrator, (member, Reader));
+        await CreateOrganizationAsync(factory, await CreatePersonAsync(factory), (await CreatePersonAsync(factory), Reader));
         using var panel = await PanelClientAsync(factory, administrator);
         using var memberPanel = await PanelClientAsync(factory, member);
 
         var seen = await MembersAsync(memberPanel, organization);
+        Assert.Equal(new[] { administrator.Id, member.Id }.Order(), seen.Keys.Order());
         Assert.Equal(
             new[] { (administrator.Email, "Administrator", true), (member.Email, "Reader", true) }.Order(),
             seen.Values.Select(item => (item.GetProperty("email").GetString()!, item.GetProperty("role").GetString()!, item.GetProperty("isActive").GetBoolean())).Order());

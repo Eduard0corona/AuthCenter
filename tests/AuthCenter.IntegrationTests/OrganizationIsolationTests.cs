@@ -7,8 +7,10 @@ using AuthCenter.Api.Authorization;
 using AuthCenter.Application.Models;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Enums;
+using AuthCenter.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using static AuthCenter.IntegrationTests.OrganizationTestClients;
@@ -18,26 +20,54 @@ namespace AuthCenter.IntegrationTests;
 /// <summary>
 /// No organization reaches another. The routes come from the running application, so a new one is
 /// tried here without being listed; only a route that names something inside an organization has to
-/// say, in <see cref="NestedResources"/>, how to ask for it, and it fails until it does.
+/// say, in <see cref="NestedResources"/>, how to ask for it, and it fails until it does. A new kind
+/// of resource is added to <see cref="CreateOrganizationWithEverythingAsync"/>.
 /// </summary>
 public sealed partial class OrganizationIsolationTests(AuthCenterWebApplicationFactory factory) : IClassFixture<AuthCenterWebApplicationFactory>
 {
-    /// <summary>A valid request for a resource of organization A: its other route values, its body and the proof it needs.</summary>
-    private sealed record NestedResource(Func<Scenario, Dictionary<string, string>> RouteValues, object? Body, string? ProofPurpose);
+    /// <summary>
+    /// A valid request for a resource of an organization: its other route values, its body and the
+    /// proof it needs; and how the resource is stored, to see whether a request changed it.
+    /// </summary>
+    private sealed record NestedResource(
+        Func<TestOrganization, Dictionary<string, string>> RouteValues,
+        Func<AuthCenterDbContext, TestOrganization, Task<object?>> Describe,
+        object? Body = null,
+        string? ProofPurpose = null);
 
+    // Only what the route names is found here. A route that takes the id of another organization's
+    // resource in its query or its body needs a test of its own.
     private static readonly Dictionary<string, NestedResource> NestedResources = new(StringComparer.OrdinalIgnoreCase)
     {
         ["PUT api/organizations/{organizationId:guid}/members/{userId:guid}"] =
-            new(scenario => new() { ["userId"] = scenario.Reader.Id.ToString() }, new { role = "Administrator" }, "organization.member.change"),
+            new(ReaderInRoute, DescribeReaderAsync, new { role = "Administrator" }, "organization.member.change"),
         ["DELETE api/organizations/{organizationId:guid}/members/{userId:guid}"] =
-            new(scenario => new() { ["userId"] = scenario.Reader.Id.ToString() }, null, "organization.member.change")
+            new(ReaderInRoute, DescribeReaderAsync, ProofPurpose: "organization.member.change")
     };
+
+    private static Dictionary<string, string> ReaderInRoute(TestOrganization organization) => new() { ["userId"] = organization.Reader.Id.ToString() };
+
+    private static async Task<object?> DescribeReaderAsync(AuthCenterDbContext db, TestOrganization organization) =>
+        await db.OrganizationMembers.AsNoTracking().Where(item => item.OrganizationId == organization.Id && item.UserId == organization.Reader.Id)
+            .Select(item => new { item.Id, item.Role, item.CreatedAt, item.Version }).SingleOrDefaultAsync();
 
     /// <summary>What the access attribute answers; none of them may reach someone who is allowed in.</summary>
     private static readonly string[] AccessCodes =
         ["ORGANIZATION_SIGN_IN_REQUIRED", "ORGANIZATION_NOT_FOUND", "ORGANIZATION_ROLE_REQUIRED", "ORGANIZATION_SUSPENDED"];
 
-    public static bool IsOrganizationRoute(RouteEndpoint e) => e.RoutePattern.RawText!.TrimStart('/').StartsWith("api/organizations", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Everything under api/organizations, and whatever names an organization anywhere else.</summary>
+    public static bool IsOrganizationRoute(RouteEndpoint e) =>
+        e.RoutePattern.RawText!.TrimStart('/').StartsWith("api/organizations", StringComparison.OrdinalIgnoreCase) ||
+        e.RoutePattern.GetParameter(OrganizationAccessAttribute.RouteParameter) is not null;
+
+    [Theory]
+    [InlineData("api/organizations", true)]
+    [InlineData("/api/organizations/{organizationId:guid}/close", true)]
+    [InlineData("api/reports/{organizationId:guid}", true)]
+    // The administrator of AuthCenter, who acts on every organization, with permissions.
+    [InlineData("api/organization-administration/{id:guid}", false)]
+    public void OrganizationRoutes_AreRecognizedWhereverTheyAre(string pattern, bool expected) =>
+        Assert.Equal(expected, IsOrganizationRoute(new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse(pattern), 0, null, null)));
 
     [Fact]
     public void EveryOrganizationRoute_DeclaresItsAccess()
@@ -55,54 +85,83 @@ public sealed partial class OrganizationIsolationTests(AuthCenterWebApplicationF
     [Fact]
     public async Task EveryOrganizationRoute_RejectsWhoeverIsNotAllowed()
     {
-        var scenario = await CreateScenarioAsync();
-        var suspended = await CreateOrganizationAsync(factory, scenario.AdministratorOfA, (scenario.Reader, OrganizationMemberRole.Reader));
-        await SetStatusAsync(factory, suspended, OrganizationStatus.Suspended);
-        var closed = await CreateOrganizationAsync(factory, scenario.AdministratorOfA);
-        await SetStatusAsync(factory, closed, OrganizationStatus.Closed);
+        var (a, b) = await CreateScenarioAsync();
         var outsider = await CreatePersonAsync(factory);
-
         using var anonymous = factory.CreateClient();
-        using var administratorOfA = await PanelClientAsync(factory, scenario.AdministratorOfA);
-        using var readerOfA = await PanelClientAsync(factory, scenario.Reader);
-        using var administratorOfB = await PanelClientAsync(factory, scenario.AdministratorOfB);
+        using var administratorOfA = await PanelClientAsync(factory, a.Administrator);
+        using var readerOfA = await PanelClientAsync(factory, a.Reader);
+        using var administratorOfB = await PanelClientAsync(factory, b.Administrator);
         using var withoutOrganization = await PanelClientAsync(factory, outsider);
-        using var fromTheConsole = await PanelClientAsync(factory, scenario.AdministratorOfA, DomainConstants.SystemCodes.AuthCenter);
-        var before = await DescribeAsync(scenario.A);
+        using var fromTheConsole = await PanelClientAsync(factory, a.Administrator, DomainConstants.SystemCodes.AuthCenter);
+        var routes = Routes();
+        var ofOneOrganization = routes.Where(route => route.HasOrganization).ToList();
+        var notFound = new Dictionary<OrganizationRoute, string>();
+        var before = await DescribeAsync(a);
 
-        foreach (var route in Routes())
+        foreach (var route in routes)
         {
-            Assert.True((await SendAsync(anonymous, route, scenario.A)).StatusCode == HttpStatusCode.Unauthorized, $"{route} answers without a session.");
-            await AssertRefusedAsync(route, "a session of another application", await SendAsync(fromTheConsole, route, scenario.A), HttpStatusCode.Forbidden, "ORGANIZATION_SIGN_IN_REQUIRED");
-            if (!route.HasOrganization)
-                continue;
-
-            // Someone else's, closed and nonexistent look exactly the same.
-            var notFound = await AssertRefusedAsync(route, "an organization that does not exist", await SendAsync(administratorOfA, route, Guid.NewGuid()), HttpStatusCode.NotFound, "ORGANIZATION_NOT_FOUND");
-            Assert.Equal(notFound, await AssertRefusedAsync(route, "the administrator of another", await SendAsync(administratorOfB, route, scenario.A), HttpStatusCode.NotFound, "ORGANIZATION_NOT_FOUND"));
-            Assert.Equal(notFound, await AssertRefusedAsync(route, "a person without organization", await SendAsync(withoutOrganization, route, scenario.A), HttpStatusCode.NotFound, "ORGANIZATION_NOT_FOUND"));
-            Assert.Equal(notFound, await AssertRefusedAsync(route, "a closed organization", await SendAsync(administratorOfA, route, closed), HttpStatusCode.NotFound, "ORGANIZATION_NOT_FOUND"));
-
-            if (route.IsRead)
-            {
-                await AssertAdmittedAsync(route, "the administrator of a suspended organization", await SendAsync(administratorOfA, route, suspended));
-                if (route.Access?.Level == OrganizationAccessLevel.Member)
-                    await AssertAdmittedAsync(route, "a reader", await SendAsync(readerOfA, route, scenario.A));
-            }
-            else
-            {
-                await AssertRefusedAsync(route, "a reader", await SendAsync(readerOfA, route, scenario.A), HttpStatusCode.Forbidden, "ORGANIZATION_ROLE_REQUIRED");
-                await AssertRefusedAsync(route, "a suspended organization", await SendAsync(administratorOfA, route, suspended), HttpStatusCode.Conflict, "ORGANIZATION_SUSPENDED");
-            }
+            Assert.True((await SendAsync(anonymous, route, a)).StatusCode == HttpStatusCode.Unauthorized, $"{route} answers without a session.");
+            await AssertRefusedAsync(route, "a session of another application", await SendAsync(fromTheConsole, route, a), HttpStatusCode.Forbidden, "ORGANIZATION_SIGN_IN_REQUIRED");
         }
-        Assert.Equal(before, await DescribeAsync(scenario.A));
-
-        // The refusals above mean something only if the right person gets through.
-        foreach (var route in Routes().Where(route => route.HasOrganization))
+        foreach (var route in ofOneOrganization)
         {
-            var own = await CreateOrganizationAsync(factory, scenario.AdministratorOfA);
+            // Someone else's and nonexistent look exactly the same.
+            notFound[route] = await AssertRefusedAsync(route, "an organization that does not exist", await SendAsync(administratorOfA, route, a with { Id = Guid.NewGuid() }), HttpStatusCode.NotFound, "ORGANIZATION_NOT_FOUND");
+            Assert.Equal(notFound[route], await AssertRefusedAsync(route, "the administrator of another", await SendAsync(administratorOfB, route, a), HttpStatusCode.NotFound, "ORGANIZATION_NOT_FOUND"));
+            Assert.Equal(notFound[route], await AssertRefusedAsync(route, "a person without organization", await SendAsync(withoutOrganization, route, a), HttpStatusCode.NotFound, "ORGANIZATION_NOT_FOUND"));
+            if (!route.IsRead)
+                await AssertRefusedAsync(route, "a reader", await SendAsync(readerOfA, route, a), HttpStatusCode.Forbidden, "ORGANIZATION_ROLE_REQUIRED");
+        }
+        Assert.Equal(before, await DescribeAsync(a));
+
+        await SetStatusAsync(factory, a.Id, OrganizationStatus.Suspended);
+        before = await DescribeAsync(a);
+        foreach (var route in ofOneOrganization)
+        {
+            var response = await SendAsync(administratorOfA, route, a);
+            if (route.IsRead)
+                await AssertAdmittedAsync(route, "the administrator of a suspended organization", response);
+            else
+                await AssertRefusedAsync(route, "a suspended organization", response, HttpStatusCode.Conflict, "ORGANIZATION_SUSPENDED");
+        }
+        Assert.Equal(before, await DescribeAsync(a));
+
+        // A closed one looks like one that does not exist.
+        await SetStatusAsync(factory, a.Id, OrganizationStatus.Closed);
+        before = await DescribeAsync(a);
+        foreach (var route in ofOneOrganization)
+            Assert.Equal(notFound[route], await AssertRefusedAsync(route, "a closed organization", await SendAsync(administratorOfA, route, a), HttpStatusCode.NotFound, "ORGANIZATION_NOT_FOUND"));
+        Assert.Equal(before, await DescribeAsync(a));
+
+        // The refusals above mean something only if the right person gets through. Reads: the next test.
+        foreach (var route in ofOneOrganization.Where(route => !route.IsRead))
+        {
+            var own = a with { Id = await CreateOrganizationAsync(factory, a.Administrator) };
             await AssertAdmittedAsync(route, "its administrator", await SendAsync(administratorOfA, route, own));
         }
+    }
+
+    [Fact]
+    public async Task EveryRead_ShowsNothingOfAnotherOrganization()
+    {
+        var (a, b) = await CreateScenarioAsync();
+        using var administratorOfA = await PanelClientAsync(factory, a.Administrator);
+        using var readerOfA = await PanelClientAsync(factory, a.Reader);
+        using var administratorOfB = await PanelClientAsync(factory, b.Administrator);
+        var seenByB = new HashSet<string>();
+
+        foreach (var route in Routes().Where(route => route.IsRead))
+        {
+            AssertShowsNothingOf(b, route, "the administrator of another", await ReadAsync(administratorOfA, route, a, "its administrator"));
+            if (route.Access?.Level != OrganizationAccessLevel.Administrator)
+                AssertShowsNothingOf(b, route, "a reader of another", await ReadAsync(readerOfA, route, a, "its reader"));
+
+            // Nothing was shown because it was filtered, not because there was nothing to show.
+            var own = Shown(b, await ReadAsync(administratorOfB, route, b, "its administrator"));
+            Assert.True(own.Count > 0, $"{route} shows its own administrator nothing recognizable: add its resource to {nameof(CreateOrganizationWithEverythingAsync)}.");
+            seenByB.UnionWith(own);
+        }
+        Assert.Equal(b.Identifiers.Order(), seenByB.Order());
     }
 
     [Fact]
@@ -113,28 +172,31 @@ public sealed partial class OrganizationIsolationTests(AuthCenterWebApplicationF
 
         foreach (var route in nested)
         {
-            Assert.True(NestedResources.TryGetValue(route.ToString(), out var resource), $"{route} is not in {nameof(NestedResources)}: add how to ask for its resource.");
-            var scenario = await CreateScenarioAsync();
-            var values = resource!.RouteValues(scenario);
-            Assert.Equal(route.OtherParameters.Order(), values.Keys.Order());
-            using var administratorOfA = await PanelClientAsync(factory, scenario.AdministratorOfA);
-            using var administratorOfB = await PanelClientAsync(factory, scenario.AdministratorOfB);
-            var before = await DescribeAsync(scenario.A);
+            var resource = NestedResourceOf(route);
+            var (a, b) = await CreateScenarioAsync();
+            using var administratorOfA = await PanelClientAsync(factory, a.Administrator);
+            using var administratorOfB = await PanelClientAsync(factory, b.Administrator);
+            var before = await DescribeAsync(a);
+            var resourceBefore = await DescribeAsync(resource, a);
 
+            // B's administrator, with B in the route and everything else of A.
             if (resource.ProofPurpose is not null)
-                await administratorOfB.AddReauthenticationProofAsync(scenario.AdministratorOfB.Password, resource.ProofPurpose);
-            var foreign = await SendAsync(administratorOfB, route, scenario.B, values, resource.Body);
+                await administratorOfB.AddReauthenticationProofAsync(b.Administrator.Password, resource.ProofPurpose);
+            var foreign = await SendAsync(administratorOfB, route, a with { Id = b.Id }, resource.Body);
 
             Assert.True(foreign.StatusCode == HttpStatusCode.NotFound, $"{route} reaches a resource of another organization: {(int)foreign.StatusCode} {await foreign.Content.ReadAsStringAsync()}");
             // It looked for the resource: B's administrator is let into B.
-            Assert.NotEqual("ORGANIZATION_NOT_FOUND", await ErrorCodeAsync(foreign));
-            Assert.Equal(before, await DescribeAsync(scenario.A));
+            var code = await ErrorCodeAsync(foreign);
+            Assert.True(code is not null and not "ORGANIZATION_NOT_FOUND", $"{route}: the resource was never looked for ({code ?? "no code"}).");
+            Assert.Equal(before, await DescribeAsync(a));
 
-            // The very same request is good for whoever owns the resource.
+            // The very same request is good for whoever owns the resource, and changes what is described.
             if (resource.ProofPurpose is not null)
-                await administratorOfA.AddReauthenticationProofAsync(scenario.AdministratorOfA.Password, resource.ProofPurpose);
-            var owned = await SendAsync(administratorOfA, route, scenario.A, values, resource.Body);
+                await administratorOfA.AddReauthenticationProofAsync(a.Administrator.Password, resource.ProofPurpose);
+            var owned = await SendAsync(administratorOfA, route, a, resource.Body);
             Assert.True(owned.IsSuccessStatusCode, $"{route}: the request in {nameof(NestedResources)} is not valid: {(int)owned.StatusCode} {await owned.Content.ReadAsStringAsync()}");
+            if (!route.IsRead)
+                Assert.True(resourceBefore != await DescribeAsync(resource, a), $"{route}: the description in {nameof(NestedResources)} does not show what the request changes.");
         }
     }
 
@@ -162,15 +224,27 @@ public sealed partial class OrganizationIsolationTests(AuthCenterWebApplicationF
         return routes;
     }
 
-    /// <summary>Sends the request; route values that are not given name something that does not exist.</summary>
-    private static Task<HttpResponseMessage> SendAsync(
-        HttpClient client, OrganizationRoute route, Guid organizationId, IReadOnlyDictionary<string, string>? values = null, object? body = null)
+    private static NestedResource NestedResourceOf(OrganizationRoute route)
     {
-        var path = RouteParameter().Replace(route.Pattern, match =>
-            string.Equals(match.Groups[1].Value, OrganizationAccessAttribute.RouteParameter, StringComparison.OrdinalIgnoreCase)
-                ? organizationId.ToString()
-                : values?.GetValueOrDefault(match.Groups[1].Value) ?? Guid.NewGuid().ToString());
+        Assert.True(NestedResources.TryGetValue(route.ToString(), out var resource), $"{route} is not in {nameof(NestedResources)}: add how to ask for its resource.");
+        return resource!;
+    }
+
+    /// <summary>Asks for the organization, and for the resource of it that the route names.</summary>
+    private static Task<HttpResponseMessage> SendAsync(HttpClient client, OrganizationRoute route, TestOrganization organization, object? body = null)
+    {
+        var values = route.OtherParameters.Count == 0 ? [] : NestedResourceOf(route).RouteValues(organization);
+        Assert.Equal(route.OtherParameters.Order(), values.Keys.Order());
+        values[OrganizationAccessAttribute.RouteParameter] = organization.Id.ToString();
+        var path = RouteParameter().Replace(route.Pattern, match => values[match.Groups[1].Value]);
         return client.SendAsync(new HttpRequestMessage(new HttpMethod(route.Method), "/" + path) { Content = body is null ? null : JsonContent.Create(body) });
+    }
+
+    private static async Task<string> ReadAsync(HttpClient client, OrganizationRoute route, TestOrganization organization, string who)
+    {
+        var response = await SendAsync(client, route, organization);
+        await AssertAdmittedAsync(route, who, response);
+        return await response.Content.ReadAsStringAsync();
     }
 
     [GeneratedRegex(@"\{\**(\w+)[^}]*\}")]
@@ -188,34 +262,77 @@ public sealed partial class OrganizationIsolationTests(AuthCenterWebApplicationF
         return comparable.ToJsonString();
     }
 
+    /// <summary>A read has to succeed. The rest is sent without body or proof, so it may be refused for that, with a reason.</summary>
     private static async Task AssertAdmittedAsync(OrganizationRoute route, string who, HttpResponseMessage response)
     {
         var code = await ErrorCodeAsync(response);
-        Assert.True(response.StatusCode != HttpStatusCode.Unauthorized && !AccessCodes.Contains(code), $"{route}, {who}: refused with {(int)response.StatusCode} {code}");
+        var admitted = route.IsRead
+            ? response.IsSuccessStatusCode
+            : (int)response.StatusCode < 500 && response.StatusCode != HttpStatusCode.Unauthorized && !AccessCodes.Contains(code)
+                && (response.StatusCode != HttpStatusCode.NotFound || code is not null);
+        Assert.True(admitted, $"{route}, {who}: not let in, {(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}");
     }
+
+    private static void AssertShowsNothingOf(TestOrganization other, OrganizationRoute route, string who, string body)
+    {
+        var shown = Shown(other, body);
+        Assert.True(shown.Count == 0, $"{route} shows {who} organization: {string.Join(", ", shown)}");
+    }
+
+    // The identifiers are letters, digits and characters that JSON never escapes, so the text is enough.
+    private static List<string> Shown(TestOrganization organization, string body) =>
+        organization.Identifiers.Where(identifier => body.Contains(identifier, StringComparison.OrdinalIgnoreCase)).ToList();
 
     // --- Data ----------------------------------------------------------------------------------
 
-    /// <summary>Two organizations with nobody in common. The reader belongs to A.</summary>
-    private sealed record Scenario(Guid A, Guid B, OrganizationPerson AdministratorOfA, OrganizationPerson Reader, OrganizationPerson AdministratorOfB);
-
-    private async Task<Scenario> CreateScenarioAsync()
+    private sealed record TestOrganization(Guid Id, string Name, OrganizationPerson Administrator, OrganizationPerson Reader)
     {
-        var administratorOfA = await CreatePersonAsync(factory);
-        var reader = await CreatePersonAsync(factory);
-        var administratorOfB = await CreatePersonAsync(factory);
-        return new Scenario(
-            await CreateOrganizationAsync(factory, administratorOfA, (reader, OrganizationMemberRole.Reader)),
-            await CreateOrganizationAsync(factory, administratorOfB),
-            administratorOfA, reader, administratorOfB);
+        /// <summary>
+        /// What identifies it and everything in it, wherever it is shown. Its own administrator sees
+        /// all of it through the reads; nobody else sees any. All unique, and plain ASCII.
+        /// </summary>
+        public IReadOnlyList<string> Identifiers =>
+        [
+            Id.ToString(), Name,
+            Administrator.Id.ToString(), Administrator.FullName, Administrator.Email,
+            Reader.Id.ToString(), Reader.FullName, Reader.Email
+        ];
     }
 
-    /// <summary>The organization as it is stored, with its members.</summary>
-    private Task<string> DescribeAsync(Guid organizationId) => InDatabaseAsync(factory, async db => JsonSerializer.Serialize(new
+    /// <summary>
+    /// An organization with one of each thing an organization has. Whoever adds a kind of resource
+    /// (applications, domains, invitations...) creates one here and adds what identifies it to
+    /// <see cref="TestOrganization.Identifiers"/>: that is how the reads are checked for leaks.
+    /// </summary>
+    private async Task<TestOrganization> CreateOrganizationWithEverythingAsync()
     {
-        Organization = await db.Organizations.AsNoTracking().Where(item => item.Id == organizationId)
-            .Select(item => new { item.Name, item.Status, item.StatusReason, item.Version }).SingleAsync(),
-        Members = await db.OrganizationMembers.AsNoTracking().Where(item => item.OrganizationId == organizationId).OrderBy(item => item.Id)
-            .Select(item => new { item.Id, item.UserId, item.Role, item.Version }).ToListAsync()
-    }));
+        var administrator = await CreatePersonAsync(factory);
+        var reader = await CreatePersonAsync(factory);
+        var id = await CreateOrganizationAsync(factory, administrator, (reader, OrganizationMemberRole.Reader));
+        var name = await InDatabaseAsync(factory, db => db.Organizations.Where(item => item.Id == id).Select(item => item.Name).SingleAsync());
+        return new TestOrganization(id, name, administrator, reader);
+    }
+
+    /// <summary>Two organizations with nobody in common.</summary>
+    private async Task<(TestOrganization A, TestOrganization B)> CreateScenarioAsync() =>
+        (await CreateOrganizationWithEverythingAsync(), await CreateOrganizationWithEverythingAsync());
+
+    /// <summary>The organization as it is stored, with its members and every resource of <see cref="NestedResources"/>.</summary>
+    private Task<string> DescribeAsync(TestOrganization organization) => InDatabaseAsync(factory, async db =>
+    {
+        var resources = new List<object?>();
+        foreach (var resource in NestedResources.Values)
+            resources.Add(await resource.Describe(db, organization));
+        return JsonSerializer.Serialize(new
+        {
+            Organization = await db.Organizations.AsNoTracking().Where(item => item.Id == organization.Id)
+                .Select(item => new { item.Name, item.Status, item.StatusReason, item.Version }).SingleAsync(),
+            Members = await db.OrganizationMembers.AsNoTracking().Where(item => item.OrganizationId == organization.Id).OrderBy(item => item.Id)
+                .Select(item => new { item.Id, item.UserId, item.Role, item.Version }).ToListAsync(),
+            Resources = resources
+        });
+    });
+
+    private Task<string> DescribeAsync(NestedResource resource, TestOrganization organization) =>
+        InDatabaseAsync(factory, async db => JsonSerializer.Serialize(await resource.Describe(db, organization)));
 }

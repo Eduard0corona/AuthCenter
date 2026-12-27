@@ -13,7 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace AuthCenter.IntegrationTests;
 
-public sealed record OrganizationPerson(Guid Id, string Email, string Password);
+public sealed record OrganizationPerson(Guid Id, string FullName, string Email, string Password);
 
 /// <summary>People, organizations and panel sessions for the organization tests, written straight to the database.</summary>
 internal static class OrganizationTestClients
@@ -21,12 +21,12 @@ internal static class OrganizationTestClients
     /// <summary>An account with a password and no access to any application yet.</summary>
     public static async Task<OrganizationPerson> CreatePersonAsync(WebApplicationFactory<Program> factory, bool emailConfirmed = true)
     {
-        var person = new OrganizationPerson(Guid.NewGuid(), $"person-{Guid.NewGuid():N}@example.com", TestSecretGenerator.CreatePassword());
+        var person = new OrganizationPerson(Guid.NewGuid(), $"Person {Guid.NewGuid():N}", $"person-{Guid.NewGuid():N}@example.com", TestSecretGenerator.CreatePassword());
         await using var scope = factory.Services.CreateAsyncScope();
         var created = await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().CreateAsync(new ApplicationUser
         {
             Id = person.Id,
-            FullName = $"Person {person.Id:N}",
+            FullName = person.FullName,
             Email = person.Email,
             UserName = person.Email,
             EmailConfirmed = emailConfirmed,
