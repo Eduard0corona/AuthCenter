@@ -15,3 +15,11 @@ export function ExternalApplicationNotice({ owner }: { owner: ApplicationOwner |
 export function OwnerLabel({ owner }: { owner: ApplicationOwner | null }) {
   return owner ? <span className="cell-detail">Empresa: {owner.name}</span> : null;
 }
+
+/** Why actions are missing when it could not be known which applications are external. */
+export function OwnersUnavailable({ onRetry }: { onRetry: () => void }) {
+  return <div className="alert alert--error save-error" role="alert">
+    <p>No pudimos comprobar qué aplicaciones son de una empresa, así que faltan las acciones que dependen de eso.</p>
+    <button className="button button--small button--secondary" type="button" onClick={onRetry}>Reintentar</button>
+  </div>;
+}

@@ -101,23 +101,21 @@ export default function OrganizationDetailPage() {
       </table></div>}
     </section>
 
-    <section className="settings-panel settings-panel--actions" aria-labelledby="organization-applications">
+    {current.applications.length > 0 ? <section className="settings-panel settings-panel--actions" aria-labelledby="organization-applications">
       <div className="settings-panel__heading"><div><h2 id="organization-applications">Sus aplicaciones</h2><p>Las que su equipo registró en AuthCenter.</p></div></div>
-      {current.applications.length === 0 ? <p className="muted">No tiene aplicaciones.</p> : <>
-        <div className="data-table" tabIndex={0} role="region" aria-label="Aplicaciones, desplazamiento horizontal"><table>
-          <caption className="sr-only">Aplicaciones</caption>
-          <thead><tr><th scope="col">Aplicación</th><th scope="col">Estado</th></tr></thead>
-          <tbody>{current.applications.map((application) => <tr key={application.id}>
-            <td>{canReadApplications ? <Link to={`/applications/${application.id}`}><strong>{application.name}</strong></Link> : <strong>{application.name}</strong>}<span className="cell-detail mono">{application.code}</span></td>
-            <td><StatusBadge active={application.isActive} activeLabel="Activa" inactiveLabel="Inactiva" /></td>
-          </tr>)}</tbody>
-        </table></div>
-        {canReadApplications || canReadClients ? <div className="button-group">
-          {canReadApplications ? <Link className="button button--secondary" to={`/applications?organizationId=${current.id}`}>Ver sus aplicaciones</Link> : null}
-          {canReadClients ? <Link className="button button--secondary" to={`/oauth-clients?organizationId=${current.id}`}>Ver sus OAuth clients</Link> : null}
-        </div> : null}
-      </>}
-    </section>
+      <div className="data-table" tabIndex={0} role="region" aria-label="Aplicaciones, desplazamiento horizontal"><table>
+        <caption className="sr-only">Aplicaciones</caption>
+        <thead><tr><th scope="col">Aplicación</th><th scope="col">Estado</th></tr></thead>
+        <tbody>{current.applications.map((application) => <tr key={application.id}>
+          <td>{canReadApplications ? <Link to={`/applications/${application.id}`}><strong>{application.name}</strong></Link> : <strong>{application.name}</strong>}<span className="cell-detail mono">{application.code}</span></td>
+          <td><StatusBadge active={application.isActive} activeLabel="Activa" inactiveLabel="Inactiva" /></td>
+        </tr>)}</tbody>
+      </table></div>
+      {canReadApplications || canReadClients ? <div className="button-group">
+        {canReadApplications ? <Link className="button button--secondary" to={`/applications?organizationId=${current.id}`}>Ver sus aplicaciones</Link> : null}
+        {canReadClients ? <Link className="button button--secondary" to={`/oauth-clients?organizationId=${current.id}`}>Ver sus OAuth clients</Link> : null}
+      </div> : null}
+    </section> : null}
 
     {actions.length > 0 ? <section className="settings-panel settings-panel--actions" aria-labelledby="organization-actions">
       <div className="settings-panel__heading"><div><h2 id="organization-actions">Cambiar la empresa</h2><p>Cada acción pide un motivo y tu contraseña, y antes de confirmarla te dice qué causa.</p></div></div>

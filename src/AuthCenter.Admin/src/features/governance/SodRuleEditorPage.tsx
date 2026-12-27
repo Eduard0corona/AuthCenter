@@ -10,12 +10,14 @@ import type { SeparationOfDutiesRule } from "../../api/types";
 import { useSession } from "../../auth/session";
 import { Breadcrumbs } from "../../components/Breadcrumbs";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { ExternalApplicationNotice, OwnersUnavailable } from "../../components/ExternalApplicationNotice";
 import { Field } from "../../components/Field";
 import { HistoryLink } from "../../components/HistoryLink";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
 import { SaveError } from "../../components/SaveError";
 import { StatusBadge } from "../../components/StatusBadge";
+import { useApplicationOwners } from "../../hooks/useApplicationOwners";
 import { formatDate } from "../../utils/format";
 import { governanceMessages, sodRulePayload, sodRuleSchema, type SodRuleFormValues } from "./governance";
 
@@ -23,7 +25,6 @@ const emptyRule: SodRuleFormValues = { name: "", description: "", firstRoleId: "
 
 export default function SodRuleEditorPage({ create = false }: { create?: boolean }) {
   const { permissions } = useSession();
-  const canWrite = permissions.has("AUTHCENTER_GOVERNANCE_WRITE");
   const canReadRoles = permissions.has("AUTHCENTER_ROLES_READ");
   const { ruleId = "" } = useParams();
   const navigate = useNavigate();
@@ -40,6 +41,9 @@ export default function SodRuleEditorPage({ create = false }: { create?: boolean
   const form = useForm<SodRuleFormValues>({ resolver: zodResolver(sodRuleSchema), defaultValues: emptyRule });
   const errors = form.formState.errors;
   const current = rule.data;
+  const owners = useApplicationOwners(!create);
+  const mayWrite = permissions.has("AUTHCENTER_GOVERNANCE_WRITE");
+  const canWrite = mayWrite && (create || [current?.firstRole, current?.secondRole].every((role) => owners.mayChange(role?.applicationSystemId)));
   const { reset } = form;
   useEffect(() => {
     if (current) reset({ name: current.name, description: current.description ?? "", firstRoleId: current.firstRole.id, secondRoleId: current.secondRole.id, isActive: current.isActive });
@@ -81,6 +85,8 @@ export default function SodRuleEditorPage({ create = false }: { create?: boolean
   return <>
     <Breadcrumbs items={[{ label: "Segregación de funciones", to: "/sod-rules" }, { label: title }]} />
     <PageHeader eyebrow="Gobierno" title={title} description="Nadie podrá tener a la vez los dos roles, directamente o por sus grupos. Quien ya los tiene aparece en la lista de violaciones." actions={<>{create ? null : <HistoryLink entityName="SeparationOfDutiesRule" entityId={ruleId} />}<Link className="button button--secondary" to="/sod-rules">Volver al listado</Link></>} />
+    <ExternalApplicationNotice owner={owners.ownerOf(current?.firstRole.applicationSystemId) ?? owners.ownerOf(current?.secondRole.applicationSystemId)} />
+    {mayWrite && owners.failed ? <OwnersUnavailable onRetry={owners.retry} /> : null}
     {feedback ? <p className="alert alert--success" role="status">{feedback}</p> : null}
     <SaveError error={save.error} messages={governanceMessages} onReload={() => { save.reset(); void rule.refetch(); }} />
     <form className="settings-form" noValidate onSubmit={(event) => void form.handleSubmit((values) => save.mutateAsync(values).catch(() => undefined))(event)}>

@@ -7,11 +7,19 @@ import { useSession } from "../auth/session";
  */
 export function useApplicationOwners(enabled = true) {
   const { permissions } = useSession();
-  const applications = useApplicationsCatalog(enabled && permissions.has("AUTHCENTER_APPLICATIONS_READ"));
+  const canRead = permissions.has("AUTHCENTER_APPLICATIONS_READ");
+  const applications = useApplicationsCatalog(enabled && canRead);
+  const ownerOf = (applicationSystemId: string | null | undefined): ApplicationOwner | null =>
+    applicationOwner(applicationSystemId ? applications.data?.find((application) => application.id === applicationSystemId) : null);
   return {
     /** Until it ends, a record that cannot be changed looks as if it could. */
     loading: applications.isLoading,
-    ownerOf: (applicationSystemId: string | null | undefined): ApplicationOwner | null =>
-      applicationOwner(applicationSystemId ? applications.data?.find((application) => application.id === applicationSystemId) : null)
+    /** It could not be known, and nothing read before tells. */
+    failed: applications.isError && !applications.data,
+    retry: () => void applications.refetch(),
+    ownerOf,
+    /** Whether to offer changes to what hangs from an application: not until it is known to be internal. */
+    mayChange: (applicationSystemId: string | null | undefined): boolean =>
+      !applicationSystemId || !canRead || (applications.data !== undefined && !ownerOf(applicationSystemId))
   };
 }
