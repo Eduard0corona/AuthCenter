@@ -1,6 +1,6 @@
 # Autoservicio para empresas externas
 
-Fecha: 2026-12-27 · Estado: pendiente de aprobación
+Fecha: 2026-12-27 · Estado: aprobado por el dueño
 
 ## Qué y por qué
 
