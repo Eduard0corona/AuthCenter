@@ -45,10 +45,10 @@ export function HomePage() {
     await navigate(`/${created.id}`, { replace: true });
   }
 
-  async function lookForNew(): Promise<boolean> {
+  async function lookForNew(): Promise<boolean | null> {
     const known = new Set(organizations.map((organization) => organization.id));
-    const { data } = await home.refetch();
-    return data?.organizations.some((organization) => !known.has(organization.id)) ?? false;
+    const { data, isError } = await home.refetch();
+    return isError || !data ? null : data.organizations.some((organization) => !known.has(organization.id));
   }
 
   const title = only ? "Tus empresas" : canCreate ? "Crea tu empresa" : "Todavía no tienes empresas";

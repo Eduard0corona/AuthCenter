@@ -202,8 +202,9 @@ test("asks for the list before sending another name when the first one had no an
   api.organizations = [organization(birchId, "Birch", team("Reader"))];
   await openPanel(page, "?elegir=1", api);
   const names: string[] = [];
+  let unreadable = false;
   await page.route((url) => url.pathname === "/api/organizations", async (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
+    if (route.request().method() !== "POST") return unreadable ? json(route, refusal("INTERNAL_ERROR"), 500) : route.fallback();
     names.push((route.request().postDataJSON() as { name: string }).name);
     await route.abort("connectionreset");
   });
@@ -216,6 +217,11 @@ test("asks for the list before sending another name when the first one had no an
   api.organizations.push(organization(acmeId, "Acme", [member(me, "Ana Ruiz", "Administrator")]));
 
   await page.getByLabel("Nombre de la empresa").fill("Acme Dos");
+  unreadable = true;
+  await page.getByRole("button", { name: "Crear empresa" }).click();
+  await expect(page.getByRole("alert")).toContainText("No pudimos comprobar si la empresa ya se creó");
+  expect(names).toEqual(["Acme"]);
+  unreadable = false;
   await page.getByRole("button", { name: "Crear empresa" }).click();
   await expect(page.getByRole("alert")).toContainText("ya está en tu lista");
   await expect(page.getByRole("link", { name: /Acme.*Administrador/ })).toBeVisible();

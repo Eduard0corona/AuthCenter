@@ -11,13 +11,14 @@ interface CreateOrganizationFormProps {
   onCreated: (organization: Organization) => Promise<void>;
   /** The server decided otherwise than the home said: reads the home again. */
   onRefused: () => Promise<void>;
-  /** The request had no answer: reads the list again, and tells whether it has an organization it did not have. */
-  onUnanswered: () => Promise<boolean>;
+  /** The request had no answer: reads the list again, and tells whether it has an organization it did not have; null when it could not be read. */
+  onUnanswered: () => Promise<boolean | null>;
   /** Only when there is something to go back to. */
   onCancel?: () => void;
 }
 
 const FOUND = "La empresa sí se creó: ya está en tu lista.";
+const UNKNOWN = "No pudimos comprobar si la empresa ya se creó, así que no enviamos otra. Vuelve a intentarlo.";
 
 export function CreateOrganizationForm({ home, additional, onCreated, onRefused, onUnanswered, onCancel }: CreateOrganizationFormProps) {
   const termsVersion = home.termsVersion ?? "";
@@ -51,10 +52,13 @@ export function CreateOrganizationForm({ home, additional, onCreated, onRefused,
     const body = JSON.stringify({ name: name.trim(), acceptedTermsVersion: accepted });
     try {
       // Another name is another organization: not before knowing that the first one was not created.
-      if (attempt.current && attempt.current.body !== body && await onUnanswered()) {
-        attempt.current = null;
-        setFailure(FOUND);
-        return;
+      if (attempt.current && attempt.current.body !== body) {
+        const found = await onUnanswered();
+        if (found) attempt.current = null;
+        if (found !== false) {
+          setFailure(found ? FOUND : UNKNOWN);
+          return;
+        }
       }
       attempt.current = creationAttempt(attempt.current, body);
       await onCreated(await apiRequest<Organization>("/api/organizations", { method: "POST", body, headers: { "Idempotency-Key": attempt.current.key } }));
