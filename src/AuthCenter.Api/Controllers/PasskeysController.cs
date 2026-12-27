@@ -89,7 +89,7 @@ public sealed class PasskeysController : ControllerBase
     [HttpPost("login/complete")]
     public async Task<IActionResult> CompleteLogin([FromBody] CompletePasskeyLoginRequest request, CancellationToken ct)
     {
-        var result = await _passkeys.LoginAsync(request, GetIpAddress(), GetUserAgent(), ct);
+        var result = (await _passkeys.LoginAsync(request, GetIpAddress(), GetUserAgent(), ct)).WithoutJoinOffer();
         return result.IsSuccess ? Ok(ApiResponse<object>.Ok(result.Data!)) : Unauthorized(ApiResponse<object>.Fail(result.ErrorCode, SignInMessages.ForApi(result.ErrorCode, result.Message)));
     }
 

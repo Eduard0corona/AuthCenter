@@ -6,6 +6,7 @@ using AuthCenter.Application.Interfaces;
 using AuthCenter.Application.Models;
 using AuthCenter.Contracts.Requests.Federation;
 using AuthCenter.Contracts.Responses.Federation;
+using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
@@ -42,6 +43,7 @@ public sealed partial class FederationService : IFederationService
     private readonly SamlSettings _samlSettings;
     private readonly OidcSettings _oidcSettings;
     private readonly IEmailService _email;
+    private readonly OrganizationSettings _organizations;
 
     public FederationService(
         AuthCenterDbContext db,
@@ -58,7 +60,8 @@ public sealed partial class FederationService : IFederationService
         IDataProtectionProvider dataProtection,
         IOptions<SamlSettings> samlSettings,
         IOptions<OidcSettings> oidcSettings,
-        IEmailService email)
+        IEmailService email,
+        IOptions<OrganizationSettings> organizations)
     {
         _db = db;
         _users = users;
@@ -75,6 +78,7 @@ public sealed partial class FederationService : IFederationService
         _samlSettings = samlSettings.Value;
         _oidcSettings = oidcSettings.Value;
         _email = email;
+        _organizations = organizations.Value;
     }
 
     /// <summary>The absolute hosted OIDC callback, when <c>Oidc:PublicOrigin</c> is configured.</summary>
@@ -253,6 +257,7 @@ public sealed partial class FederationService : IFederationService
             if (user is null)
             {
                 if (!provider.JitProvisioningEnabled) return OperationResult<ApplicationUser>.Failure("JIT_PROVISIONING_DISABLED", "No linked account exists and JIT provisioning is disabled.");
+                if (_organizations.ClosesRegistration(provider.ApplicationSystem.Code)) return OperationResult<ApplicationUser>.Failure("REGISTRATION_CLOSED", "Self-registration is not allowed for this application.");
                 user = new ApplicationUser { Id = Guid.NewGuid(), Email = identity.Email, UserName = identity.Email, FullName = identity.Name, EmailConfirmed = true, IsExternalUser = true, HasLocalPassword = false, IsActive = true, CreatedAt = _clock.UtcNow };
                 var created = await _users.CreateAsync(user);
                 if (!created.Succeeded) return OperationResult<ApplicationUser>.Failure("JIT_PROVISIONING_FAILED", string.Join("; ", created.Errors.Select(item => item.Description)));
@@ -286,7 +291,10 @@ public sealed partial class FederationService : IFederationService
                 await _audit.LogAsync("FEDERATION_ACCESS_DENIED", user.Id, provider.ApplicationSystem.Code, nameof(FederationProvider), provider.Id.ToString(), metadata: new { reason = "AccessRevokedOrPending" }, ct: ct);
                 return OperationResult<ApplicationUser>.Failure("ACCESS_DENIED", "Access to this application was revoked or is pending approval.");
             }
-            await _access.GrantAccessAsync(user.Id, provider.ApplicationSystemId, true, ct);
+            // Nor does it decide for the person to join the organizations panel: the sign-in that
+            // follows offers it, and grants the access once they accept and complete it.
+            if (provider.ApplicationSystem.Code != DomainConstants.SystemCodes.Organizations)
+                await _access.GrantAccessAsync(user.Id, provider.ApplicationSystemId, true, ct);
         }
         await _db.SaveChangesAsync(ct);
         return OperationResult<ApplicationUser>.Success(user);

@@ -34,6 +34,7 @@ public sealed class UiSessionController : ControllerBase
     private readonly IMfaService _mfaService;
     private readonly ITokenService _tokens;
     private readonly IReauthenticationService _reauthentication;
+    private readonly IApplicationJoinService _joins;
     private readonly MfaSettings _mfa;
     private readonly SingleSignOnSettings _sso;
 
@@ -47,6 +48,7 @@ public sealed class UiSessionController : ControllerBase
         IMfaService mfaService,
         ITokenService tokens,
         IReauthenticationService reauthentication,
+        IApplicationJoinService joins,
         IOptions<MfaSettings> mfa,
         IOptions<SingleSignOnSettings> sso)
     {
@@ -59,6 +61,7 @@ public sealed class UiSessionController : ControllerBase
         _mfaService = mfaService;
         _tokens = tokens;
         _reauthentication = reauthentication;
+        _joins = joins;
         _mfa = mfa.Value;
         _sso = sso.Value;
     }
@@ -105,6 +108,8 @@ public sealed class UiSessionController : ControllerBase
     {
         Response.Headers.CacheControl = "no-store";
         var result = await _auth.CompleteTotpEnrollmentAsync(request.EnrollmentToken, request.TotpCode ?? string.Empty, IpAddress(), Request.Headers.UserAgent.ToString(), ct);
+        if (result is { IsSuccess: false, ErrorCode: "JOIN_REQUIRED" })
+            return await OfferToJoinAsync(result.Message);
         if (!result.IsSuccess)
             return BadRequest(ApiResponse<object>.Fail(result.ErrorCode, result.Message));
         await CreateSessionAsync(result.Data!.Session);
@@ -302,8 +307,28 @@ public sealed class UiSessionController : ControllerBase
         return await CompleteInteractiveStepAsync(result);
     }
 
+    /// <summary>
+    /// Accepts to join the application the person is signing in to. The sign-in goes on with whatever
+    /// it still requires (a new password, a second factor), and the access is granted at its end.
+    /// </summary>
+    [AllowAnonymous]
+    [EnableRateLimiting(RateLimitingExtensions.Login)]
+    [HttpPost("join")]
+    public async Task<IActionResult> Join([FromBody] JoinApplicationRequest request, CancellationToken ct) =>
+        await CompleteInteractiveStepAsync(await _auth.CompleteJoinAsync(request.JoinToken, IpAddress(), Request.Headers.UserAgent.ToString(), ct));
+
+    private async Task<IActionResult> OfferToJoinAsync(string joinToken)
+    {
+        // The account is the one that was proved, which a passkey or a provider may have chosen.
+        if (await _joins.DescribeAsync(joinToken, HttpContext.RequestAborted) is not { } offer)
+            return Unauthorized(ApiResponse<object>.Fail("INVALID_JOIN_TOKEN", "The offer to join expired or was already used. Sign in again."));
+        return Ok(ApiResponse<object>.Ok(new { requiresJoin = true, joinToken, applicationName = offer.ApplicationName, email = offer.Email, expiresIn = _mfa.MfaTokenExpirySeconds * 2 }));
+    }
+
     private async Task<IActionResult> CompleteInteractiveStepAsync(OperationResult<AuthResponse> result)
     {
+        if (!result.IsSuccess && result.ErrorCode == "JOIN_REQUIRED")
+            return await OfferToJoinAsync(result.Message);
         if (!result.IsSuccess && result.ErrorCode == "MFA_REQUIRED")
             return Ok(ApiResponse<object>.Ok(new { requiresMfa = true, mfaPendingToken = result.Message, mfaMethod = await MfaMethodAsync(result.Message), expiresIn = _mfa.MfaTokenExpirySeconds }));
         if (!result.IsSuccess && result.ErrorCode == "MFA_SETUP_REQUIRED")
@@ -323,11 +348,7 @@ public sealed class UiSessionController : ControllerBase
     [HttpPost("mfa")]
     public async Task<IActionResult> VerifyMfa([FromBody] VerifyMfaRequest request, CancellationToken ct)
     {
-        var result = await _auth.VerifyMfaAsync(request, IpAddress(), Request.Headers.UserAgent.ToString(), ct);
-        if (!result.IsSuccess)
-            return Unauthorized(ApiResponse<object>.Fail(result.ErrorCode, result.Message));
-        await CreateSessionAsync(result.Data!);
-        return Ok(ApiResponse<object>.Ok(ToSession(result.Data!.User, UiCsrfMiddleware.IssueToken(Response, _sso.SessionLifetimeMinutes))));
+        return await CompleteInteractiveStepAsync(await _auth.VerifyMfaAsync(request, IpAddress(), Request.Headers.UserAgent.ToString(), ct));
     }
 
     [Authorize]

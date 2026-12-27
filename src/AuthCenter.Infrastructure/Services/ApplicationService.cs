@@ -10,8 +10,10 @@ using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Settings;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Options;
 
 namespace AuthCenter.Infrastructure.Services;
 
@@ -21,14 +23,16 @@ public class ApplicationService : IApplicationService
     private readonly IDateTimeProvider _dateTimeProvider;
     private readonly IMemoryCache _cache;
     private readonly IAuditService _audit;
+    private readonly OrganizationSettings _organizations;
     private static readonly TimeSpan AppCacheTtl = TimeSpan.FromMinutes(5);
 
-    public ApplicationService(AuthCenterDbContext db, IDateTimeProvider dateTimeProvider, IMemoryCache cache, IAuditService audit)
+    public ApplicationService(AuthCenterDbContext db, IDateTimeProvider dateTimeProvider, IMemoryCache cache, IAuditService audit, IOptions<OrganizationSettings> organizations)
     {
         _db = db;
         _dateTimeProvider = dateTimeProvider;
         _cache = cache;
         _audit = audit;
+        _organizations = organizations.Value;
     }
 
     public async Task<PagedResult<ApplicationDto>> GetAllAsync(PaginationQuery pagination, CancellationToken ct = default)
@@ -84,7 +88,8 @@ public class ApplicationService : IApplicationService
             AllowMagicLink = application.AllowMagicLink,
             FederationAvailable = await _db.FederationProviders.AnyAsync(provider => provider.ApplicationSystemId == application.Id && provider.IsActive, ct),
             AllowSelfRegistration = application.RegistrationMode is { } mode &&
-                ApplicationRegistrationSettings.AllowsSelfRegistration(mode, application.AllowPasswordLogin)
+                ApplicationRegistrationSettings.AllowsSelfRegistration(mode, application.AllowPasswordLogin) &&
+                !_organizations.ClosesRegistration(application.Code)
         };
     }
 

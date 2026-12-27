@@ -21,7 +21,7 @@ public sealed class PasskeyService : IPasskeyService
     private readonly SignInManager<ApplicationUser> _signIn;
     private readonly AuthCenterDbContext _db;
     private readonly ITransientStateStore _state;
-    private readonly IUserAccessService _access;
+    private readonly IApplicationJoinService _joins;
     private readonly IAccessPolicyService _policies;
     private readonly IAuthenticationSessionIssuer _sessions;
     private readonly IAuditService _audit;
@@ -34,7 +34,7 @@ public sealed class PasskeyService : IPasskeyService
         SignInManager<ApplicationUser> signIn,
         AuthCenterDbContext db,
         ITransientStateStore state,
-        IUserAccessService access,
+        IApplicationJoinService joins,
         IAccessPolicyService policies,
         IAuthenticationSessionIssuer sessions,
         IAuditService audit,
@@ -46,7 +46,7 @@ public sealed class PasskeyService : IPasskeyService
         _signIn = signIn;
         _db = db;
         _state = state;
-        _access = access;
+        _joins = joins;
         _policies = policies;
         _sessions = sessions;
         _audit = audit;
@@ -202,7 +202,8 @@ public sealed class PasskeyService : IPasskeyService
 
         var user = assertion.User;
         var app = await _db.ApplicationSystems.AsNoTracking().FirstOrDefaultAsync(item => item.Id == appId && item.IsActive, ct);
-        if (!user.IsActive || app is null || !await _access.HasActiveAccessAsync(user.Id, appId, ct))
+        var join = !user.IsActive || app is null ? null : await _joins.CheckAsync(user, app, AuthenticationContext.Passkey, ct);
+        if (app is null || join is null or { IsAdmitted: false, JoinToken: null })
             return OperationResult<AuthResponse>.Failure("ACCESS_DENIED", "User or application access is inactive.");
         var signals = await _authenticationRisk.AssessAndRecordAsync(user.Id, ipAddress, userAgent, ct: ct);
         var policy = await _policies.EvaluateAsync(new AuthCenter.Application.Models.AccessPolicyEvaluationContext(
@@ -218,6 +219,9 @@ public sealed class PasskeyService : IPasskeyService
         var updated = await _users.AddOrUpdatePasskeyAsync(user, assertion.Passkey);
         if (!updated.Succeeded)
             return OperationResult<AuthResponse>.Failure("PASSKEY_UPDATE_FAILED", "Passkey state could not be updated.");
+        // The passkey is proved and its counter stored. The sign-in goes on when the offer is accepted.
+        if (join.JoinToken is { } joinToken)
+            return OperationResult<AuthResponse>.Failure("JOIN_REQUIRED", joinToken);
         await _users.RecordSignInAsync(_db, user, _clock.UtcNow, ct);
         await _audit.LogAsync("PASSKEY_LOGIN_SUCCESS", user.Id, app.Code, "Passkey", Encode(assertion.Passkey.CredentialId), ipAddress, userAgent, new { phishingResistant = true, userVerified = assertion.Passkey.IsUserVerified }, ct);
         return await _sessions.IssueAsync(user, app.Id, app.Code, ipAddress, userAgent, authentication: AuthenticationContext.Passkey, ct: ct);

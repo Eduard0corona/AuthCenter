@@ -37,6 +37,13 @@ public interface IAuthService
     /// authentication (a trusted upstream MFA) already reaches the required assurance.
     /// </summary>
     Task<OperationResult<AuthResponse>> CompleteFederatedSignInAsync(Guid userId, string applicationCode, AuthenticationContext authentication, string? ipAddress, string? userAgent, CancellationToken ct = default);
+
+    /// <summary>
+    /// Accepts the offer to join carried by the message of <c>JOIN_REQUIRED</c> and goes on with that
+    /// sign-in. The answer is what is still missing (a new password, a second factor) or the session,
+    /// which is when the access is granted.
+    /// </summary>
+    Task<OperationResult<AuthResponse>> CompleteJoinAsync(string joinToken, string? ipAddress, string? userAgent, CancellationToken ct = default);
     Task<OperationResult> SendMfaEmailOtpAsync(SendMfaEmailOtpRequest request, CancellationToken ct = default);
 
     /// <summary>

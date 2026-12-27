@@ -56,7 +56,7 @@ public class AuthController : ControllerBase
     [HttpPost("login")]
     public async Task<IActionResult> Login([FromBody] LoginRequest request, CancellationToken ct)
     {
-        var result = await _authService.LoginAsync(request, GetIpAddress(), GetUserAgent(), ct);
+        var result = (await _authService.LoginAsync(request, GetIpAddress(), GetUserAgent(), ct)).WithoutJoinOffer();
         if (!result.IsSuccess && result.ErrorCode == "MFA_REQUIRED")
             return Ok(ApiResponse<object>.Ok(new MfaPendingResponse
             {
@@ -158,7 +158,7 @@ public class AuthController : ControllerBase
     [HttpPost("magic-link/verify")]
     public async Task<IActionResult> VerifyMagicLink([FromBody] VerifyMagicLinkRequest request, CancellationToken ct)
     {
-        var result = await _authService.VerifyMagicLinkAsync(request, GetIpAddress(), GetUserAgent(), ct);
+        var result = (await _authService.VerifyMagicLinkAsync(request, GetIpAddress(), GetUserAgent(), ct)).WithoutJoinOffer();
         if (!result.IsSuccess && result.ErrorCode == "MFA_REQUIRED")
             return Ok(ApiResponse<object>.Ok(new MfaPendingResponse
             {
@@ -176,7 +176,7 @@ public class AuthController : ControllerBase
     [HttpPost("mfa/verify")]
     public async Task<IActionResult> VerifyMfa([FromBody] VerifyMfaRequest request, CancellationToken ct)
     {
-        var result = await _authService.VerifyMfaAsync(request, GetIpAddress(), GetUserAgent(), ct);
+        var result = (await _authService.VerifyMfaAsync(request, GetIpAddress(), GetUserAgent(), ct)).WithoutJoinOffer();
         if (!result.IsSuccess)
             return result.ErrorCode is "INVALID_MFA_CODE" or "INVALID_MFA_TOKEN" or "TOKEN_ALREADY_USED"
                 ? Unauthorized(ApiResponse<object>.Fail(result.ErrorCode, SignInMessages.ForApi(result.ErrorCode, result.Message)))
@@ -200,7 +200,7 @@ public class AuthController : ControllerBase
     [HttpPost("forced-change-password")]
     public async Task<IActionResult> ForcedChangePassword([FromBody] ForcedChangePasswordRequest request, CancellationToken ct)
     {
-        var result = await _authService.ForcedChangePasswordAsync(request, GetIpAddress(), GetUserAgent(), ct);
+        var result = (await _authService.ForcedChangePasswordAsync(request, GetIpAddress(), GetUserAgent(), ct)).WithoutJoinOffer();
         if (!result.IsSuccess && result.ErrorCode == "MFA_REQUIRED")
             return Ok(ApiResponse<object>.Ok(new MfaPendingResponse
             {

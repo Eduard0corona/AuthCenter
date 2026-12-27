@@ -1,0 +1,27 @@
+using Microsoft.Extensions.Options;
+
+namespace AuthCenter.Infrastructure.Settings;
+
+public sealed class OrganizationSettingsValidator : IValidateOptions<OrganizationSettings>
+{
+    public ValidateOptionsResult Validate(string? name, OrganizationSettings options)
+    {
+        var failures = new List<string>();
+        if (options.MaxPerPerson is < 1 or > 100)
+            failures.Add("Organizations:MaxPerPerson must be between 1 and 100.");
+        if (options.Enabled)
+        {
+            // Whoever creates an organization accepts these documents, so they have to exist.
+            if (string.IsNullOrWhiteSpace(options.TermsVersion))
+                failures.Add("Organizations:TermsVersion is required when organizations are enabled.");
+            if (!IsHttps(options.TermsUrl))
+                failures.Add("Organizations:TermsUrl must be an absolute https URL when organizations are enabled.");
+            if (!IsHttps(options.DataProcessingUrl))
+                failures.Add("Organizations:DataProcessingUrl must be an absolute https URL when organizations are enabled.");
+        }
+        return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
+    }
+
+    private static bool IsHttps(string? value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps;
+}

@@ -16,6 +16,7 @@ const totpForm = document.querySelector("#enroll-totp-form");
 const backupView = document.querySelector("#backup-codes-view");
 const passkeyEnrollView = document.querySelector("#enroll-passkey-view");
 const passwordChangeForm = document.querySelector("#password-change-form");
+const joinView = document.querySelector("#join-view");
 const consentView = document.querySelector("#consent");
 const registerForm = document.querySelector("#register-form");
 const registerSentView = document.querySelector("#register-sent-view");
@@ -44,6 +45,7 @@ let mfaMethod = "totp";
 let useBackupCode = false;
 let passwordChangeToken = "";
 let enrollmentToken = "";
+let joinToken = "";
 let themeCode = "";
 let leaving = false;
 let expiryTimer = 0;
@@ -85,7 +87,7 @@ function showView(view, focus) {
 }
 
 function backToLogin(text, type = "") {
-  mfaPendingToken = passwordChangeToken = enrollmentToken = "";
+  mfaPendingToken = passwordChangeToken = enrollmentToken = joinToken = "";
   pendingConsent = null;
   password.value = "";
   for (const form of [mfaForm, totpForm, passwordChangeForm, forgotForm, registerForm]) form.reset?.();
@@ -177,10 +179,11 @@ passwordChangeForm.addEventListener("submit", async event => {
   } catch (error) { handleSignInError(error); }
 });
 
-// Each interactive step either finishes the sign-in or asks for the next one (a second factor,
-// enrolling the factor the application requires, or a mandatory password change). Pending
-// tokens only live in this page's memory.
+// Each interactive step either finishes the sign-in or asks for the next one (joining the
+// application, a second factor, enrolling the factor the application requires, or a mandatory
+// password change). Pending tokens only live in this page's memory.
 async function continueSignIn(result) {
+  if (result.requiresJoin) return showJoin(result);
   if (result.requiresPasswordChange) {
     passwordChangeToken = result.passwordChangeToken;
     showView(passwordChangeForm);
@@ -193,6 +196,32 @@ async function continueSignIn(result) {
   setCsrf(result.csrfToken, result.user.id);
   await finishLogin();
 }
+
+// First visit of an existing account to an application it may join. Nothing is granted until the
+// person accepts and the rest of the sign-in is complete.
+function showJoin(result) {
+  joinToken = result.joinToken;
+  document.querySelector("#join-description").textContent =
+    `Vas a entrar a ${result.applicationName} con tu cuenta ${result.email}. Conocerá tu nombre y tu correo.`;
+  const accept = document.querySelector("#join-continue");
+  accept.disabled = false;
+  showView(joinView, accept);
+  expireStepAfter(result.expiresIn);
+  status(message, "");
+}
+
+document.querySelector("#join-continue").addEventListener("click", async event => {
+  const accept = event.currentTarget;
+  accept.disabled = true; // The offer works once: a double click must not spend it twice.
+  try {
+    const result = await api("/ui-api/session/join", { method: "POST", anyUser: true, body: JSON.stringify({ joinToken }) });
+    joinToken = "";
+    await continueSignIn(result);
+  } catch (error) {
+    accept.disabled = false;
+    handleSignInError(error);
+  }
+});
 
 const signInMessages = {
   INVALID_CREDENTIALS: "El correo o la contraseña no son correctos.",
@@ -213,6 +242,7 @@ const signInMessages = {
   INVALID_MFA_CODE: "El código no es válido. Revisa que la hora de tu dispositivo sea correcta e inténtalo de nuevo.",
   INVALID_MFA_TOKEN: "La verificación expiró. Inicia sesión de nuevo.",
   TOKEN_ALREADY_USED: "Este paso ya se usó. Inicia sesión de nuevo.",
+  INVALID_JOIN_TOKEN: "La solicitud expiró o ya se usó. Inicia sesión de nuevo.",
   INVALID_ENROLLMENT: "La configuración expiró. Inicia sesión de nuevo.",
   PASSKEY_CEREMONY_EXPIRED: "La operación con passkey expiró. Inténtalo de nuevo.",
   INVALID_PASSKEY_ASSERTION: "No pudimos verificar tu passkey. Inténtalo de nuevo.",
@@ -228,7 +258,7 @@ const signInMessages = {
 
 function handleSignInError(error) {
   if (error.status === 429) return status(message, "Demasiados intentos. Espera un momento e inténtalo de nuevo.", "error");
-  if (["INVALID_MFA_TOKEN", "TOKEN_ALREADY_USED", "INVALID_ENROLLMENT", "INVALID_FORCED_CHANGE_TOKEN"].includes(error.code))
+  if (["INVALID_MFA_TOKEN", "TOKEN_ALREADY_USED", "INVALID_ENROLLMENT", "INVALID_FORCED_CHANGE_TOKEN", "INVALID_JOIN_TOKEN"].includes(error.code))
     return backToLogin(signInMessages[error.code], "error");
   status(message, signInMessages[error.code] ?? error.message, "error");
 }
@@ -439,8 +469,7 @@ mfaForm.addEventListener("submit", async event => {
       })
     });
     mfaPendingToken = "";
-    setCsrf(result.csrfToken, result.user.id);
-    await finishLogin();
+    await continueSignIn(result);
   } catch (error) { handleSignInError(error); }
 });
 
@@ -472,6 +501,10 @@ totpForm.addEventListener("submit", async event => {
   try {
     const result = await api("/ui-api/session/mfa/enrollment/complete", { method: "POST", anyUser: true, body: JSON.stringify({ enrollmentToken, totpCode: code }) });
     enrollmentToken = "";
+    if (result.requiresJoin) {
+      document.querySelector("#totp-code").value = "";
+      return showJoin(result);
+    }
     setCsrf(result.csrfToken, result.user.id);
     showBackupCodes(result.backupCodes);
   } catch (error) {
@@ -673,6 +706,7 @@ const federationMessages = {
   FEDERATION_CANCELLED: "Cancelaste el inicio de sesión en tu organización.",
   FEDERATION_EMAIL_NOT_VERIFIED: "Tu organización no confirmó tu correo electrónico, así que no podemos vincular tu cuenta.",
   ACCOUNT_LINKING_REQUIRED: "Ya existe una cuenta con este correo. Inicia sesión con ella y vincula tu organización desde tu portal.",
+  REGISTRATION_CLOSED: "Esta aplicación no permite crear cuentas. Pide acceso a un administrador.",
   JIT_PROVISIONING_DISABLED: "Tu cuenta aún no está habilitada en esta aplicación. Solicita acceso a tu administrador.",
   ACCESS_DENIED: "No tienes acceso a esta aplicación.",
   USER_INACTIVE: "Tu cuenta está inactiva.",

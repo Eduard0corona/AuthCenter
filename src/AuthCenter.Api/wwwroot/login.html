@@ -68,6 +68,12 @@
         <div class="actions"><button type="submit">Enviar enlace</button><button class="secondary" type="button" data-back>Volver</button></div>
       </form>
 
+      <section id="join-view" class="stack" hidden data-view aria-labelledby="join-title">
+        <h2 id="join-title">Es tu primera vez aquí</h2>
+        <p id="join-description" class="muted"></p>
+        <div class="actions"><button id="join-continue" type="button">Continuar</button><button class="secondary" type="button" data-back>Cancelar</button></div>
+      </section>
+
       <form id="mfa-form" class="stack" novalidate hidden data-view method="post">
         <h2>Verificación en dos pasos</h2>
         <p id="mfa-description" class="muted">Introduce el código de 6 dígitos de tu app de autenticación.</p>

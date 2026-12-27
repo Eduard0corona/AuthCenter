@@ -76,6 +76,7 @@ try
     builder.Services.AddOptions<AdaptiveAuthenticationSettings>().ValidateOnStart();
     builder.Services.AddOptions<SamlSettings>().ValidateOnStart();
     builder.Services.AddOptions<SingleSignOnSettings>().ValidateOnStart();
+    builder.Services.AddOptions<OrganizationSettings>().ValidateOnStart();
 
     builder.Services.AddAuthentication(options =>
     {

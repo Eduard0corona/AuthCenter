@@ -43,6 +43,8 @@ public class AuthService : IAuthService
     private readonly IAuthenticationSessionIssuer _sessionIssuer;
     private readonly IAccessPolicyService _accessPolicies;
     private readonly IAuthenticationRiskService _authenticationRisk;
+    private readonly IApplicationJoinService _joins;
+    private readonly OrganizationSettings _organizations;
 
     public AuthService(
         UserManager<ApplicationUser> userManager,
@@ -67,7 +69,9 @@ public class AuthService : IAuthService
         ILogger<AuthService> logger,
         IAuthenticationSessionIssuer sessionIssuer,
         IAccessPolicyService accessPolicies,
-        IAuthenticationRiskService authenticationRisk)
+        IAuthenticationRiskService authenticationRisk,
+        IApplicationJoinService joins,
+        IOptions<OrganizationSettings> organizations)
     {
         _userManager = userManager;
         _signInManager = signInManager;
@@ -92,6 +96,8 @@ public class AuthService : IAuthService
         _sessionIssuer = sessionIssuer;
         _accessPolicies = accessPolicies;
         _authenticationRisk = authenticationRisk;
+        _joins = joins;
+        _organizations = organizations.Value;
     }
 
     public async Task<OperationResult<AuthResponse>> RegisterAsync(RegisterRequest request, string? ipAddress, string? userAgent, CancellationToken ct = default)
@@ -110,7 +116,7 @@ public class AuthService : IAuthService
         if (!settings.AllowPasswordLogin)
             return OperationResult<AuthResponse>.Failure("PASSWORD_LOGIN_DISABLED", "Password login is not allowed for this application.");
 
-        if (settings.RegistrationMode is ApplicationRegistrationMode.Closed or ApplicationRegistrationMode.InviteOnly)
+        if (settings.RegistrationMode is ApplicationRegistrationMode.Closed or ApplicationRegistrationMode.InviteOnly || _organizations.ClosesRegistration(appSystem.Code))
             return OperationResult<AuthResponse>.Failure("REGISTRATION_CLOSED", "Self-registration is not allowed for this application.");
 
         if (!IsEmailDomainAllowed(request.Email, settings.AllowedEmailDomains))
@@ -269,19 +275,15 @@ public class AuthService : IAuthService
             return OperationResult<AuthResponse>.Failure("EMAIL_NOT_CONFIRMED", "Please confirm your email before signing in.");
         }
 
-        var hasAccess = await _userAccessService.HasActiveAccessAsync(user.Id, appSystem.Id, ct);
-        if (!hasAccess)
+        if (await RequireAccessAsync(user, appSystem, AuthenticationContext.Password, ct) is { } notAdmitted)
         {
-            await _auditService.LogAsync("LOGIN_FAILED", user.Id, request.ApplicationCode, null, null, ipAddress, userAgent, new { reason = "NoAccess" }, ct);
-            return OperationResult<AuthResponse>.Failure("ACCESS_DENIED", "You do not have access to this application.");
+            if (notAdmitted.ErrorCode == "ACCESS_DENIED")
+                await _auditService.LogAsync("LOGIN_FAILED", user.Id, request.ApplicationCode, null, null, ipAddress, userAgent, new { reason = "NoAccess" }, ct);
+            return notAdmitted;
         }
 
         if (user.MustChangePassword)
-        {
-            var forcedToken = _tokenService.GenerateForcedChangePendingToken(user.Id, appSystem.Code);
-            await _auditService.LogAsync("PASSWORD_CHANGE_REQUIRED", user.Id, appSystem.Code, null, null, ipAddress, userAgent, ct: ct);
-            return OperationResult<AuthResponse>.Failure("PASSWORD_CHANGE_REQUIRED", forcedToken);
-        }
+            return await RequirePasswordChangeAsync(user, appSystem, ipAddress, userAgent, ct);
 
         var mfaResult = await RequireMfaIfNeededAsync(user.Id, appSystem, request.DeviceToken, ipAddress, userAgent, ct);
         if (mfaResult is not null)
@@ -451,7 +453,7 @@ public class AuthService : IAuthService
             }
             else
             {
-                if (settings.RegistrationMode is ApplicationRegistrationMode.Closed or ApplicationRegistrationMode.InviteOnly)
+                if (settings.RegistrationMode is ApplicationRegistrationMode.Closed or ApplicationRegistrationMode.InviteOnly || _organizations.ClosesRegistration(appSystem.Code))
                     return OperationResult<AuthResponse>.Failure("REGISTRATION_CLOSED", "Self-registration is not allowed for this application.");
 
                 var strategy = _db.Database.CreateExecutionStrategy();
@@ -594,9 +596,9 @@ public class AuthService : IAuthService
         if (appSystem is null || !appSystem.IsActive)
             return OperationResult<AuthResponse>.Failure("APP_NOT_FOUND", "Application not found or inactive.");
 
-        var hasAccess = await _userAccessService.HasActiveAccessAsync(user.Id, appSystem.Id, ct);
-        if (!hasAccess)
-            return OperationResult<AuthResponse>.Failure("ACCESS_DENIED", "You do not have access to this application.");
+        // The code is not checked yet, so an offer made here only vouches for the first factor.
+        if (await RequireAccessAsync(user, appSystem, FirstFactor(pending.PrimaryMethod), ct) is { } notAdmitted)
+            return notAdmitted;
 
         // The attempt is counted before the code is checked: counting a failure afterwards would let
         // parallel requests all read the same count and guess past the limit.
@@ -744,10 +746,11 @@ public class AuthService : IAuthService
         if (appSystem is null || !appSystem.IsActive)
             return OperationResult<AuthResponse>.Failure("APP_NOT_FOUND", "Application not found or inactive.");
 
-        if (!await _userAccessService.HasActiveAccessAsync(user.Id, appSystem.Id, ct))
+        if (await RequireAccessAsync(user, appSystem, authentication, ct) is { } notAdmitted)
         {
-            await _auditService.LogAsync("LOGIN_FAILED", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { reason = "NoAccess", method = "federated" }, ct);
-            return OperationResult<AuthResponse>.Failure("ACCESS_DENIED", "You do not have access to this application.");
+            if (notAdmitted.ErrorCode == "ACCESS_DENIED")
+                await _auditService.LogAsync("LOGIN_FAILED", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { reason = "NoAccess", method = "federated" }, ct);
+            return notAdmitted;
         }
 
         var primaryMethod = authentication.Methods.FirstOrDefault() ?? DomainConstants.AuthenticationMethods.Federated;
@@ -759,6 +762,64 @@ public class AuthService : IAuthService
 
         await _auditService.LogAsync("LOGIN_SUCCESS", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { method = "federated", amr = authentication.MethodsValue }, ct);
         return await BuildAuthResponseAsync(user, appSystem.Id, appSystem.Code, ipAddress, userAgent, null, authentication, ct);
+    }
+
+    public async Task<OperationResult<AuthResponse>> CompleteJoinAsync(string joinToken, string? ipAddress, string? userAgent, CancellationToken ct = default)
+    {
+        var offer = await _joins.AcceptAsync(joinToken, ct);
+        if (offer is null)
+            return OperationResult<AuthResponse>.Failure("INVALID_JOIN_TOKEN", "The offer to join expired or was already used. Sign in again.");
+
+        var user = await _userManager.FindByIdAsync(offer.UserId.ToString());
+        if (user is null || !user.IsActive || user.DeletedAt is not null)
+            return OperationResult<AuthResponse>.Failure("USER_INACTIVE", "User account is inactive.");
+
+        var appSystem = await _applicationService.GetByCodeWithSettingsAsync(offer.ApplicationCode, ct);
+        if (appSystem is null || !appSystem.IsActive)
+            return OperationResult<AuthResponse>.Failure("APP_NOT_FOUND", "Application not found or inactive.");
+
+        // Admitted by the acceptance just recorded, unless the person lost the right to join.
+        if (await RequireAccessAsync(user, appSystem, offer.Authentication, ct) is { } notAdmitted)
+            return notAdmitted;
+
+        // From here the sign-in continues where the offer stopped it, with the same demands: a
+        // temporary password is replaced by whoever used it, and the policy and MFA gate runs.
+        if (user.MustChangePassword && offer.Authentication.Methods.Contains(DomainConstants.AuthenticationMethods.Password))
+            return await RequirePasswordChangeAsync(user, appSystem, ipAddress, userAgent, ct);
+
+        var primaryMethod = offer.Authentication.Methods.FirstOrDefault() ?? DomainConstants.AuthenticationMethods.Password;
+        var gate = await RequireMfaIfNeededAsync(user.Id, appSystem, null, ipAddress, userAgent, ct, primaryMethod, offer.Authentication.Assurance);
+        if (gate is not null)
+            return gate;
+
+        await _userManager.RecordSignInAsync(_db, user, _dateTimeProvider.UtcNow, ct);
+
+        await _auditService.LogAsync("LOGIN_SUCCESS", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { joined = true, amr = offer.Authentication.MethodsValue }, ct);
+        return await BuildAuthResponseAsync(user, appSystem.Id, appSystem.Code, ipAddress, userAgent, null, offer.Authentication, ct);
+    }
+
+    /// <summary>
+    /// Null when the person is in. Otherwise the offer to join, whose token travels in the message as
+    /// <c>MFA_REQUIRED</c>'s does, or the denial when the application is not open to them.
+    /// </summary>
+    private async Task<OperationResult<AuthResponse>?> RequireAccessAsync(ApplicationUser user, ApplicationSystem appSystem, AuthenticationContext authentication, CancellationToken ct)
+    {
+        var join = await _joins.CheckAsync(user, appSystem, authentication, ct);
+        if (join.IsAdmitted)
+            return null;
+        return join.JoinToken is { } token
+            ? OperationResult<AuthResponse>.Failure("JOIN_REQUIRED", token)
+            : OperationResult<AuthResponse>.Failure("ACCESS_DENIED", "You do not have access to this application.");
+    }
+
+    private static AuthenticationContext FirstFactor(string? method) =>
+        new([method ?? DomainConstants.AuthenticationMethods.Password], AuthenticationAssuranceLevel.Password);
+
+    private async Task<OperationResult<AuthResponse>> RequirePasswordChangeAsync(ApplicationUser user, ApplicationSystem appSystem, string? ipAddress, string? userAgent, CancellationToken ct)
+    {
+        var forcedToken = _tokenService.GenerateForcedChangePendingToken(user.Id, appSystem.Code);
+        await _auditService.LogAsync("PASSWORD_CHANGE_REQUIRED", user.Id, appSystem.Code, null, null, ipAddress, userAgent, ct: ct);
+        return OperationResult<AuthResponse>.Failure("PASSWORD_CHANGE_REQUIRED", forcedToken);
     }
 
     public async Task<OperationResult<AuthResponse>> ForcedChangePasswordAsync(ForcedChangePasswordRequest request, string? ipAddress, string? userAgent, CancellationToken ct = default)
@@ -787,9 +848,8 @@ public class AuthService : IAuthService
         if (appSystem is null || !appSystem.IsActive)
             return OperationResult<AuthResponse>.Failure("APP_NOT_FOUND", "Application not found or inactive.");
 
-        var hasAccess = await _userAccessService.HasActiveAccessAsync(user.Id, appSystem.Id, ct);
-        if (!hasAccess)
-            return OperationResult<AuthResponse>.Failure("ACCESS_DENIED", "You do not have access to this application.");
+        if (await RequireAccessAsync(user, appSystem, AuthenticationContext.Password, ct) is { } notAdmitted)
+            return notAdmitted;
 
         var resetToken = await _userManager.GeneratePasswordResetTokenAsync(user);
         var resetResult = await _userManager.ResetPasswordAsync(user, resetToken, request.NewPassword);
@@ -1075,8 +1135,8 @@ public class AuthService : IAuthService
             return OperationResult.Success();
         }
 
-        var hasAccess = await _userAccessService.HasActiveAccessAsync(user.Id, appSystem.Id, ct);
-        if (!hasAccess)
+        // The link may also end in the offer to join, which is made when it is opened.
+        if (await RequireAccessAsync(user, appSystem, AuthenticationContext.OneTimeLink, ct) is { ErrorCode: "ACCESS_DENIED" })
         {
             await _auditService.LogAsync("MAGIC_LINK_NOOP", user.Id, request.ApplicationCode, null, null, ipAddress, null, new { reason = "NoAccess" }, ct);
             return OperationResult.Success();
@@ -1113,9 +1173,8 @@ public class AuthService : IAuthService
         if (appSystem is null || !appSystem.IsActive || appSystem.RegistrationSettings?.AllowMagicLink != true)
             return OperationResult<AuthResponse>.Failure("APP_NOT_FOUND", "Application not found or inactive.");
 
-        var hasAccess = await _userAccessService.HasActiveAccessAsync(user.Id, appSystem.Id, ct);
-        if (!hasAccess)
-            return OperationResult<AuthResponse>.Failure("ACCESS_DENIED", "You do not have access to this application.");
+        if (await RequireAccessAsync(user, appSystem, AuthenticationContext.OneTimeLink, ct) is { } notAdmitted)
+            return notAdmitted;
 
         var mfaResult = await RequireMfaIfNeededAsync(user.Id, appSystem, request.DeviceToken, ipAddress, userAgent, ct, DomainConstants.AuthenticationMethods.OneTimePassword);
         if (mfaResult is not null)
@@ -1250,22 +1309,24 @@ public class AuthService : IAuthService
         if (enrollment is null)
             return OperationResult<MfaEnrollmentResult>.Failure("INVALID_ENROLLMENT", "The enrollment expired or was already used. Sign in again.");
 
+        var user = await _userManager.FindByIdAsync(enrollment.UserId.ToString());
+        var appSystem = await _applicationService.GetByCodeWithSettingsAsync(enrollment.ApplicationCode, ct);
+        if (user is null || !user.IsActive || user.DeletedAt is not null || appSystem is null || !appSystem.IsActive)
+            return OperationResult<MfaEnrollmentResult>.Failure("USER_INACTIVE", "The account or the application is no longer active.");
+        // Before the factor is enabled: an answer other than a session would lose its backup codes.
+        if (await RequireAccessAsync(user, appSystem, FirstFactor(enrollment.PrimaryMethod), ct) is { } notAdmitted)
+            return OperationResult<MfaEnrollmentResult>.Failure(notAdmitted.ErrorCode!, notAdmitted.Message!);
+
         // A wrong code leaves the enrollment usable, so the user can type the next one.
         var enabled = await _mfaService.EnableTotpAsync(enrollment.UserId, new EnableMfaRequest { TotpCode = totpCode }, ct);
         if (!enabled.IsSuccess)
             return OperationResult<MfaEnrollmentResult>.Failure(enabled.ErrorCode!, enabled.Message!);
         await _transientState.TakeAsync(EnrollmentPurpose, enrollmentToken, ct);
 
-        var user = await _userManager.FindByIdAsync(enrollment.UserId.ToString());
-        var appSystem = await _applicationService.GetByCodeWithSettingsAsync(enrollment.ApplicationCode, ct);
-        if (user is null || !user.IsActive || user.DeletedAt is not null || appSystem is null || !appSystem.IsActive)
-            return OperationResult<MfaEnrollmentResult>.Failure("USER_INACTIVE", "The account or the application is no longer active.");
         await _auditService.LogAsync("MFA_ENROLLED_AT_SIGN_IN", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { method = "totp" }, ct);
         await _emailService.SendSecurityNoticeAsync(user.Email!, user.FullName, "Two-step verification enabled",
             "An authenticator app was set up for your account while signing in.", ct);
 
-        if (!await _userAccessService.HasActiveAccessAsync(user.Id, appSystem.Id, ct))
-            return OperationResult<MfaEnrollmentResult>.Failure("ACCESS_DENIED", "You do not have access to this application.");
         // The new authenticator just proved the second factor.
         var gate = await RequireMfaIfNeededAsync(user.Id, appSystem, null, ipAddress, userAgent, ct, enrollment.PrimaryMethod, AuthenticationAssuranceLevel.Mfa);
         if (gate is not null)
