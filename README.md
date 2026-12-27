@@ -360,7 +360,8 @@ seed and key rotation, SDK publishing, outbound email, registering Paquetenvia w
 | `/login` | Hosted sign-in with application branding: password, passkeys (with or without the email), emailed sign-in links, forgotten password, enterprise federation, the second factor (authenticator, emailed code or backup code) and, when the application requires a factor the user lacks, its guided enrollment (authenticator with QR code and backup codes, or a passkey); OAuth consent and step-up; an authorization request that expires tells the user to go back to the application |
 | `/portal` | Account portal: password, two-step verification (authenticator or email, backup codes), passkeys, sessions and trusted devices, applications (**Abrir** signs in to a SAML application that accepts sign-ins started by AuthCenter; access requests with their status), approvals for application owners (access requests and access reviews), linked identity providers (link an organization's provider, unlink), consent grants, email change and account deletion. Sensitive changes ask for the password or a passkey again |
 | `/reset-password`, `/accept-invitation`, `/confirm-email`, `/confirm-email-change`, `/magic-link` | Pages the links in AuthCenter's emails open when `ActionLinks` point at AuthCenter. The single-use token leaves the address bar at once, the pages send no referrer and each action needs a click |
-| `/admin-v2/` | Administrative console: directory and profile schema, applications (with their owners), OAuth clients and API catalog, SAML applications, lifecycle, federation, roles, permissions and access policies, access governance (requests, reviews, separation of duties), System Log and Event Hooks. `/admin` redirects here |
+| `/admin-v2/` | Administrative console: directory and profile schema, applications (with their owners), OAuth clients and API catalog, SAML applications, lifecycle, federation, roles, permissions and access policies, access governance (requests, reviews, separation of duties), System Log and Event Hooks, and the organizations that manage themselves (**Empresas**). `/admin` redirects here |
+| `/empresas/` | Organizations panel: whoever signs in sees only their own organizations, their team and their status. Creating an account and an organization is offered only while self-service is on (see [Organizations](#organizations)) |
 
 These pages use a server-issued encrypted cookie; bearer tokens and refresh tokens are never
 written to browser storage. Cookie-authenticated writes require the `X-AuthCenter-CSRF` double-
@@ -488,7 +489,7 @@ persisted before tokens are issued.
 | DELETE | `/api/auth/trusted-devices` | Remove every trusted device |
 | POST | `/api/auth/email-change/request` | Request an email change (the current address is warned; the link names the account) |
 | POST | `/api/auth/email-change/confirm` | Confirm an email change (the previous address is told) |
-| DELETE | `/api/auth/account` | Delete the current user's account |
+| DELETE | `/api/auth/account` | Delete the current user's account. The only administrator of an active organization gets `409 SOLE_ORGANIZATION_ADMINISTRATOR`, with those organizations in the details: they appoint another one or close it first |
 
 ### OAuth 2.0 / OpenID Connect provider
 
@@ -609,11 +610,53 @@ before the link is followed.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/applications` | List all applications |
+| GET | `/api/applications` | List all applications, optionally only those of one organization (`organizationId`) |
 | POST | `/api/applications` | Create application |
 | PUT | `/api/applications/{id}` | Update application |
 | PATCH | `/api/applications/{id}/activate` | Activate |
 | PATCH | `/api/applications/{id}/deactivate` | Deactivate |
+
+An application may belong to an organization (`organizationId`). The console and SCIM only read such
+an application and everything that hangs from it (clients, roles, access, policies, hooks...): a
+change answers `409 EXTERNAL_APPLICATION_READ_ONLY`. Suspending or closing the organization is what
+turns its applications off.
+
+### Organizations
+
+An organization is a company that manages its own team. It arrives **switched off**: while
+`Organizations:Enabled` is `false` nobody new registers in the panel or creates an organization, and
+those that exist keep working. [OPS-19](docs/operations/OWNER-ACTIONS.md) tells how to deploy it and
+what to have ready before switching it on.
+
+The panel's API only accepts a session of the panel (application `AUTHCENTER_ORGANIZATIONS`), and
+reads who belongs to the organization in every request. One that is not the person's answers as if it
+did not exist.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/organizations` | The person's organizations, and whether they can create one |
+| POST | `/api/organizations` | Create an organization and become its administrator |
+| GET | `/api/organizations/{id}` | Read an organization |
+| GET | `/api/organizations/{id}/members` | List its team |
+| PUT | `/api/organizations/{id}/members/{userId}` | Change what a member can do (`organization.member.change` proof) |
+| DELETE | `/api/organizations/{id}/members/{userId}` | Remove a member (`organization.member.change` proof) |
+| POST | `/api/organizations/{id}/close` | Close the organization (`organization.close` proof) |
+
+AuthCenter's administrators use another API, with `AUTHCENTER_ORGANIZATIONS_READ` and
+`AUTHCENTER_ORGANIZATIONS_WRITE`. Its changes need a reason and an `admin.organization.change` proof:
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/organization-administration` | Search organizations by name, member email or status, or those left without an administrator |
+| GET | `/api/organization-administration/{id}` | Read one with its team and applications |
+| POST | `/api/organization-administration/{id}/suspend` | Suspend it: its applications stop working and its panel becomes read-only |
+| POST | `/api/organization-administration/{id}/reactivate` | Reactivate it, with the applications the suspension turned off |
+| POST | `/api/organization-administration/{id}/reopen` | Recover a closed one |
+| POST | `/api/organization-administration/{id}/administrators` | Appoint an administrator, by the email of an existing account |
+
+Someone with an account but without access to the panel is asked before joining it: signing in answers
+`requiresJoin`, and `POST /ui-api/session/join` accepts (see
+[docs/authentication-flow.md](docs/authentication-flow.md)).
 
 ### Users
 
@@ -1043,7 +1086,7 @@ curl -X POST https://localhost:7001/api/auth/google \
 ### Default Seed Data
 
 The `AUTHCENTER` application is seeded automatically with:
-- **SuperAdmin** role (all permissions)
+- **SuperAdmin** role (all permissions; the only one that receives `AUTHCENTER_ORGANIZATIONS_READ` and `AUTHCENTER_ORGANIZATIONS_WRITE`)
 - **Admin** role: manages users, groups, access policies, the profile schema and access governance;
   reads applications, roles, permissions, the System Log, event hooks, federation and provisioning tokens
 - All permissions enumerated under `AUTHCENTER_*`. Event hooks, federation and provisioning have
@@ -1051,6 +1094,8 @@ The `AUTHCENTER` application is seeded automatically with:
   permissions; roles that held `AUTHCENTER_APPLICATIONS_*` before them received them on upgrade. SAML applications have
   `AUTHCENTER_SAML_APPS_*`, received on upgrade by the roles that held `AUTHCENTER_OAUTH_CLIENTS_*`;
   access governance has `AUTHCENTER_GOVERNANCE_*`, received by the roles that held `AUTHCENTER_USERS_*`
+
+The application of the organizations panel, `AUTHCENTER_ORGANIZATIONS`, is registered too, without roles or permissions.
 
 ## Running Tests
 
