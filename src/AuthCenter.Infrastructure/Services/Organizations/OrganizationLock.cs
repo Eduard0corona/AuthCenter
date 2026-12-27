@@ -1,0 +1,23 @@
+using AuthCenter.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace AuthCenter.Infrastructure.Services.Organizations;
+
+/// <summary>
+/// Serializes the changes that depend on what else an organization, or a person, has: one at a time
+/// until the caller's transaction ends. Whoever needs several organizations takes them in order of
+/// id, after <see cref="SuperAdminInvariantLock"/>.
+/// </summary>
+public static class OrganizationLock
+{
+    public static Task AcquireAsync(AuthCenterDbContext db, Guid organizationId, CancellationToken ct = default) =>
+        AcquireAsync(db, $"AuthCenter.Organization.{organizationId:N}", ct);
+
+    /// <summary>For what is counted per person: the organizations they create.</summary>
+    public static Task AcquireForPersonAsync(AuthCenterDbContext db, Guid userId, CancellationToken ct = default) =>
+        AcquireAsync(db, $"AuthCenter.OrganizationsOfPerson.{userId:N}", ct);
+
+    private static Task AcquireAsync(AuthCenterDbContext db, string resource, CancellationToken ct) => db.Database.IsRelational()
+        ? db.Database.ExecuteSqlAsync($"DECLARE @result int; EXEC @result = sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 30000; IF @result < 0 THROW 51000, 'Could not acquire the organization lock.', 1;", ct)
+        : Task.CompletedTask;
+}
