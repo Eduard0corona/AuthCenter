@@ -1,0 +1,37 @@
+using System.Security.Claims;
+using AuthCenter.Domain.Constants;
+using AuthCenter.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace AuthCenter.Api.Authorization;
+
+/// <summary>
+/// Decides whether a first-party credential (the hosted-login cookie or a first-party access token)
+/// still stands for its session. A browser keeps one session, and its sid, while the person signs in
+/// to one application after another, but each credential carries the application, roles and permissions
+/// of the sign-in that issued it. Withdrawing access ends the sessions last used for that application,
+/// so a credential from before the session's latest sign-in must not outlive that sign-in: nothing
+/// would end it when the access it describes is withdrawn.
+/// </summary>
+public static class FirstPartySessionCheck
+{
+    public static async Task<bool> IsCurrentAsync(HttpContext http, ClaimsPrincipal? principal, DateTimeOffset? issuedAt)
+    {
+        if (principal is null || SessionClaims.UserId(principal) is not { } userId || SessionClaims.SessionId(principal) is not { } sessionId)
+            return false;
+
+        var db = http.RequestServices.GetRequiredService<AuthCenterDbContext>();
+        var now = DateTime.UtcNow;
+        var session = await db.RefreshTokens.AsNoTracking()
+            .Where(token => token.Id == sessionId && token.UserId == userId && token.RevokedAt == null &&
+                token.ExpiresAt > now && token.User.IsActive)
+            .Select(token => new { token.ApplicationCode, AuthenticatedAt = token.AuthenticatedAt ?? token.CreatedAt })
+            .FirstOrDefaultAsync(http.RequestAborted);
+
+        // The application tells apart sign-ins of the same second, the precision of an issue time; the
+        // time tells apart two sign-ins to the same application with another one between them.
+        return session is not null &&
+            principal.HasClaim(DomainConstants.Claims.Applications, session.ApplicationCode) &&
+            issuedAt?.ToUnixTimeSeconds() >= new DateTimeOffset(DateTime.SpecifyKind(session.AuthenticatedAt, DateTimeKind.Utc)).ToUnixTimeSeconds();
+    }
+}

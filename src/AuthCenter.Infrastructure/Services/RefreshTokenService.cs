@@ -73,6 +73,8 @@ public class RefreshTokenService : IRefreshTokenService
 
         // The same account re-authenticated (prompt=login, max_age, step-up): the session and its
         // sid stay, and the latest authentication defines auth_time, amr and acr from now on.
+        // The credentials of the earlier sign-ins end here: FirstPartySessionCheck refuses those issued for
+        // another application or before AuthenticatedAt, which revoking by ApplicationCode no longer reaches.
         current.AuthenticatedAt = fresh.AuthenticatedAt;
         current.AuthenticationMethods = fresh.AuthenticationMethods;
         current.AssuranceLevel = fresh.AssuranceLevel;
