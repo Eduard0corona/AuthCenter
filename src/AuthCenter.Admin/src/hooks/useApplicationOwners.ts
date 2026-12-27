@@ -14,8 +14,8 @@ export function useApplicationOwners(enabled = true) {
   return {
     /** Until it ends, a record that cannot be changed looks as if it could. */
     loading: applications.isLoading,
-    /** It could not be known, and nothing read before tells. */
-    failed: applications.isError && !applications.data,
+    /** It could not be known, and nothing read before tells. Not for who may not know: another page may have asked. */
+    failed: canRead && applications.isError && !applications.data,
     retry: () => void applications.refetch(),
     ownerOf,
     /** Whether to offer changes to what hangs from an application: not until it is known to be internal. */
