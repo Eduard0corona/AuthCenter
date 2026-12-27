@@ -85,7 +85,7 @@ export default function SodRuleEditorPage({ create = false }: { create?: boolean
   return <>
     <Breadcrumbs items={[{ label: "Segregación de funciones", to: "/sod-rules" }, { label: title }]} />
     <PageHeader eyebrow="Gobierno" title={title} description="Nadie podrá tener a la vez los dos roles, directamente o por sus grupos. Quien ya los tiene aparece en la lista de violaciones." actions={<>{create ? null : <HistoryLink entityName="SeparationOfDutiesRule" entityId={ruleId} />}<Link className="button button--secondary" to="/sod-rules">Volver al listado</Link></>} />
-    <ExternalApplicationNotice owner={owners.ownerOf(current?.firstRole.applicationSystemId) ?? owners.ownerOf(current?.secondRole.applicationSystemId)} />
+    {current ? [current.firstRole, current.secondRole].map((role) => <ExternalApplicationNotice key={role.id} owner={owners.ownerOf(role.applicationSystemId)} subject={`La aplicación del rol «${role.name}»`} />) : null}
     {mayWrite && owners.failed ? <OwnersUnavailable onRetry={owners.retry} /> : null}
     {feedback ? <p className="alert alert--success" role="status">{feedback}</p> : null}
     <SaveError error={save.error} messages={governanceMessages} onReload={() => { save.reset(); void rule.refetch(); }} />

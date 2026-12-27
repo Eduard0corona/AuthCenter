@@ -110,6 +110,7 @@ const MESSAGES: Record<string, string> = {
   ORGANIZATION_STATE_INVALID: "La empresa cambió de estado, así que no se hizo el cambio.",
   USER_NOT_ELIGIBLE: "Esa persona no puede administrar la empresa: necesita una cuenta de AuthCenter activa y con el correo confirmado. Revisa el correo o pídele que se registre y lo confirme.",
   USER_ALREADY_ADMINISTRATOR: "Esa persona ya es administradora de la empresa.",
+  PANEL_ACCESS_WITHDRAWN: "A esa persona se le retiró el acceso al panel de empresas, así que no podría entrar. Devuélveselo en su página de usuario y vuelve a nombrarla.",
   ACCOUNT_LOCKED: "Hubo demasiados intentos fallidos. Espera unos minutos y vuelve a intentarlo.",
   REAUTHENTICATION_REQUIRED: "La confirmación caducó. Escribe tu contraseña otra vez.",
   RATE_LIMIT_EXCEEDED: "Hay demasiadas solicitudes. Espera un momento e inténtalo de nuevo.",

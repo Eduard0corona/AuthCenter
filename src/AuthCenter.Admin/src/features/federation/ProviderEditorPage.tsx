@@ -9,7 +9,7 @@ import { errorMessage } from "../../api/errors";
 import type { ApplicationSummary, DirectoryGroupSummary, FederationConnectionTest, FederationProvider, FederationServiceProvider } from "../../api/types";
 import { useSession } from "../../auth/session";
 import { Breadcrumbs } from "../../components/Breadcrumbs";
-import { ExternalApplicationNotice } from "../../components/ExternalApplicationNotice";
+import { ExternalApplicationNotice, OwnersUnavailable } from "../../components/ExternalApplicationNotice";
 import { HistoryLink } from "../../components/HistoryLink";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
@@ -51,7 +51,8 @@ export default function ProviderEditorPage({ create = false }: { create?: boolea
   const current = providers.data?.find((provider) => provider.id === providerId);
   const owners = useApplicationOwners(!create);
   const owner = owners.ownerOf(current?.applicationSystemId);
-  const canWrite = permissions.has("AUTHCENTER_FEDERATION_WRITE") && !owner;
+  const mayWrite = permissions.has("AUTHCENTER_FEDERATION_WRITE");
+  const canWrite = mayWrite && owners.mayChange(current?.applicationSystemId);
   const form = useForm<FederationProviderFormValues>({ resolver: zodResolver(federationProviderSchema), defaultValues: { ...federationProviderDefaults(), applicationSystemId: params.get("applicationId") ?? "" } });
   const { reset } = form;
   useEffect(() => { if (current) reset(federationProviderFromResponse(current)); }, [current, reset]);
@@ -93,8 +94,9 @@ export default function ProviderEditorPage({ create = false }: { create?: boolea
 
   return <>
     <Breadcrumbs items={[{ label: "Federación", to: backTo }, { label: title }]} />
-    <PageHeader eyebrow={create ? "Alta" : current?.protocol === "Saml2" ? "SAML 2.0" : "OpenID Connect"} title={title} description={create ? "Registra un IdP corporativo. Los secretos y certificados se almacenan protegidos y nunca se devuelven." : canWrite ? "Cada cambio requiere reautenticación. El client secret y el certificado solo se reemplazan si escribes uno nuevo." : "Consulta la configuración del proveedor. No tienes permisos de escritura."} actions={<>{create ? null : <HistoryLink entityName="FederationProvider" entityId={providerId} />}<Link className="button button--secondary" to={backTo}>Volver a federación</Link></>} />
+    <PageHeader eyebrow={create ? "Alta" : current?.protocol === "Saml2" ? "SAML 2.0" : "OpenID Connect"} title={title} description={create ? "Registra un IdP corporativo. Los secretos y certificados se almacenan protegidos y nunca se devuelven." : canWrite ? "Cada cambio requiere reautenticación. El client secret y el certificado solo se reemplazan si escribes uno nuevo." : `Consulta la configuración del proveedor.${mayWrite ? "" : " No tienes permisos de escritura."}`} actions={<>{create ? null : <HistoryLink entityName="FederationProvider" entityId={providerId} />}<Link className="button button--secondary" to={backTo}>Volver a federación</Link></>} />
     <ExternalApplicationNotice owner={owner} />
+    {mayWrite && owners.failed ? <OwnersUnavailable onRetry={owners.retry} /> : null}
     {feedback ? <p className="alert alert--success" role="status">{feedback}</p> : null}
     {conflict ? <p className="alert alert--error" role="alert">El proveedor cambió desde que lo cargaste. Recarga para ver la versión vigente antes de volver a guardar. <button className="button button--small button--secondary" type="button" onClick={() => { save.reset(); void providers.refetch(); }}>Recargar</button></p> : null}
     {actionError ? <p className="alert alert--error" role="alert">{errorMessage(actionError)}</p> : null}

@@ -281,8 +281,13 @@ test("appoints an administrator and explains when the account is not eligible", 
   await confirm(dialog, "Nombrar", { email: "nadie@acme.test", reason: "Se quedó sola." });
   await expect(dialog.getByRole("alert")).toContainText("una cuenta de AuthCenter activa y con el correo confirmado");
   await expect(dialog.getByRole("alert")).not.toContainText("English");
+  // Without scrolling: on a phone it is below the fields.
+  await expect(dialog.getByRole("alert")).toBeInViewport({ ratio: 1 });
   await expect(dialog.getByLabel("Correo de la persona")).toHaveValue("nadie@acme.test");
   await expect(dialog.getByLabel("Motivo")).toHaveValue("Se quedó sola.");
+  api.refuseWith = "PANEL_ACCESS_WITHDRAWN";
+  await confirm(dialog, "Nombrar", { email: "eva.nueva@acme.test", reason: "Se quedó sola." });
+  await expect(dialog.getByRole("alert")).toContainText("se le retiró el acceso al panel de empresas");
 
   await confirm(dialog, "Nombrar", { email: " eva.nueva@acme.test ", reason: "Se quedó sola." });
   await expect(dialog).toBeHidden();
@@ -290,6 +295,51 @@ test("appoints an administrator and explains when the account is not eligible", 
   await expect(page.getByRole("table", { name: "Equipo" })).toContainText("Eva Nueva");
   await expect(page.getByText("Nadie puede administrar esta empresa")).toHaveCount(0);
   expect(api.changes.at(-1)).toEqual({ action: "administrators", body: { email: "eva.nueva@acme.test", reason: "Se quedó sola." }, proof: "single-use-proof" });
+});
+
+test("until the current version is read no action is offered, and a failed read says so", async ({ page }) => {
+  const api = await openConsole(page, `/organizations/${acmeId}`);
+  api.refuseWith = "ORGANIZATION_STATE_INVALID";
+  await page.getByRole("button", { name: "Suspender" }).click();
+  await confirm(page.getByRole("dialog"), "Suspender", { reason: "Impago." });
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("cambió mientras la veías");
+  for (const name of ["Suspender", "Nombrar administrador"]) await expect(page.getByRole("button", { name })).toBeDisabled();
+
+  let failing = true;
+  await page.route(`**/api/organization-administration/${acmeId}`, (route) => failing ? json(route, refusal("RATE_LIMIT_EXCEEDED"), 429) : route.fallback());
+  await alert.getByRole("button", { name: "Cargar la versión actual" }).click();
+  await expect(alert).toContainText("Hay demasiadas solicitudes");
+  await expect(page.getByRole("button", { name: "Suspender" })).toBeDisabled();
+  await expectAccessible(page);
+
+  failing = false;
+  await alert.getByRole("button", { name: "Cargar la versión actual" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Ya ves la versión actual" })).toBeFocused();
+  await expect(alert).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Suspender" })).toBeEnabled();
+});
+
+test("the history of an organization tells where the changes of its team are", async ({ page }) => {
+  await openConsole(page, `/organizations/${acmeId}`);
+  await expect(page.getByRole("link", { name: "Ver historial de su estado" })).toHaveAttribute("href", `/admin-v2/system-log?entity=Organization&entityId=${acmeId}`);
+  await expect(page.getByRole("link", { name: "Ver cambios en los equipos de todas las empresas" })).toHaveAttribute("href", "/admin-v2/system-log?entity=OrganizationMember");
+  await expect(page.getByRole("link", { name: "Ver historial", exact: true })).toHaveCount(0);
+});
+
+test("a filter whose organizations could not be read does not say that the chosen one does not exist", async ({ page }) => {
+  await openConsole(page, "/");
+  await page.route((url) => url.pathname === "/api/organization-administration", (route) => json(route, refusal("FORBIDDEN"), 403));
+  await page.goto(`/admin-v2/applications?organizationId=${acmeId}`);
+  const filter = page.getByRole("combobox", { name: "Empresa" });
+  await expect(filter.getByRole("option", { selected: true })).toHaveText("No pudimos cargar las empresas");
+  await expect(filter).toHaveValue(acmeId);
+});
+
+test("the policies of an external application are only consulted", async ({ page }) => {
+  await openConsole(page, "/access-policies");
+  await expect(page.getByRole("row", { name: /Tienda Acme/ }).getByRole("link")).toHaveText("Consultar");
+  await expect(page.getByRole("row", { name: /TIENDITAPP/ }).getByRole("link")).toHaveText("Administrar política");
 });
 
 test("hides the section without its permission, and the actions without the write one", async ({ page }, testInfo) => {
@@ -405,6 +455,8 @@ test("what hangs from an external application is read-only too", async ({ page }
     await expect(page.getByText(notice, { exact: true }), path).toBeVisible();
     await expect(page.getByRole("button", { name: /Guardar|Desactivar|Activar|Rotar|Revocar|Eliminar|Editar|Verificar|Publicar|Agregar|Quitar|Nueva|Crear/ }).and(page.locator(":enabled")), path).toHaveCount(0);
     await expect(page.getByRole("link", { name: /^Nuevo|Editar/ }), path).toHaveCount(0);
+    // It is not their permissions that are missing.
+    if (/event-hooks|providers/.test(path)) await expect(page.getByText(/No tienes permisos de escritura|Tu acceso es de sólo lectura/), path).toHaveCount(0);
     await expectNoAxeViolations(page);
     // Every panel of the page read its answer: none of them replaced the page with an error.
     await page.waitForLoadState("networkidle");
@@ -415,10 +467,16 @@ test("what hangs from an external application is read-only too", async ({ page }
 test("access to an external application stays as it is and is not offered", async ({ page }) => {
   await openConsole(page, "/");
   const id = "66666666-6666-4666-8666-666666666666";
+  const pendingApplication = { ...externalApplication, id: "88888888-8888-4888-8888-888888888888", code: "ACME-CRM", name: "CRM Acme" };
+  const internalPending = { ...internalApplication, id: "99999999-9999-4999-8999-999999999999", code: "BLOG", name: "Blog" };
+  await page.route((url) => url.pathname === "/api/applications", (route) => json(route, paged([internalApplication, internalPending, externalApplication, pendingApplication])));
+  const assignment = (application: { id: string; code: string; name: string }, directAccessStatus: "Active" | "Pending") => ({
+    applicationId: application.id, applicationCode: application.code, applicationName: application.name, isApplicationActive: true, isDirect: true, directAccessStatus, isEffective: directAccessStatus === "Active", inheritedFromGroups: []
+  });
   const user = {
     id, fullName: "Ana Ruiz", email: "ana@acme.test", pictureUrl: null, isActive: true, isExternalUser: false, hasLocalPassword: true, mustChangePassword: false, mfaEnabled: false, createdAt: "2026-08-11T00:00:00Z", lastLoginAt: null,
     roles: ["Cajero"], applications: ["ACME-SHOP"], applicationAccesses: [], groupMemberships: [], version: 1,
-    applicationAssignments: [{ applicationId: externalId, applicationCode: "ACME-SHOP", applicationName: "Tienda Acme", isApplicationActive: true, isDirect: true, directAccessStatus: "Active", isEffective: true, inheritedFromGroups: [] }],
+    applicationAssignments: [assignment(externalApplication, "Active"), assignment(pendingApplication, "Pending"), assignment(internalPending, "Pending")],
     roleAssignments: [{ roleId: externalRole.id, roleName: "Cajero", applicationId: externalId, applicationCode: "ACME-SHOP", isRoleActive: true, isSystemRole: false, isDirect: true, isEffective: true, inheritedFromGroups: [] }]
   };
   let saved: unknown;
@@ -431,17 +489,33 @@ test("access to an external application stays as it is and is not offered", asyn
     await expect(page.getByRole("checkbox", { name })).toBeChecked();
     await expect(page.getByRole("checkbox", { name })).toBeDisabled();
   }
+  // Who waits to enter is decided by the organization's team.
+  const pending = (name: string) => page.locator(".assignment-item").filter({ hasText: name });
+  await expect(pending("CRM Acme")).toBeVisible();
+  await expect(pending("CRM Acme").getByRole("button")).toHaveCount(0);
+  await expect(pending("Blog").getByRole("button")).toHaveText(["Aprobar", "Revocar"]);
   // What it has there goes back unchanged: the server refuses anything else.
   await page.getByRole("checkbox", { name: /Tiendit/ }).check();
   await page.getByRole("button", { name: "Guardar acceso directo" }).click();
   await expect(page.getByText("acceso directo", { exact: false }).first()).toBeVisible();
   await expect.poll(() => saved).toEqual({ applicationSystemIds: [externalId, applicationId], roleIds: [externalRole.id] });
 
-  const group = { id, name: "Ventas", description: null, isActive: true, createdAt: "2026-08-11T00:00:00Z", updatedAt: null, memberCount: 0, applications: [], roles: [], version: 1 };
+  const group = {
+    id, name: "Ventas", description: null, isActive: true, createdAt: "2026-08-11T00:00:00Z", updatedAt: null, memberCount: 0, version: 1,
+    applications: [{ id: externalId, code: "ACME-SHOP", name: "Tienda Acme", isActive: true }], roles: [{ id: externalRole.id, name: "Cajero", applicationSystemId: externalId, isActive: true }]
+  };
+  saved = undefined;
   await page.route(`**/api/groups/${id}`, (route) => json(route, group));
+  await page.route(`**/api/groups/${id}/access`, (route) => { saved = route.request().postDataJSON(); return json(route, group); });
   await page.goto(`/admin-v2/groups/${id}`);
-  await expect(page.getByRole("checkbox", { name: /Tiendit/ })).toBeEnabled();
-  await expect(page.getByRole("checkbox", { name: /Acme|Cajero/ })).toHaveCount(0);
+  for (const name of [/Tienda Acme.*Empresa: Acme/, /Cajero/]) {
+    await expect(page.getByRole("checkbox", { name })).toBeChecked();
+    await expect(page.getByRole("checkbox", { name })).toBeDisabled();
+  }
+  await expect(page.getByRole("checkbox", { name: /CRM Acme/ })).toHaveCount(0);
+  await page.getByRole("checkbox", { name: /Tiendit/ }).check();
+  await page.getByRole("button", { name: "Guardar acceso heredado" }).click();
+  await expect.poll(() => saved).toEqual({ applicationSystemIds: [externalId, applicationId], roleIds: [externalRole.id] });
 });
 
 /** The list of applications, held or refused until the test decides: it says who owns each one. */
@@ -456,6 +530,69 @@ async function holdApplications(page: Page) {
 }
 
 const ownersUnknown = "No pudimos comprobar qué aplicaciones son de una empresa";
+
+test("nothing external can be changed while it is not known whose it is", async ({ page }) => {
+  await openConsole(page, "/");
+  const id = "55555555-5555-4555-8555-555555555555";
+  const common = { id, applicationSystemId: externalId, applicationCode: "ACME-SHOP", applicationName: "Tienda Acme", name: "De Acme", description: null, isActive: true, createdAt: "2026-08-11T00:00:00Z", updatedAt: null, version: 1 };
+  const provider = { ...common, protocol: "Oidc", issuer: "https://login.acme.test", discoveryEndpoint: null, clientId: "acme", oidcCallbackUrl: null, hasClientSecret: true, samlSingleSignOnUrl: null, samlSigningCertificateThumbprint: null, jitProvisioningEnabled: false, accountLinkingMode: "Disabled" };
+  const answers: Record<string, unknown> = {
+    [`/api/event-hooks/${id}`]: { ...common, url: "https://hooks.acme.test", eventTypes: ["USER_CREATED"], isVerified: true, verifiedAt: null, previousSecretExpiresAt: null },
+    "/api/event-hooks/event-types": [{ type: "USER_CREATED", category: "users" }],
+    "/api/federation/providers": [provider],
+    "/api/federation/routing-rules": [], "/api/profile-schema": [],
+    [`/api/users/${id}`]: {
+      id, fullName: "Ana Ruiz", email: "ana@acme.test", pictureUrl: null, isActive: true, isExternalUser: false, hasLocalPassword: true, mustChangePassword: false, mfaEnabled: false, createdAt: "2026-08-11T00:00:00Z", lastLoginAt: null,
+      roles: [], applications: [], applicationAccesses: [], groupMemberships: [], version: 1, roleAssignments: [],
+      applicationAssignments: [{ applicationId: externalId, applicationCode: "ACME-SHOP", applicationName: "Tienda Acme", isApplicationActive: true, isDirect: true, directAccessStatus: "Pending", isEffective: false, inheritedFromGroups: [] }]
+    },
+    [`/api/users/${id}/profile`]: { userId: id, isValid: true, missingRequiredAttributes: [], attributes: [] },
+    [`/api/groups/${id}`]: { ...common, name: "Ventas", memberCount: 0, applications: [{ id: externalId, code: "ACME-SHOP", name: "Tienda Acme", isActive: true }], roles: [] }
+  };
+  await page.route((url) => url.pathname in answers, (route) => json(route, answers[new URL(route.request().url()).pathname]));
+
+  const pages: [path: string, shown: string | RegExp, writes: RegExp][] = [
+    [`/event-hooks/${id}`, "Destino", /Guardar|Verificar|Rotar/],
+    [`/federation/providers/${id}`, "Identidad", /Guardar|Eliminar|Verificar y/],
+    [`/federation?applicationId=${externalId}`, "Routing rules", /Nueva regla|orden|Editar|Eliminar/],
+    [`/users/${id}`, "Accesos pendientes", /Aprobar|Revocar|Guardar acceso/],
+    [`/groups/${id}`, "Acceso heredado", /Guardar acceso/]
+  ];
+  for (const [path, shown, writes] of pages) {
+    const applications = await holdApplications(page);
+    await page.goto(`/admin-v2${path}`);
+    const offered = page.getByRole("button", { name: writes }).and(page.locator(":enabled"));
+    await expect(page.locator("main")).not.toBeEmpty();
+    await expect(offered, path).toHaveCount(0);
+    applications.answer(403);
+    await expect(page.getByRole("alert"), path).toContainText(ownersUnknown);
+    await expect(page.getByRole("heading", { name: shown, exact: true }), path).toBeVisible();
+    await expect(offered, path).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Nuevo proveedor" })).toHaveCount(0);
+    await expectAccessible(page);
+
+    applications.again();
+    await page.getByRole("alert").getByRole("button", { name: "Reintentar" }).click();
+    await expect(page.getByRole("alert"), path).toHaveCount(0);
+    await expect(page.getByText(/Esta aplicación es de Acme|Empresa: Acme/).first(), path).toBeVisible();
+  }
+});
+
+test("who cannot read applications still changes what hangs from the internal ones", async ({ page }) => {
+  await openConsole(page, "/", without("AUTHCENTER_APPLICATIONS_READ"));
+  const id = "55555555-5555-4555-8555-555555555555";
+  await page.route((url) => url.pathname === "/api/applications", (route) => json(route, refusal("FORBIDDEN"), 403));
+  await page.route("**/api/event-hooks/event-types", (route) => json(route, [{ type: "USER_CREATED", category: "users" }]));
+  await page.route(`**/api/event-hooks/${id}`, (route) => json(route, { id, applicationSystemId: applicationId, applicationName: "Tiendit", name: "Interno", url: "https://hooks.example.test", eventTypes: ["USER_CREATED"], isVerified: true, isActive: true, createdAt: "2026-12-20T10:00:00Z", verifiedAt: null, version: 1, previousSecretExpiresAt: null }));
+  await page.goto(`/admin-v2/event-hooks/${id}`);
+  await expect(page.getByRole("button", { name: "Guardar cambios" })).toBeEnabled();
+  await expect(page.getByText(ownersUnknown)).toHaveCount(0);
+  for (const path of ["/api/profile-schema", "/api/federation/providers", "/api/federation/routing-rules"]) await page.route((url) => url.pathname === path, (route) => json(route, []));
+  await page.goto(`/admin-v2/federation?applicationId=${applicationId}`);
+  await expect(page.getByText("Sin routing rules")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Nuevo proveedor" })).toBeVisible();
+  await expect(page.getByText(ownersUnknown)).toHaveCount(0);
+});
 
 test("the requests of an external application show its organization and cannot be decided", async ({ page }) => {
   await openConsole(page, "/");
@@ -560,17 +697,20 @@ test("the reviews and incompatible roles of an external application are read-onl
     id: "item", campaignId: id, user: { id: "u", fullName: "Rita", email: "rita@acme.test", isActive: true }, hasDirectAccess: true, groups: [], roles: [], decision: "Pending", decidedAt: null, decidedBy: null, decidedAutomatically: false, comment: null, outcome: null, remediationRequired: false, canDecide: true, version: 0
   }])));
 
+  // A rule has two roles: the notice says which one it is about.
+  const ruleNotice = notice.replace("Esta aplicación", "La aplicación del rol «Cajero»");
   for (const [owner, controls] of [[applicationId, 1], [externalId, 0]] as const) {
     await page.route(`**/api/governance/access-reviews/${id}`, (route) => json(route, review(owner)));
     await page.goto(`/admin-v2/access-reviews/${id}`);
     await expect(page.getByRole("row", { name: /Rita/ })).toBeVisible();
     await expect(page.getByText(notice, { exact: true })).toHaveCount(1 - controls);
+    await expect(page.getByText(/Decide quién conserva/)).toHaveCount(controls);
     for (const name of [/^Mantener/, /^Revocar/, "Cancelar revisión"]) await expect(page.getByRole("button", { name })).toHaveCount(controls);
 
     await page.route(`**/api/governance/sod-rules/${id}`, (route) => json(route, rule(owner)));
     await page.goto(`/admin-v2/sod-rules/${id}`);
     await expect(page.getByRole("heading", { level: 1, name: "Pagos" })).toBeVisible();
-    await expect(page.getByText(notice, { exact: true })).toHaveCount(1 - controls);
+    await expect(page.getByText(ruleNotice, { exact: true })).toHaveCount(1 - controls);
     for (const name of ["Guardar cambios", "Eliminar regla"]) await expect(page.getByRole("button", { name })).toHaveCount(controls);
     await expectAccessible(page);
   }

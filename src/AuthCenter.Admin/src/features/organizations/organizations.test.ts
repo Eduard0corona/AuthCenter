@@ -50,17 +50,18 @@ describe("the data of a change", () => {
 
 describe("failures", () => {
   it("explains in Spanish every code of the service", () => {
-    for (const code of ["ORGANIZATION_NOT_FOUND", "ORGANIZATION_STATE_INVALID", "USER_NOT_ELIGIBLE", "USER_ALREADY_ADMINISTRATOR", "CONCURRENCY_CONFLICT", "REAUTHENTICATION_REQUIRED", "ACCOUNT_LOCKED", "RATE_LIMIT_EXCEEDED", "IDEMPOTENCY_KEY_IN_PROGRESS", "IDEMPOTENCY_KEY_REUSED", "VALIDATION_FAILED", "FORBIDDEN"]) {
+    for (const code of ["ORGANIZATION_NOT_FOUND", "ORGANIZATION_STATE_INVALID", "USER_NOT_ELIGIBLE", "USER_ALREADY_ADMINISTRATOR", "PANEL_ACCESS_WITHDRAWN", "CONCURRENCY_CONFLICT", "REAUTHENTICATION_REQUIRED", "ACCOUNT_LOCKED", "RATE_LIMIT_EXCEEDED", "IDEMPOTENCY_KEY_IN_PROGRESS", "IDEMPOTENCY_KEY_REUSED", "VALIDATION_FAILED", "FORBIDDEN"]) {
       expect(describeOrganizationError(refusal(code)), code).not.toContain("English");
     }
     expect(describeOrganizationError(refusal("USER_NOT_ELIGIBLE"))).toContain("cuenta de AuthCenter activa y con el correo confirmado");
+    expect(describeOrganizationError(refusal("PANEL_ACCESS_WITHDRAWN"))).toContain("Devuélveselo en su página de usuario");
     expect(describeOrganizationError(new TypeError("Failed to fetch"))).toContain("No pudimos conectar");
   });
 
   it("knows which ones mean that the page is out of date", () => {
     for (const code of ["ORGANIZATION_STATE_INVALID", "CONCURRENCY_CONFLICT"]) expect(isOutdated(refusal(code))).toBe(true);
     expect(isOutdated(refusal("PRECONDITION_FAILED", 412))).toBe(true);
-    for (const code of ["USER_NOT_ELIGIBLE", "USER_ALREADY_ADMINISTRATOR", "IDEMPOTENCY_KEY_IN_PROGRESS"]) expect(isOutdated(refusal(code))).toBe(false);
+    for (const code of ["USER_NOT_ELIGIBLE", "USER_ALREADY_ADMINISTRATOR", "PANEL_ACCESS_WITHDRAWN", "IDEMPOTENCY_KEY_IN_PROGRESS"]) expect(isOutdated(refusal(code))).toBe(false);
     expect(isOutdated(new Error("x"))).toBe(false);
   });
 });

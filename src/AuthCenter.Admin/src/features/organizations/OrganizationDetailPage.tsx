@@ -42,6 +42,7 @@ export default function OrganizationDetailPage() {
   const canReadApplications = permissions.has("AUTHCENTER_APPLICATIONS_READ");
   const canReadClients = permissions.has("AUTHCENTER_OAUTH_CLIENTS_READ");
   const canReadUsers = permissions.has("AUTHCENTER_USERS_READ");
+  const canReadLog = permissions.has("AUTHCENTER_AUDIT_LOGS_READ");
   const actions = permissions.has("AUTHCENTER_ORGANIZATIONS_WRITE") ? allowedActions(current.status) : [];
 
   function open(next: OrganizationAction): void {
@@ -66,10 +67,11 @@ export default function OrganizationDetailPage() {
 
   return <>
     <Breadcrumbs items={[{ label: "Empresas", to: "/organizations" }, { label: current.name }]} />
-    <PageHeader eyebrow="Empresa" title={current.name} description="Su estado, su equipo y sus aplicaciones. Lo que hay dentro de ellas sólo lo cambia su equipo." actions={<><HistoryLink entityName="Organization" entityId={current.id} />{back}</>} />
+    <PageHeader eyebrow="Empresa" title={current.name} description="Su estado, su equipo y sus aplicaciones. Lo que hay dentro de ellas sólo lo cambia su equipo." actions={<><HistoryLink entityName="Organization" entityId={current.id} label="Ver historial de su estado" />{back}</>} />
     {feedback ? <p className="alert alert--success" role="status" tabIndex={-1} ref={feedbackMessage}>{feedback}</p> : null}
     {outdated ? <div className="alert alert--error save-error" role="alert" tabIndex={-1} ref={outdatedMessage}>
       <p>{current.name} cambió mientras la veías, así que no se hizo el cambio. Carga la versión actual y revísala antes de volver a intentarlo.</p>
+      {organization.isError ? <p>{describeOrganizationError(organization.error)}</p> : null}
       <button className="button button--small button--secondary" type="button" disabled={organization.isFetching} onClick={() => void reload()}>Cargar la versión actual</button>
     </div> : null}
     {current.status === "Suspended" ? <p className="alert alert--warning">Está suspendida: sus aplicaciones están apagadas y su equipo no puede cambiar nada.{current.statusReason ? <> Motivo, que su equipo también ve: <strong>{current.statusReason}</strong></> : null}</p> : null}
@@ -99,6 +101,8 @@ export default function OrganizationDetailPage() {
           <td>{formatDate(member.joinedAt)}</td>
         </tr>)}</tbody>
       </table></div>}
+      {/* Each change is recorded under the membership, not under the organization. */}
+      {canReadLog ? <div className="button-group"><Link className="button button--secondary" to="/system-log?entity=OrganizationMember">Ver cambios en los equipos de todas las empresas</Link></div> : null}
     </section>
 
     {current.applications.length > 0 ? <section className="settings-panel settings-panel--actions" aria-labelledby="organization-applications">
@@ -120,7 +124,7 @@ export default function OrganizationDetailPage() {
     {actions.length > 0 ? <section className="settings-panel settings-panel--actions" aria-labelledby="organization-actions">
       <div className="settings-panel__heading"><div><h2 id="organization-actions">Cambiar la empresa</h2><p>Cada acción pide un motivo y tu contraseña, y antes de confirmarla te dice qué causa.</p></div></div>
       {current.status === "Closed" ? <p className="muted">Para nombrar un administrador, primero reábrela.</p> : null}
-      <div className="button-group">{actions.map((item) => <button className={`button ${item === "suspend" ? "button--danger-quiet" : "button--secondary"}`} type="button" key={item} onClick={() => open(item)}>{actionTexts(item, current.name, current.status).open}</button>)}</div>
+      <div className="button-group">{actions.map((item) => <button className={`button ${item === "suspend" ? "button--danger-quiet" : "button--secondary"}`} type="button" key={item} disabled={outdated} onClick={() => open(item)}>{actionTexts(item, current.name, current.status).open}</button>)}</div>
     </section> : null}
     {action ? <OrganizationActionDialog organization={current} action={action} onCancel={() => setAction(null)} onDone={finish} onOutdated={() => { setAction(null); setOutdated(true); }} /> : null}
   </>;

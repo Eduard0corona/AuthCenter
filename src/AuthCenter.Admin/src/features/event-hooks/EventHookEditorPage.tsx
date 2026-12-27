@@ -9,7 +9,7 @@ import { errorMessage } from "../../api/errors";
 import type { EventHook, EventHookSecret, EventTypeInfo } from "../../api/types";
 import { useSession } from "../../auth/session";
 import { Breadcrumbs } from "../../components/Breadcrumbs";
-import { ExternalApplicationNotice } from "../../components/ExternalApplicationNotice";
+import { ExternalApplicationNotice, OwnersUnavailable } from "../../components/ExternalApplicationNotice";
 import { Field } from "../../components/Field";
 import { HistoryLink } from "../../components/HistoryLink";
 import { PageHeader } from "../../components/PageHeader";
@@ -62,7 +62,8 @@ function EventHookEditorPage({ create }: { create: boolean }) {
   const current = hook.data;
   const owners = useApplicationOwners(!create);
   const owner = owners.ownerOf(current?.applicationSystemId);
-  const canWrite = permissions.has("AUTHCENTER_EVENT_HOOKS_WRITE") && !owner;
+  const mayWrite = permissions.has("AUTHCENTER_EVENT_HOOKS_WRITE");
+  const canWrite = mayWrite && owners.mayChange(current?.applicationSystemId);
   const { reset } = form;
   // A reload (after verifying or rotating) refreshes the form without discarding unsaved edits.
   useEffect(() => { if (current) reset(eventHookDefaults(current), { keepDirtyValues: true }); }, [current, reset]);
@@ -117,10 +118,11 @@ function EventHookEditorPage({ create }: { create: boolean }) {
     <PageHeader
       eyebrow={create ? "Alta" : current?.applicationName ?? "Toda la plataforma"}
       title={title}
-      description={create ? "Define el endpoint HTTPS y los eventos que recibirá. El secreto de firma se muestra una sola vez." : canWrite ? "Edita el destino y la suscripción, verifica el endpoint y rota el secreto de firma." : "Consulta la configuración del hook. Tu acceso es de sólo lectura."}
+      description={create ? "Define el endpoint HTTPS y los eventos que recibirá. El secreto de firma se muestra una sola vez." : canWrite ? "Edita el destino y la suscripción, verifica el endpoint y rota el secreto de firma." : `Consulta la configuración del hook.${mayWrite ? "" : " Tu acceso es de sólo lectura."}`}
       actions={<>{create ? null : <><HistoryLink entityName="EventHook" entityId={hookId} /><Link className="button button--secondary" to={`/event-hooks/deliveries?hook=${hookId}`}>Ver entregas</Link></>}<Link className="button button--secondary" to="/event-hooks">Volver al listado</Link></>}
     />
     <ExternalApplicationNotice owner={owner} />
+    {mayWrite && owners.failed ? <OwnersUnavailable onRetry={owners.retry} /> : null}
     {feedback ? <p className="alert alert--success" role="status">{feedback}</p> : null}
     {save.error ? <div className="alert alert--error" role="alert"><p>{errorMessage(save.error, HOOK_ERRORS)}</p>{conflict ? <button className="button button--small button--secondary" type="button" onClick={() => void reloadCurrent()}>Cargar la versión actual</button> : null}</div> : null}
     <form className="settings-form" onSubmit={(event) => void form.handleSubmit((values) => { setFeedback(""); return save.mutateAsync(values); })(event)}>

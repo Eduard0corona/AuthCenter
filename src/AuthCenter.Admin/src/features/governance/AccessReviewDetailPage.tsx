@@ -40,6 +40,7 @@ export default function AccessReviewDetailPage() {
   });
   const owners = useApplicationOwners();
   const mayWrite = permissions.has("AUTHCENTER_GOVERNANCE_WRITE");
+  const owner = owners.ownerOf(review.data?.applicationSystemId);
   const canWrite = mayWrite && owners.mayChange(review.data?.applicationSystemId);
   const items = useQuery({
     queryKey: ["access-review-items", reviewId, filter, search, page, pageSize],
@@ -84,8 +85,8 @@ export default function AccessReviewDetailPage() {
 
   return <>
     <Breadcrumbs items={[{ label: "Revisiones de acceso", to: "/access-reviews" }, { label: current.name }]} />
-    <PageHeader eyebrow={current.applicationName} title={current.name} description={active ? `Decide quién conserva el acceso antes del ${formatDate(current.dueAt)}. Lo que nadie revise se ${current.revokeUnreviewed ? "revocará" : "mantendrá"}.` : `Revisión ${reviewStatusLabels[current.status].toLowerCase()} el ${formatDate(current.completedAt)}.`} actions={<><HistoryLink entityName="AccessReviewCampaign" entityId={current.id} /><Link className="button button--secondary" to="/access-reviews">Volver al listado</Link></>} />
-    <ExternalApplicationNotice owner={owners.ownerOf(current.applicationSystemId)} />
+    <PageHeader eyebrow={current.applicationName} title={current.name} description={active ? owner ? `Abierta hasta el ${formatDate(current.dueAt)}. Aquí sólo se consulta.` : `Decide quién conserva el acceso antes del ${formatDate(current.dueAt)}. Lo que nadie revise se ${current.revokeUnreviewed ? "revocará" : "mantendrá"}.` : `Revisión ${reviewStatusLabels[current.status].toLowerCase()} el ${formatDate(current.completedAt)}.`} actions={<><HistoryLink entityName="AccessReviewCampaign" entityId={current.id} /><Link className="button button--secondary" to="/access-reviews">Volver al listado</Link></>} />
+    <ExternalApplicationNotice owner={owner} />
     {mayWrite && owners.failed ? <OwnersUnavailable onRetry={owners.retry} /> : null}
     {feedback ? <p className="alert alert--success" role="status">{feedback}</p> : null}
     <section className="settings-panel" aria-labelledby="review-summary">

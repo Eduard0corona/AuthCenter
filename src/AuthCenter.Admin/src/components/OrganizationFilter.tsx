@@ -11,7 +11,7 @@ export function OrganizationFilter({ value, onChange }: { value: string; onChang
     <label className="field"><span>Empresa</span>
       <select value={value} onChange={(event) => onChange(event.target.value)}>
         <option value="">Todas</option>
-        {known ? null : <option value={value}>{organizations.isLoading ? "Cargando…" : "Empresa no encontrada"}</option>}
+        {known ? null : <option value={value}>{organizations.isLoading ? "Cargando…" : organizations.isError ? "No pudimos cargar las empresas" : "Empresa no encontrada"}</option>}
         {organizations.data?.map((organization) => <option key={organization.id} value={organization.id}>{organization.name}</option>)}
       </select>
     </label>
