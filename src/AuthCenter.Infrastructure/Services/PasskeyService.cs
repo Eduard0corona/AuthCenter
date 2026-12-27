@@ -221,7 +221,10 @@ public sealed class PasskeyService : IPasskeyService
             return OperationResult<AuthResponse>.Failure("PASSKEY_UPDATE_FAILED", "Passkey state could not be updated.");
         // The passkey is proved and its counter stored. The sign-in goes on when the offer is accepted.
         if (join.JoinToken is { } joinToken)
+        {
+            await _audit.LogAsync("APPLICATION_JOIN_OFFERED", user.Id, app.Code, null, null, ipAddress, userAgent, ct: ct);
             return OperationResult<AuthResponse>.Failure("JOIN_REQUIRED", joinToken);
+        }
         await _users.RecordSignInAsync(_db, user, _clock.UtcNow, ct);
         await _audit.LogAsync("PASSKEY_LOGIN_SUCCESS", user.Id, app.Code, "Passkey", Encode(assertion.Passkey.CredentialId), ipAddress, userAgent, new { phishingResistant = true, userVerified = assertion.Passkey.IsUserVerified }, ct);
         return await _sessions.IssueAsync(user, app.Id, app.Code, ipAddress, userAgent, authentication: AuthenticationContext.Passkey, ct: ct);

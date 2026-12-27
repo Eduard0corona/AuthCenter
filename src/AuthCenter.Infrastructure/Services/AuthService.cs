@@ -275,7 +275,7 @@ public class AuthService : IAuthService
             return OperationResult<AuthResponse>.Failure("EMAIL_NOT_CONFIRMED", "Please confirm your email before signing in.");
         }
 
-        if (await RequireAccessAsync(user, appSystem, AuthenticationContext.Password, ct) is { } notAdmitted)
+        if (await RequireAccessAsync(user, appSystem, AuthenticationContext.Password, ipAddress, userAgent, ct) is { } notAdmitted)
         {
             if (notAdmitted.ErrorCode == "ACCESS_DENIED")
                 await _auditService.LogAsync("LOGIN_FAILED", user.Id, request.ApplicationCode, null, null, ipAddress, userAgent, new { reason = "NoAccess" }, ct);
@@ -597,7 +597,7 @@ public class AuthService : IAuthService
             return OperationResult<AuthResponse>.Failure("APP_NOT_FOUND", "Application not found or inactive.");
 
         // The code is not checked yet, so an offer made here only vouches for the first factor.
-        if (await RequireAccessAsync(user, appSystem, FirstFactor(pending.PrimaryMethod), ct) is { } notAdmitted)
+        if (await RequireAccessAsync(user, appSystem, FirstFactor(pending.PrimaryMethod), ipAddress, userAgent, ct) is { } notAdmitted)
             return notAdmitted;
 
         // The attempt is counted before the code is checked: counting a failure afterwards would let
@@ -746,7 +746,7 @@ public class AuthService : IAuthService
         if (appSystem is null || !appSystem.IsActive)
             return OperationResult<AuthResponse>.Failure("APP_NOT_FOUND", "Application not found or inactive.");
 
-        if (await RequireAccessAsync(user, appSystem, authentication, ct) is { } notAdmitted)
+        if (await RequireAccessAsync(user, appSystem, authentication, ipAddress, userAgent, ct) is { } notAdmitted)
         {
             if (notAdmitted.ErrorCode == "ACCESS_DENIED")
                 await _auditService.LogAsync("LOGIN_FAILED", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { reason = "NoAccess", method = "federated" }, ct);
@@ -779,7 +779,7 @@ public class AuthService : IAuthService
             return OperationResult<AuthResponse>.Failure("APP_NOT_FOUND", "Application not found or inactive.");
 
         // Admitted by the acceptance just recorded, unless the person lost the right to join.
-        if (await RequireAccessAsync(user, appSystem, offer.Authentication, ct) is { } notAdmitted)
+        if (await RequireAccessAsync(user, appSystem, offer.Authentication, ipAddress, userAgent, ct) is { } notAdmitted)
             return notAdmitted;
 
         // From here the sign-in continues where the offer stopped it, with the same demands: a
@@ -802,14 +802,16 @@ public class AuthService : IAuthService
     /// Null when the person is in. Otherwise the offer to join, whose token travels in the message as
     /// <c>MFA_REQUIRED</c>'s does, or the denial when the application is not open to them.
     /// </summary>
-    private async Task<OperationResult<AuthResponse>?> RequireAccessAsync(ApplicationUser user, ApplicationSystem appSystem, AuthenticationContext authentication, CancellationToken ct)
+    private async Task<OperationResult<AuthResponse>?> RequireAccessAsync(ApplicationUser user, ApplicationSystem appSystem, AuthenticationContext authentication, string? ipAddress, string? userAgent, CancellationToken ct)
     {
         var join = await _joins.CheckAsync(user, appSystem, authentication, ct);
         if (join.IsAdmitted)
             return null;
-        return join.JoinToken is { } token
-            ? OperationResult<AuthResponse>.Failure("JOIN_REQUIRED", token)
-            : OperationResult<AuthResponse>.Failure("ACCESS_DENIED", "You do not have access to this application.");
+        if (join.JoinToken is not { } token)
+            return OperationResult<AuthResponse>.Failure("ACCESS_DENIED", "You do not have access to this application.");
+        // Whoever gets here proved the account, also through the API, which answers with a denial.
+        await _auditService.LogAsync("APPLICATION_JOIN_OFFERED", user.Id, appSystem.Code, null, null, ipAddress, userAgent, ct: ct);
+        return OperationResult<AuthResponse>.Failure("JOIN_REQUIRED", token);
     }
 
     private static AuthenticationContext FirstFactor(string? method) =>
@@ -848,7 +850,7 @@ public class AuthService : IAuthService
         if (appSystem is null || !appSystem.IsActive)
             return OperationResult<AuthResponse>.Failure("APP_NOT_FOUND", "Application not found or inactive.");
 
-        if (await RequireAccessAsync(user, appSystem, AuthenticationContext.Password, ct) is { } notAdmitted)
+        if (await RequireAccessAsync(user, appSystem, AuthenticationContext.Password, ipAddress, userAgent, ct) is { } notAdmitted)
             return notAdmitted;
 
         var resetToken = await _userManager.GeneratePasswordResetTokenAsync(user);
@@ -1135,8 +1137,8 @@ public class AuthService : IAuthService
             return OperationResult.Success();
         }
 
-        // The link may also end in the offer to join, which is made when it is opened.
-        if (await RequireAccessAsync(user, appSystem, AuthenticationContext.OneTimeLink, ct) is { ErrorCode: "ACCESS_DENIED" })
+        // The link may also end in the offer to join. That one is made, and audited, when it is opened.
+        if (await _joins.CheckAsync(user, appSystem, AuthenticationContext.OneTimeLink, ct) is { IsAdmitted: false, JoinToken: null })
         {
             await _auditService.LogAsync("MAGIC_LINK_NOOP", user.Id, request.ApplicationCode, null, null, ipAddress, null, new { reason = "NoAccess" }, ct);
             return OperationResult.Success();
@@ -1173,7 +1175,7 @@ public class AuthService : IAuthService
         if (appSystem is null || !appSystem.IsActive || appSystem.RegistrationSettings?.AllowMagicLink != true)
             return OperationResult<AuthResponse>.Failure("APP_NOT_FOUND", "Application not found or inactive.");
 
-        if (await RequireAccessAsync(user, appSystem, AuthenticationContext.OneTimeLink, ct) is { } notAdmitted)
+        if (await RequireAccessAsync(user, appSystem, AuthenticationContext.OneTimeLink, ipAddress, userAgent, ct) is { } notAdmitted)
             return notAdmitted;
 
         var mfaResult = await RequireMfaIfNeededAsync(user.Id, appSystem, request.DeviceToken, ipAddress, userAgent, ct, DomainConstants.AuthenticationMethods.OneTimePassword);
@@ -1314,7 +1316,7 @@ public class AuthService : IAuthService
         if (user is null || !user.IsActive || user.DeletedAt is not null || appSystem is null || !appSystem.IsActive)
             return OperationResult<MfaEnrollmentResult>.Failure("USER_INACTIVE", "The account or the application is no longer active.");
         // Before the factor is enabled: an answer other than a session would lose its backup codes.
-        if (await RequireAccessAsync(user, appSystem, FirstFactor(enrollment.PrimaryMethod), ct) is { } notAdmitted)
+        if (await RequireAccessAsync(user, appSystem, FirstFactor(enrollment.PrimaryMethod), ipAddress, userAgent, ct) is { } notAdmitted)
             return OperationResult<MfaEnrollmentResult>.Failure(notAdmitted.ErrorCode!, notAdmitted.Message!);
 
         // A wrong code leaves the enrollment usable, so the user can type the next one.

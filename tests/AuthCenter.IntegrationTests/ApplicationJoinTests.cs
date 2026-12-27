@@ -12,6 +12,7 @@ using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -34,11 +35,15 @@ public sealed class ApplicationJoinHosts : IDisposable
         ["Organizations:DataProcessingUrl"] = "https://authcenter.test/data-processing"
     };
 
+    public const string ClientAddress = "203.0.113.7";
+
     private readonly FederationAuthCenterFactory _root = new();
-    private readonly Lazy<SqlServerWebApplicationFactory> _sqlServer = new(() => new SqlServerWebApplicationFactory(SelfService.ToDictionary(item => item.Key, item => item.Value!)));
+    private readonly SqlServerWebApplicationFactory _sqlServerRoot = new(SelfService.ToDictionary(item => item.Key, item => item.Value!));
+    private readonly Lazy<WebApplicationFactory<Program>> _sqlServer;
 
     public ApplicationJoinHosts()
     {
+        _sqlServer = new(() => _sqlServerRoot.WithWebHostBuilder(UseClientAddress));
         SwitchedOn = With(SelfService);
         SwitchedOff = With([]);
         // One after the other: both seed the same database.
@@ -56,14 +61,34 @@ public sealed class ApplicationJoinHosts : IDisposable
     public void Dispose()
     {
         if (_sqlServer.IsValueCreated)
-            _sqlServer.Value.Dispose();
+            _sqlServerRoot.Dispose();
         SwitchedOn.Dispose();
         SwitchedOff.Dispose();
         _root.Dispose();
     }
 
     private WebApplicationFactory<Program> With(Dictionary<string, string?> settings) => _root.WithWebHostBuilder(builder =>
-        builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(settings)));
+    {
+        UseClientAddress(builder);
+        builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(settings));
+    });
+
+    private static void UseClientAddress(IWebHostBuilder builder) =>
+        builder.ConfigureServices(services => services.AddTransient<IStartupFilter, ClientAddressFilter>());
+
+    /// <summary>The in-memory server has no connection, so its requests carry no client address.</summary>
+    private sealed class ClientAddressFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((context, following) =>
+            {
+                context.Connection.RemoteIpAddress = IPAddress.Parse(ClientAddress);
+                return following(context);
+            });
+            next(app);
+        };
+    }
 }
 
 /// <summary>
@@ -75,6 +100,7 @@ public sealed class ApplicationJoinTests(ApplicationJoinHosts hosts) : IClassFix
     private const string Panel = DomainConstants.SystemCodes.Organizations;
     private const string AcceptedPurpose = "application_join_accepted";
     private const string OfferPurpose = "application_join";
+    private const string UserAgent = "application-join-tests";
     private const string Denied = "You do not have access to this application.";
 
     private WebApplicationFactory<Program> On => hosts.SwitchedOn;
@@ -95,6 +121,7 @@ public sealed class ApplicationJoinTests(ApplicationJoinHosts hosts) : IClassFix
         Assert.Equal(person.Email, offer.GetProperty("email").GetString());
         Assert.Equal(600, offer.GetProperty("expiresIn").GetInt32());
         Assert.False(await HasAccessRowAsync(person));
+        await AssertOffersAuditedAsync(person, 1);
 
         var enrollment = await ReadDataAsync(await JoinAsync(browser, offer));
         Assert.True(enrollment.GetProperty("requiresMfaEnrollment").GetBoolean());
@@ -106,6 +133,7 @@ public sealed class ApplicationJoinTests(ApplicationJoinHosts hosts) : IClassFix
         Assert.Equal(person.Email, enrolled.GetProperty("user").GetProperty("email").GetString());
         Assert.NotEmpty(enrolled.GetProperty("backupCodes").EnumerateArray());
         await AssertJoinedAsync(person, "pwd otp mfa");
+        await AssertOffersAuditedAsync(person, 1);
         var session = await ReadDataAsync(await browser.GetAsync("/ui-api/session"));
         Assert.Contains(Panel, session.GetProperty("user").GetProperty("applications").EnumerateArray().Select(item => item.GetString()));
 
@@ -162,6 +190,7 @@ public sealed class ApplicationJoinTests(ApplicationJoinHosts hosts) : IClassFix
 
         // The factor is not enabled yet, so its backup codes are not lost with this answer.
         Assert.True(offer.GetProperty("requiresJoin").GetBoolean());
+        await AssertOffersAuditedAsync(person, 2);
         Assert.False(await InDatabaseAsync(db => db.UserMfaCredentials.AnyAsync(item => item.UserId == person.Id && item.IsEnabled)));
         Assert.False(await HasAccessRowAsync(person));
         var again = await ReadDataAsync(await JoinAsync(browser, offer));
@@ -181,6 +210,7 @@ public sealed class ApplicationJoinTests(ApplicationJoinHosts hosts) : IClassFix
         var offer = await ReadDataAsync(await VerifyMfaAsync(browser, pending, TestTotp.Code(secret)));
 
         Assert.True(offer.GetProperty("requiresJoin").GetBoolean());
+        await AssertOffersAuditedAsync(person, 2);
         // Accepting again does not stand in for the second factor.
         Assert.True((await ReadDataAsync(await JoinAsync(browser, offer))).GetProperty("requiresMfa").GetBoolean());
         Assert.False(await HasAccessRowAsync(person));
@@ -196,6 +226,7 @@ public sealed class ApplicationJoinTests(ApplicationJoinHosts hosts) : IClassFix
 
         var offer = await ReadDataAsync(await PasskeyLoginAsync(browser, passkey, person));
         Assert.True(offer.GetProperty("requiresJoin").GetBoolean());
+        await AssertOffersAuditedAsync(person, 2);
         Assert.Equal(person.Email, offer.GetProperty("email").GetString());
         Assert.False(await HasAccessRowAsync(person));
 
@@ -236,9 +267,11 @@ public sealed class ApplicationJoinTests(ApplicationJoinHosts hosts) : IClassFix
         {
             using var browser = Browser(On);
             await browser.PostAsJsonAsync("/api/auth/magic-link/request", new MagicLinkRequest { Email = person.Email, ApplicationCode = Panel });
+            await AssertOffersAuditedAsync(person, 0);
 
             var offer = await ReadDataAsync(await browser.PostAsJsonAsync("/ui-api/session/magic-link", new { token = (await LatestMagicLinkAsync(person)).Secret }));
             Assert.True(offer.GetProperty("requiresJoin").GetBoolean());
+            await AssertOffersAuditedAsync(person, 1);
             Assert.False(await HasAccessRowAsync(person));
             Assert.Equal(HttpStatusCode.OK, (await EnrollAsync(browser, await ReadDataAsync(await JoinAsync(browser, offer)))).StatusCode);
             await AssertJoinedAsync(person, "otp mfa");
@@ -259,6 +292,7 @@ public sealed class ApplicationJoinTests(ApplicationJoinHosts hosts) : IClassFix
 
         var offer = await ReadDataAsync(await FederateAsync(browser, provider, idp, person.Email));
         Assert.True(offer.GetProperty("requiresJoin").GetBoolean());
+        await AssertOffersAuditedAsync(person, 1);
         Assert.False(await HasAccessRowAsync(person));
         Assert.Equal(HttpStatusCode.OK, (await EnrollAsync(browser, await ReadDataAsync(await JoinAsync(browser, offer)))).StatusCode);
         await AssertJoinedAsync(person, "fed otp mfa");
@@ -485,6 +519,7 @@ public sealed class ApplicationJoinTests(ApplicationJoinHosts hosts) : IClassFix
 
         await AssertDeniedByApiAsync(login, HttpStatusCode.Unauthorized);
         Assert.False(await HasAccessRowAsync(person));
+        await AssertOffersAuditedAsync(person, 1);
     }
 
     [Fact]
@@ -532,6 +567,8 @@ public sealed class ApplicationJoinTests(ApplicationJoinHosts hosts) : IClassFix
         }), HttpStatusCode.Unauthorized);
         Assert.False(await HasAccessRowAsync(person));
         Assert.False(await HasAccessRowAsync(temporary));
+        await AssertOffersAuditedAsync(person, 4);
+        await AssertOffersAuditedAsync(temporary, 2);
     }
 
     // --- Configuration and SQL Server ----------------------------------------------------------
@@ -567,12 +604,17 @@ public sealed class ApplicationJoinTests(ApplicationJoinHosts hosts) : IClassFix
 
     // --- Steps -------------------------------------------------------------------------------
 
-    private static HttpClient Browser(WebApplicationFactory<Program> host) => host.CreateClient(new WebApplicationFactoryClientOptions
+    private static HttpClient Browser(WebApplicationFactory<Program> host)
     {
-        BaseAddress = new Uri(HttpsAuthCenterFactory.Authority),
-        AllowAutoRedirect = false,
-        HandleCookies = true
-    });
+        var client = host.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri(HttpsAuthCenterFactory.Authority),
+            AllowAutoRedirect = false,
+            HandleCookies = true
+        });
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
+        return client;
+    }
 
     private static Task<HttpResponseMessage> LoginAsync(HttpClient browser, Person person, string application = Panel, string path = "/ui-api/session/login") =>
         browser.PostAsJsonAsync(path, new LoginRequest { Email = person.Email, Password = person.Password, ApplicationCode = application });
@@ -829,6 +871,23 @@ public sealed class ApplicationJoinTests(ApplicationJoinHosts hosts) : IClassFix
         Assert.Equal(Panel, audit.ApplicationCode);
         Assert.Equal([methods], await InDatabaseAsync(person.Host, db => db.RefreshTokens
             .Where(item => item.UserId == person.Id && item.ApplicationCode == Panel).Select(item => item.AuthenticationMethods).Distinct().ToListAsync()));
+    }
+
+    /// <summary>One entry per offer made, with who, where and from where, and nowhere for its token.</summary>
+    private static async Task AssertOffersAuditedAsync(Person person, int offers)
+    {
+        var entries = await InDatabaseAsync(person.Host, db => db.AuditLogs.AsNoTracking().Where(item => item.UserId == person.Id && item.Action == "APPLICATION_JOIN_OFFERED").ToListAsync());
+        Assert.Equal(offers, entries.Count);
+        Assert.All(entries, entry =>
+        {
+            Assert.Equal(Panel, entry.ApplicationCode);
+            Assert.Equal(ApplicationJoinHosts.ClientAddress, entry.IpAddress);
+            Assert.Equal(UserAgent, entry.UserAgent);
+            Assert.Null(entry.EntityName);
+            Assert.Null(entry.EntityId);
+            Assert.Null(entry.MetadataJson);
+        });
+        Assert.False(await InDatabaseAsync(person.Host, db => db.AuditLogs.AnyAsync(item => item.UserId == person.Id && item.Action == "LOGIN_FAILED")));
     }
 
     private async Task AssertNotInAsync(Person person)
