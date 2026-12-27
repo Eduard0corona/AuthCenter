@@ -176,8 +176,8 @@ salvo, porque los pide sólo a AuthCenter; quien no la use recibiría el paquete
 antes. Conviene reservarlos aunque sigas distribuyendo desde AuthCenter:
 
 1. **Hecho:** los dos SDK usan la licencia MIT, declarada en cada paquete y en el archivo `LICENSE`
-   de `sdk/dotnet/AuthCenter.Client` y de `sdk/typescript`. No cubre el servidor ni el resto del
-   repositorio, que siguen sin licencia.
+   de `sdk/dotnet/AuthCenter.Client` y de `sdk/typescript`. Los ejemplos de `samples/` usan la misma. No
+   cubre el servidor ni el resto del repositorio, que siguen sin licencia.
 2. Crea la organización npm `authcenter`: con eso nadie más puede publicar `@authcenter/…`. Crea la
    cuenta de nuget.org; ahí un nombre es de quien publica primero, así que `AuthCenter.Client` queda tuyo
    con el paso 4.
