@@ -108,8 +108,9 @@ function questionOf({ member, role }: PendingChange, me: boolean, organization: 
     : { title: `Pasar a lector a ${member.fullName}`, detail: "Seguirá viendo la empresa y su equipo, pero no podrá cambiar nada.", confirmLabel: "Pasar a lector" };
 }
 
+/** Names may end in a full stop («Acme S.A.»), so the ones that end a sentence go in quotes. */
 function resultOf({ member, role }: PendingChange, me: boolean, organization: string): string {
-  if (!role) return `${member.fullName} ya no pertenece a ${organization}.`;
-  if (me) return `Ya no administras ${organization}. Puedes seguir viéndola.`;
+  if (!role) return `${member.fullName} ya no pertenece a «${organization}».`;
+  if (me) return `Ya no administras «${organization}». Puedes seguir viéndola.`;
   return `${member.fullName} ahora es ${roleLabel(role).toLowerCase()}.`;
 }

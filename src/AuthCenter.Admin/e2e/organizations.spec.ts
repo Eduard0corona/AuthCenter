@@ -325,7 +325,7 @@ test("changes a role and removes a member after confirming the identity", async 
 
   await page.getByRole("button", { name: "Quitar a Leo Paz" }).click();
   await confirmIdentity(page, "Quitar a Leo Paz de Acme", "Quitar");
-  await expect(page.getByRole("status")).toContainText("Leo Paz ya no pertenece a Acme");
+  await expect(page.getByRole("status")).toHaveText("Leo Paz ya no pertenece a «Acme».");
   await expect(row(page, "leo@acme.test")).toHaveCount(0);
   expect(api.changes[1]).toMatchObject({ method: "DELETE", path: `/api/organizations/${acmeId}/members/${leo}`, proof: "single-use-proof" });
   expect(api.purposes).toEqual(["organization.member.change", "organization.member.change"]);
@@ -370,7 +370,7 @@ test("whoever stops administering is warned and then sees no control", async ({ 
   await page.getByRole("button", { name: "Dejar de administrar" }).click();
   await expect(page.getByRole("dialog")).toContainText("Dejarás de poder cambiar el equipo");
   await confirmIdentity(page, "Dejar de administrar Acme", "Dejar de administrar");
-  await expect(page.getByRole("status")).toContainText("Ya no administras Acme");
+  await expect(page.getByRole("status")).toHaveText("Ya no administras «Acme». Puedes seguir viéndola.");
   await expect(page.locator("main").getByRole("button")).toHaveCount(0);
   await page.getByRole("link", { name: "Resumen" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Acme" })).toBeVisible();
@@ -385,7 +385,7 @@ test("whoever leaves is warned and goes to the list, without the organization", 
   await expect(page.getByRole("dialog")).toContainText("Perderás el acceso");
   await confirmIdentity(page, "Salir de Acme", "Salir de la empresa");
   await expect(page.getByRole("heading", { level: 1, name: "Tus empresas" })).toBeVisible();
-  await expect(page.getByRole("status")).toContainText("Saliste de Acme");
+  await expect(page.getByRole("status")).toHaveText("Saliste de «Acme».");
   await expect(page.getByRole("link", { name: /Birch/ })).toBeVisible();
   await expect(page.getByRole("link", { name: /Acme/ })).toHaveCount(0);
   expect(api.logins).toBe(0);

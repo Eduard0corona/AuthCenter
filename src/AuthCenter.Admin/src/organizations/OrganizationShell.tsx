@@ -61,7 +61,7 @@ function Departed({ organizationId, why, name }: { organizationId: string; why: 
   const queryClient = useQueryClient();
   useEffect(() => forgetOrganization(queryClient, organizationId), [organizationId, queryClient]);
   if (why === "notMember") return <NotAMember />;
-  return <Navigate to={ORGANIZATION_LIST} replace state={{ notice: why === "closed" ? `${name} quedó cerrada.` : `Saliste de ${name}.` }} />;
+  return <Navigate to={ORGANIZATION_LIST} replace state={{ notice: why === "closed" ? `${name} quedó cerrada.` : `Saliste de «${name}».` }} />;
 }
 
 function NotAMember() {

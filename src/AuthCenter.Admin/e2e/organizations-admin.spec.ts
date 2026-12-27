@@ -286,7 +286,7 @@ test("appoints an administrator and explains when the account is not eligible", 
 
   await confirm(dialog, "Nombrar", { email: " eva.nueva@acme.test ", reason: "Se quedó sola." });
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole("status").filter({ hasText: "eva.nueva@acme.test ya administra Birch" })).toBeFocused();
+  await expect(page.getByRole("status").filter({ hasText: /^eva\.nueva@acme\.test ya administra «Birch.*»\.$/ })).toBeFocused();
   await expect(page.getByRole("table", { name: "Equipo" })).toContainText("Eva Nueva");
   await expect(page.getByText("Nadie puede administrar esta empresa")).toHaveCount(0);
   expect(api.changes.at(-1)).toEqual({ action: "administrators", body: { email: "eva.nueva@acme.test", reason: "Se quedó sola." }, proof: "single-use-proof" });

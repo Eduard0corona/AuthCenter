@@ -80,7 +80,7 @@ export function actionTexts(action: OrganizationAction, name: string, status: Or
         detail: "Esa persona podrá administrar la empresa y su equipo. Si todavía no es parte de la empresa, entrará en ella. Al confirmar, todo el equipo recibirá un correo con su nombre.",
         confirm: "Nombrar",
         reasonHelp: PRIVATE_REASON,
-        done: (email) => `${email} ya administra ${name}.`
+        done: (email) => `${email} ya administra «${name}».`
       };
   }
 }
