@@ -11,9 +11,15 @@ interface CreateOrganizationFormProps {
   onCreated: (organization: Organization) => Promise<void>;
   /** The server decided otherwise than the home said: reads the home again. */
   onRefused: () => Promise<void>;
+  /** The request had no answer: reads the list again, and tells whether it has an organization it did not have. */
+  onUnanswered: () => Promise<boolean>;
+  /** Only when there is something to go back to. */
+  onCancel?: () => void;
 }
 
-export function CreateOrganizationForm({ home, additional, onCreated, onRefused }: CreateOrganizationFormProps) {
+const FOUND = "La empresa sí se creó: ya está en tu lista.";
+
+export function CreateOrganizationForm({ home, additional, onCreated, onRefused, onUnanswered, onCancel }: CreateOrganizationFormProps) {
   const termsVersion = home.termsVersion ?? "";
   const nameInput = useRef<HTMLInputElement>(null);
   const termsInput = useRef<HTMLInputElement>(null);
@@ -43,8 +49,14 @@ export function CreateOrganizationForm({ home, additional, onCreated, onRefused 
 
     setSending(true);
     const body = JSON.stringify({ name: name.trim(), acceptedTermsVersion: accepted });
-    attempt.current = creationAttempt(attempt.current, body);
     try {
+      // Another name is another organization: not before knowing that the first one was not created.
+      if (attempt.current && attempt.current.body !== body && await onUnanswered()) {
+        attempt.current = null;
+        setFailure(FOUND);
+        return;
+      }
+      attempt.current = creationAttempt(attempt.current, body);
       await onCreated(await apiRequest<Organization>("/api/organizations", { method: "POST", body, headers: { "Idempotency-Key": attempt.current.key } }));
     } catch (error) {
       if (!mayHaveBeenCreated(error)) attempt.current = null;
@@ -65,8 +77,19 @@ export function CreateOrganizationForm({ home, additional, onCreated, onRefused 
       await onRefused();
     } else {
       setFailure(describeError(error));
-      if (error instanceof ApiError && !mayHaveBeenCreated(error)) await onRefused();
+      if (mayHaveBeenCreated(error)) lookForIt();
+      else if (error instanceof ApiError) await onRefused();
     }
+  }
+
+  /** Not waited for: without a connection it does not end until there is one again. */
+  function lookForIt(): void {
+    const unanswered = attempt.current;
+    void onUnanswered().then((found) => {
+      if (!found || attempt.current !== unanswered) return;
+      attempt.current = null;
+      setFailure(FOUND);
+    });
   }
 
   return (
@@ -87,7 +110,7 @@ export function CreateOrganizationForm({ home, additional, onCreated, onRefused 
         {termsMissing ? <p className="field-error panel-field-error" id={termsErrorId}>Para crear la empresa hay que aceptar los términos y las condiciones.</p> : null}
       </div>
       {failure ? <p className="alert alert--error panel-notice" role="alert">{failure}</p> : null}
-      <div className="form-footer"><button className="button" disabled={sending}>{sending ? "Creando…" : "Crear empresa"}</button></div>
+      <div className="form-footer">{onCancel ? <button className="button button--secondary" type="button" disabled={sending} onClick={onCancel}>Cancelar</button> : null}<button className="button" disabled={sending}>{sending ? "Creando…" : "Crear empresa"}</button></div>
     </form>
   );
 }

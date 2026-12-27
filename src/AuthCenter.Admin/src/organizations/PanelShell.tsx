@@ -3,6 +3,7 @@ import { useSession } from "../auth/session";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { GlobalErrorBanner } from "../components/GlobalErrorBanner";
 import { Icon } from "../components/Icon";
+import { describeError, UPDATED_TITLE } from "./organizations";
 
 /** The top bar of every page of the panel. */
 export function PanelShell() {
@@ -21,8 +22,8 @@ export function PanelShell() {
         </div>
       </header>
       <main id="main-content" className="content panel-content" tabIndex={-1}>
-        <GlobalErrorBanner />
-        <ErrorBoundary resetKey={pathname}><Outlet /></ErrorBoundary>
+        <GlobalErrorBanner describe={describeError} />
+        <ErrorBoundary resetKey={pathname} updatedTitle={UPDATED_TITLE}><Outlet /></ErrorBoundary>
       </main>
     </>
   );

@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { ApiError } from "../api/client";
-import { isNetworkError } from "../api/errors";
+import { isNetworkError, isStaleBuildError } from "../api/errors";
 import type { OrganizationMember, OrganizationRole } from "../api/types";
 
 /** The application this panel signs in to. */
@@ -88,6 +88,9 @@ const CREATION_BLOCKED: Record<string, string> = {
   ORGANIZATION_LIMIT_REACHED: "Ya administras el máximo de empresas que puede tener una persona. Para crear otra, antes cierra una o deja de administrarla."
 };
 
+/** The title of a page that could not load because the panel was updated while it was open. */
+export const UPDATED_TITLE = "Hay una versión nueva del panel";
+
 export function creationBlockedReason(code: string | null): string {
   return CREATION_BLOCKED[code ?? ""] ?? "Por ahora no puedes crear una empresa. Inténtalo más tarde.";
 }
@@ -105,13 +108,14 @@ const MESSAGES: Record<string, string> = {
   INVALID_REAUTHENTICATION: "La contraseña no es correcta.",
   ACCOUNT_LOCKED: "Hubo demasiados intentos fallidos. Espera unos minutos y vuelve a intentarlo.",
   REAUTHENTICATION_REQUIRED: "La confirmación caducó. Escribe tu contraseña otra vez.",
-  RATE_LIMIT_EXCEEDED: "Hiciste demasiados intentos. Espera un momento y vuelve a intentarlo.",
+  RATE_LIMIT_EXCEEDED: "Llegaste al límite de intentos. Vuelve a intentarlo más tarde.",
   SESSION_CHANGED: "La sesión cambió en otra pestaña. Recarga la página para continuar.",
   INVALID_CSRF_TOKEN: "Tu sesión se renovó. Vuelve a intentarlo."
 };
 
 /** What to tell the person about a failure: the server's texts are in English and never shown. */
 export function describeError(error: unknown): string {
+  if (isStaleBuildError(error)) return "El panel se actualizó mientras estaba abierto. Recarga la página para continuar.";
   if (isNetworkError(error)) return "No pudimos conectar con AuthCenter. Revisa tu conexión e inténtalo de nuevo.";
   if (!(error instanceof ApiError)) return "No pudimos completar la operación. Inténtalo de nuevo.";
   const known = MESSAGES[error.code];

@@ -57,7 +57,7 @@ export function MembersPage() {
 
   return (
     <>
-      <PageHeader title="Equipo" description={`Quiénes ven ${organization.name} y quiénes la administran. Por ahora no se puede invitar a más personas desde aquí.`} />
+      <PageHeader title="Equipo" description={`Quiénes ven ${organization.name} y quiénes la administran.${canManage ? " Por ahora no se puede invitar a más personas desde aquí." : ""}`} />
       {refusal ? <p className="alert alert--error" role="alert">{refusal}</p> : null}
       {feedback ? <p className="alert alert--success panel-focus" role="status" ref={feedbackRef} tabIndex={-1}>{feedback}</p> : null}
       <ul className="panel-list" aria-label="Personas del equipo">

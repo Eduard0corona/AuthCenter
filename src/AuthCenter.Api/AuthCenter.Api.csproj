@@ -41,6 +41,9 @@
           BeforeTargets="ComputeFilesToPublish"
           DependsOnTargets="BuildAdminFrontend"
           Condition="Exists('$(AdminFrontendRoot)\dist\index.html')">
+    <!-- They are built together; without this, a missing panel would only be noticed at /empresas. -->
+    <Error Condition="!Exists('$(AdminFrontendRoot)\dist-organizations\organizations.html')"
+           Text="The administration console is built but the organizations panel is not: dist-organizations/organizations.html is missing. Run 'npm run build' in src/AuthCenter.Admin." />
     <ItemGroup>
       <_AdminFrontendAsset Include="$(AdminFrontendRoot)\dist\**\*" />
       <ResolvedFileToPublish Include="@(_AdminFrontendAsset)">

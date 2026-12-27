@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { apiRequest } from "../api/client";
 import type { Organization, OrganizationHome } from "../api/types";
@@ -17,10 +17,18 @@ export function HomePage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [search] = useSearchParams();
-  const notice = (useLocation().state as { notice?: string } | null)?.notice;
-  const [formOpen, setFormOpen] = useState(false);
+  const location = useLocation();
+  const [notice] = useState(() => (location.state as { notice?: string } | null)?.notice);
+  const [form, setForm] = useState<"unopened" | "open" | "cancelled">("unopened");
+  const openForm = useRef<HTMLButtonElement>(null);
   const [refused, setRefused] = useState(false);
   const home = useQuery({ queryKey: homeKey, queryFn: ({ signal }) => apiRequest<OrganizationHome>("/api/organizations", { signal }) });
+
+  // The browser keeps the state of an address: it would say it again on reload or on coming back.
+  useEffect(() => {
+    if (location.state) void navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
+  }, [location, navigate]);
+  useEffect(() => { if (form === "cancelled") openForm.current?.focus(); }, [form]);
 
   if (home.isPending) return <PageState title="Cargando tus empresas" busy />;
   if (!home.data) return <LoadError title="No pudimos cargar tus empresas" error={home.error} onRetry={() => void home.refetch()} />;
@@ -37,6 +45,12 @@ export function HomePage() {
     await navigate(`/${created.id}`, { replace: true });
   }
 
+  async function lookForNew(): Promise<boolean> {
+    const known = new Set(organizations.map((organization) => organization.id));
+    const { data } = await home.refetch();
+    return data?.organizations.some((organization) => !known.has(organization.id)) ?? false;
+  }
+
   const title = only ? "Tus empresas" : canCreate ? "Crea tu empresa" : "Todavía no tienes empresas";
   const description = only ? "Elige con cuál quieres trabajar." : canCreate ? "Quedarás como su administrador." : undefined;
   return (
@@ -44,7 +58,7 @@ export function HomePage() {
       <PageHeader
         title={title}
         {...(description ? { description } : {})}
-        actions={only && canCreate && !formOpen ? <button className="button button--secondary" type="button" onClick={() => setFormOpen(true)}>Crear otra empresa</button> : null}
+        actions={only && canCreate && form !== "open" ? <button ref={openForm} className="button button--secondary" type="button" onClick={() => setForm("open")}>Crear otra empresa</button> : null}
       />
       {notice ? <p className="alert alert--success" role="status">{notice}</p> : null}
       {only ? (
@@ -64,7 +78,12 @@ export function HomePage() {
         </ul>
       ) : null}
       {canCreate
-        ? only && !formOpen ? null : <CreateOrganizationForm home={home.data} additional={Boolean(only)} onCreated={openCreated} onRefused={async () => { setRefused(true); await home.refetch(); }} />
+        ? only && form !== "open" ? null : (
+          <CreateOrganizationForm
+            home={home.data} additional={Boolean(only)} onCreated={openCreated} onRefused={async () => { setRefused(true); await home.refetch(); }} onUnanswered={lookForNew}
+            {...(only ? { onCancel: () => setForm("cancelled") } : {})}
+          />
+        )
         : <p className="alert alert--info" role={refused ? "alert" : undefined}>{creationBlockedReason(creationBlockedCode)}</p>}
       {only ? null : <p className="muted panel-hint">Entraste con la cuenta <strong>{user.email ?? user.name}</strong>. Si esperabas ver una empresa, comprueba que sea la correcta.</p>}
     </>

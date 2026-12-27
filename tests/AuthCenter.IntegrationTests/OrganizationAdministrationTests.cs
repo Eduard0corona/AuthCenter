@@ -352,6 +352,41 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
         Assert.All(mails, mail => Assert.Equal($"El administrador de AuthCenter nombró un nuevo administrador de la empresa «{name}».", mail.Secret));
     }
 
+    /// <summary>What the panel tells whoever cannot confirm their identity because the account has no password.</summary>
+    [Fact]
+    public async Task AnAccountWithoutPassword_GetsOneFromAnInvitation_NotFromTheRecoveryLink()
+    {
+        var factory = InMemory.Factory;
+        var person = await CreatePersonAsync(factory);
+        await InDatabaseAsync(factory, async db =>
+        {
+            var user = await db.Users.SingleAsync(item => item.Id == person.Id);
+            (user.HasLocalPassword, user.PasswordHash) = (false, null);
+            return await db.SaveChangesAsync();
+        });
+        using var panel = await PanelClientAsync(factory, person);
+        var refused = await panel.PostAsJsonAsync("/api/auth/reauth/password", new { password = person.Password, purpose = ClosePurpose });
+        Assert.Equal("INVALID_REAUTHENTICATION", await ErrorCodeAsync(refused));
+
+        async Task<OutboxMail[]> MailsAsync()
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            return (await OutboxMail.ReadAsync(scope.ServiceProvider)).Where(mail => mail.ToEmail == person.Email).ToArray();
+        }
+        using var anyone = factory.CreateClient();
+        Assert.True((await anyone.PostAsJsonAsync("/api/auth/forgot-password", new { email = person.Email, applicationCode = DomainConstants.SystemCodes.Organizations })).IsSuccessStatusCode);
+        Assert.Empty(await MailsAsync());
+
+        using var console = await ConsoleAsync(InMemory);
+        var application = await InDatabaseAsync(factory, db => db.ApplicationSystems.Where(item => item.Code == DomainConstants.SystemCodes.Organizations).Select(item => item.Id).SingleAsync());
+        await DataAsync(await console.PostAsJsonAsync("/api/users/invitations", new { fullName = person.FullName, email = person.Email, applicationSystemId = application, roleIds = Array.Empty<Guid>() }));
+        var invitation = Assert.Single(await MailsAsync());
+        Assert.True((await anyone.PostAsJsonAsync("/api/auth/reset-password", new { email = person.Email, token = invitation.Secret, newPassword = person.Password })).IsSuccessStatusCode);
+
+        using var again = await PanelClientAsync(factory, person);
+        await DataAsync(await again.PostAsJsonAsync("/api/auth/reauth/password", new { password = person.Password, purpose = ClosePurpose }));
+    }
+
     [Fact]
     public async Task AppointAdministrator_IsNotUndoneByAFailedEmail()
     {

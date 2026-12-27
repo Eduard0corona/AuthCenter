@@ -183,6 +183,72 @@ test("sends one request for a double click and the same key when the answer is l
   expect(keys[1]).toBe(keys[0]);
 });
 
+test("an organization created without an answer appears instead of creating a second one", async ({ page }) => {
+  const api = await openPanel(page);
+  await page.route((url) => url.pathname === "/api/organizations", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    api.organizations.push(organization(acmeId, "Acme", [member(me, "Ana Ruiz", "Administrator")]));
+    await route.abort("connectionreset");
+  });
+  await page.getByLabel("Nombre de la empresa").fill("Acme");
+  await page.getByRole("checkbox", { name: /Acepto/ }).check();
+  await page.getByRole("button", { name: "Crear empresa" }).click();
+  await expect(page).toHaveURL(`/empresas/${acmeId}`);
+  await expect(page.getByRole("heading", { level: 1, name: "Acme" })).toBeVisible();
+});
+
+test("asks for the list before sending another name when the first one had no answer", async ({ page }) => {
+  const api = new PanelApi();
+  api.organizations = [organization(birchId, "Birch", team("Reader"))];
+  await openPanel(page, "?elegir=1", api);
+  const names: string[] = [];
+  await page.route((url) => url.pathname === "/api/organizations", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    names.push((route.request().postDataJSON() as { name: string }).name);
+    await route.abort("connectionreset");
+  });
+  await page.getByRole("button", { name: "Crear otra empresa" }).click();
+  await page.getByLabel("Nombre de la empresa").fill("Acme");
+  await page.getByRole("checkbox", { name: /Acepto/ }).check();
+  await page.getByRole("button", { name: "Crear empresa" }).click();
+  // It was still being created when the list was read again.
+  await expect(page.getByRole("alert")).toContainText("Revisa tu conexión");
+  api.organizations.push(organization(acmeId, "Acme", [member(me, "Ana Ruiz", "Administrator")]));
+
+  await page.getByLabel("Nombre de la empresa").fill("Acme Dos");
+  await page.getByRole("button", { name: "Crear empresa" }).click();
+  await expect(page.getByRole("alert")).toContainText("ya está en tu lista");
+  await expect(page.getByRole("link", { name: /Acme.*Administrador/ })).toBeVisible();
+  expect(names).toEqual(["Acme"]);
+  await expectAccessible(page);
+
+  // Whoever does want another one asks again.
+  await page.getByRole("button", { name: "Crear empresa" }).click();
+  await expect.poll(() => names).toEqual(["Acme", "Acme Dos"]);
+});
+
+test("the form of another organization can be left", async ({ page }) => {
+  const api = new PanelApi();
+  api.organizations = [organization(acmeId, "Acme", team())];
+  await openPanel(page, "?elegir=1", api);
+  const another = page.getByRole("button", { name: "Crear otra empresa" });
+  await another.click();
+  await page.getByLabel("Nombre de la empresa").fill("Birch");
+  await page.getByRole("button", { name: "Cancelar" }).click();
+  await expect(page.getByLabel("Nombre de la empresa")).toHaveCount(0);
+  await expect(another).toBeFocused();
+  await another.click();
+  await expect(page.getByLabel("Nombre de la empresa")).toHaveValue("");
+  await expect(page.getByLabel("Nombre de la empresa")).toBeFocused();
+  expect(api.changes).toEqual([]);
+
+  // The first one has nothing to go back to.
+  api.organizations = [];
+  await page.goto("/empresas/");
+  await expect(page.getByLabel("Nombre de la empresa")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cancelar" })).toHaveCount(0);
+});
+
 test("asks to accept the terms again when they change meanwhile", async ({ page }) => {
   const api = await openPanel(page);
   await page.getByLabel("Nombre de la empresa").fill("Acme");
@@ -310,6 +376,8 @@ test("changes a role and removes a member after confirming the identity", async 
   const promotion = page.getByRole("dialog", { name: "Hacer administrador a Leo Paz" });
   await expect(promotion.getByLabel("Tu contraseña actual")).toBeFocused();
   await expect(promotion).not.toContainText(/step-up|sesión administrativa/i);
+  // The server answers the same to a wrong password and to an account that has none.
+  await expect(promotion).toContainText("Si tu cuenta no tiene contraseña, pide al administrador de AuthCenter que te envíe una invitación al panel");
   await expectAccessible(page);
   await page.keyboard.press("Escape");
   await expect(promotion).toBeHidden();
@@ -500,6 +568,45 @@ test("closes the organization after confirming the identity", async ({ page }) =
   await expect(page.getByRole("link", { name: /Acme/ })).toHaveCount(0);
   expect(api.changes[0]).toMatchObject({ method: "POST", path: `/api/organizations/${acmeId}/close`, proof: "single-use-proof" });
   expect(api.purposes).toEqual(["organization.close"]);
+
+  // It was said once: neither coming back nor reloading says it again.
+  await page.getByRole("link", { name: /Birch/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Birch" })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL("/empresas/?elegir=1");
+  await expect(page.getByRole("heading", { level: 1, name: "Tus empresas" })).toBeVisible();
+  await expect(page.getByText("quedó cerrada")).toHaveCount(0);
+});
+
+test("the notice of a closed organization does not come back on reload", async ({ page }) => {
+  const api = new PanelApi();
+  api.organizations = [organization(acmeId, "Acme", team())];
+  await openPanel(page, acmeId, api);
+  await page.getByRole("button", { name: "Cerrar la empresa" }).click();
+  await confirmIdentity(page, "Cerrar Acme", "Cerrar la empresa");
+  await expect(page.getByRole("status")).toContainText("Acme quedó cerrada");
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "Crea tu empresa" })).toBeVisible();
+  await expect(page.getByText("quedó cerrada")).toHaveCount(0);
+});
+
+test("a reader is not told about inviting", async ({ page }) => {
+  const api = new PanelApi();
+  api.organizations = [organization(acmeId, "Acme", team("Reader"))];
+  await openPanel(page, `${acmeId}/equipo`, api);
+  await expect(page.getByText("Quiénes ven Acme y quiénes la administran.")).toBeVisible();
+  await expect(page.getByText(/invitar/)).toHaveCount(0);
+});
+
+test("a failure outside the pages is told in the panel's words", async ({ page }) => {
+  await openPanel(page);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  for (const [message, told] of [["Raw English text", "No pudimos completar la operación"], ["Failed to fetch dynamically imported module: /x.js", "El panel se actualizó"]] as const) {
+    await page.evaluate((text) => { setTimeout(() => { throw new TypeError(text); }); }, message);
+    await expect(page.getByRole("alert")).toContainText(told);
+    await expect(page.getByRole("alert")).not.toContainText(/consola|English|module/);
+    await page.getByRole("button", { name: "Cerrar", exact: true }).click();
+  }
 });
 
 test("a session of another application signs in to the panel once and comes back", async ({ page }) => {

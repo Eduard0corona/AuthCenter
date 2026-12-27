@@ -88,6 +88,14 @@ describe("the texts people read", () => {
     expect(describeError(new ApiError(409, "CONCURRENCY_CONFLICT", "Boom", [], "trace-9"))).not.toContain("trace-9");
   });
 
+  it("does not promise when a limit ends: some last a moment and others an hour", () => {
+    expect(describeError(new ApiError(429, "RATE_LIMIT_EXCEEDED", ""))).toBe("Llegaste al límite de intentos. Vuelve a intentarlo más tarde.");
+  });
+
+  it("tells that the panel was updated while it was open", () => {
+    expect(describeError(new TypeError("Failed to fetch dynamically imported module: /x.js"))).toBe("El panel se actualizó mientras estaba abierto. Recarga la página para continuar.");
+  });
+
   it("explains a lost connection", () => {
     expect(describeError(new TypeError("Failed to fetch"))).toContain("conexión");
   });

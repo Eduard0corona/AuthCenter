@@ -5,7 +5,7 @@ import { BrowserRouter } from "react-router-dom";
 import { ApiError, configureClient, loginUrl } from "../api/client";
 import { SessionProvider, type SessionTexts } from "../auth/session";
 import { ErrorBoundary } from "../components/ErrorBoundary";
-import { needsSignIn, PANEL_APPLICATION_CODE } from "./organizations";
+import { needsSignIn, PANEL_APPLICATION_CODE, UPDATED_TITLE } from "./organizations";
 import { OrganizationsRouter } from "./OrganizationsRouter";
 import "../styles.css";
 import "./organizations.css";
@@ -35,7 +35,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter basename="/empresas/">
-        <ErrorBoundary>
+        <ErrorBoundary updatedTitle={UPDATED_TITLE}>
           <SessionProvider applicationCode={PANEL_APPLICATION_CODE} texts={sessionTexts} signedOutUrl={loginUrl("/empresas/")}><OrganizationsRouter /></SessionProvider>
         </ErrorBoundary>
       </BrowserRouter>
