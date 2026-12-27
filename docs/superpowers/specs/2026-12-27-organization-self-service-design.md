@@ -258,11 +258,12 @@ la consola marca la empresa como «sin administrador».
 
 Cada entrega se puede desplegar con el autoservicio apagado.
 
-1. **Base:** empresa, miembros, aislamiento y su prueba, aplicación del panel, sección del administrador.
+1. **Base:** empresa, miembros, aislamiento y su prueba, aplicación del panel, sección del administrador y
+   roadmap.
 2. **Conexión:** alta de aplicaciones, límite de pruebas, primera entrada y consentimiento.
 3. **Producción:** dominios verificados, paso a producción y revisión semanal.
 4. **Acceso:** invitaciones, personas, roles, apariencia y actividad.
-5. **Apertura:** sitio público, guías, roadmap, README y runbook de suspensión.
+5. **Apertura:** sitio público, guías, README y runbook de suspensión.
 
 Entre 2 y 4 el equipo se prueba con una sola persona por empresa y aplicaciones abiertas.
 
