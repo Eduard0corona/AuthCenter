@@ -76,7 +76,7 @@ export default function OrganizationDetailPage() {
     </div> : null}
     {current.status === "Suspended" ? <p className="alert alert--warning">Está suspendida: sus aplicaciones están apagadas y su equipo no puede cambiar nada.{current.statusReason ? <> Motivo, que su equipo también ve: <strong>{current.statusReason}</strong></> : null}</p> : null}
     {current.status === "Closed" ? <p className="alert">Su equipo la cerró: sus aplicaciones están apagadas y ya no aparece en el panel de empresas.</p> : null}
-    {!current.hasAdministrator && current.status !== "Closed" ? <p className="alert alert--warning">Nadie puede administrar esta empresa: no tiene ningún administrador con la cuenta activa.</p> : null}
+    {!current.hasAdministrator && current.status !== "Closed" ? <p className="alert alert--warning">Nadie puede administrar esta empresa: no tiene ningún administrador que pueda entrar al panel.</p> : null}
 
     <section className="settings-panel" aria-labelledby="organization-summary">
       <div className="settings-panel__heading"><div><h2 id="organization-summary">Resumen</h2></div><OrganizationStatusBadge status={current.status} /></div>
