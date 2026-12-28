@@ -373,7 +373,7 @@ jobs:
                   ;;
               esac
               if [ "$SECONDS" -ge "$retry_deadline" ]; then
-                echo "${url} still fails (${problem}) after the time allowed for retries." >&2
+                echo "${url} could not be downloaded: it still fails (${problem}) after the time allowed for retries." >&2
                 exit 1
               fi
               echo "${url} failed (${problem}); trying again."
@@ -398,8 +398,12 @@ jobs:
           test -n "$sdk_packages"
           while read -r package; do
             fetch "$package" 60
-            if [ "$http_status" != "200" ] || ! cmp "$body" "app/wwwroot/${package}"; then
-              echo "The hosted SDK package ${package} is missing or differs from the published one (HTTP ${http_status})." >&2
+            if [ "$http_status" != "200" ]; then
+              echo "The hosted SDK package ${package} could not be downloaded (HTTP ${http_status})." >&2
+              exit 1
+            fi
+            if ! cmp "$body" "app/wwwroot/${package}"; then
+              echo "The hosted SDK package ${package} differs from the published one." >&2
               exit 1
             fi
           done <<< "$sdk_packages"
