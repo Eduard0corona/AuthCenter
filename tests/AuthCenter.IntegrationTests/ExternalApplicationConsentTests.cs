@@ -13,7 +13,9 @@ using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services;
 using AuthCenter.Infrastructure.Services.Organizations;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
@@ -26,7 +28,7 @@ namespace AuthCenter.IntegrationTests;
 
 /// <summary>
 /// The first entry to an organization's application: whatever way the person signed in, the access is
-/// born when they accept on the hosted page, never before, and while there is room.
+/// born when they accept on the hosted page, never before, and while there is room. And leaving it.
 /// </summary>
 public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) : IClassFixture<ApplicationJoinHosts>
 {
@@ -652,6 +654,239 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
         waiting.ForEach(item => item.Browser.Dispose());
     }
 
+    // --- Leaving -------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Leaving_RemovesAccessRolesConsentAndTokens()
+    {
+        var (app, other) = (await RegisterExternalAsync(On), await RegisterExternalAsync(On));
+        var (given, assigned, ofTheOther) = (await AddRoleAsync(app), await AddRoleAsync(app), await AddRoleAsync(other));
+        await ConfigureAsync(app, settings => settings.DefaultRoleId = given);
+        var person = await CreatePersonAsync(On);
+        using var browser = await SignedInElsewhereAsync(person);
+        using var phone = await SignedInAsync(person, app);
+        var tokens = await EnterAndExchangeAsync(browser, app);
+        var onThePhone = await ExchangeNextAsync(phone, app);
+        await EnterAndExchangeAsync(browser, other);
+        await InDatabaseAsync(On, db =>
+        {
+            db.UserRoles.AddRange(new[] { assigned, ofTheOther }.Select(role => new IdentityUserRole<Guid> { UserId = person.Id, RoleId = role }));
+            return db.SaveChangesAsync();
+        });
+        var (unredeemed, verifier) = await AuthorizeWithVerifierAsync(browser, app);
+        var grant = await GrantAsync(browser, app);
+        Assert.Equal(await OrganizationOfAsync(app, organization => organization.Name), grant.GetProperty("organizationName").GetString());
+        var access = await InDatabaseAsync(On, db => db.UserApplicationAccesses.SingleAsync(item => item.UserId == person.Id && item.ApplicationSystemId == app.Id));
+
+        await LeaveAsync(browser, grant);
+
+        Assert.False(await InDatabaseAsync(On, db => db.UserApplicationAccesses.AnyAsync(item => item.UserId == person.Id && item.ApplicationSystemId == app.Id)));
+        Assert.Equal([ofTheOther], await InDatabaseAsync(On, db => db.UserRoles.Where(item => item.UserId == person.Id).Select(item => item.RoleId).ToArrayAsync()));
+        Assert.Empty(await ConsentedScopesAsync(person, app));
+        Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(app, tokens)));
+        Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(app, onThePhone)));
+        Assert.Equal("code_already_used", await TokenErrorAsync(await RedeemAsync(app, Answer(unredeemed)["code"], verifier)));
+        // Each of the person's sessions in it, and nobody else's: only this application is told.
+        Assert.Equal(new[] { SessionOf(tokens), SessionOf(onThePhone) }.Order(), (await NoticesAsync(person, app)).Order());
+        Assert.Empty(await NoticesAsync(person, other));
+        var left = await InDatabaseAsync(On, db => db.AuditLogs.SingleAsync(item => item.Action == "APPLICATION_LEFT" && item.UserId == person.Id));
+        Assert.Equal(await OrganizationOfAsync(app, organization => organization.Id), left.OrganizationId);
+        Assert.Equal((app.Code, access.Id.ToString()), (left.ApplicationCode, left.EntityId));
+    }
+
+    [Fact]
+    public async Task Leaving_KeepsTheAuthCenterSessionAndTheOthers()
+    {
+        var (app, other, own) = (await RegisterExternalAsync(On), await RegisterExternalAsync(On), await CreateInternalClientAsync(On));
+        var (person, somebody) = (await CreatePersonAsync(On), await CreatePersonAsync(On));
+        using var browser = await SignedInElsewhereAsync(person);
+        using var another = await SignedInElsewhereAsync(somebody);
+        await GiveAccessAsync(person, own);
+        await EnterAndExchangeAsync(browser, app);
+        var ofTheOther = await EnterAndExchangeAsync(browser, other);
+        var ofSomebody = await EnterAndExchangeAsync(another, app);
+        var grant = await GrantAsync(browser, app);
+        Assert.Equal(HttpStatusCode.NotFound, (await another.DeleteAsync($"/oauth/consents/{grant.GetProperty("id").GetGuid()}")).StatusCode);
+
+        await LeaveAsync(browser, grant);
+
+        Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync("/ui-api/session")).StatusCode);
+        Assert.NotEmpty(Answer(await AuthorizeAsync(browser, other))["code"].ToString());
+        Assert.NotEmpty(Answer(await AuthorizeAsync(browser, own))["code"].ToString());
+        Assert.Equal(HttpStatusCode.OK, (await RefreshAsync(other, ofTheOther)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await RefreshAsync(app, ofSomebody)).StatusCode);
+        Assert.Equal(1, await PeopleAsync(app));
+
+        // What they do afterwards is no longer the business of the application they left.
+        UseCsrf(browser, await DataAsync(await browser.GetAsync("/ui-api/session")));
+        Assert.Equal(HttpStatusCode.OK, (await browser.PostAsync("/ui-api/session/logout", null)).StatusCode);
+        Assert.Single(await NoticesAsync(person, app));
+        Assert.Single(await NoticesAsync(person, other));
+        Assert.Empty(await NoticesAsync(somebody, app));
+    }
+
+    [Fact]
+    public async Task AfterLeaving_AnOpenApplicationAsksAgain()
+    {
+        var app = await RegisterExternalAsync(On);
+        var role = await AddRoleAsync(app);
+        await ConfigureAsync(app, settings => settings.DefaultRoleId = role);
+        var person = await CreatePersonAsync(On);
+        using var browser = await SignedInElsewhereAsync(person);
+        var before = await EnterAndExchangeAsync(browser, app);
+        var (unredeemed, verifier) = await AuthorizeWithVerifierAsync(browser, app);
+        await LeaveAsync(browser, await GrantAsync(browser, app));
+        Assert.Equal(0, await PeopleAsync(app));
+        Assert.Equal("consent_required", Answer(await AuthorizeAsync(browser, app, prompt: "none"))["error"]);
+
+        var interaction = InteractionId(await AuthorizeAsync(browser, app, "openid"));
+        Assert.True((await DetailsAsync(browser, interaction)).GetProperty("external").GetProperty("isFirstEntry").GetBoolean());
+        Assert.NotEmpty((await AnswerAsync(await CompleteAsync(browser, interaction)))["code"].ToString());
+
+        Assert.Equal(1, await PeopleAsync(app));
+        Assert.True(await InDatabaseAsync(On, db => db.UserRoles.AnyAsync(item => item.UserId == person.Id && item.RoleId == role)));
+        Assert.Equal(["openid"], await ConsentedScopesAsync(person, app));
+        // What the application had from the first time does not come back with them.
+        Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(app, before)));
+        Assert.Equal("code_already_used", await TokenErrorAsync(await RedeemAsync(app, Answer(unredeemed)["code"], verifier)));
+    }
+
+    [Fact]
+    public async Task WithdrawnPerson_CannotUndoItByLeaving()
+    {
+        var app = await RegisterExternalAsync(On);
+        var person = await CreatePersonAsync(On);
+        using var browser = await SignedInElsewhereAsync(person);
+        var tokens = await EnterAndExchangeAsync(browser, app);
+        await WithdrawAsync(person, app);
+
+        await LeaveAsync(browser, await GrantAsync(browser, app));
+
+        Assert.False(await InDatabaseAsync(On, db => db.UserApplicationAccesses.Where(item => item.UserId == person.Id && item.ApplicationSystemId == app.Id).Select(item => item.IsActive).SingleAsync()));
+        Assert.Equal("access_denied", Answer(await AuthorizeAsync(browser, app))["error"]);
+        Assert.Empty(await ConsentedScopesAsync(person, app));
+        Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(app, tokens)));
+        // They had not been in it: the organization is told that they took their permission back, not that they left.
+        var organization = await OrganizationOfAsync(app, item => item.Id);
+        Assert.Equal(["APPLICATION_JOINED", "OAUTH_CONSENT_REVOKED"],
+            await InDatabaseAsync(On, db => db.AuditLogs.Where(item => item.UserId == person.Id && item.OrganizationId == organization).OrderBy(item => item.CreatedAt).Select(item => item.Action).ToArrayAsync()));
+    }
+
+    /// <summary>The portal does not list it meanwhile, as before; whoever had it open may still leave.</summary>
+    [Fact]
+    public async Task Leaving_WorksWhileTheOrganizationIsSuspended()
+    {
+        var app = await RegisterExternalAsync(On);
+        var person = await CreatePersonAsync(On);
+        using var browser = await SignedInElsewhereAsync(person);
+        await EnterAndExchangeAsync(browser, app);
+        var grant = await GrantAsync(browser, app);
+        await ChangeStatusAsync(app, OrganizationStatusChange.Suspension);
+        Assert.Equal(0, (await DataAsync(await browser.GetAsync("/oauth/consents"))).GetArrayLength());
+
+        await LeaveAsync(browser, grant);
+
+        await ChangeStatusAsync(app, OrganizationStatusChange.Reactivation);
+        Assert.Equal(0, await PeopleAsync(app));
+        Assert.StartsWith("/login?interaction_id=", await AuthorizeAsync(browser, app));
+    }
+
+    [Fact]
+    public async Task RevokingAnInternalConsent_KeepsTheAccess()
+    {
+        var app = await CreateInternalClientAsync(On, autoConsent: false);
+        var role = await AddRoleAsync(app);
+        var person = await CreatePersonAsync(On);
+        await GiveAccessAsync(person, app);
+        await InDatabaseAsync(On, db =>
+        {
+            db.UserRoles.Add(new IdentityUserRole<Guid> { UserId = person.Id, RoleId = role });
+            return db.SaveChangesAsync();
+        });
+        using var browser = await SignedInElsewhereAsync(person);
+        Assert.NotEmpty((await AnswerAsync(await CompleteAsync(browser, InteractionId(await AuthorizeAsync(browser, app)))))["code"].ToString());
+        var grant = await GrantAsync(browser, app);
+        Assert.Equal(JsonValueKind.Null, grant.GetProperty("organizationName").ValueKind);
+
+        await LeaveAsync(browser, grant);
+
+        Assert.Equal(1, await PeopleAsync(app));
+        Assert.True(await InDatabaseAsync(On, db => db.UserRoles.AnyAsync(item => item.UserId == person.Id && item.RoleId == role)));
+        Assert.Empty(await ConsentedScopesAsync(person, app));
+        Assert.Empty(await NoticesAsync(person, app));
+        Assert.True(await InDatabaseAsync(On, db => db.AuditLogs.AnyAsync(item => item.Action == "OAUTH_CONSENT_REVOKED" && item.UserId == person.Id && item.OrganizationId == null)));
+        Assert.False(await InDatabaseAsync(On, db => db.AuditLogs.AnyAsync(item => item.Action == "APPLICATION_LEFT" && item.UserId == person.Id)));
+    }
+
+    /// <summary>A sign-in that was already past every check does not hand out a code, or keep a consent, behind whoever leaves.</summary>
+    [RelationalFact]
+    public async Task ASignInUnderWay_WaitsForWhoeverIsLeaving()
+    {
+        var app = await RegisterExternalAsync(hosts.SqlServer);
+        foreach (var asks in new[] { false, true })
+        {
+            var person = await CreatePersonAsync(hosts.SqlServer);
+            using var browser = await SignedInAsync(person, app);
+            await EnterAndExchangeAsync(browser, app);
+            var interaction = asks ? InteractionId(await AuthorizeAsync(browser, app, prompt: "consent")) : null;
+            await using var scope = app.Host.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>();
+
+            var answer = await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+            {
+                await using var transaction = await db.Database.BeginTransactionAsync();
+                await OrganizationLock.AcquireForPeopleOfApplicationAsync(db, app.Id);
+                var signIn = SignInAsync();
+                Assert.NotSame(signIn, await Task.WhenAny(signIn, Task.Delay(TimeSpan.FromSeconds(3))));
+                await db.UserApplicationAccesses.Where(item => item.UserId == person.Id && item.ApplicationSystemId == app.Id).ExecuteDeleteAsync();
+                await db.OAuthConsentGrants.Where(item => item.UserId == person.Id).ExecuteDeleteAsync();
+                await transaction.CommitAsync();
+                return await signIn;
+            });
+
+            Assert.Equal("access_denied", answer["error"]);
+            Assert.Empty(await ConsentedScopesAsync(person, app));
+            Assert.False(await InDatabaseAsync(app.Host, stored => stored.OAuthAuthorizationCodes.AnyAsync(item => item.UserId == person.Id && !item.IsUsed)));
+
+            async Task<Dictionary<string, StringValues>> SignInAsync() => interaction is null
+                ? Answer(await AuthorizeAsync(browser, app))
+                : await AnswerAsync(await CompleteAsync(browser, interaction, personId: person.Id));
+        }
+    }
+
+    [RelationalFact]
+    public async Task LeavingAtTheSameTimeAsAnythingElse_LeavesNothingBehind()
+    {
+        var app = await RegisterExternalAsync(hosts.SqlServer);
+        var person = await CreatePersonAsync(hosts.SqlServer);
+        using var browser = await SignedInAsync(person, app);
+        for (var round = 0; round < 8; round++)
+        {
+            var tokens = await EnterAndExchangeAsync(browser, app);
+            var (location, verifier) = await AuthorizeWithVerifierAsync(browser, app);
+            var id = (await GrantAsync(browser, app)).GetProperty("id").GetGuid();
+            var asked = InteractionId(await AuthorizeAsync(browser, app, prompt: "consent"));
+
+            // Whoever comes second finds that they had left, or that there is nothing to leave.
+            var leaving = new[] { browser.DeleteAsync($"/oauth/consents/{id}"), browser.DeleteAsync($"/oauth/consents/{id}") };
+            var others = new[] { RefreshAsync(app, tokens), RedeemAsync(app, Answer(location)["code"], verifier), CompleteAsync(browser, asked, personId: person.Id) };
+            await Task.WhenAll([.. leaving, .. others]);
+
+            Assert.All(await Task.WhenAll(leaving), response => Assert.True(response.StatusCode is HttpStatusCode.OK or HttpStatusCode.NotFound, $"{response.StatusCode}"));
+            Assert.Contains(await Task.WhenAll(leaving), response => response.StatusCode == HttpStatusCode.OK);
+            Assert.All(await Task.WhenAll(others), response => Assert.True((int)response.StatusCode < 500, $"{response.StatusCode}"));
+            // Accepting may have come after leaving, and then they are in it again, whole.
+            if (await PeopleAsync(app) == 0)
+                await AssertHoldsNothingAsync(person, app);
+            else
+                Assert.NotEmpty(await ConsentedScopesAsync(person, app));
+            Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(app, tokens)));
+            foreach (var again in await GrantsAsync(browser))
+                await LeaveAsync(browser, again);
+            await AssertHoldsNothingAsync(person, app);
+        }
+    }
+
     // --- Steps ---------------------------------------------------------------------------------
 
     /// <summary>A browser with the session of another application, as single sign-on finds it.</summary>
@@ -744,14 +979,63 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
         return answer.ContainsKey("code") ? "code" : answer["error"].ToString();
     }
 
-    private static async Task<JsonElement> ExchangeAsync(ExternalApp app, string? code, string verifier)
+    /// <summary>Accepts what the application asks for and gives it its tokens, the refresh token included.</summary>
+    private static async Task<JsonElement> EnterAndExchangeAsync(HttpClient browser, ExternalApp app)
+    {
+        var (location, verifier) = await AuthorizeWithVerifierAsync(browser, app, "openid profile email offline_access");
+        return await ExchangeAsync(app, (await AnswerAsync(await CompleteAsync(browser, InteractionId(location))))["code"], verifier);
+    }
+
+    /// <summary>The same for somebody who is already in it, who is not asked.</summary>
+    private static async Task<JsonElement> ExchangeNextAsync(HttpClient browser, ExternalApp app)
+    {
+        var (location, verifier) = await AuthorizeWithVerifierAsync(browser, app, "openid profile email offline_access");
+        return await ExchangeAsync(app, Answer(location)["code"], verifier);
+    }
+
+    private static async Task<JsonElement[]> GrantsAsync(HttpClient browser) =>
+        [.. (await DataAsync(await browser.GetAsync("/oauth/consents"))).EnumerateArray()];
+
+    /// <summary>What the portal lists of the application.</summary>
+    private static async Task<JsonElement> GrantAsync(HttpClient browser, ExternalApp app) =>
+        (await GrantsAsync(browser)).Single(item => item.GetProperty("clientId").GetString() == app.ClientId);
+
+    private static async Task LeaveAsync(HttpClient browser, JsonElement grant)
+    {
+        using var response = await browser.DeleteAsync($"/oauth/consents/{grant.GetProperty("id").GetGuid()}");
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+    }
+
+    private static Task<HttpResponseMessage> RefreshAsync(ExternalApp app, JsonElement tokens) => TokenAsync(app, new()
+    {
+        ["grant_type"] = "refresh_token", ["refresh_token"] = tokens.GetProperty("refresh_token").GetString()!
+    });
+
+    private static Task<HttpResponseMessage> RedeemAsync(ExternalApp app, string? code, string verifier) => TokenAsync(app, new()
+    {
+        ["grant_type"] = "authorization_code", ["code"] = code!, ["redirect_uri"] = RedirectUri, ["code_verifier"] = verifier
+    });
+
+    /// <summary>What the application's own server asks for, with its secret.</summary>
+    private static async Task<HttpResponseMessage> TokenAsync(ExternalApp app, Dictionary<string, string> form)
     {
         using var backend = app.Host.CreateClient();
-        var response = await backend.PostAsync("/oauth/token", new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["grant_type"] = "authorization_code", ["client_id"] = app.ClientId, ["client_secret"] = app.Secret!, ["code"] = code!,
-            ["redirect_uri"] = RedirectUri, ["code_verifier"] = verifier
-        }));
+        (form["client_id"], form["client_secret"]) = (app.ClientId, app.Secret!);
+        return await backend.PostAsync("/oauth/token", new FormUrlEncodedContent(form));
+    }
+
+    private static async Task<string?> TokenErrorAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString();
+    }
+
+    private static Guid SessionOf(JsonElement tokens) =>
+        Guid.Parse(new JwtSecurityTokenHandler().ReadJwtToken(tokens.GetProperty("id_token").GetString()).Claims.Single(claim => claim.Type == "sid").Value);
+
+    private static async Task<JsonElement> ExchangeAsync(ExternalApp app, string? code, string verifier)
+    {
+        var response = await RedeemAsync(app, code, verifier);
         var body = await response.Content.ReadAsStringAsync();
         Assert.True(response.IsSuccessStatusCode, body);
         return JsonDocument.Parse(body).RootElement.Clone();
@@ -792,6 +1076,23 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
     private static Task<string[]> ConsentedScopesAsync(OrganizationPerson person, ExternalApp app) => InDatabaseAsync(app.Host, async db =>
         JsonSerializer.Deserialize<string[]>(await db.OAuthConsentGrants.Where(item => item.UserId == person.Id && item.OAuthClient.ClientId == app.ClientId)
             .Select(item => item.ScopesJson).SingleOrDefaultAsync() ?? "[]")!);
+
+    /// <summary>The sessions of the person that the application was told have ended.</summary>
+    private static async Task<List<Guid>> NoticesAsync(OrganizationPerson person, ExternalApp app)
+    {
+        await using var scope = app.Host.Services.CreateAsyncScope();
+        var messages = await scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>().OutboxMessages.AsNoTracking()
+            .Where(message => message.Type == BackchannelLogoutQueue.MessageType).ToListAsync();
+        return messages.Select(scope.ServiceProvider.GetRequiredService<BackchannelLogoutQueue>().Read)
+            .Where(notice => notice.UserId == person.Id && notice.ClientId == app.ClientId).Select(notice => notice.SessionId).ToList();
+    }
+
+    /// <summary>Neither the person in the application nor the application of the person, now or with what it already had.</summary>
+    private static async Task AssertHoldsNothingAsync(OrganizationPerson person, ExternalApp app) => Assert.Equal((0, 0, 0, 0), await InDatabaseAsync(app.Host, async db => (
+        await db.UserApplicationAccesses.CountAsync(item => item.UserId == person.Id && item.ApplicationSystemId == app.Id),
+        await db.OAuthConsentGrants.CountAsync(item => item.UserId == person.Id && item.OAuthClient.ClientId == app.ClientId),
+        await db.OAuthAuthorizationCodes.CountAsync(item => item.UserId == person.Id && item.OAuthClient.ClientId == app.ClientId && !item.IsUsed),
+        await db.RefreshTokens.CountAsync(item => item.UserId == person.Id && item.OAuthClientId == app.ClientId && item.RevokedAt == null))));
 
     /// <summary>Nothing in the application that its organization could see, and no place taken.</summary>
     private static async Task AssertHasNothingAsync(OrganizationPerson person, ExternalApp app)

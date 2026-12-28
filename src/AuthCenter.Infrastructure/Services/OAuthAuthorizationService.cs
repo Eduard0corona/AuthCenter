@@ -583,7 +583,28 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         session.Prompt.Contains(PromptConsent) ||
         ((!client.AutoConsent || client.ApplicationSystem.OrganizationId is not null) && !await HasConsentAsync(userId, client.Id, session.Scopes, ct));
 
-    private async Task<AuthorizationResponse> IssueAuthorizationCodeAsync(
+    /// <summary>
+    /// For an organization's application, not while the person leaves it: they would leave behind a code
+    /// that is good again if they come back, and a consent.
+    /// </summary>
+    private Task<AuthorizationResponse> IssueAuthorizationCodeAsync(
+        OAuthAuthorizationSession session,
+        OAuthClient client,
+        SsoSessionInfo existing,
+        bool recordConsent,
+        CancellationToken ct) => client.ApplicationSystem.OrganizationId is null
+            ? IssueCodeAsync(session, client, existing, recordConsent, ct)
+            : _db.RunRetriableAsync(async () =>
+            {
+                await using var transaction = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
+                await OrganizationLock.ShareForPeopleOfApplicationAsync(_db, client.ApplicationSystemId, ct);
+                var response = await IssueCodeAsync(session, client, existing, recordConsent, ct);
+                if (transaction is not null)
+                    await transaction.CommitAsync(ct);
+                return response;
+            });
+
+    private async Task<AuthorizationResponse> IssueCodeAsync(
         OAuthAuthorizationSession session,
         OAuthClient client,
         SsoSessionInfo existing,
@@ -816,6 +837,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
                 ClientDisplayName = item.OAuthClient.DisplayName,
                 ApplicationCode = item.OAuthClient.ApplicationSystem.Code,
                 ApplicationName = item.OAuthClient.ApplicationSystem.Name,
+                OrganizationName = _db.Organizations.Where(organization => organization.Id == item.OAuthClient.ApplicationSystem.OrganizationId).Select(organization => organization.Name).FirstOrDefault(),
                 item.ScopesJson,
                 item.GrantedAt,
                 item.UpdatedAt
@@ -828,6 +850,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             ClientDisplayName = item.ClientDisplayName,
             ApplicationCode = item.ApplicationCode,
             ApplicationName = item.ApplicationName,
+            OrganizationName = item.OrganizationName,
             Scopes = DeserializeValues(item.ScopesJson),
             GrantedAt = item.GrantedAt,
             UpdatedAt = item.UpdatedAt
@@ -842,6 +865,12 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             .FirstOrDefaultAsync(item => item.Id == grantId && item.UserId == userId, ct);
         if (grant is null)
             return OperationResult.Failure("CONSENT_NOT_FOUND", "Consent grant was not found.");
+        // To an organization, consent and access are one thing: they were given together.
+        if (grant.OAuthClient.ApplicationSystem.OrganizationId is not null)
+        {
+            await _entry.LeaveAsync(userId, grant.OAuthClient, ct);
+            return OperationResult.Success();
+        }
 
         var now = _dateTimeProvider.UtcNow;
         var clientId = grant.OAuthClient.ClientId;

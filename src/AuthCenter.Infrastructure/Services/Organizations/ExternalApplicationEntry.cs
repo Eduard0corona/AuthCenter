@@ -17,9 +17,9 @@ namespace AuthCenter.Infrastructure.Services.Organizations;
 /// <param name="NeedsConfirmedEmail">Not allowed, but only until they confirm their address.</param>
 public sealed record SignInCheck(bool IsAllowed, bool HasAccess, bool NeedsConfirmedEmail);
 
-/// <summary>Who may enter an organization's application by accepting to, and the only place that lets them in.</summary>
+/// <summary>Who may enter an organization's application by accepting to, the only place that lets them in, and the way out.</summary>
 public sealed class ExternalApplicationEntry(
-    AuthCenterDbContext db, IUserAccessService userAccess, IDateTimeProvider clock, IOptions<OrganizationSettings> settings)
+    AuthCenterDbContext db, IUserAccessService userAccess, IRefreshTokenService refreshTokens, IDateTimeProvider clock, IOptions<OrganizationSettings> settings)
 {
     public const string LimitReachedCode = "APPLICATION_TEST_LIMIT_REACHED";
     public const string EmailNotConfirmedCode = "EMAIL_NOT_CONFIRMED";
@@ -112,6 +112,47 @@ public sealed class ExternalApplicationEntry(
             if (transaction is not null)
                 await transaction.CommitAsync(ct);
             return OperationResult.Success();
+        });
+
+    /// <summary>
+    /// Takes away everything of the person in the application, and what the application holds of them:
+    /// access, roles, consent, tokens and codes. Their session and their other applications go on.
+    /// Somebody the organization withdrew keeps that record, so that they cannot enter again by themselves.
+    /// </summary>
+    public Task LeaveAsync(Guid userId, OAuthClient client, CancellationToken ct) =>
+        db.RunRetriableAsync(async () =>
+        {
+            var applicationId = client.ApplicationSystemId;
+            await using var transaction = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+            await OrganizationLock.AcquireForPeopleOfApplicationAsync(db, applicationId, ct);
+            var access = await db.UserApplicationAccesses.SingleOrDefaultAsync(item => item.UserId == userId && item.ApplicationSystemId == applicationId && item.IsActive, ct);
+            var consent = await db.OAuthConsentGrants.SingleOrDefaultAsync(item => item.UserId == userId && item.OAuthClientId == client.Id, ct);
+            // They had just left, in another tab or with a second click.
+            if (access is null && consent is null)
+                return false;
+
+            var organizationId = client.ApplicationSystem.OrganizationId!.Value;
+            if (access is not null)
+            {
+                db.UserApplicationAccesses.Remove(access);
+                db.AddAudit("APPLICATION_LEFT", organizationId, userId, nameof(UserApplicationAccess), access.Id,
+                    new { applicationSystemId = applicationId }, clock.UtcNow, client.ApplicationSystem.Code);
+            }
+            else
+            {
+                db.AddAudit("OAUTH_CONSENT_REVOKED", organizationId, userId, nameof(OAuthConsentGrant), consent!.Id,
+                    new { applicationSystemId = applicationId }, clock.UtcNow, client.ApplicationSystem.Code);
+            }
+            if (consent is not null)
+                db.OAuthConsentGrants.Remove(consent);
+            db.UserRoles.RemoveRange(await db.UserRoles
+                .Where(held => held.UserId == userId && db.Roles.Any(role => role.Id == held.RoleId && role.ApplicationSystemId == applicationId)).ToListAsync(ct));
+            await db.SaveChangesAsync(ct);
+            // Once the access is gone, so that the client gets no new grant behind the ones that end.
+            await refreshTokens.RevokeApplicationGrantsAsync(applicationId, userId, ct);
+            if (transaction is not null)
+                await transaction.CommitAsync(ct);
+            return true;
         });
 
     /// <summary>The role that the application gives to whoever enters, unless they hold it or it cannot be given.</summary>

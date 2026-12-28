@@ -54,12 +54,13 @@ public sealed class BackchannelLogoutQueue
 
     /// <summary>
     /// Adds, without saving, the same notification for the clients of one application, whoever signed
-    /// in to them. A session that was signed out already told them; one that only expired did not.
+    /// in to them or only this person. A session that was signed out already told them; one that only expired did not.
     /// </summary>
-    public async Task<int> EnqueueForApplicationAsync(Guid applicationSystemId, CancellationToken ct)
+    public async Task<int> EnqueueForApplicationAsync(Guid applicationSystemId, Guid? userId, CancellationToken ct)
     {
         var targets = await _db.SingleSignOnSessionClients.AsNoTracking()
             .Where(item => item.OAuthClient.ApplicationSystemId == applicationSystemId &&
+                (userId == null || item.UserId == userId) &&
                 item.OAuthClient.IsActive &&
                 item.OAuthClient.BackchannelLogoutUri != null &&
                 _db.RefreshTokens.Any(session => session.Id == item.SessionId && (session.RevokedAt == null ||

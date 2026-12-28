@@ -109,8 +109,8 @@ export function authorizeUrl({ clientId, redirectUri }) {
 /** An account with a confirmed email and no access to any application, created by the administrator. */
 export async function createPerson(request, token, fullName = "Ana Prueba") {
   const person = { email: newEmail(), password: newPassword(), fullName };
-  await required(request, "POST", "/api/users", { token, data: person });
-  return person;
+  const { id } = await required(request, "POST", "/api/users", { token, data: person });
+  return { id, ...person };
 }
 
 /**

@@ -339,8 +339,11 @@ function renderProviders(providers, linkable) {
 function renderConsents(consents) {
   renderList("consents-list", consents, item => [
     item.clientDisplayName,
-    `${item.applicationName} · ${item.scopes.join(", ")} · desde ${formatDate(item.grantedAt)}`
-  ], item => [button("Revocar", "danger", () => mutate(`/oauth/consents/${item.id}`, "DELETE", null, "Consentimiento revocado."))], "No has autorizado aplicaciones de terceros.");
+    `${item.organizationName ?? item.applicationName} · ${item.scopes.join(", ")} · desde ${formatDate(item.grantedAt)}`
+  ], item => [item.organizationName
+    ? button("Salir de la aplicación", "danger", () => leaveApplication(item))
+    : button("Revocar", "danger", () => mutate(`/oauth/consents/${item.id}`, "DELETE", null, "Consentimiento revocado."))
+  ], "No has autorizado aplicaciones de terceros.");
 }
 
 function renderAccount() {
@@ -438,6 +441,11 @@ async function mutate(path, method, proof, done, body) {
 async function revokeSession(item) {
   if (item.id === session.sessionId) return signOut();
   await mutate(`/api/auth/sessions/${item.id}`, "DELETE", null, "Sesión revocada.");
+}
+
+async function leaveApplication(item) {
+  if (!window.confirm(`¿Salir de ${item.applicationName}? ${item.organizationName} dejará de verte en su lista. Conserva los datos que ya recibió.`)) return;
+  await mutate(`/oauth/consents/${item.id}`, "DELETE", null, `Saliste de ${item.applicationName}.`);
 }
 
 document.querySelector("#revoke-all-sessions").addEventListener("click", async () => {

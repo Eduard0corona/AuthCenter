@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import {
-  addVirtualAuthenticator, adminToken, authorizeUrl, baseURL, createApplication, createClient, createExternalApplication, createPerson, enterExternalApplication,
+  addVirtualAuthenticator, adminToken, authorizeUrl, baseURL, call, createApplication, createClient, createExternalApplication, createPerson, enterExternalApplication,
   expectPortal, linkIn, newEmail, newPassword, registerUser, signInWithPassword, statusOf, waitForMail
 } from "./support.mjs";
 
@@ -214,6 +214,54 @@ test("what the person never answered is asked, not taken for accepted", async ({
 
   await expect(title(page, shop.name)).toBeVisible();
   await expect(page.getByRole("button", { name: "Aceptar y entrar" })).toBeEnabled();
+});
+
+test("somebody leaves from the portal and is asked again", async ({ page, playwright, request }) => {
+  const app = await createExternalApplication(playwright, token, { name: LONG_NAME, organization: LONG_ORGANIZATION });
+  const own = await createApplication(request, token);
+  const client = await createClient(request, token, own.id, { autoConsent: false });
+  const person = await createPerson(request, token);
+  await call(request, "POST", `/api/users/${person.id}/applications/${own.id}`, { token });
+  await signInWithPassword(page, person, authorizeUrl(client));
+  await page.getByRole("button", { name: "Permitir" }).click();
+  await answerOf(page, client);
+  await page.goto(authorizeUrl(app));
+  await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+  await answerOf(page, app);
+
+  await page.goto("/portal#consents");
+  const external = page.locator("#consents-list .item", { hasText: app.name });
+  const internal = page.locator("#consents-list .item", { hasText: "Cliente E2E" });
+  await expect(external).toContainText(app.organization);
+  await expect(external.getByRole("button")).toHaveText(["Salir de la aplicación"]);
+  await expect(internal.getByRole("button")).toHaveText(["Revocar"]);
+  await expectAccessible(page);
+
+  // They are told what it means, and may think better of it.
+  const questions = [];
+  page.once("dialog", dialog => { questions.push(dialog.message()); return dialog.dismiss(); });
+  await external.getByRole("button", { name: "Salir de la aplicación" }).click();
+  expect(questions).toEqual([`¿Salir de ${app.name}? ${app.organization} dejará de verte en su lista. Conserva los datos que ya recibió.`]);
+  await expect(external).toBeVisible();
+  await expect(statusOf(page)).toBeEmpty();
+
+  page.once("dialog", dialog => dialog.accept());
+  await external.getByRole("button", { name: "Salir de la aplicación" }).click();
+  await expect(statusOf(page)).toHaveText(`Saliste de ${app.name}.`);
+  await expect(external).toHaveCount(0);
+  await expect(page.locator("#applications-list")).not.toContainText(app.name);
+  await expectAccessible(page);
+
+  // An application of AuthCenter's own is revoked as always, without a question, and they stay in it.
+  await internal.getByRole("button", { name: "Revocar" }).click();
+  await expect(statusOf(page)).toHaveText("Consentimiento revocado.");
+  await expect(page.locator("#applications-list")).toContainText(own.code);
+
+  // Their session goes on, and the application they left has to ask them again.
+  await page.goto(authorizeUrl(app));
+  await expect(title(page, app.name)).toBeVisible();
+  await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+  expect((await answerOf(page, app)).get("code")).toBeTruthy();
 });
 
 test("the console and an internal application keep their sign-in", async ({ page, request }) => {
