@@ -590,8 +590,8 @@ client that received tokens through it. An organization's application signs out 
 grants of that session end and the hosted page asks whether to end the AuthCenter session too. When only
 that application ends, its logout token carries `sub` without `sid`. The outbox mints a fresh token on each delivery attempt
 and retries up to 10 times. Emails, the logout requests of AuthCenter's own applications and those of the
-organizations go out separately: a server of an organization that does not answer within 5 seconds delays
-only its organization's requests, which are given up 12 hours after they were queued. Access tokens already
+organizations go out separately: a server of an organization that does not answer within 5 seconds holds back
+neither emails nor internal applications, and its requests are given up 12 hours after they were queued. Access tokens already
 issued remain valid until they expire.
 
 Every OAuth client belongs to exactly one active `ApplicationSystem`. Authorization-code clients

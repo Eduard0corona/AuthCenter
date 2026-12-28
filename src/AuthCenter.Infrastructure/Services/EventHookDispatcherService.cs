@@ -23,7 +23,8 @@ public sealed class EventHookDispatcherService : BackgroundService
         var ids = await db.EventHookDeliveries.AsNoTracking().Where(x => x.DeliveredAt == null && x.DeadLetteredAt == null && x.NextAttemptAt <= now && (x.LockedUntil == null || x.LockedUntil < now)).OrderBy(x => x.NextAttemptAt).Select(x => x.Id).Take(20).ToListAsync(ct);
         foreach (var id in ids)
         {
-            var claimed = await db.EventHookDeliveries.Where(x => x.Id == id && x.DeliveredAt == null && x.DeadLetteredAt == null && (x.LockedUntil == null || x.LockedUntil < now)).ExecuteUpdateAsync(s => s.SetProperty(x => x.LockedUntil, now.AddMinutes(2)), ct); if (claimed != 1) continue;
+            now = DateTime.UtcNow; // Each delivery is locked from its own claim: the ones before it may have taken their whole time.
+            var claimed = await db.EventHookDeliveries.Where(x => x.Id == id && x.DeliveredAt == null && x.DeadLetteredAt == null && x.NextAttemptAt <= now && (x.LockedUntil == null || x.LockedUntil < now)).ExecuteUpdateAsync(s => s.SetProperty(x => x.LockedUntil, now.AddMinutes(2)), ct); if (claimed != 1) continue;
             var delivery = await db.EventHookDeliveries.Include(x => x.EventHook).SingleAsync(x => x.Id == id, ct);
             using var activity = PlatformTelemetry.ActivitySource.StartActivity("event_hook.deliver", ActivityKind.Producer);
             var started = Stopwatch.GetTimestamp();

@@ -87,6 +87,14 @@ az webapp config set -g <resource-group> -n <app-name> `
    UPDATE ApplicationSystems SET IsActive = 0 WHERE OrganizationId IS NOT NULL AND IsActive = 1;
    ```
 
+   Cuando el código anterior esté ya en todas las instancias, retira los avisos pendientes de esas
+   aplicaciones: los toma por correos, no sabe entregarlos y, si son miles, retrasarían a los de verdad.
+
+   ```sql
+   UPDATE OutboxMessages SET ProcessedAt = SYSUTCDATETIME(), LockedUntil = NULL
+   WHERE ProcessedAt IS NULL AND Type LIKE 'backchannel-logout.org.v1:%';
+   ```
+
    Cuando la versión nueva esté otra vez en todas las instancias, enciende sólo las de esa lista: las demás
    las había apagado su empresa. Las de una empresa suspendida o cerrada mientras tanto siguen apagadas:
 

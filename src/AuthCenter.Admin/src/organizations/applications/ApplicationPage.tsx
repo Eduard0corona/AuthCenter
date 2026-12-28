@@ -134,11 +134,13 @@ function SecretSection({ application, rotateSecret }: SecretSectionProps) {
   async function rotate(proofToken: string): Promise<void> {
     // They left while their password was being checked.
     if (gone.current) return;
-    setUnanswered(false);
     setRotating(true);
     try {
       const value = await rotateSecret(proofToken);
-      if (value) showSecret({ applicationId: application.id, value });
+      if (value) {
+        setUnanswered(false);
+        showSecret({ applicationId: application.id, value });
+      }
     } catch (error) {
       // Past the limit of requests nothing was changed.
       if (!mayHaveBeenCreated(error) || (error instanceof ApiError && error.status === 429)) throw error;
