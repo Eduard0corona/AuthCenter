@@ -39,7 +39,7 @@ public sealed class OrganizationDomainsController(IOrganizationDomainService dom
     public async Task<IActionResult> Check(Guid domainId, CancellationToken ct)
     {
         var result = await domains.CheckAsync(HttpContext.GetOrganizationAccess(), domainId, ct);
-        return result.IsSuccess ? Ok(ApiResponse<object>.Ok(result.Data!)) : OrganizationResponses.Failure(result.ErrorCode, result.Message);
+        return result.IsSuccess ? Ok(ApiResponse<object>.Ok(result.Data!)) : OrganizationResponses.Failure(result.ErrorCode, result.Message, result.Details);
     }
 
     [EnableRateLimiting(RateLimitingExtensions.OrganizationDomainChange)]

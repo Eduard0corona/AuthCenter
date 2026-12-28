@@ -9,6 +9,11 @@ public sealed class TestDomainRecords : IDomainRecords
     private readonly ConcurrentDictionary<(string Name, string Value), byte> _published = new();
     private readonly ConcurrentDictionary<string, Func<CancellationToken, Task<DomainRecordResult>>> _answers = new();
 
+    private readonly ConcurrentQueue<string> _asked = new();
+
+    /// <summary>The names that were looked for, in order.</summary>
+    public IReadOnlyList<string> Asked => [.. _asked];
+
     /// <summary>What it says of the records that nobody published.</summary>
     public DomainRecordResult Otherwise { get; init; } = DomainRecordResult.Missing;
 
@@ -25,6 +30,9 @@ public sealed class TestDomainRecords : IDomainRecords
 
     public void Answer(string name, DomainRecordResult result) => Answer(name, _ => Task.FromResult(result));
 
-    public Task<DomainRecordResult> FindTxtAsync(string name, string value, CancellationToken ct = default) =>
-        _answers.TryGetValue(name, out var answer) ? answer(ct) : Task.FromResult(_published.ContainsKey((name, value)) ? DomainRecordResult.Found : Otherwise);
+    public Task<DomainRecordResult> FindTxtAsync(string name, string value, CancellationToken ct = default)
+    {
+        _asked.Enqueue(name);
+        return _answers.TryGetValue(name, out var answer) ? answer(ct) : Task.FromResult(_published.ContainsKey((name, value)) ? DomainRecordResult.Found : Otherwise);
+    }
 }

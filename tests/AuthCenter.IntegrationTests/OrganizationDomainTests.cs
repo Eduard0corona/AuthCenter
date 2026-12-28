@@ -335,6 +335,104 @@ public sealed class OrganizationDomainTests(OrganizationDomainHosts hosts) : ICl
 
     // --- While the DNS answers -----------------------------------------------------------------
 
+    /// <summary>Many providers add the domain that they manage to the name that is typed, and the whole name was typed.</summary>
+    [Theory]
+    [InlineData("acme.example", "acme.example", "_authcenter")]
+    [InlineData("tienda.acme.example", "acme.example", "_authcenter.tienda")]
+    [InlineData("tienda.acme.example", "tienda.acme.example", "_authcenter")]
+    [InlineData("tienda.acme.com.example", "acme.com.example", "_authcenter.tienda")]
+    [InlineData("tienda.acme.com.example", "tienda.acme.com.example", "_authcenter")]
+    [InlineData("a.b.c.acme.example", "acme.example", "_authcenter.a.b.c")]
+    [InlineData("a.b.c.acme.com.example", "acme.com.example", "_authcenter.a.b.c")]
+    public async Task Check_FindsTheRecord_WithTheDomainRepeated(string name, string added, string right)
+    {
+        using var panel = await PanelAsync();
+        var domain = await AddedAsync(panel, name);
+        var before = await StoredAsync(panel, domain);
+        hosts.Records.Publish($"{Text(domain, "recordName")}.{added}", Text(domain, "recordValue"));
+
+        var response = await CheckAsync(panel, domain);
+        await AssertRefusedAsync(response, HttpStatusCode.Conflict, "DOMAIN_RECORD_NAME_REPEATED");
+
+        // What has to be typed at that provider, for certain.
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal([right], body.GetProperty("details").EnumerateArray().Select(detail => detail.GetString()));
+        Assert.Contains($"to {right}.", Text(body, "message"));
+        Assert.Equal(Text(domain, "recordName"), $"{right}.{added}");
+        Assert.Equal(before, await StoredAsync(panel, domain));
+        Assert.DoesNotContain("ORGANIZATION_DOMAIN_VERIFIED", (await AuditAsync(panel)).Select(audit => audit.Action));
+    }
+
+    [Fact]
+    public async Task Check_LooksForTheRepeatedName_OnlyWithoutTheRecord_AndForItsOwnValue()
+    {
+        using var panel = await PanelAsync();
+        var acme = NewDomain();
+        var domain = await AddedAsync(panel, $"a.b.{acme}");
+        var record = Text(domain, "recordName");
+        string[] repeated = [$"{record}.a.b.{acme}", $"{record}.b.{acme}", $"{record}.{acme}"];
+        IEnumerable<string> Asked() => hosts.Records.Asked.Where(name => name.Contains(acme));
+
+        hosts.Records.Answer(record, DomainRecordResult.NoAnswer);
+        await AssertRefusedAsync(await CheckAsync(panel, domain), HttpStatusCode.Conflict, "DOMAIN_LOOKUP_FAILED");
+        Assert.Equal([record], Asked());
+
+        // Neither the value of another organization nor a silence says that it is there.
+        hosts.Records.Answer(record, null);
+        hosts.Records.Publish(repeated[0], "authcenter-domain-verification=another");
+        hosts.Records.Answer(repeated[1], DomainRecordResult.NoAnswer);
+        await AssertRefusedAsync(await CheckAsync(panel, domain), HttpStatusCode.Conflict, "DOMAIN_RECORD_NOT_FOUND");
+        Assert.Equal([record, record, .. repeated], Asked());
+
+        // With the right one published, the other one does not matter.
+        hosts.Records.Publish(repeated[2], Text(domain, "recordValue"));
+        await VerifiedAsync(panel, domain);
+        Assert.Equal([record, record, .. repeated, record], Asked());
+    }
+
+    [Fact]
+    public async Task Check_AsksForNoRepeatedNameThatTheDnsCannotHold()
+    {
+        using var panel = await PanelAsync();
+        var acme = NewDomain();
+        // The name of the record has 253 characters with the last ending, and more with the others.
+        var labels = 253 - 2 * (acme.Length + 1) - "_authcenter".Length;
+        var domain = await AddedAsync(panel, $"{new string('a', 60)}.{new string('b', 60)}.{new string('c', labels - 123)}.{acme}");
+        var record = Text(domain, "recordName");
+
+        await AssertRefusedAsync(await CheckAsync(panel, domain), HttpStatusCode.Conflict, "DOMAIN_RECORD_NOT_FOUND");
+
+        Assert.Equal(253, $"{record}.{acme}".Length);
+        Assert.Equal([record, $"{record}.{acme}"], hosts.Records.Asked.Where(name => name.Contains(acme)));
+    }
+
+    /// <summary>It is a help: nobody waits for it as for the record itself.</summary>
+    [Fact]
+    public async Task Check_DoesNotWaitForTheRepeatedNames()
+    {
+        using var panel = await PanelAsync();
+        var acme = NewDomain();
+        var domain = await AddedAsync(panel, $"tienda.{acme}");
+        var record = Text(domain, "recordName");
+        hosts.Records.Answer($"{record}.tienda.{acme}", Never);
+        hosts.Records.Answer($"{record}.{acme}", Never);
+
+        var started = Stopwatch.StartNew();
+        await AssertRefusedAsync(await CheckAsync(panel, domain), HttpStatusCode.Conflict, "DOMAIN_RECORD_NOT_FOUND");
+        Assert.InRange(started.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(8));
+
+        // The one that does not answer hides nothing of the other.
+        hosts.Records.Answer($"{record}.{acme}", null);
+        hosts.Records.Publish($"{record}.{acme}", Text(domain, "recordValue"));
+        await AssertRefusedAsync(await CheckAsync(panel, domain), HttpStatusCode.Conflict, "DOMAIN_RECORD_NAME_REPEATED");
+
+        static async Task<DomainRecordResult> Never(CancellationToken ct)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return DomainRecordResult.Found;
+        }
+    }
+
     /// <summary>The DNS may take seconds: the organization goes on meanwhile.</summary>
     [RelationalFact]
     public async Task Lookup_HappensOutsideTheLock()

@@ -100,6 +100,8 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
         Assert.Equal((null, nameof(OrganizationDomain), domain.Id.ToString(), _clock.UtcNow), (audited.UserId, audited.EntityName, audited.EntityId, audited.CreatedAt));
         Assert.Contains($"\"{domain.Name}\"", audited.MetadataJson);
         Assert.DoesNotContain(domain.Token, audited.MetadataJson);
+        // Whether the name was mistyped is only looked for when somebody is there to correct it.
+        Assert.All(hosts.Records.Asked.Where(name => name.Contains(domain.Name)), name => Assert.Equal(domain.RecordName, name));
         // It no longer counts, and nothing looks for it.
         _clock.UtcNow += 10 * Week;
         Assert.Equal((0, Json(lost)), (await RunAsync(), Json(await DomainAsync(domain))));

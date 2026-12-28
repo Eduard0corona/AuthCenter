@@ -31,6 +31,7 @@ public sealed class AdminApiMetadataController(IHostEnvironment environment, ICo
             ["DOMAIN_IN_USE"] = "An application in production has addresses that no other verified domain covers.",
             ["DOMAIN_NOT_FOUND"] = "The domain does not exist in the organization.", ["DOMAIN_ALREADY_ADDED"] = "The organization already has the domain.",
             ["DOMAIN_LIMIT_REACHED"] = "The organization has as many domains as it may.", ["DOMAIN_RECORD_NOT_FOUND"] = "The DNS does not have the record that proves the domain.",
+            ["DOMAIN_RECORD_NAME_REPEATED"] = "The record is in the DNS with the domain twice in its name; the details give the name that has to be typed at the provider.",
             ["DOMAIN_LOOKUP_FAILED"] = "The DNS did not answer; nothing is known about the record.", ["DOMAIN_UNAVAILABLE"] = "The domain cannot be verified in this organization at the moment.",
             ["INTERNAL_ERROR"] = "An unexpected server error occurred; provide traceId to support."
         },

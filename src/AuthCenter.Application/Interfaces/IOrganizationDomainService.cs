@@ -19,8 +19,10 @@ public interface IOrganizationDomainService
 
     /// <summary>
     /// Looks for the record now. Only finding it changes anything: DOMAIN_RECORD_NOT_FOUND and
-    /// DOMAIN_LOOKUP_FAILED take nothing from a domain, verified or not. DOMAIN_UNAVAILABLE while a
-    /// suspended organization holds it, one above it or one below it.
+    /// DOMAIN_LOOKUP_FAILED take nothing from a domain, verified or not. DOMAIN_RECORD_NAME_REPEATED when
+    /// the record is there with the domain twice in its name, because the provider adds it by itself: the
+    /// details give the name to type there. DOMAIN_UNAVAILABLE while a suspended organization holds it, one
+    /// above it or one below it.
     /// </summary>
     Task<OperationResult<OrganizationDomainDto>> CheckAsync(OrganizationAccess access, Guid domainId, CancellationToken ct = default);
 

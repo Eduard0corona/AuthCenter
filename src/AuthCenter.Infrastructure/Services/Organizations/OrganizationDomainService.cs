@@ -23,6 +23,15 @@ public sealed class OrganizationDomainService(
 {
     private const string TokenCharacters = "abcdefghijklmnopqrstuvwxyz234567";
 
+    /// <summary>The longest name that the DNS holds.</summary>
+    private const int MaxRecordNameLength = 253;
+
+    /// <summary>
+    /// For the repeated names, all at once and besides the up to 9 seconds of the record itself: a check
+    /// waits for the DNS 12 seconds at most.
+    /// </summary>
+    private static readonly TimeSpan RepeatedNamesLimit = TimeSpan.FromSeconds(3);
+
     private static readonly (string Code, string Message) NotFound = ("DOMAIN_NOT_FOUND", "Domain not found in this organization.");
 
     private readonly OrganizationSettings _settings = options.Value;
@@ -73,6 +82,12 @@ public sealed class OrganizationDomainService(
         switch (await records.FindTxtAsync(asked.RecordName, asked.RecordValue, ct))
         {
             case DomainRecordResult.Missing:
+                if (await FindRepeatedNameAsync(asked, ct) is { } repeated)
+                {
+                    var right = asked.RecordName[..^(repeated.Length + 1)];
+                    return OperationResult<OrganizationDomainDto>.Failure("DOMAIN_RECORD_NAME_REPEATED",
+                        $"The record is in {asked.RecordName}.{repeated}: the DNS provider adds {repeated} to the name by itself. Change the name of the record to {right}.", [right]);
+                }
                 return Failure("DOMAIN_RECORD_NOT_FOUND", $"The DNS does not have the TXT record of {asked.RecordName} with the value of this organization yet.");
             case DomainRecordResult.NoAnswer:
                 return Failure("DOMAIN_LOOKUP_FAILED", "The DNS did not answer. Nothing changed; try again later.");
@@ -116,6 +131,37 @@ public sealed class OrganizationDomainService(
             return OperationResult<OrganizationDomainDto>.Success(ToDto(domain));
         }, ct);
         return result.IsSuccess ? OperationResult.Success() : OperationResult.Failure(result.ErrorCode, result.Message, result.Details);
+    }
+
+    /// <summary>
+    /// What the provider added to the whole name of the record, if it is published there. That is the
+    /// domain that is managed at the provider: this one, or the one above it with three or with two labels
+    /// (acme.com.mx, acme.com).
+    /// </summary>
+    private async Task<string?> FindRepeatedNameAsync(OrganizationDomain domain, CancellationToken ct)
+    {
+        var labels = domain.Name.Split('.');
+        var endings = new[] { labels.Length, 3, 2 }.Where(count => count <= labels.Length).Distinct()
+            .Select(count => string.Join('.', labels[^count..]))
+            .Where(ending => domain.RecordName.Length + 1 + ending.Length <= MaxRecordNameLength)
+            .ToList();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(RepeatedNamesLimit);
+        var found = await Task.WhenAll(endings.Select(IsThereAsync));
+        ct.ThrowIfCancellationRequested();
+        return endings.Where((_, index) => found[index]).FirstOrDefault();
+
+        async Task<bool> IsThereAsync(string ending)
+        {
+            try
+            {
+                return await records.FindTxtAsync($"{domain.RecordName}.{ending}", domain.RecordValue, limit.Token) == DomainRecordResult.Found;
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+        }
     }
 
     private IQueryable<OrganizationDomain> DomainsOf(OrganizationAccess access) =>
