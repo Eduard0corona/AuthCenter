@@ -10,8 +10,8 @@ const me = "a0a0a0a0-a0a0-4a0a-8a0a-a0a0a0a0a0a0";
 const acmeId = "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1";
 const shopId = "50505050-5050-4050-8050-505050505050";
 const createdId = "60606060-6060-4060-8060-606060606060";
-const firstSecret = "first-secret-Vb3kQz9_Lm2xT7";
-const secondSecret = "second-secret-Rn8wPc4_Hs6yJ1";
+const firstSecret = "first-example-secret-for-tests";
+const secondSecret = "second-example-secret-for-tests";
 
 interface MockApplication {
   id: string; name: string; type: "Web" | "Browser"; isActive: boolean; inTesting: boolean; people: number; clientId: string; authority: string | null;
