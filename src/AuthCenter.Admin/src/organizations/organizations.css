@@ -13,7 +13,7 @@
 .panel-nav a:last-child { margin-left: auto; }
 
 .panel-notice { margin-bottom: 1.5rem; }
-.settings-panel > .panel-notice { margin: 0; }
+.settings-panel > .panel-notice, .panel-sections > .panel-notice { margin: 0; }
 .panel-notice p { margin: 0; }
 .panel-notice p + p { margin-top: .35rem; }
 .panel-form-title { margin: 0; font-size: 1rem; }
@@ -75,6 +75,27 @@
 .panel-steps h3 { margin: 0 0 .2rem; font-size: .92rem; }
 .panel-steps p { margin: 0 0 .4rem; }
 
+/* The domains of an organization. */
+.button[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
+.panel-domain-form { margin-bottom: 1.25rem; }
+.panel-domain-preview { margin: 0; overflow-wrap: anywhere; color: var(--slate-700); font-size: .88rem; }
+.panel-domain-preview:not(:empty) { margin-top: .6rem; }
+.panel-domain__heading { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; }
+.panel-domain__heading > div { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; min-width: 0; min-height: 2rem; }
+.panel-domain__heading h2 { min-width: 0; overflow-wrap: anywhere; }
+.panel-domain__heading .button { flex: none; }
+.panel-domain__check { align-items: center; }
+.panel-domain__check .panel-text { margin: 0; }
+.panel-guide summary { width: fit-content; color: var(--blue-700); font-size: .88rem; font-weight: 600; cursor: pointer; }
+.panel-guide > .panel-text { margin: .75rem 0 1rem; }
+.panel-guide .panel-values { margin: .6rem 0 .9rem; }
+.panel-guide .panel-notice { margin-bottom: .6rem; }
+.panel-guide li p:last-child { margin-bottom: 0; }
+
+/* What an application is missing to go to production. */
+.panel-missing { display: grid; gap: .4rem; margin: .5rem 0 0; padding-left: 1.2rem; font-size: .88rem; }
+.panel-missing li { overflow-wrap: anywhere; }
+
 @media (max-width: 760px) {
   .panel-member { grid-template-columns: minmax(0, 1fr) auto; }
   .panel-member__actions { grid-column: 1 / -1; justify-content: flex-start; text-align: left; }
@@ -85,6 +106,8 @@
 }
 
 @media (max-width: 480px) {
+  /* The way out does not fit beside the tabs: above them, so that they stay on their line. */
+  .panel-nav a:last-child { order: -1; flex-basis: 100%; padding: 0; text-align: right; }
   .panel-brand { line-height: 1.25; }
   .panel-brand strong { display: block; }
 }

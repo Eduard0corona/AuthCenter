@@ -31,9 +31,9 @@ export function useGone() {
 }
 
 /** Changes to one application. See useOrganizationChanges. */
-export function useApplicationChanges(applicationId: string) {
+export function useApplicationChanges(applicationId: string, describe = describeApplicationError) {
   const { organization } = useOrganization();
-  const { attempt, refusal, clearRefusal } = useOrganizationChanges(describeApplicationError);
+  const { attempt, refusal, clearRefusal } = useOrganizationChanges(describe);
   const queryClient = useQueryClient();
   const key = applicationKey(organization.id, applicationId);
   const url = `${applicationsUrl(organization.id)}/${applicationId}`;
@@ -42,7 +42,7 @@ export function useApplicationChanges(applicationId: string) {
    * The application as the change left it, with its new versions; null when it was refused. A save
    * whose answer was lost is later in conflict with itself: with what was sent, it is told apart.
    */
-  async function change(action: "" | "/connection" | "/activate" | "/deactivate", request: RequestInit, sent?: Partial<OrganizationApplication>): Promise<OrganizationApplication | null> {
+  async function change(action: "" | "/connection" | "/activate" | "/deactivate" | "/promote", request: RequestInit, sent?: Partial<OrganizationApplication>): Promise<OrganizationApplication | null> {
     let changed = null as OrganizationApplication | null;
     let conflict = false;
     await attempt(async () => {
@@ -112,7 +112,7 @@ export function useApplicationForm<T extends object>(application: OrganizationAp
     clearRefusal();
   }
 
-  /** The refusal of what was written, for the form to explain in its place. */
+  /** The refusal of what was written, for the form to explain in its place. The second one is only given in production. */
   async function save(action: "" | "/connection", version: number): Promise<ApiError | null> {
     const sent = request(values);
     setSending(true);
@@ -125,7 +125,7 @@ export function useApplicationForm<T extends object>(application: OrganizationAp
         setSaved(true);
       }
     } catch (error) {
-      if (error instanceof ApiError && error.code === "VALIDATION_FAILED") return error;
+      if (error instanceof ApiError && (error.code === "VALIDATION_FAILED" || error.code === "ADDRESS_NOT_IN_VERIFIED_DOMAIN")) return error;
       setFailure(describeApplicationError(error));
     } finally {
       setSending(false);

@@ -1,11 +1,7 @@
 import { type ReactNode, useRef, useState } from "react";
 import type { OrganizationApplication } from "../../api/types";
-import { copyContents } from "../../utils/clipboard";
+import { type Copied, type CopyableProps, CopyButton, Value } from "../Copyable";
 import { browserCode, DOTNET_PROGRAM, dotnetSettings } from "./connection";
-
-/** What was copied last, and whether the browser allowed it. */
-type Copied = { label: string; done: boolean } | null;
-interface CopyableProps { label: string; text: string; copied: Copied; onCopied: (copied: Copied) => void }
 
 /** How to connect the application, with its own values. */
 export function Instructions({ application }: { application: OrganizationApplication }) {
@@ -39,7 +35,9 @@ export function Instructions({ application }: { application: OrganizationApplica
             <p>Para entrar, lleva a la gente a <code>/auth/login</code>. Para salir, llévala al <code>logoutUrl</code> que entrega <code>/auth/session</code>.</p>
           </Step>
           <Step title="Arráncalo con HTTPS">
-            En tu equipo, con <code>dotnet run --launch-profile https</code>: con <code>http://</code> no se puede entrar. Si arranca en otra dirección que la registrada, añade las suyas en «Direcciones»: cambia sólo el principio de las que ya están.
+            {application.inTesting
+              ? <>En tu equipo, con <code>dotnet run --launch-profile https</code>: con <code>http://</code> no se puede entrar. Si arranca en otra dirección que la registrada, añade las suyas en «Direcciones»: cambia sólo el principio de las que ya están.</>
+              : <>Con <code>http://</code> no se puede entrar. Para trabajar en tu equipo, crea otra aplicación: en producción no valen las direcciones de localhost.</>}
           </Step>
         </ol>
       ) : (
@@ -67,16 +65,6 @@ function Step({ title, children }: { title: string; children: ReactNode }) {
   return <li><h3>{title}</h3>{children}</li>;
 }
 
-function Value({ label, technicalName, text, ...copyable }: CopyableProps & { technicalName: string }) {
-  const value = useRef<HTMLElement>(null);
-  return (
-    <div>
-      <dt>{label} <small className="panel-technical">{technicalName}</small></dt>
-      <dd className="panel-copyable"><code ref={value}>{text}</code><CopyButton label={label} value={value} {...copyable} /></dd>
-    </div>
-  );
-}
-
 function Code({ label, text, ...copyable }: CopyableProps) {
   const value = useRef<HTMLPreElement>(null);
   return (
@@ -84,19 +72,5 @@ function Code({ label, text, ...copyable }: CopyableProps) {
       <div className="panel-copyable"><code>{label}</code><CopyButton label={label} value={value} {...copyable} /></div>
       <pre className="mono code-block" tabIndex={0} aria-label={label} ref={value}>{text}</pre>
     </div>
-  );
-}
-
-function CopyButton({ label, value, copied, onCopied }: Omit<CopyableProps, "text"> & { value: { current: HTMLElement | null } }) {
-  const mine = copied?.label === label ? copied : null;
-  async function copy(): Promise<void> {
-    onCopied(null);
-    if (value.current) onCopied({ label, done: await copyContents(value.current) });
-  }
-  return (
-    <>
-      <button className="button button--small button--secondary" type="button" onClick={() => void copy()}>Copiar<span className="sr-only"> {label}</span></button>
-      {mine ? <span className="panel-copied" role="status">{mine.done ? "Copiado" : "El navegador no dejó copiarlo. Ya está seleccionado: pulsa Ctrl+C, o ⌘C en Mac."}</span> : null}
-    </>
   );
 }

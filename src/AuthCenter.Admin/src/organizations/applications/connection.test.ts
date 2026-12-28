@@ -1,10 +1,10 @@
 import type { OrganizationApplication } from "../../api/types";
-import { addressProblem, addressTexts, browserCode, connectionProblems, connectionRequest, DOTNET_PROGRAM, dotnetSettings, refusedAddresses, urlHelp, urlProblem } from "./connection";
+import { addressProblem, addressTexts, browserCode, connectionProblems, connectionRequest, DOTNET_PROGRAM, dotnetSettings, productionReason, refusedAddresses, urlHelp, urlProblem } from "./connection";
 
 const application: OrganizationApplication = {
   id: "5f0f5a3c-6a0e-4a53-9a55-0d8f4f4f4f4f", name: "Tienda web", type: "Web", isActive: true, inTesting: true, people: 3, clientId: "app-1", authority: "https://authcenter.example",
   scopes: ["openid", "email"], entry: "Open", redirectUris: ["https://tienda.acme.com/entrar", "https://acme.com/entrar"], postLogoutRedirectUris: [], allowedOrigins: [],
-  backchannelLogoutUri: null, maxPeopleInTesting: 25, createdAt: "2026-12-20T10:00:00Z", version: 4, connectionVersion: 9
+  backchannelLogoutUri: null, maxPeopleInTesting: 25, createdAt: "2026-12-20T10:00:00Z", productionAt: null, productionProblems: [], version: 4, connectionVersion: 9
 };
 
 describe("an address", () => {
@@ -90,6 +90,40 @@ describe("the addresses of a connection", () => {
     expect(Object.keys(lists).sort()).toEqual(["allowedOrigins", "backchannelLogoutUri", "postLogoutRedirectUris", "redirectUris"]);
     expect(JSON.stringify(lists)).not.toMatch(/must|At most/);
     expect(refusedAddresses(["Something new."], sent)).toEqual({});
+  });
+});
+
+describe("the addresses in production", () => {
+  const texts = addressTexts(application);
+  const refusal = (address: string) => `'${address}' must use HTTPS in a verified domain of the organization.`;
+
+  it("use HTTPS and are on the internet", () => {
+    expect(connectionProblems(texts, true)).toEqual({});
+    const problems = connectionProblems({ ...texts, redirectUris: "http://localhost:5000/a\nhttps://localhost:7001/a\nhttp://tienda.acme.com\ntienda", allowedOrigins: "https://a.com/ruta" }, true);
+    expect(problems.redirectUris?.split("\n")).toEqual([
+      "«http://localhost:5000/a»: es de tu equipo, y en producción sólo valen las de internet.", "«https://localhost:7001/a»: es de tu equipo, y en producción sólo valen las de internet.",
+      "«http://tienda.acme.com»: debe empezar por https://.", "«tienda»: debe empezar por https://."
+    ]);
+    expect(problems.allowedOrigins).toContain("sobra lo que va detrás");
+  });
+
+  it("are found in the refusal as they were written, though the server names them as browsers send them", () => {
+    const written = { ...texts, redirectUris: "https://ñandú.mx/entrar", allowedOrigins: "https://Otra.com/" };
+    const found = refusedAddresses([refusal(`${new URL("https://ñandú.mx").origin}/entrar`), refusal("https://otra.com")], written, texts);
+    expect(found).toEqual({ redirectUris: "«https://ñandú.mx/entrar»: su dominio no está comprobado.", allowedOrigins: "«https://Otra.com/»: su dominio no está comprobado." });
+  });
+
+  it("are not blamed where they already were", () => {
+    const address = "https://tienda.acme.com/entrar";
+    expect(refusedAddresses([refusal(address)], { ...texts, postLogoutRedirectUris: address }, texts)).toEqual({ postLogoutRedirectUris: `«${address}»: su dominio no está comprobado.` });
+  });
+
+  it("say what they are missing to go there", () => {
+    expect(productionReason({ address: "http://tienda.acme.com", reason: "NotHttps" })).toBe("usa https");
+    expect(productionReason({ address: "https://tienda.acme.com", reason: "DomainNotVerified" })).toBe("su dominio no está comprobado");
+    // Neither HTTPS nor proving a domain would help.
+    for (const address of ["http://localhost:5173/callback", "https://localhost:7001/", "http://127.0.0.1:5000", "http://[::1]:3000/"])
+      expect(productionReason({ address, reason: "NotHttps" }), address).toBe("es de tu equipo; quítala, en producción no vale");
   });
 });
 

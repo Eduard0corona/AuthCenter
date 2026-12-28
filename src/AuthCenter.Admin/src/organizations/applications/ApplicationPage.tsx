@@ -16,6 +16,7 @@ import { ConnectionForm } from "./ConnectionForm";
 import { Instructions } from "./Instructions";
 import { LeaveQuestion } from "./LeaveQuestion";
 import { NewSecretDialog } from "./NewSecretDialog";
+import { LostDomainNotice, ProductionSection } from "./ProductionSection";
 import { useApplicationChanges, useGone } from "./useApplications";
 
 export default function ApplicationPage() {
@@ -89,9 +90,10 @@ function OpenApplication({ application }: { application: OrganizationApplication
             {canManage ? <button className="button button--small" type="button" disabled={activating} onClick={() => void activate()}>{activating ? "Reactivando…" : "Reactivar"}</button> : null}
           </div>
         )}
+      {!application.inTesting && application.productionProblems.length ? <LostDomainNotice application={application} /> : null}
       {canManage && nobodyEnters(application) ? (
         <div className="alert alert--warning save-error panel-closed">
-          <p>Todavía no puede entrar nadie. Las invitaciones aún no están disponibles: para probarla, elige «Cualquiera con cuenta» y guarda.</p>
+          <p>Todavía no puede entrar nadie. Las invitaciones aún no están disponibles: para {application.inTesting ? "probarla" : "que entre gente"}, elige «Cualquiera con cuenta» y guarda.</p>
           <button className="button button--small button--secondary" type="button" onClick={() => entryChoice.current?.focus()}>Ir a «Quién entra»</button>
         </div>
       ) : null}
@@ -99,6 +101,7 @@ function OpenApplication({ application }: { application: OrganizationApplication
         <Instructions application={application} />
         <AccessForm application={application} entryChoice={entryChoice} />
         <ConnectionForm application={application} />
+        <ProductionSection application={application} />
         {application.type === "Web" && canManage ? <SecretSection application={application} rotateSecret={rotateSecret} /> : null}
         {canManage && application.isActive ? (
           <section className="settings-panel panel-close" aria-labelledby="deactivate-title">

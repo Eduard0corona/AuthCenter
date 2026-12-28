@@ -67,9 +67,11 @@ describe("what a refusal means", () => {
   it("tells a lost membership from a change made meanwhile", () => {
     expect(isNoLongerMember(new ApiError(404, "ORGANIZATION_NOT_FOUND", ""))).toBe(true);
     expect(isNoLongerMember(new ApiError(404, "REQUEST_FAILED", ""))).toBe(false);
-    for (const code of ["ORGANIZATION_ROLE_REQUIRED", "ORGANIZATION_SUSPENDED", "ORGANIZATION_MEMBER_NOT_FOUND", "CONCURRENCY_CONFLICT", "LAST_ORGANIZATION_ADMINISTRATOR", "APPLICATION_NOT_FOUND", "APPLICATION_LIMIT_REACHED"])
+    for (const code of ["ORGANIZATION_ROLE_REQUIRED", "ORGANIZATION_SUSPENDED", "ORGANIZATION_MEMBER_NOT_FOUND", "CONCURRENCY_CONFLICT", "LAST_ORGANIZATION_ADMINISTRATOR", "APPLICATION_NOT_FOUND", "APPLICATION_LIMIT_REACHED",
+      "APPLICATION_NOT_READY", "APPLICATION_INACTIVE", "DOMAIN_NOT_FOUND", "DOMAIN_LIMIT_REACHED"])
       expect(isOutdated(new ApiError(409, code, ""))).toBe(true);
-    expect(isOutdated(new ApiError(401, "INVALID_REAUTHENTICATION", ""))).toBe(false);
+    // They may have been given with the page as it is.
+    for (const code of ["INVALID_REAUTHENTICATION", "DOMAIN_RECORD_NOT_FOUND", "DOMAIN_IN_USE"]) expect(isOutdated(new ApiError(409, code, ""))).toBe(false);
     expect(isOutdated(new TypeError("Failed to fetch"))).toBe(false);
   });
 });
