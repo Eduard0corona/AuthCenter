@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Application.Models;
+using AuthCenter.Domain.Common;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
@@ -133,18 +134,30 @@ public sealed class ApplicationJoinService : IApplicationJoinService
 
     /// <summary>
     /// The panel only, while it is open; a person in good standing whom nobody gave or withdrew
-    /// access before; and with self-service on, or already in an organization.
+    /// access before; and already in an organization, or with self-service on and an email of the
+    /// domains that registering in the panel accepts.
     /// </summary>
-    private async Task<bool> CanJoinAsync(AuthCenterDbContext db, Guid userId, Guid applicationSystemId, CancellationToken ct) =>
-        await db.ApplicationSystems.AnyAsync(item => item.Id == applicationSystemId
-            && item.Code == DomainConstants.SystemCodes.Organizations
-            && item.IsActive
-            && item.RegistrationSettings != null
-            && item.RegistrationSettings.RegistrationMode == ApplicationRegistrationMode.Open, ct)
-        && await db.Users.AnyAsync(item => item.Id == userId && item.IsActive && item.DeletedAt == null && item.EmailConfirmed, ct)
-        && !await HasAccessRecordAsync(db, userId, applicationSystemId, ct)
-        && (_organizations.Enabled || await db.OrganizationMembers.AnyAsync(
-            item => item.UserId == userId && item.Organization.Status != OrganizationStatus.Closed, ct));
+    private async Task<bool> CanJoinAsync(AuthCenterDbContext db, Guid userId, Guid applicationSystemId, CancellationToken ct)
+    {
+        var panel = await db.ApplicationSystems
+            .Where(item => item.Id == applicationSystemId
+                && item.Code == DomainConstants.SystemCodes.Organizations
+                && item.IsActive
+                && item.RegistrationSettings != null
+                && item.RegistrationSettings.RegistrationMode == ApplicationRegistrationMode.Open)
+            .Select(item => new { item.RegistrationSettings!.AllowedEmailDomains })
+            .FirstOrDefaultAsync(ct);
+        if (panel is null)
+            return false;
+        var email = await db.Users
+            .Where(item => item.Id == userId && item.IsActive && item.DeletedAt == null && item.EmailConfirmed)
+            .Select(item => item.Email)
+            .FirstOrDefaultAsync(ct);
+        if (email is null || await HasAccessRecordAsync(db, userId, applicationSystemId, ct))
+            return false;
+        return (_organizations.Enabled && EmailDomains.IsAllowed(email, panel.AllowedEmailDomains))
+            || await db.OrganizationMembers.AnyAsync(item => item.UserId == userId && item.Organization.Status != OrganizationStatus.Closed, ct);
+    }
 
     // Any record counts: a revoked or pending one is a decision that joining must not undo.
     private static Task<bool> HasAccessRecordAsync(AuthCenterDbContext db, Guid userId, Guid applicationSystemId, CancellationToken ct) =>

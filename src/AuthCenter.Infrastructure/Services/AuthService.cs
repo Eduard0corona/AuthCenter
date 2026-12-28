@@ -3,6 +3,7 @@ using AuthCenter.Application.Interfaces;
 using AuthCenter.Application.Models;
 using AuthCenter.Contracts.Requests.Auth;
 using AuthCenter.Contracts.Responses.Auth;
+using AuthCenter.Domain.Common;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
@@ -119,7 +120,7 @@ public class AuthService : IAuthService
         if (settings.RegistrationMode is ApplicationRegistrationMode.Closed or ApplicationRegistrationMode.InviteOnly || _organizations.ClosesRegistration(appSystem.Code))
             return OperationResult<AuthResponse>.Failure("REGISTRATION_CLOSED", "Self-registration is not allowed for this application.");
 
-        if (!IsEmailDomainAllowed(request.Email, settings.AllowedEmailDomains))
+        if (!EmailDomains.IsAllowed(request.Email, settings.AllowedEmailDomains))
             return OperationResult<AuthResponse>.Failure("EMAIL_DOMAIN_NOT_ALLOWED", "Email domain is not allowed for this application.");
 
         var existing = await _userManager.FindByEmailAsync(request.Email);
@@ -413,7 +414,7 @@ public class AuthService : IAuthService
         if (settings is null || !isProviderAllowed(settings))
             return OperationResult<AuthResponse>.Failure(providerDisabledCode, providerDisabledMessage);
 
-        if (!IsEmailDomainAllowed(payload.Email, settings.AllowedEmailDomains))
+        if (!EmailDomains.IsAllowed(payload.Email, settings.AllowedEmailDomains))
             return OperationResult<AuthResponse>.Failure("EMAIL_DOMAIN_NOT_ALLOWED", "Email domain is not allowed for this application.");
 
         var now = _dateTimeProvider.UtcNow;
@@ -434,7 +435,7 @@ public class AuthService : IAuthService
         // An address the provider does not vouch for (a Microsoft tenant sets it freely) proves no
         // domain. A linked account may still prove it with its own confirmed address.
         if (!string.IsNullOrWhiteSpace(settings.AllowedEmailDomains) && !payload.EmailVerified &&
-            !(user is { EmailConfirmed: true, Email: { } confirmedEmail } && IsEmailDomainAllowed(confirmedEmail, settings.AllowedEmailDomains)))
+            !(user is { EmailConfirmed: true, Email: { } confirmedEmail } && EmailDomains.IsAllowed(confirmedEmail, settings.AllowedEmailDomains)))
         {
             return OperationResult<AuthResponse>.Failure("EMAIL_DOMAIN_NOT_ALLOWED", "Email domain is not allowed for this application.");
         }
@@ -1445,22 +1446,5 @@ public class AuthService : IAuthService
             return null;
 
         return userAgent.Length <= 100 ? userAgent : userAgent[..100];
-    }
-
-    private static bool IsEmailDomainAllowed(string email, string? allowedEmailDomains)
-    {
-        if (string.IsNullOrWhiteSpace(allowedEmailDomains))
-            return true;
-
-        var at = email.LastIndexOf('@');
-        if (at < 0 || at == email.Length - 1)
-            return false;
-
-        var domain = email[(at + 1)..].Trim().ToLowerInvariant();
-        var allowed = allowedEmailDomains
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(d => d.TrimStart('@').ToLowerInvariant());
-
-        return allowed.Contains(domain);
     }
 }
