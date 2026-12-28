@@ -16,6 +16,12 @@ public static class HostedPages
     /// <summary>The public site: the landing page, the developers' page and their documents.</summary>
     public static readonly string[] SitePaths = ["/", "/index.html", "/desarrolladores", "/desarrolladores.html"];
 
+    public const string ConsolePrefix = "/admin-v2";
+    public const string OrganizationsPrefix = "/empresas";
+
+    /// <summary>The single-page applications built from src/AuthCenter.Admin.</summary>
+    public static readonly string[] FrontendPrefixes = [ConsolePrefix, OrganizationsPrefix];
+
     /// <summary>Link previews and monitors ask for the public site with HEAD.</summary>
     public static readonly string[] ReadMethods = ["GET", "HEAD"];
 

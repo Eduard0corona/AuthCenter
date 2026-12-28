@@ -16,6 +16,12 @@ public class ApplicationSystemConfiguration : IEntityTypeConfiguration<Applicati
 
         builder.HasIndex(a => a.Code).IsUnique();
 
+        // Organizations are closed, never deleted; an application must not disappear with one.
+        builder.HasOne<Organization>()
+            .WithMany()
+            .HasForeignKey(a => a.OrganizationId)
+            .OnDelete(DeleteBehavior.NoAction);
+
         builder.HasMany(a => a.Permissions)
             .WithOne(p => p.ApplicationSystem)
             .HasForeignKey(p => p.ApplicationSystemId)

@@ -60,6 +60,8 @@ public class AuthCenterDbContext : IdentityDbContext<ApplicationUser, Applicatio
     public DbSet<EventHookDelivery> EventHookDeliveries => Set<EventHookDelivery>();
     public DbSet<ApplicationBrandingSettings> ApplicationBrandingSettings => Set<ApplicationBrandingSettings>();
     public DbSet<OAuthConsentGrant> OAuthConsentGrants => Set<OAuthConsentGrant>();
+    public DbSet<Organization> Organizations => Set<Organization>();
+    public DbSet<OrganizationMember> OrganizationMembers => Set<OrganizationMember>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -78,6 +80,7 @@ public class AuthCenterDbContext : IdentityDbContext<ApplicationUser, Applicatio
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
+        ExternalApplicationWriteGuard.CheckAsync(this, CancellationToken.None).GetAwaiter().GetResult();
         AdvanceVersions();
         AttachTraceId();
         QueueEventHookDeliveriesAsync(CancellationToken.None).GetAwaiter().GetResult();
@@ -86,6 +89,8 @@ public class AuthCenterDbContext : IdentityDbContext<ApplicationUser, Applicatio
 
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
+        // Before the deliveries are queued: telling an external application what happened does not change it.
+        await ExternalApplicationWriteGuard.CheckAsync(this, cancellationToken);
         AdvanceVersions();
         AttachTraceId();
         await QueueEventHookDeliveriesAsync(cancellationToken);

@@ -26,6 +26,18 @@ test("external, protocol-relative and backslash paths fall back", () => {
   }
 });
 
+test("a refusal carries the server's code and details, which are empty when it sends none", async t => {
+  const refusals = [
+    { success: false, errorCode: "SOLE_ORGANIZATION_ADMINISTRATOR", message: "Appoint another first.", details: ["Acme", "Birch"] },
+    { success: false, errorCode: "INVALID_CREDENTIALS", message: "Wrong password." }
+  ];
+  t.mock.method(globalThis, "fetch", async () =>
+    new Response(JSON.stringify(refusals.shift()), { status: 409, headers: { "Content-Type": "application/json" } }));
+
+  await assert.rejects(api("/api/auth/account", { method: "DELETE" }), { code: "SOLE_ORGANIZATION_ADMINISTRATOR", status: 409, details: ["Acme", "Birch"] });
+  await assert.rejects(api("/api/auth/account", { method: "DELETE" }), { code: "INVALID_CREDENTIALS", details: [] });
+});
+
 // The API's double submit: reading the session replaces the cookie's token, and an unsafe request
 // must send the current one. Another tab rotates it by reading the session too.
 function csrfServer(t, { signedIn = true, alwaysReject = false, userId = "ana" } = {}) {

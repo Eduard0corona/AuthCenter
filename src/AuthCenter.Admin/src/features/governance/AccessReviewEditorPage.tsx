@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useNavigate } from "react-router-dom";
-import { useApplicationsCatalog } from "../../api/catalog";
+import { isAssignable, useApplicationsCatalog } from "../../api/catalog";
 import { apiRequest } from "../../api/client";
 import type { AccessReview } from "../../api/types";
 import { Breadcrumbs } from "../../components/Breadcrumbs";
@@ -37,7 +37,7 @@ export default function AccessReviewEditorPage() {
         <div className="settings-panel__heading"><div><h2 id="review-definition">Campaña</h2><p>Una aplicación tiene una sola revisión en curso a la vez.</p></div></div>
         <div className="form-grid">
           <Field label="Nombre" error={errors.name?.message}><input {...form.register("name")} autoComplete="off" placeholder="Revisión trimestral de CRM" /></Field>
-          <Field label="Aplicación" error={errors.applicationSystemId?.message}><select {...form.register("applicationSystemId")}><option value="">Selecciona una aplicación</option>{applications.data?.filter((application) => application.isActive).map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}</select></Field>
+          <Field label="Aplicación" error={errors.applicationSystemId?.message}><select {...form.register("applicationSystemId")}><option value="">Selecciona una aplicación</option>{applications.data?.filter(isAssignable).map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}</select></Field>
           <Field label="Fecha límite" error={errors.dueAt?.message} help="Hora de tu navegador. Al llegar, la revisión se cierra."><input type="datetime-local" {...form.register("dueAt")} /></Field>
           <Field label="Repetir" error={errors.recurrenceMonths?.message} help="La siguiente campaña empieza ese tiempo después de que empezó esta."><select {...form.register("recurrenceMonths")}>
             <option value="">No repetir</option>

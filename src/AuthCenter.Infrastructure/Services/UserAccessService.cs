@@ -8,10 +8,12 @@ using AuthCenter.Contracts.Requests.Common;
 using AuthCenter.Contracts.Requests.Users;
 using AuthCenter.Contracts.Responses;
 using AuthCenter.Contracts.Responses.Users;
+using AuthCenter.Domain.Common;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services.Organizations;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -239,7 +241,7 @@ public class UserAccessService : IUserAccessService
         if (app is null || !app.IsActive)
             return OperationResult<UserDto>.Failure("APP_NOT_FOUND", "Application not found or inactive.");
 
-        if (!IsEmailDomainAllowed(request.Email, app.RegistrationSettings?.AllowedEmailDomains))
+        if (!EmailDomains.IsAllowed(request.Email, app.RegistrationSettings?.AllowedEmailDomains))
             return OperationResult<UserDto>.Failure("EMAIL_DOMAIN_NOT_ALLOWED", "Email domain is not allowed for this application.");
         var requestedRoles = await _db.Roles.Where(role => request.RoleIds.Contains(role.Id)).ToListAsync(ct);
         if (requestedRoles.Count != request.RoleIds.Distinct().Count())
@@ -381,17 +383,34 @@ public class UserAccessService : IUserAccessService
         var applications = await _db.ApplicationSystems.Where(application => applicationIds.Contains(application.Id)).ToListAsync(ct);
         if (applications.Count != applicationIds.Count)
             return OperationResult<UserDto>.Failure("APP_NOT_FOUND", "One or more applications were not found.");
-        if (applications.Any(application => !application.IsActive))
+        // What the user has in an application of an organization stays as it is, active or not: it cannot be removed here.
+        var existingAccess = await _db.UserApplicationAccesses.Where(access => access.UserId == userId).ToListAsync(ct);
+        var existingRoleIds = await _db.UserRoles.Where(userRole => userRole.UserId == userId).Select(userRole => userRole.RoleId).ToListAsync(ct);
+        var keptApplicationIds = applications
+            .Where(application => application.OrganizationId is not null && existingAccess.Any(access => access.ApplicationSystemId == application.Id && access.IsActive))
+            .Select(application => application.Id)
+            .ToHashSet();
+        // Nor is what they have there without an active access, such as the role of a registration that
+        // waits for approval: whether the request mentions it or not, this neither gives nor removes it.
+        var untouchedRoleIds = await _db.Roles
+            .Where(role => existingRoleIds.Contains(role.Id) && role.ApplicationSystem != null && role.ApplicationSystem.OrganizationId != null &&
+                !applicationIds.Contains(role.ApplicationSystemId!.Value) &&
+                !_db.UserApplicationAccesses.Any(access => access.UserId == userId && access.ApplicationSystemId == role.ApplicationSystemId && access.IsActive))
+            .Select(role => role.Id)
+            .ToListAsync(ct);
+        roleIds.ExceptWith(untouchedRoleIds);
+        existingRoleIds = existingRoleIds.Except(untouchedRoleIds).ToList();
+        if (applications.Any(application => !application.IsActive && !keptApplicationIds.Contains(application.Id)))
             return OperationResult<UserDto>.Failure("APP_INACTIVE", "Inactive applications cannot be assigned directly.");
 
         var roles = await _db.Roles.Where(role => roleIds.Contains(role.Id)).ToListAsync(ct);
         if (roles.Count != roleIds.Count)
             return OperationResult<UserDto>.Failure("ROLE_NOT_FOUND", "One or more roles were not found.");
-        if (roles.Any(role => !role.IsActive || !role.ApplicationSystemId.HasValue))
+        if (roles.Any(role => !role.ApplicationSystemId.HasValue ||
+                !role.IsActive && !(keptApplicationIds.Contains(role.ApplicationSystemId.Value) && existingRoleIds.Contains(role.Id))))
             return OperationResult<UserDto>.Failure("ROLE_INVALID", "Only active application roles can be assigned directly.");
         if (roles.Any(role => !applicationIds.Contains(role.ApplicationSystemId!.Value)))
             return OperationResult<UserDto>.Failure("ROLE_APP_ACCESS_REQUIRED", "Every direct role requires direct application access in the same operation.");
-        var existingRoleIds = await _db.UserRoles.Where(userRole => userRole.UserId == userId).Select(userRole => userRole.RoleId).ToListAsync(ct);
         var existingSystemRoleIds = await _db.Roles.Where(role => role.IsSystemRole && existingRoleIds.Contains(role.Id)).Select(role => role.Id).ToListAsync(ct);
         var requestedSystemRoleIds = roles.Where(role => role.IsSystemRole).Select(role => role.Id).ToHashSet();
         if (!requestedSystemRoleIds.SetEquals(existingSystemRoleIds) && !await CurrentUserIsEffectiveSuperAdminAsync(ct))
@@ -410,7 +429,6 @@ public class UserAccessService : IUserAccessService
         if (await _separationOfDuties.CheckUserAsync(userId, addedRoleIds, removedRoleIds, ct) is { } conflict)
             return OperationResult<UserDto>.Failure(SeparationOfDutiesConflict.ErrorCode, conflict.Message, conflict.Details);
 
-        var existingAccess = await _db.UserApplicationAccesses.Where(access => access.UserId == userId).ToListAsync(ct);
         var now = _dateTimeProvider.UtcNow;
         foreach (var access in existingAccess)
         {
@@ -428,10 +446,11 @@ public class UserAccessService : IUserAccessService
         _db.UserApplicationAccesses.AddRange(applicationIds
             .Where(id => existingAccess.All(access => access.ApplicationSystemId != id))
             .Select(id => new UserApplicationAccess { Id = Guid.NewGuid(), UserId = userId, ApplicationSystemId = id, IsActive = true, CreatedAt = now }));
-        _db.UserRoles.RemoveRange(_db.UserRoles.Where(userRole => userRole.UserId == userId && !roleIds.Contains(userRole.RoleId)));
+        _db.UserRoles.RemoveRange(_db.UserRoles.Where(userRole => userRole.UserId == userId && removedRoleIds.Contains(userRole.RoleId)));
         _db.UserRoles.AddRange(roleIds.Where(id => !existingRoleIds.Contains(id)).Select(id => new IdentityUserRole<Guid> { UserId = userId, RoleId = id }));
         AddAudit("USER_DIRECT_ACCESS_REPLACED", userId, new { applicationCount = applicationIds.Count, roleCount = roleIds.Count });
-        await CloseGrantedRequestsAsync(userId, applicationIds, roleIds, ct);
+        // Nothing was granted in the ones that stay as they were.
+        await CloseGrantedRequestsAsync(userId, applicationIds.Except(keptApplicationIds).ToList(), roleIds, ct);
         await _db.SaveChangesAsync(ct);
         await _refreshTokens.RevokeAllForUserAsync(userId, ct);
         if (transaction is not null)
@@ -448,6 +467,8 @@ public class UserAccessService : IUserAccessService
         var application = await _db.ApplicationSystems.FirstOrDefaultAsync(candidate => candidate.Id == applicationSystemId, ct);
         if (application is null)
             return OperationResult.Failure("APP_NOT_FOUND", "Application not found.");
+        // Granting again what the user has saves nothing, and their sessions would end anyway.
+        ExternalApplicationWriteGuard.EnsureWritable(application);
         if (isActive && !application.IsActive)
             return OperationResult.Failure("APP_INACTIVE", "Inactive applications cannot be assigned.");
         var existing = await _db.UserApplicationAccesses
@@ -684,10 +705,13 @@ public class UserAccessService : IUserAccessService
 
     private async Task<OperationResult> AdminDeleteUserCoreAsync(Guid userId, CancellationToken ct = default)
     {
+        var organizationIds = await OrganizationMemberships.OrganizationIdsAsync(_db, userId, ct);
         await using var transaction = _db.Database.IsRelational()
             ? await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct)
             : null;
         await SuperAdminInvariantLock.AcquireAsync(_db, ct);
+        // An organization may be left without an administrator here: the lock only keeps its members' own changes apart.
+        var memberships = await OrganizationMemberships.LockAsync(_db, userId, organizationIds, ct);
         var user = await _userManager.FindByIdAsync(userId.ToString());
         if (user is null)
             return OperationResult.Failure("USER_NOT_FOUND", "User not found.");
@@ -716,8 +740,12 @@ public class UserAccessService : IUserAccessService
         _db.ApplicationOwners.RemoveRange(await _db.ApplicationOwners.Where(owner => owner.UserId == userId).ToListAsync(ct));
         foreach (var request in await _db.AccessRequests.Where(item => item.UserId == userId && item.Status == AccessRequestStatus.Pending).ToListAsync(ct))
             Close(request, AccessRequestStatus.Cancelled, "The account was deleted.");
+        foreach (var membership in memberships)
+            OrganizationMemberships.Remove(_db, membership, _currentUser.UserId, now);
         AddAudit("USER_ANONYMIZED", userId);
-        await _db.SaveChangesAsync(ct);
+        // Deleting an account is up to AuthCenter, also when it had something in an external application.
+        using (ExternalApplicationWriteGuard.Allow())
+            await _db.SaveChangesAsync(ct);
         await _refreshTokens.RevokeAllForUserAsync(userId, ct);
         if (transaction is not null)
             await transaction.CommitAsync(ct);
@@ -1015,22 +1043,5 @@ public class UserAccessService : IUserAccessService
         }
 
         return OperationResult.Success();
-    }
-
-    private static bool IsEmailDomainAllowed(string email, string? allowedEmailDomains)
-    {
-        if (string.IsNullOrWhiteSpace(allowedEmailDomains))
-            return true;
-
-        var at = email.LastIndexOf('@');
-        if (at < 0 || at == email.Length - 1)
-            return false;
-
-        var domain = email[(at + 1)..].Trim().ToLowerInvariant();
-        var allowed = allowedEmailDomains
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(d => d.TrimStart('@').ToLowerInvariant());
-
-        return allowed.Contains(domain);
     }
 }

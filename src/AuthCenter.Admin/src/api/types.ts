@@ -108,6 +108,9 @@ export interface ApplicationSummary {
   updatedAt: string | null;
   registrationSettings?: ApplicationRegistrationSettings | null;
   branding: ApplicationBranding | null;
+  /** The organization that owns it; without one, it is internal. */
+  organizationId?: string | null;
+  organizationName?: string | null;
 }
 
 export interface RoleSummary {
@@ -243,6 +246,9 @@ export interface OAuthClientSummary {
   applicationSystemId: string;
   applicationCode: string;
   applicationName: string;
+  /** The organization that owns its application. */
+  organizationId?: string | null;
+  organizationName?: string | null;
   clientId: string;
   displayName: string;
   clientType: 0 | 1;
@@ -747,4 +753,67 @@ export interface AccessReviewItem {
   remediationRequired: boolean;
   canDecide: boolean;
   version: number;
+}
+
+export type OrganizationRole = "Administrator" | "Reader";
+
+export interface OrganizationSummary {
+  id: string;
+  name: string;
+  status: "Active" | "Suspended";
+  /** Of whoever asks. */
+  role: OrganizationRole;
+}
+
+/** Where the organizations panel starts. */
+export interface OrganizationHome {
+  canCreate: boolean;
+  /** Why creating one would be refused now. */
+  creationBlockedCode: string | null;
+  termsVersion: string | null;
+  termsUrl: string | null;
+  dataProcessingUrl: string | null;
+  organizations: OrganizationSummary[];
+}
+
+export interface Organization extends OrganizationSummary {
+  statusReason: string | null;
+  createdAt: string;
+  version: number;
+}
+
+export interface OrganizationMember {
+  userId: string;
+  fullName: string;
+  email: string;
+  role: OrganizationRole;
+  /** Whether the account is active. */
+  isActive: boolean;
+  /** An active account whose access to the panel was not withdrawn. An administrator who cannot open it does not count as one. */
+  canOpenPanel: boolean;
+  joinedAt: string;
+  version: number;
+}
+
+export type OrganizationStatus = "Active" | "Suspended" | "Closed";
+
+/** An organization as the administration console sees it. */
+export interface OrganizationListItem {
+  id: string;
+  name: string;
+  status: OrganizationStatus;
+  /** Whether it has an administrator who can open the panel. */
+  hasAdministrator: boolean;
+  memberCount: number;
+  applicationCount: number;
+  createdAt: string;
+}
+
+export interface OrganizationDetail extends OrganizationListItem {
+  /** Only while it is suspended. */
+  statusReason: string | null;
+  statusChangedAt: string | null;
+  acceptedTermsVersion: string;
+  members: OrganizationMember[];
+  applications: { id: string; code: string; name: string; isActive: boolean }[];
 }

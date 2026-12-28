@@ -6,6 +6,7 @@ using AuthCenter.Contracts.Responses.Auth;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services.Organizations;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
@@ -322,10 +323,25 @@ public class AccountManagementService : IAccountManagementService
                 return check;
         }
 
+        var organizationIds = await OrganizationMemberships.OrganizationIdsAsync(_db, userId, ct);
         await using var transaction = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
         await SuperAdminInvariantLock.AcquireAsync(_db, ct);
+        var memberships = await OrganizationMemberships.LockAsync(_db, userId, organizationIds, ct);
         if (await _access.IsLastEffectiveSuperAdminAsync(userId, ct))
             return OperationResult.Failure("LAST_SUPER_ADMIN", "The last effective SuperAdmin cannot be deleted.");
+
+        var solelyAdministered = new List<string>();
+        // Somebody the panel was withdrawn from manages nothing any more: they could neither appoint another nor close it.
+        var canOpenPanel = !await OrganizationMemberships.WithdrawnFromPanel(_db).AnyAsync(access => access.UserId == userId, ct);
+        foreach (var membership in memberships.Where(member => canOpenPanel &&
+            member.Role == OrganizationMemberRole.Administrator && member.Organization.Status == OrganizationStatus.Active))
+        {
+            if (!await OrganizationMemberships.HasAnotherActiveAdministratorAsync(_db, membership.OrganizationId, userId, ct))
+                solelyAdministered.Add(membership.Organization.Name);
+        }
+        if (solelyAdministered.Count > 0)
+            return OperationResult.Failure("SOLE_ORGANIZATION_ADMINISTRATOR",
+                "You are the only administrator of an organization. Appoint another or close it first.", solelyAdministered);
 
         var now = _dateTimeProvider.UtcNow;
 
@@ -355,6 +371,8 @@ public class AccountManagementService : IAccountManagementService
             pending.DecidedAt = now;
             pending.DecisionComment = "The account was deleted.";
         }
+        foreach (var membership in memberships)
+            OrganizationMemberships.Remove(_db, membership, userId, now);
         await _db.SaveChangesAsync(ct);
         if (transaction is not null)
             await transaction.CommitAsync(ct);

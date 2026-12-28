@@ -1,9 +1,27 @@
 import react from "@vitejs/plugin-react";
+import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
+const base = "/admin-v2/";
+
+/**
+ * The development server would answer /organizations with organizations.html, the document of the
+ * organizations panel: every navigation of the console gets the console's.
+ */
+const consoleDocument: Plugin = {
+  name: "console-document",
+  configureServer(server) {
+    server.middlewares.use((request, _response, next) => {
+      const path = request.url?.split("?")[0] ?? "";
+      if (path.startsWith(base) && !path.includes(".") && request.headers.accept?.includes("text/html")) request.url = `${base}index.html`;
+      next();
+    });
+  }
+};
+
 export default defineConfig({
-  base: "/admin-v2/",
-  plugins: [react()],
+  base,
+  plugins: [react(), consoleDocument],
   build: {
     outDir: "dist",
     emptyOutDir: true,

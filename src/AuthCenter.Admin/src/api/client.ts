@@ -7,6 +7,24 @@ let redirectStarted = false;
 /** The console administers AuthCenter itself, so it needs a session issued for this application. */
 export const ADMIN_APPLICATION_CODE = "AUTHCENTER";
 
+export interface ClientConfiguration {
+  /** The application whose sign-in this frontend needs. */
+  applicationCode: string;
+  /** Whether a refused request means that the person has to sign in; by default, any 401. */
+  needsSignIn?: (status: number, errorCode: string | undefined) => boolean;
+}
+
+const defaultNeedsSignIn = (status: number) => status === 401;
+
+let applicationCode = ADMIN_APPLICATION_CODE;
+let needsSignIn: NonNullable<ClientConfiguration["needsSignIn"]> = defaultNeedsSignIn;
+
+/** Called once, before the first request, by a frontend other than the console. */
+export function configureClient(configuration: ClientConfiguration): void {
+  applicationCode = configuration.applicationCode;
+  needsSignIn = configuration.needsSignIn ?? defaultNeedsSignIn;
+}
+
 export type ApiErrorKind = "authentication" | "authorization" | "validation" | "conflict" | "transient" | "unexpected";
 
 export class ApiError extends Error {
@@ -56,7 +74,7 @@ async function send<T>(path: string, init: RequestInit, mayRenewCsrf: boolean): 
 
   const response = await fetch(path, { ...init, method, headers, credentials: "same-origin" });
   const envelope = await readEnvelope<T>(response);
-  if (response.status === 401) redirectToLoginOnce();
+  if (!response.ok && needsSignIn(response.status, envelope?.errorCode)) redirectToLoginOnce();
   // The double-submit cookie is replaced whenever another tab (the portal, another console) reads
   // the session, and expires with it. Renew it once and repeat the request.
   if (mayRenewCsrf && !isSafeMethod(method) && response.status === 400 && envelope?.errorCode === "INVALID_CSRF_TOKEN" && await renewCsrfToken())
@@ -127,7 +145,12 @@ export function redirectToLoginOnce(): void {
   if (redirectStarted || typeof window === "undefined") return;
   redirectStarted = true;
   const returnUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-  window.location.replace(`/login?application=${ADMIN_APPLICATION_CODE}&return_url=${encodeURIComponent(returnUrl)}`);
+  window.location.replace(loginUrl(returnUrl));
+}
+
+/** The hosted sign-in of this frontend's application, which comes back to a local address. */
+export function loginUrl(returnUrl: string): string {
+  return `/login?application=${applicationCode}&return_url=${encodeURIComponent(returnUrl)}`;
 }
 
 function classifyError(status: number): ApiErrorKind {

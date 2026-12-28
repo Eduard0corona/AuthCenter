@@ -53,6 +53,8 @@ public static class InfrastructureServiceExtensions
         services.Configure<EmailSettings>(configuration.GetSection("Email"));
         services.Configure<SingleSignOnSettings>(configuration.GetSection("Sso"));
         services.AddSingleton<IValidateOptions<SingleSignOnSettings>, SingleSignOnSettingsValidator>();
+        services.Configure<OrganizationSettings>(configuration.GetSection("Organizations"));
+        services.AddSingleton<IValidateOptions<OrganizationSettings>, OrganizationSettingsValidator>();
         services.Configure<MfaSettings>(configuration.GetSection("Mfa"));
         services.AddSingleton<IValidateOptions<MfaSettings>, MfaSettingsValidator>();
         services.Configure<PasskeySettings>(configuration.GetSection("Passkeys"));
@@ -152,6 +154,7 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<ISingleSignOnSessionService, SingleSignOnSessionService>();
         services.AddScoped<IEndSessionService, EndSessionService>();
         services.AddScoped<IApiResourceService, ApiResourceService>();
+        services.AddScoped<IApplicationJoinService, ApplicationJoinService>();
         services.AddScoped<IAuthenticationSessionIssuer, AuthenticationSessionIssuer>();
         services.AddScoped<IAuditService, AuditService>();
         services.AddScoped<ITransientStateStore, TransientStateStore>();
@@ -186,6 +189,10 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<IAccessGovernanceService, Services.Governance.AccessGovernanceService>();
         services.AddScoped<IAccessReviewService, Services.Governance.AccessReviewService>();
         services.AddHostedService<Services.Governance.GovernanceMaintenanceService>();
+        services.AddScoped<IOrganizationAccessService, Services.Organizations.OrganizationAccessService>();
+        services.AddScoped<IOrganizationService, Services.Organizations.OrganizationService>();
+        services.AddScoped<Services.Organizations.OrganizationStatusChanges>();
+        services.AddScoped<IOrganizationAdministrationService, Services.Organizations.OrganizationAdministrationService>();
         services.AddScoped<IPasskeyService, PasskeyService>();
         services.AddScoped<IReauthenticationService, ReauthenticationService>();
         services.AddScoped<IAuthenticationRiskService, AuthenticationRiskService>();

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "./client";
-import type { ApplicationSummary, DirectoryGroupSummary, PagedResult, PermissionSummary, RoleSummary } from "./types";
+import type { ApplicationSummary, DirectoryGroupSummary, OrganizationListItem, PagedResult, PermissionSummary, RoleSummary } from "./types";
 
 const PAGE_SIZE = 100;
 const MAX_PAGES = 50;
@@ -35,6 +35,34 @@ export function useApplicationsCatalog(enabled = true) {
     queryKey: ["applications", "catalog"],
     enabled,
     queryFn: ({ signal }) => fetchAllPages<ApplicationSummary>("/api/applications", signal)
+  });
+}
+
+/** The organization that owns an application, or null when it is internal. */
+export interface ApplicationOwner {
+  id: string;
+  name: string;
+}
+
+export function applicationOwner(application: { organizationId?: string | null; organizationName?: string | null } | null | undefined): ApplicationOwner | null {
+  return application?.organizationId ? { id: application.organizationId, name: application.organizationName || "una empresa" } : null;
+}
+
+/** Selectors offer only these to hang something new from: the server refuses it on those of an organization. */
+export function isInternal(application: ApplicationSummary): boolean {
+  return !application.organizationId;
+}
+
+export function isAssignable(application: ApplicationSummary): boolean {
+  return application.isActive && isInternal(application);
+}
+
+/** All organizations. */
+export function useOrganizationsCatalog(enabled = true) {
+  return useQuery({
+    queryKey: ["organizations", "catalog"],
+    enabled,
+    queryFn: ({ signal }) => fetchAllPages<OrganizationListItem>("/api/organization-administration", signal)
   });
 }
 

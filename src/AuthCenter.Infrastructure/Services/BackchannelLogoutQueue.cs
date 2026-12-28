@@ -45,9 +45,34 @@ public sealed class BackchannelLogoutQueue
                 item.OAuthClient.IsActive &&
                 item.OAuthClient.BackchannelLogoutUri != null &&
                 (applicationSystemId == null || item.OAuthClient.ApplicationSystemId == applicationSystemId))
-            .Select(item => new { item.SessionId, item.OAuthClient.ClientId })
+            .Select(item => new Payload(item.OAuthClient.ClientId, item.UserId, item.SessionId))
             .ToListAsync(ct);
+        return Add(targets);
+    }
 
+    /// <summary>
+    /// Adds, without saving, the same notification for the clients of one application, whoever signed
+    /// in to them. A session that was signed out already told them; one that only expired did not.
+    /// </summary>
+    public async Task<int> EnqueueForApplicationAsync(Guid applicationSystemId, CancellationToken ct)
+    {
+        var targets = await _db.SingleSignOnSessionClients.AsNoTracking()
+            .Where(item => item.OAuthClient.ApplicationSystemId == applicationSystemId &&
+                item.OAuthClient.IsActive &&
+                item.OAuthClient.BackchannelLogoutUri != null &&
+                _db.RefreshTokens.Any(session => session.Id == item.SessionId && (session.RevokedAt == null ||
+                    // Replaced is not signed out: the session went on in the other tokens of its family, until
+                    // the last one was revoked. Without any, how it went on was not recorded: it is told.
+                    session.ReplacedByTokenHash != null && (
+                        _db.RefreshTokens.Any(token => token.TokenFamilyId == (session.TokenFamilyId ?? session.Id) && token.OAuthClientId == null && token.RevokedAt == null) ||
+                        !_db.RefreshTokens.Any(token => token.TokenFamilyId == (session.TokenFamilyId ?? session.Id) && token.OAuthClientId == null && token.Id != session.Id)))))
+            .Select(item => new Payload(item.OAuthClient.ClientId, item.UserId, item.SessionId))
+            .ToListAsync(ct);
+        return Add(targets);
+    }
+
+    private int Add(List<Payload> targets)
+    {
         var now = _clock.UtcNow;
         foreach (var target in targets)
         {
@@ -55,7 +80,7 @@ public sealed class BackchannelLogoutQueue
             {
                 Id = Guid.NewGuid(),
                 Type = MessageType,
-                ProtectedPayload = _protector.Protect(JsonSerializer.Serialize(new Payload(target.ClientId, userId, target.SessionId))),
+                ProtectedPayload = _protector.Protect(JsonSerializer.Serialize(target)),
                 CreatedAt = now,
                 NextAttemptAt = now
             });

@@ -44,9 +44,9 @@ public class ApplicationsController : ControllerBase
 
     [HttpGet]
     [Authorize(Policy = DomainConstants.Permissions.ApplicationsRead)]
-    public async Task<IActionResult> GetAll([FromQuery] PaginationQuery pagination, CancellationToken ct)
+    public async Task<IActionResult> GetAll([FromQuery] PaginationQuery pagination, [FromQuery] Guid? organizationId, CancellationToken ct)
     {
-        var result = await _applicationService.GetAllAsync(pagination, ct);
+        var result = await _applicationService.GetAllAsync(pagination, organizationId, ct);
         return Ok(ApiResponse<object>.Ok(result));
     }
 

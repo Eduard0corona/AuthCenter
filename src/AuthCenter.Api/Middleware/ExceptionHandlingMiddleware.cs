@@ -71,6 +71,12 @@ public class ExceptionHandlingMiddleware
                 ce.Message,
                 (IList<string>)[]),
 
+            ExternalApplicationReadOnlyException external => (
+                HttpStatusCode.Conflict,
+                "EXTERNAL_APPLICATION_READ_ONLY",
+                external.Message,
+                (IList<string>)[]),
+
             // The server refused to read the request: too large, truncated or malformed.
             BadHttpRequestException bad => (
                 (HttpStatusCode)bad.StatusCode,

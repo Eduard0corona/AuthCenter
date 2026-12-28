@@ -10,8 +10,11 @@ using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services.Organizations;
+using AuthCenter.Infrastructure.Settings;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Options;
 
 namespace AuthCenter.Infrastructure.Services;
 
@@ -21,28 +24,32 @@ public class ApplicationService : IApplicationService
     private readonly IDateTimeProvider _dateTimeProvider;
     private readonly IMemoryCache _cache;
     private readonly IAuditService _audit;
+    private readonly OrganizationSettings _organizations;
     private static readonly TimeSpan AppCacheTtl = TimeSpan.FromMinutes(5);
 
-    public ApplicationService(AuthCenterDbContext db, IDateTimeProvider dateTimeProvider, IMemoryCache cache, IAuditService audit)
+    public ApplicationService(AuthCenterDbContext db, IDateTimeProvider dateTimeProvider, IMemoryCache cache, IAuditService audit, IOptions<OrganizationSettings> organizations)
     {
         _db = db;
         _dateTimeProvider = dateTimeProvider;
         _cache = cache;
         _audit = audit;
+        _organizations = organizations.Value;
     }
 
-    public async Task<PagedResult<ApplicationDto>> GetAllAsync(PaginationQuery pagination, CancellationToken ct = default)
+    public async Task<PagedResult<ApplicationDto>> GetAllAsync(PaginationQuery pagination, Guid? organizationId = null, CancellationToken ct = default)
     {
         var query = _db.ApplicationSystems
             .Include(a => a.RegistrationSettings)
             .Include(a => a.BrandingSettings)
             .AsNoTracking()
+            .Where(a => organizationId == null || a.OrganizationId == organizationId)
             .OrderBy(a => a.Name);
 
         var totalCount = await query.CountAsync(ct);
         var apps = await query.Skip(pagination.Skip).Take(pagination.PageSize).ToListAsync(ct);
 
-        return PagedResult<ApplicationDto>.Create(apps.Select(MapToDto).ToList(), totalCount, pagination.Page, pagination.PageSize);
+        var owners = await _db.OrganizationNamesAsync(apps.Select(app => app.OrganizationId), ct);
+        return PagedResult<ApplicationDto>.Create(apps.Select(app => MapToDto(app, owners.Of(app.OrganizationId))).ToList(), totalCount, pagination.Page, pagination.PageSize);
     }
 
     public async Task<ApplicationDto?> GetByIdAsync(Guid id, CancellationToken ct = default)
@@ -52,7 +59,7 @@ public class ApplicationService : IApplicationService
             .Include(a => a.BrandingSettings)
             .AsNoTracking()
             .FirstOrDefaultAsync(a => a.Id == id, ct);
-        return app is null ? null : MapToDto(app);
+        return app is null ? null : await ToDtoAsync(app, ct);
     }
 
     public Task<ApplicationSystem?> GetByCodeAsync(string code, CancellationToken ct = default) =>
@@ -84,7 +91,8 @@ public class ApplicationService : IApplicationService
             AllowMagicLink = application.AllowMagicLink,
             FederationAvailable = await _db.FederationProviders.AnyAsync(provider => provider.ApplicationSystemId == application.Id && provider.IsActive, ct),
             AllowSelfRegistration = application.RegistrationMode is { } mode &&
-                ApplicationRegistrationSettings.AllowsSelfRegistration(mode, application.AllowPasswordLogin)
+                ApplicationRegistrationSettings.AllowsSelfRegistration(mode, application.AllowPasswordLogin) &&
+                !_organizations.ClosesRegistration(application.Code)
         };
     }
 
@@ -201,7 +209,7 @@ public class ApplicationService : IApplicationService
         _db.ApplicationSystems.Add(app);
         await _db.SaveChangesAsync(ct);
         await _audit.LogAsync("APPLICATION_CREATED", applicationCode: app.Code, entityName: nameof(ApplicationSystem), entityId: app.Id.ToString(), metadata: new { result = "Success", registrationMode = mode.ToString() }, ct: ct);
-        return OperationResult<ApplicationDto>.Success(MapToDto(app));
+        return OperationResult<ApplicationDto>.Success(await ToDtoAsync(app, ct));
     }
 
     public async Task<OperationResult<ApplicationDto>> UpdateAsync(Guid id, UpdateApplicationRequest request, CancellationToken ct = default)
@@ -220,6 +228,13 @@ public class ApplicationService : IApplicationService
                     role.ApplicationSystemId == id &&
                     role.IsActive, ct))
             return OperationResult<ApplicationDto>.Failure("DEFAULT_ROLE_INVALID", "Default role must be active and belong to this application.");
+
+        // Anyone can create an account on the organizations panel, so it keeps its safeguards.
+        if (app.Code == DomainConstants.SystemCodes.Organizations &&
+            (mode != ApplicationRegistrationMode.Open || !request.RequireEmailConfirmation || !request.RequireMfa))
+            return OperationResult<ApplicationDto>.Failure(
+                "SYSTEM_APPLICATION_REQUIRED",
+                "The organizations panel requires open registration, email confirmation and MFA.");
 
         // The registration settings live in their own row: the application's version covers both.
         if (!app.TryAdvance(request.Version))
@@ -248,7 +263,7 @@ public class ApplicationService : IApplicationService
         await _db.SaveChangesAsync(ct);
         _cache.Remove($"app_settings:{app.Code}");
         await _audit.LogAsync("APPLICATION_UPDATED", applicationCode: app.Code, entityName: nameof(ApplicationSystem), entityId: app.Id.ToString(), metadata: new { result = "Success", registrationMode = mode.ToString(), request.DefaultRoleId }, ct: ct);
-        return OperationResult<ApplicationDto>.Success(MapToDto(app));
+        return OperationResult<ApplicationDto>.Success(await ToDtoAsync(app, ct));
     }
 
     public async Task<OperationResult> ActivateAsync(Guid id, CancellationToken ct = default)
@@ -273,6 +288,14 @@ public class ApplicationService : IApplicationService
                 "SYSTEM_APPLICATION_REQUIRED",
                 "The first-party AuthCenter application cannot be deactivated.");
         }
+        if (string.Equals(app.Code, DomainConstants.SystemCodes.Organizations, StringComparison.OrdinalIgnoreCase))
+        {
+            return OperationResult.Failure(
+                "SYSTEM_APPLICATION_REQUIRED",
+                "The first-party organizations panel cannot be deactivated.");
+        }
+        // The tokens are revoked before the application is saved.
+        ExternalApplicationWriteGuard.EnsureWritable(app);
         var now = _dateTimeProvider.UtcNow;
         if (_db.Database.IsRelational())
         {
@@ -297,7 +320,10 @@ public class ApplicationService : IApplicationService
         return OperationResult.Success();
     }
 
-    private static ApplicationDto MapToDto(ApplicationSystem app) => new()
+    private async Task<ApplicationDto> ToDtoAsync(ApplicationSystem app, CancellationToken ct) =>
+        MapToDto(app, (await _db.OrganizationNamesAsync([app.OrganizationId], ct)).Of(app.OrganizationId));
+
+    private static ApplicationDto MapToDto(ApplicationSystem app, string? organizationName) => new()
     {
         Version = app.Version,
         Id = app.Id,
@@ -307,6 +333,8 @@ public class ApplicationService : IApplicationService
         IsActive = app.IsActive,
         CreatedAt = app.CreatedAt,
         UpdatedAt = app.UpdatedAt,
+        OrganizationId = app.OrganizationId,
+        OrganizationName = organizationName,
         RegistrationSettings = app.RegistrationSettings is null ? null : new ApplicationRegistrationSettingsDto
         {
             RegistrationMode = app.RegistrationSettings.RegistrationMode.ToString(),

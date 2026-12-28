@@ -3,24 +3,25 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { fetchAllAsPage } from "../../api/catalog";
+import { fetchAllAsPage, isAssignable } from "../../api/catalog";
 import { apiRequest, ApiError } from "../../api/client";
 import { errorMessage } from "../../api/errors";
 import type { ApplicationSummary, DirectoryGroupSummary, FederationConnectionTest, FederationProvider, FederationServiceProvider } from "../../api/types";
 import { useSession } from "../../auth/session";
 import { Breadcrumbs } from "../../components/Breadcrumbs";
+import { ExternalApplicationNotice, OwnersUnavailable } from "../../components/ExternalApplicationNotice";
 import { HistoryLink } from "../../components/HistoryLink";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
 import { ReauthenticationDialog } from "../../components/ReauthenticationDialog";
 import { StatusBadge } from "../../components/StatusBadge";
+import { useApplicationOwners } from "../../hooks/useApplicationOwners";
 import { connectionCheckLabels, federationProviderDefaults, federationProviderFromResponse, federationProviderPayload, federationProviderSchema, type FederationProviderFormValues } from "./federation";
 
 type SensitiveAction = "save" | "delete" | null;
 
 export default function ProviderEditorPage({ create = false }: { create?: boolean }) {
   const { permissions } = useSession();
-  const canWrite = permissions.has("AUTHCENTER_FEDERATION_WRITE");
   const canReadGroups = permissions.has("AUTHCENTER_GROUPS_READ");
   const { providerId = "" } = useParams();
   const [params] = useSearchParams();
@@ -48,6 +49,10 @@ export default function ProviderEditorPage({ create = false }: { create?: boolea
     queryFn: ({ signal }) => fetchAllAsPage<DirectoryGroupSummary>("/api/groups?isActive=true", signal)
   });
   const current = providers.data?.find((provider) => provider.id === providerId);
+  const owners = useApplicationOwners(!create);
+  const owner = owners.ownerOf(current?.applicationSystemId);
+  const mayWrite = permissions.has("AUTHCENTER_FEDERATION_WRITE");
+  const canWrite = mayWrite && owners.mayChange(current?.applicationSystemId);
   const form = useForm<FederationProviderFormValues>({ resolver: zodResolver(federationProviderSchema), defaultValues: { ...federationProviderDefaults(), applicationSystemId: params.get("applicationId") ?? "" } });
   const { reset } = form;
   useEffect(() => { if (current) reset(federationProviderFromResponse(current)); }, [current, reset]);
@@ -78,7 +83,7 @@ export default function ProviderEditorPage({ create = false }: { create?: boolea
     }
   });
 
-  if (!create && providers.isPending) return <PageState title="Cargando proveedor de federación" busy />;
+  if (!create && (providers.isPending || owners.loading)) return <PageState title="Cargando proveedor de federación" busy />;
   if (!create && providers.isError) return <PageState title="No pudimos cargar el proveedor" detail={errorMessage(providers.error)} tone="error" action={<Link className="button" to="/federation">Volver</Link>} />;
   if (!create && providers.data && !current) return <PageState title="Proveedor no encontrado" detail="El proveedor no existe o fue eliminado." tone="error" action={<Link className="button" to="/federation">Volver</Link>} />;
   const title = create ? "Nuevo proveedor de federación" : current?.name ?? "Proveedor";
@@ -89,7 +94,9 @@ export default function ProviderEditorPage({ create = false }: { create?: boolea
 
   return <>
     <Breadcrumbs items={[{ label: "Federación", to: backTo }, { label: title }]} />
-    <PageHeader eyebrow={create ? "Alta" : current?.protocol === "Saml2" ? "SAML 2.0" : "OpenID Connect"} title={title} description={create ? "Registra un IdP corporativo. Los secretos y certificados se almacenan protegidos y nunca se devuelven." : canWrite ? "Cada cambio requiere reautenticación. El client secret y el certificado solo se reemplazan si escribes uno nuevo." : "Consulta la configuración del proveedor. No tienes permisos de escritura."} actions={<>{create ? null : <HistoryLink entityName="FederationProvider" entityId={providerId} />}<Link className="button button--secondary" to={backTo}>Volver a federación</Link></>} />
+    <PageHeader eyebrow={create ? "Alta" : current?.protocol === "Saml2" ? "SAML 2.0" : "OpenID Connect"} title={title} description={create ? "Registra un IdP corporativo. Los secretos y certificados se almacenan protegidos y nunca se devuelven." : canWrite ? "Cada cambio requiere reautenticación. El client secret y el certificado solo se reemplazan si escribes uno nuevo." : `Consulta la configuración del proveedor.${mayWrite ? "" : " No tienes permisos de escritura."}`} actions={<>{create ? null : <HistoryLink entityName="FederationProvider" entityId={providerId} />}<Link className="button button--secondary" to={backTo}>Volver a federación</Link></>} />
+    <ExternalApplicationNotice owner={owner} />
+    {mayWrite && owners.failed ? <OwnersUnavailable onRetry={owners.retry} /> : null}
     {feedback ? <p className="alert alert--success" role="status">{feedback}</p> : null}
     {conflict ? <p className="alert alert--error" role="alert">El proveedor cambió desde que lo cargaste. Recarga para ver la versión vigente antes de volver a guardar. <button className="button button--small button--secondary" type="button" onClick={() => { save.reset(); void providers.refetch(); }}>Recargar</button></p> : null}
     {actionError ? <p className="alert alert--error" role="alert">{errorMessage(actionError)}</p> : null}
@@ -98,7 +105,7 @@ export default function ProviderEditorPage({ create = false }: { create?: boolea
         <section className="settings-panel" aria-labelledby="provider-identity">
           <div className="settings-panel__heading"><div><h2 id="provider-identity">Identidad</h2><p>El issuer se valida contra el ID token (OIDC, URL HTTPS) o contra la aserción SAML (entity ID: https, http o urn).</p></div>{current ? <StatusBadge active={current.isActive} /> : null}</div>
           <div className="form-grid">
-            {create ? <Field label="Aplicación" error={form.formState.errors.applicationSystemId?.message}><select key={applications.data ? "loaded" : "loading"} {...form.register("applicationSystemId")}><option value="">Selecciona una aplicación</option>{applications.data?.items.filter((application) => application.isActive).map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}</select></Field>
+            {create ? <Field label="Aplicación" error={form.formState.errors.applicationSystemId?.message}><select key={applications.data ? "loaded" : "loading"} {...form.register("applicationSystemId")}><option value="">Selecciona una aplicación</option>{applications.data?.items.filter(isAssignable).map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}</select></Field>
               : <Field label="Aplicación" error={undefined}><input value={applications.data?.items.find((application) => application.id === current?.applicationSystemId)?.name ?? current?.applicationSystemId ?? ""} readOnly /></Field>}
             <Field label="Nombre" error={form.formState.errors.name?.message}><input {...form.register("name")} autoComplete="off" placeholder="Entra ID corporativo" /></Field>
             {create ? <Field label="Protocolo" error={form.formState.errors.protocol?.message}><select {...form.register("protocol")}><option value="Oidc">OpenID Connect</option><option value="Saml2">SAML 2.0</option></select></Field>

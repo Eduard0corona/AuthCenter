@@ -5,6 +5,8 @@ import { PageState } from "./PageState";
 interface ErrorBoundaryProps extends PropsWithChildren {
   /** Clears the error when it changes (for example the route), so the operator can move on. */
   resetKey?: string;
+  /** The title when this frontend was updated while it was open; by default, the console's. */
+  updatedTitle?: string;
 }
 
 interface ErrorBoundaryState {
@@ -33,7 +35,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     if (!error) return this.props.children;
     const reload = <button className="button" type="button" onClick={() => window.location.reload()}>Recargar la página</button>;
     if (isStaleBuildError(error))
-      return <PageState tone="error" title="Hay una versión nueva de la consola" detail="AuthCenter se actualizó mientras esta pestaña estaba abierta. Recarga para cargar la versión actual." action={reload} />;
+      return <PageState tone="error" title={this.props.updatedTitle ?? "Hay una versión nueva de la consola"} detail="AuthCenter se actualizó mientras esta pestaña estaba abierta. Recarga para cargar la versión actual." action={reload} />;
     return <PageState tone="error" title="Esta sección dejó de funcionar" detail={`Recarga la página o vuelve a intentarlo más tarde. Si el problema continúa, comparte la referencia ${reference} con soporte.`} action={reload} />;
   }
 }
