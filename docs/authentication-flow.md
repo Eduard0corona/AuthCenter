@@ -226,9 +226,11 @@ POST /oauth/authorize/complete  { interactionId, consent, personId }
      -> access, default role and consent in one transaction, then the code
 ```
 
-1. They are entered only from the hosted login. Signing in through the JSON API (`/api/auth/*`) answers
-   `ACCESS_DENIED` to everybody, and so does completing the interaction with a bearer token. An account
-   created from the hosted login of an `Open` one starts without access too.
+1. They are entered only from the hosted login. The JSON API (`/api/auth/*`) never gives a session towards
+   them, not even to somebody with access: signing in answers `ACCESS_DENIED`, or `EMAIL_NOT_CONFIRMED`
+   first if the address is not confirmed, and registering `REGISTRATION_CLOSED`. Completing the
+   interaction with a bearer token answers `ACCESS_DENIED`. An account created from the hosted login of
+   an `Open` one starts without access too.
 2. `consent` has to be explicit: left out it means yes for the other applications, and here it is no
    answer. To accept, `personId` must be the `personId` of the interaction and the person signed in:
    another account may have signed in since the page asked. Otherwise the answer is `CONSENT_REQUIRED`

@@ -382,14 +382,14 @@ sola: por ejemplo, todavía no puede invitar a nadie. Antes también hay que cam
 empresas. Da nombres de permisos y códigos de error, ningún dato de clientes, pero debería exigir una
 sesión de la consola.
 
-**Qué puede hacer una empresa.** Hay dos límites:
+**Límites de cada empresa.** Se cambian en *Environment variables*:
 
-- 10 aplicaciones encendidas por empresa. Las que apaga no cuentan.
-- 25 personas en cada aplicación mientras esté en pruebas. Por ahora todas lo están.
-
-Se cambian con `Organizations__MaxApplications` y `Organizations__MaxPeopleInTesting`. Una persona entra en
-una aplicación cuando acepta qué datos recibe la empresa. Hasta entonces la empresa no la ve y no ocupa
-plaza.
+- `Organizations__MaxPerPerson`: 3 empresas por persona. Quien ya administra tres, sin contar las
+  cerradas, no puede crear otra.
+- `Organizations__MaxApplications`: 10 aplicaciones encendidas por empresa. Las que apaga no cuentan.
+- `Organizations__MaxPeopleInTesting`: 25 personas en cada aplicación mientras esté en pruebas. Por ahora
+  todas lo están. Una persona entra, y ocupa plaza, cuando acepta qué datos recibe la empresa. Hasta
+  entonces la empresa no la ve.
 
 **Para encenderlo:**
 

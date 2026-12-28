@@ -20,7 +20,7 @@ const newOrganization = () => `Tienda ${randomBytes(4).toString("hex")} S.A. de 
 let shop;
 
 test.beforeAll(() => {
-  const build = spawnSync("dotnet", ["build", project, "--configuration", "Release", "--disable-build-servers"], { encoding: "utf8" });
+  const build = spawnSync("dotnet", ["build", project, "--configuration", "Release", "--disable-build-servers"], { encoding: "utf8", timeout: 110_000 });
   expect(build.status, build.stdout).toBe(0);
 });
 

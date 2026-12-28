@@ -1152,10 +1152,12 @@ Server integration tests of `dotnet test`. The console's own Playwright suite (`
 uses mocked responses and checks every route with axe (including the WCAG 2.2 `target-size` rule)
 on desktop and mobile, and its reflow at 320 pixels.
 
-`npm run test:sdk` starts the same API on `https://localhost:5073`, with a certificate made for the run,
-and builds and starts `samples/dotnet-web` on `https://localhost:5074` with what the panel shows: a company
-registers its application, somebody else accepts and enters it, signs out, comes back, and the suspension
-of the company closes it.
+`npm run test:sdk` needs the same two builds: `dotnet build -c Release`, and `npm run build` in
+`src/AuthCenter.Admin` for the panel and the console. It starts the same API on
+`https://localhost:5073`, with a certificate made for the run, and builds and starts
+`samples/dotnet-web` on `https://localhost:5074` with what the panel shows: a company registers its
+application, somebody else accepts and enters it, signs out, comes back, and the suspension of the
+company closes it.
 
 Coverage and capacity, as CI runs them:
 
