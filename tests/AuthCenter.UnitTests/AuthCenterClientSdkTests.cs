@@ -208,6 +208,23 @@ public sealed class AuthCenterClientSdkTests
         Assert.Null(await store.RetrieveAsync(key));
     }
 
+    [Theory]
+    // Version 1.1.0 stored the byte 1, without the moment: the session stays ended while that value lasts.
+    [InlineData("\u0001", 0, true)]
+    [InlineData("1767225600", -1, true)]
+    [InlineData("1767225600", 0, true)]
+    [InlineData("1767225600", 1, false)]
+    public async Task BackchannelLogout_EndsTheSessionsIssuedUpToTheNotice(string stored, int issuedSecondsAfter, bool ended)
+    {
+        var cache = new MemoryDistributedCache(Options.Create(new Microsoft.Extensions.Caching.Memory.MemoryDistributedCacheOptions()));
+        await cache.SetStringAsync("authcenter:bff:logout:sid:session-1", stored);
+        var logout = new AuthCenterBackchannelLogout(cache, new StaticOptionsMonitor<OpenIdConnectOptions>(new OpenIdConnectOptions()), ValidOptions());
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "user-1"), new Claim("sid", "session-1")], "cookie"));
+        var properties = new AuthenticationProperties { IssuedUtc = DateTimeOffset.FromUnixTimeSeconds(1767225600 + issuedSecondsAfter) };
+
+        Assert.Equal(ended, await logout.IsEndedAsync(principal, properties, CancellationToken.None));
+    }
+
     [Fact]
     public async Task RefreshCoordinator_DeduplicatesConcurrentRotationAndSharesResult()
     {

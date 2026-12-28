@@ -21,7 +21,7 @@ hosts ilustrativos y no contienen credenciales.
 
 | Paquete | Plataforma | Instalación |
 |---|---|---|
-| `AuthCenter.Client` | ASP.NET Core .NET 8 LTS y .NET 10 | Con el [`nuget.config` de AuthCenter](https://authcenter.info/desarrolladores#dotnet): `dotnet add package AuthCenter.Client --version 1.1.0` |
+| `AuthCenter.Client` | ASP.NET Core .NET 8 LTS y .NET 10 | Con el [`nuget.config` de AuthCenter](https://authcenter.info/desarrolladores#dotnet): `dotnet add package AuthCenter.Client --version 1.1.1` |
 | `@authcenter/client` | Navegador y Node.js ≥ 20, sin dependencias | Con el [`.npmrc` de AuthCenter](https://authcenter.info/desarrolladores#typescript): `npm install @authcenter/client` |
 
 AuthCenter aloja los dos paquetes, que todavía no están en nuget.org ni en npm. **Copia antes el

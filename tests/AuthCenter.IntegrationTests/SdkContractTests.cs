@@ -4,18 +4,22 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
+using AuthCenter.Application.Interfaces;
 using AuthCenter.Client;
 using AuthCenter.Contracts.Requests.Auth;
 using AuthCenter.Contracts.Responses;
 using AuthCenter.Contracts.Responses.Auth;
 using AuthCenter.Domain.Constants;
+using AuthCenter.Domain.Entities;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Mvc.Testing.Handlers;
 using Microsoft.AspNetCore.TestHost;
@@ -272,6 +276,75 @@ public sealed class SdkContractTests : IClassFixture<HttpsAuthCenterFactory>
         Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync(logoutToken)).StatusCode);
     }
 
+    // AuthCenter keeps the sid while its session goes on, so a notice must not refuse what comes after it.
+    [Fact]
+    public async Task Bff_BackchannelLogout_AcceptsALaterSignInOfTheSameAuthCenterSession()
+    {
+        using var admin = await CreateAdminClientAsync();
+        var (clientId, secret) = await RegisterClientAsync(admin, $"{BffOrigin}/signin-authcenter", ["openid", "profile", "email", "offline_access"], ["authorization_code", "refresh_token"]);
+        await using var bff = await StartBffAsync(clientId, secret, []);
+        using var browser = CreateBffBrowser(bff);
+        using var otherBrowser = CreateBffBrowser(bff);
+        await SignInThroughBffAsync(browser, admin, "/auth/login");
+        await SignInThroughBffAsync(otherBrowser, admin, "/auth/login");
+        var (userId, sessionId, _) = await ReadBffSessionAsync(browser);
+        Assert.Equal(sessionId, (await ReadBffSessionAsync(otherBrowser)).SessionId);
+
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var tokens = scope.ServiceProvider.GetRequiredService<ITokenService>();
+        await DeliverLogoutTokenAsync(bff, tokens.GenerateLogoutToken(clientId, userId, sessionId));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/auth/session")).StatusCode);
+
+        await NextSecondAsync();
+        Assert.Equal(HttpStatusCode.Redirect, (await SignInThroughBffAsync(browser, admin, "/auth/login")).StatusCode);
+        Assert.Equal(sessionId, (await ReadBffSessionAsync(browser)).SessionId);
+
+        // The new sign-in does not bring back a session that was open before the notice.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await otherBrowser.GetAsync("/auth/session")).StatusCode);
+
+        // Another notice for the same sid ends the new session too.
+        await DeliverLogoutTokenAsync(bff, tokens.GenerateLogoutToken(clientId, userId, sessionId));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/auth/session")).StatusCode);
+    }
+
+    // Approving a request ends the application's grants, not the person's AuthCenter session.
+    [Fact]
+    public async Task Bff_AfterARoleIsApproved_ThePersonSignsInAgainWithTheNewRole()
+    {
+        using var admin = await CreateAdminClientAsync();
+        var suffix = Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+        var application = await ReadDataAsync(await admin.PostAsJsonAsync("/api/applications", new { Code = $"SDKAPP{suffix}", Name = $"SDK app {suffix}", RegistrationMode = "Closed" }));
+        var applicationId = application.GetProperty("id").GetGuid();
+        var roleName = $"SDK_APPROVED_{suffix}";
+        var (email, password, roleId) = await CreatePersonAndRoleAsync(applicationId, roleName);
+        await ReadDataAsync(await admin.PutAsJsonAsync($"/api/governance/applications/{applicationId}", new { AccessRequestsEnabled = true, OwnerUserIds = Array.Empty<Guid>(), Version = 0 }));
+        var (clientId, secret) = await RegisterClientAsync(admin, $"{BffOrigin}/signin-authcenter", ["openid", "profile", "email", "offline_access"], ["authorization_code", "refresh_token"], applicationId);
+        await using var bff = await StartBffAsync(clientId, secret, []);
+        using var browser = CreateBffBrowser(bff);
+        using var authCenter = _factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri(HttpsAuthCenterFactory.Authority), AllowAutoRedirect = false, HandleCookies = true });
+        var login = new LoginRequest { Email = email, Password = password, ApplicationCode = DomainConstants.SystemCodes.AuthCenter };
+        await ReadDataAsync(await authCenter.PostAsJsonAsync("/ui-api/session/login", login));
+
+        await SignInSilentlyAsync(browser, authCenter);
+        var before = await ReadBffSessionAsync(browser);
+        Assert.DoesNotContain(roleName, before.Roles);
+
+        using var person = _factory.CreateAuthCenterClient();
+        var auth = await ReadDataAsync(await person.PostAsJsonAsync("/api/auth/login", login));
+        person.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.GetProperty("accessToken").GetString());
+        var request = await ReadDataAsync(await person.PostAsJsonAsync("/api/auth/access-requests", new { ApplicationSystemId = applicationId, RoleId = roleId, Justification = "SDK contract" }));
+        await ReadDataAsync(await admin.PostAsJsonAsync($"/api/governance/access-requests/{request.GetProperty("id").GetGuid()}/approve", new { }));
+
+        await DeliverQueuedLogoutsAsync(bff, clientId, before.SessionId);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/auth/session")).StatusCode);
+
+        await NextSecondAsync();
+        await SignInSilentlyAsync(browser, authCenter);
+        var after = await ReadBffSessionAsync(browser);
+        Assert.Equal(before.SessionId, after.SessionId);
+        Assert.Contains(roleName, after.Roles);
+    }
+
     [Fact]
     public async Task Bff_WithAResource_CallsTheApiWithTheApisAudienceAndPermissions()
     {
@@ -394,6 +467,80 @@ public sealed class SdkContractTests : IClassFixture<HttpsAuthCenterFactory>
         Assert.DoesNotContain(jwt.Claims, claim => claim.Type == JwtRegisteredClaimNames.Sub);
     }
 
+    private static HttpClient CreateBffBrowser(WebApplication bff) =>
+        new(new CookieContainerHandler(new CookieContainer()) { InnerHandler = bff.GetTestServer().CreateHandler() }) { BaseAddress = new Uri(BffOrigin) };
+
+    private static async Task<(Guid UserId, Guid SessionId, IReadOnlyList<string?> Roles)> ReadBffSessionAsync(HttpClient browser)
+    {
+        var response = await browser.GetAsync("/auth/session");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var user = json.RootElement.GetProperty("user");
+        var logoutUrl = new Uri(new Uri(BffOrigin), json.RootElement.GetProperty("logoutUrl").GetString());
+        return (
+            Guid.Parse(user.GetProperty("subject").GetString()!),
+            Guid.Parse(QueryHelpers.ParseQuery(logoutUrl.Query)["sid"].ToString()),
+            user.GetProperty("roles").EnumerateArray().Select(item => item.GetString()).ToList());
+    }
+
+    /// <summary>A sign-in that the browser's AuthCenter session answers without showing the login.</summary>
+    private static async Task SignInSilentlyAsync(HttpClient browser, HttpClient authCenter)
+    {
+        var login = await browser.GetAsync("/auth/login");
+        var callback = await DeliverAuthorizationResponseAsync(browser, await authCenter.GetAsync(login.Headers.Location!));
+        Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
+        Assert.Equal("/", callback.Headers.Location!.OriginalString);
+    }
+
+    /// <summary>Sends the notices AuthCenter queued, as its outbox dispatcher does on a relational database.</summary>
+    private async Task DeliverQueuedLogoutsAsync(WebApplication bff, string clientId, Guid sessionId)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var queue = scope.ServiceProvider.GetRequiredService<BackchannelLogoutQueue>();
+        var tokens = scope.ServiceProvider.GetRequiredService<ITokenService>();
+        var messages = await scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>().OutboxMessages.AsNoTracking()
+            .Where(message => message.Type == BackchannelLogoutQueue.MessageType).ToListAsync();
+        var notice = Assert.Single(messages.Select(queue.Read), payload => payload.ClientId == clientId);
+        Assert.Equal(sessionId, notice.SessionId);
+        await DeliverLogoutTokenAsync(bff, tokens.GenerateLogoutToken(notice.ClientId, notice.UserId, notice.SessionId));
+    }
+
+    private static async Task DeliverLogoutTokenAsync(WebApplication bff, string token)
+    {
+        using var backchannel = bff.GetTestServer().CreateClient();
+        var response = await backchannel.PostAsync("/auth/backchannel-logout", new FormUrlEncodedContent(new Dictionary<string, string> { ["logout_token"] = token }));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    /// <summary>A cookie session keeps the second it was issued in, so one from the second of a notice counts as earlier.</summary>
+    private static Task NextSecondAsync() => Task.Delay(1050 - DateTime.UtcNow.Millisecond);
+
+    private static async Task<JsonElement> ReadDataAsync(HttpResponseMessage response)
+    {
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.True(response.IsSuccessStatusCode, body);
+        using var json = JsonDocument.Parse(body);
+        return json.RootElement.GetProperty("data").Clone();
+    }
+
+    /// <summary>A person with access to AuthCenter and to the application, and a role there that nobody has yet.</summary>
+    private async Task<(string Email, string Password, Guid RoleId)> CreatePersonAndRoleAsync(Guid applicationId, string roleName)
+    {
+        var email = $"sdk-{Guid.NewGuid():N}@example.com";
+        var password = TestSecretGenerator.CreatePassword();
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>();
+        var user = new ApplicationUser { Id = Guid.NewGuid(), FullName = "SDK Person", Email = email, UserName = email, EmailConfirmed = true, HasLocalPassword = true, IsActive = true, CreatedAt = DateTime.UtcNow };
+        var created = await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().CreateAsync(user, password);
+        Assert.True(created.Succeeded, string.Join(", ", created.Errors.Select(error => error.Description)));
+        foreach (var id in new[] { await AuthCenterApplicationIdAsync(), applicationId })
+            db.UserApplicationAccesses.Add(new UserApplicationAccess { Id = Guid.NewGuid(), UserId = user.Id, ApplicationSystemId = id, IsActive = true, CreatedAt = DateTime.UtcNow });
+        var role = new ApplicationRole { Id = Guid.NewGuid(), Name = roleName, NormalizedName = roleName, DisplayName = roleName, ApplicationSystemId = applicationId, IsActive = true, CreatedAt = DateTime.UtcNow };
+        db.Roles.Add(role);
+        await db.SaveChangesAsync();
+        return (email, password, role.Id);
+    }
+
     private async Task<HttpResponseMessage> SignInThroughBffAsync(HttpClient browser, HttpClient admin, string loginPath)
     {
         var login = await browser.GetAsync(loginPath);
@@ -448,13 +595,13 @@ public sealed class SdkContractTests : IClassFixture<HttpsAuthCenterFactory>
             Scopes = scopes
         });
 
-    private async Task<(string ClientId, string Secret)> RegisterClientAsync(HttpClient admin, string? redirectUri, string[] scopes, string[] grants)
+    private async Task<(string ClientId, string Secret)> RegisterClientAsync(HttpClient admin, string? redirectUri, string[] scopes, string[] grants, Guid? applicationId = null)
     {
         var clientId = $"sdk-{Guid.NewGuid():N}"[..24];
         var bff = redirectUri?.StartsWith(BffOrigin, StringComparison.Ordinal) == true;
         var response = await admin.PostAsJsonAsync("/api/oauth/clients", new
         {
-            ApplicationSystemId = await AuthCenterApplicationIdAsync(),
+            ApplicationSystemId = applicationId ?? await AuthCenterApplicationIdAsync(),
             ClientId = clientId,
             DisplayName = "SDK contract client",
             ClientType = 0,
