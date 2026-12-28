@@ -21,7 +21,10 @@ copies tokens, cadenas de conexión, claves ni cuerpos de autenticación al tick
 
 ## Correo
 
-1. Revisa profundidad/edad del outbox y salud del proveedor; no vuelques cuerpos del mensaje.
+1. Revisa profundidad/edad del outbox y salud del proveedor; no vuelques cuerpos del mensaje. Mira sólo
+   los mensajes con `Type = 'email.v1'`: la tabla guarda también los avisos de cierre, y los de una
+   empresa (`backchannel-logout.org.v1:…`) pueden acumularse sin retrasar el correo si su servidor no
+   responde.
 2. Pausa reintentos si el proveedor rechaza credenciales para evitar lockout.
 3. Rota la credencial en Key Vault, restaura el dispatcher y confirma magic-link/OTP con cuenta de
    prueba sin informar si un correo real existe.
@@ -75,7 +78,9 @@ az webapp config set -g <resource-group> -n <app-name> `
 4. Mientras conviven dos versiones, una instancia anterior a las aplicaciones de empresas puede enviar los
    avisos de cierre que hablan de una persona, y no de una sesión, con un `sid` lleno de ceros. Esos
    avisos no cierran nada y no se repiten. AuthCenter ya retiró los permisos de renovar, así que la
-   aplicación pierde a la persona cuando intenta renovar o cuando caduca su propia sesión.
+   aplicación pierde a la persona cuando intenta renovar o cuando caduca su propia sesión. Esa instancia
+   tampoco sabe entregar los avisos que la nueva guarda para las empresas: anota un intento fallido y la
+   nueva los entrega en el siguiente.
 
 ## Key Vault
 

@@ -94,6 +94,56 @@ public sealed class EventHookReplayRelationalTests
         }
     }
 
+    [RelationalFact]
+    public async Task DestinationThatDoesNotAnswer_IsAFailedAttempt()
+    {
+        var options = SqlServerHardeningTests.CreateOptions(SqlServerHardeningTests.BuildIsolatedConnectionString());
+        await using var db = new AuthCenterDbContext(options);
+        try
+        {
+            await db.Database.MigrateAsync();
+            var protection = new EphemeralDataProtectionProvider();
+            db.EventHookDeliveries.Add(new EventHookDelivery
+            {
+                Id = Guid.NewGuid(),
+                EventHook = new EventHook
+                {
+                    Id = Guid.NewGuid(), Name = "Silent hook", Url = "https://1.1.1.1/hook", ProtectedSecret = protection.CreateProtector("AuthCenter.EventHookSecrets.v1").Protect("secret"),
+                    EventTypesJson = "[\"USER_CREATED\"]", IsVerified = true, IsActive = true, CreatedAt = DateTime.UtcNow
+                },
+                EventId = Guid.NewGuid(), EventType = "USER_CREATED", PayloadJson = "{}", NextAttemptAt = DateTime.UtcNow.AddMinutes(-1)
+            });
+            await db.SaveChangesAsync();
+            var services = new ServiceCollection();
+            services.AddScoped(_ => new AuthCenterDbContext(options));
+            services.AddHttpClient("EventHooks", client => client.Timeout = TimeSpan.FromMilliseconds(100)).ConfigurePrimaryHttpMessageHandler(() => new SilentHandler());
+            await using var provider = services.BuildServiceProvider();
+            using var dispatcher = new EventHookDispatcherService(
+                provider.GetRequiredService<IServiceScopeFactory>(), provider.GetRequiredService<IHttpClientFactory>(), protection, NullLogger<EventHookDispatcherService>.Instance);
+
+            await dispatcher.DispatchBatchAsync(CancellationToken.None);
+
+            var delivery = await db.EventHookDeliveries.AsNoTracking().SingleAsync();
+            Assert.Equal(1, delivery.AttemptCount);
+            Assert.Null(delivery.LockedUntil);
+            Assert.True(delivery.NextAttemptAt > DateTime.UtcNow);
+            Assert.Contains("Timeout", delivery.LastError, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await db.Database.EnsureDeletedAsync();
+        }
+    }
+
+    private sealed class SilentHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            throw new InvalidOperationException("It never answers.");
+        }
+    }
+
     private sealed class NoOpAuditService : IAuditService
     {
         public Task LogAsync(string action, Guid? userId = null, string? applicationCode = null, string? entityName = null, string? entityId = null, string? ipAddress = null, string? userAgent = null, object? metadata = null, CancellationToken ct = default) => Task.CompletedTask;

@@ -956,7 +956,7 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
         await using var scope = factory.Services.CreateAsyncScope();
         var queue = scope.ServiceProvider.GetRequiredService<BackchannelLogoutQueue>();
         var messages = await scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>().OutboxMessages.AsNoTracking()
-            .Where(message => message.Type == BackchannelLogoutQueue.MessageType).ToListAsync();
+            .Where(message => message.Type.StartsWith(BackchannelLogoutQueue.OrganizationMessageTypePrefix)).ToListAsync();
         return messages.Select(queue.Read).Where(notice => applications.Any(application => application.ClientId == notice.ClientId))
             .Select(notice => (notice.ClientId, notice.UserId, notice.EndedSessionId)).ToList();
     }

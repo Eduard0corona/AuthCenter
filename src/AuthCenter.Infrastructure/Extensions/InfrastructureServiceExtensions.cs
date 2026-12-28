@@ -102,7 +102,7 @@ public static class InfrastructureServiceExtensions
             .ConfigurePrimaryHttpMessageHandler(CreateOutboundHandler);
         services.AddHttpClient(BackchannelLogoutQueue.OrganizationHttpClientName, client =>
             {
-                client.Timeout = TimeSpan.FromSeconds(10);
+                client.Timeout = TimeSpan.FromSeconds(5);
                 client.MaxResponseContentBufferSize = MaximumOutboundResponseBytes;
             })
             .ConfigurePrimaryHttpMessageHandler(CreatePublicOnlyHandler);

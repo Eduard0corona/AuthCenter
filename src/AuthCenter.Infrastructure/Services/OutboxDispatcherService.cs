@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Text.Json;
+using AuthCenter.Domain.Entities;
 using AuthCenter.Infrastructure.Persistence;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -8,8 +10,16 @@ using Microsoft.Extensions.Logging;
 
 namespace AuthCenter.Infrastructure.Services;
 
+/// <summary>
+/// Sends what the outbox holds in three loops that never wait for each other: the emails, the sign-out
+/// notices of AuthCenter's own applications and those of the organizations, whose servers may not answer.
+/// </summary>
 public sealed class OutboxDispatcherService : BackgroundService
 {
+    private const int BatchSize = 20;
+    private const int OrganizationsAtOnce = 4;
+    private static readonly TimeSpan LockDuration = TimeSpan.FromMinutes(2);
+
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IDataProtector _protector;
     private readonly IHttpClientFactory _httpClients;
@@ -27,88 +37,165 @@ public sealed class OutboxDispatcherService : BackgroundService
         _logger = logger;
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    /// <summary>What an organization may take of a cycle: after it no other notice of its own starts.</summary>
+    internal TimeSpan OrganizationTurn { get; init; } = TimeSpan.FromSeconds(10);
+
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.WhenAll(
+        RepeatAsync(DispatchEmailsAsync, stoppingToken),
+        RepeatAsync(DispatchInternalNoticesAsync, stoppingToken),
+        RepeatAsync(DispatchOrganizationNoticesAsync, stoppingToken));
+
+    /// <summary>One cycle of each loop.</summary>
+    internal Task DispatchBatchAsync(CancellationToken ct) => Task.WhenAll(
+        DispatchEmailsAsync(ct),
+        DispatchInternalNoticesAsync(ct),
+        DispatchOrganizationNoticesAsync(ct));
+
+    private async Task RepeatAsync(Func<CancellationToken, Task> dispatchAsync, CancellationToken ct)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
-        while (await timer.WaitForNextTickAsync(stoppingToken))
+        while (await timer.WaitForNextTickAsync(ct))
+            await LogFailureAsync(dispatchAsync, ct);
+    }
+
+    /// <summary>A failure ends this cycle, or this organization's turn, and nothing else.</summary>
+    private async Task LogFailureAsync(Func<CancellationToken, Task> dispatchAsync, CancellationToken ct)
+    {
+        try
         {
-            try
-            {
-                await DispatchBatchAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception exception)
-            {
-                _logger.LogError(exception, "Outbox dispatch cycle failed");
-            }
+            await dispatchAsync(ct);
+        }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            // The service is stopping.
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception, "Outbox dispatch cycle failed");
         }
     }
 
-    internal async Task DispatchBatchAsync(CancellationToken ct)
+    private Task DispatchEmailsAsync(CancellationToken ct) => DispatchAsync(OutboxEmailService.MessageType, null, ct);
+
+    /// <summary>With them, the notices of organizations that an earlier version queued with this type.</summary>
+    private Task DispatchInternalNoticesAsync(CancellationToken ct) => DispatchAsync(BackchannelLogoutQueue.MessageType, null, ct);
+
+    /// <summary>
+    /// Every organization with something to send has one turn in each cycle, so none keeps out the others
+    /// however much it has pending. The order is drawn, so that a restart does not favour the same ones.
+    /// </summary>
+    private async Task DispatchOrganizationNoticesAsync(CancellationToken ct)
+    {
+        string[] organizations;
+        await using (var scope = _scopeFactory.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>();
+            if (!db.Database.IsRelational())
+                return;
+            await GiveUpLateNoticesAsync(db, ct);
+            organizations = await Due(db, DateTime.UtcNow)
+                .Where(message => message.Type.StartsWith(BackchannelLogoutQueue.OrganizationMessageTypePrefix))
+                .Select(message => message.Type)
+                .Distinct()
+                .ToArrayAsync(ct);
+        }
+
+        Random.Shared.Shuffle(organizations);
+        await Parallel.ForEachAsync(
+            organizations,
+            new ParallelOptions { MaxDegreeOfParallelism = OrganizationsAtOnce, CancellationToken = ct },
+            async (organization, token) => await LogFailureAsync(turn => DispatchAsync(organization, OrganizationTurn, turn), token));
+    }
+
+    private async Task GiveUpLateNoticesAsync(AuthCenterDbContext db, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        var givenUp = await db.OutboxMessages
+            .Where(message => message.ProcessedAt == null &&
+                message.Type.StartsWith(BackchannelLogoutQueue.OrganizationMessageTypePrefix) &&
+                message.CreatedAt < now - BackchannelLogoutQueue.OrganizationNoticeLifetime)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(message => message.ProcessedAt, now)
+                .SetProperty(message => message.LastError, message => message.LastError ?? "Given up 12 hours after it was created."), ct);
+        if (givenUp > 0)
+            _logger.LogWarning("Gave up {Count} sign-out notices of organizations that were not delivered in time", givenUp);
+    }
+
+    /// <summary>Sends the messages of one type that are due, one after the other, until its turn ends if it has one.</summary>
+    private async Task DispatchAsync(string type, TimeSpan? turn, CancellationToken ct)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>();
         if (!db.Database.IsRelational())
             return;
-        var now = DateTime.UtcNow;
-        var candidateIds = await db.OutboxMessages
-            .AsNoTracking()
-            .Where(message => message.ProcessedAt == null && message.NextAttemptAt <= now && (message.LockedUntil == null || message.LockedUntil < now))
-            .OrderBy(message => message.CreatedAt)
+
+        var started = Stopwatch.GetTimestamp();
+        // By the time they are due, and not by their age: what failed goes behind what has not been tried.
+        var ids = await Due(db, DateTime.UtcNow)
+            .Where(message => message.Type == type)
+            .OrderBy(message => message.NextAttemptAt)
             .Select(message => message.Id)
-            .Take(20)
+            .Take(BatchSize)
             .ToListAsync(ct);
-
-        foreach (var id in candidateIds)
+        foreach (var id in ids)
         {
-            var lockUntil = now.AddMinutes(2);
-            var claimed = await db.OutboxMessages
-                .Where(message => message.Id == id && message.ProcessedAt == null && (message.LockedUntil == null || message.LockedUntil < now))
-                .ExecuteUpdateAsync(setters => setters.SetProperty(message => message.LockedUntil, lockUntil), ct);
-            if (claimed != 1)
-                continue;
-
-            var message = await db.OutboxMessages.SingleAsync(item => item.Id == id, ct);
-            try
-            {
-                if (message.Type == BackchannelLogoutQueue.MessageType)
-                {
-                    await DeliverBackchannelLogoutAsync(scope.ServiceProvider, db, message, ct);
-                }
-                else
-                {
-                    var payload = JsonSerializer.Deserialize<OutboxEmailService.EmailPayload>(_protector.Unprotect(message.ProtectedPayload))
-                        ?? throw new InvalidOperationException("Outbox email payload is empty.");
-                    await SendAsync(scope.ServiceProvider.GetRequiredService<SmtpEmailService>(), payload, ct);
-                }
-                message.ProcessedAt = DateTime.UtcNow;
-                message.LockedUntil = null;
-                message.LastError = null;
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                message.AttemptCount++;
-                message.LockedUntil = null;
-                message.NextAttemptAt = DateTime.UtcNow.AddMinutes(Math.Min(60, Math.Pow(2, Math.Min(message.AttemptCount, 5))));
-                message.LastError = exception.Message.Length <= 2000 ? exception.Message : exception.Message[..2000];
-                // A logout notification loses its purpose after a few hours of retries.
-                if (message.Type == BackchannelLogoutQueue.MessageType && message.AttemptCount >= BackchannelLogoutQueue.MaximumAttempts)
-                    message.ProcessedAt = DateTime.UtcNow;
-                _logger.LogError(exception, "Failed to dispatch outbox message {OutboxMessageId}", message.Id);
-            }
-
-            await db.SaveChangesAsync(ct);
+            if (Stopwatch.GetElapsedTime(started) >= turn)
+                return;
+            if (await ClaimAsync(db, id, ct) is { } message)
+                await SendAsync(scope.ServiceProvider, db, message, ct);
         }
+    }
+
+    private static IQueryable<OutboxMessage> Due(AuthCenterDbContext db, DateTime now) => db.OutboxMessages
+        .Where(message => message.ProcessedAt == null && message.NextAttemptAt <= now && (message.LockedUntil == null || message.LockedUntil < now));
+
+    /// <summary>
+    /// Takes the message for this instance, unless another one has it or has tried it since it was listed.
+    /// The lock counts from now: those before it in the batch may have taken minutes.
+    /// </summary>
+    private static async Task<OutboxMessage?> ClaimAsync(AuthCenterDbContext db, Guid id, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        var claimed = await Due(db, now)
+            .Where(message => message.Id == id)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(message => message.LockedUntil, now + LockDuration), ct);
+        return claimed == 1 ? await db.OutboxMessages.SingleAsync(message => message.Id == id, ct) : null;
+    }
+
+    private async Task SendAsync(IServiceProvider services, AuthCenterDbContext db, OutboxMessage message, CancellationToken ct)
+    {
+        var isEmail = message.Type == OutboxEmailService.MessageType;
+        try
+        {
+            if (isEmail)
+                await SendEmailAsync(services, message, ct);
+            else
+                await DeliverBackchannelLogoutAsync(services, db, message, ct);
+            message.ProcessedAt = DateTime.UtcNow;
+            message.LockedUntil = null;
+            message.LastError = null;
+        }
+        // Only stopping the service cancels a delivery. A timeout is a cancellation too, and a failed attempt.
+        catch (Exception exception) when (!ct.IsCancellationRequested)
+        {
+            message.AttemptCount++;
+            message.LockedUntil = null;
+            message.NextAttemptAt = DateTime.UtcNow.AddMinutes(Math.Min(60, Math.Pow(2, Math.Min(message.AttemptCount, 5))));
+            message.LastError = exception.Message.Length <= 2000 ? exception.Message : exception.Message[..2000];
+            // A logout notification loses its purpose after a few hours of retries.
+            if (!isEmail && message.AttemptCount >= BackchannelLogoutQueue.MaximumAttempts)
+                message.ProcessedAt = DateTime.UtcNow;
+            _logger.LogError(exception, "Failed to dispatch outbox message {OutboxMessageId}", message.Id);
+        }
+
+        await db.SaveChangesAsync(ct);
     }
 
     /// <summary>
     /// Posts an OpenID Connect back-channel logout token to the client's current registration. The
     /// token is minted now, so a retry is never rejected as expired by the client.
     /// </summary>
-    private async Task DeliverBackchannelLogoutAsync(IServiceProvider services, AuthCenterDbContext db, AuthCenter.Domain.Entities.OutboxMessage message, CancellationToken ct)
+    private async Task DeliverBackchannelLogoutAsync(IServiceProvider services, AuthCenterDbContext db, OutboxMessage message, CancellationToken ct)
     {
         var payload = services.GetRequiredService<BackchannelLogoutQueue>().Read(message);
         var client = await db.OAuthClients.AsNoTracking().Include(item => item.ApplicationSystem).FirstOrDefaultAsync(item => item.ClientId == payload.ClientId, ct);
@@ -127,8 +214,12 @@ public sealed class OutboxDispatcherService : BackgroundService
             throw new HttpRequestException($"Back-channel logout to client '{client.ClientId}' returned HTTP {(int)response.StatusCode}.");
     }
 
-    private static Task SendAsync(SmtpEmailService sender, OutboxEmailService.EmailPayload payload, CancellationToken ct) =>
-        payload.Kind switch
+    private Task SendEmailAsync(IServiceProvider services, OutboxMessage message, CancellationToken ct)
+    {
+        var payload = JsonSerializer.Deserialize<OutboxEmailService.EmailPayload>(_protector.Unprotect(message.ProtectedPayload))
+            ?? throw new InvalidOperationException("Outbox email payload is empty.");
+        var sender = services.GetRequiredService<SmtpEmailService>();
+        return payload.Kind switch
         {
             "password-reset" => sender.SendPasswordResetAsync(payload.ToEmail, payload.ToName, payload.Secret, payload.ActionUrl, ct),
             "email-confirmation" => sender.SendEmailConfirmationAsync(payload.ToEmail, payload.ToName, payload.Secret, payload.ActionUrl, ct),
@@ -140,4 +231,5 @@ public sealed class OutboxDispatcherService : BackgroundService
             "notification" => sender.SendNotificationAsync(payload.ToEmail, payload.ToName, payload.ApplicationName ?? "AuthCenter", payload.Secret, payload.ActionUrl ?? string.Empty, payload.ActionLabel ?? "Open AuthCenter", payload.Language, ct),
             _ => throw new InvalidOperationException($"Unsupported outbox email kind '{payload.Kind}'.")
         };
+    }
 }

@@ -171,6 +171,6 @@ public sealed class ExternalApplicationSdkTests(ExternalApplicationSdkTests.SdkH
             await Task.Delay(100);
         Assert.Equal(0, await PendingAsync());
 
-        Task<int> PendingAsync() => InDatabaseAsync(host.AuthCenter, db => db.OutboxMessages.CountAsync(message => message.Type == BackchannelLogoutQueue.MessageType && message.ProcessedAt == null));
+        Task<int> PendingAsync() => InDatabaseAsync(host.AuthCenter, db => db.OutboxMessages.CountAsync(message => message.Type.StartsWith(BackchannelLogoutQueue.OrganizationMessageTypePrefix) && message.ProcessedAt == null));
     }
 }

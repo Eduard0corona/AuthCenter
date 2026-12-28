@@ -15,12 +15,17 @@ namespace AuthCenter.Infrastructure.Services;
 /// </summary>
 public sealed class BackchannelLogoutQueue
 {
+    /// <summary>The type of the notices of AuthCenter's own applications.</summary>
     internal const string MessageType = "backchannel-logout.v1";
+    /// <summary>Followed by the organization, whose notices are delivered apart from everything else.</summary>
+    internal const string OrganizationMessageTypePrefix = "backchannel-logout.org.v1:";
     internal const string ProtectionPurpose = "AuthCenter.Outbox.BackchannelLogout.v1";
     internal const string HttpClientName = "BackchannelLogout";
     /// <summary>For the applications of an organization, which chooses the address: never into a private network.</summary>
     internal const string OrganizationHttpClientName = "OrganizationBackchannelLogout";
     internal const int MaximumAttempts = 10;
+    /// <summary>A notice of an organization is not worth more: the session that the SDK keeps lasts 8 hours.</summary>
+    internal static readonly TimeSpan OrganizationNoticeLifetime = TimeSpan.FromHours(12);
 
     private readonly AuthCenterDbContext _db;
     private readonly IDataProtector _protector;
@@ -48,9 +53,11 @@ public sealed class BackchannelLogoutQueue
                 item.OAuthClient.IsActive &&
                 item.OAuthClient.BackchannelLogoutUri != null &&
                 (applicationSystemId == null || item.OAuthClient.ApplicationSystemId == applicationSystemId))
-            .Select(item => new Payload(item.OAuthClient.ClientId, item.UserId, item.SessionId))
+            .Select(item => new { item.OAuthClient.ApplicationSystem.OrganizationId, item.OAuthClient.ClientId, item.UserId, item.SessionId })
             .ToListAsync(ct);
-        return Add(targets);
+        foreach (var target in targets)
+            Add(target.OrganizationId, new Payload(target.ClientId, target.UserId, target.SessionId));
+        return targets.Count;
     }
 
     /// <summary>
@@ -74,28 +81,25 @@ public sealed class BackchannelLogoutQueue
                     session.ReplacedByTokenHash != null && (
                         _db.RefreshTokens.Any(token => token.TokenFamilyId == (session.TokenFamilyId ?? session.Id) && token.OAuthClientId == null && token.RevokedAt == null) ||
                         !_db.RefreshTokens.Any(token => token.TokenFamilyId == (session.TokenFamilyId ?? session.Id) && token.OAuthClientId == null && token.Id != session.Id)))))
-            .Select(item => new { item.OAuthClient.ClientId, item.UserId })
+            .Select(item => new { item.OAuthClient.ApplicationSystem.OrganizationId, item.OAuthClient.ClientId, item.UserId })
             .Distinct()
             .ToListAsync(ct);
-        return Add(people.ConvertAll(person => new Payload(person.ClientId, person.UserId)));
+        foreach (var person in people)
+            Add(person.OrganizationId, new Payload(person.ClientId, person.UserId));
+        return people.Count;
     }
 
-    private int Add(List<Payload> targets)
+    private void Add(Guid? organizationId, Payload payload)
     {
         var now = _clock.UtcNow;
-        foreach (var target in targets)
+        _db.OutboxMessages.Add(new OutboxMessage
         {
-            _db.OutboxMessages.Add(new OutboxMessage
-            {
-                Id = Guid.NewGuid(),
-                Type = MessageType,
-                ProtectedPayload = _protector.Protect(JsonSerializer.Serialize(target)),
-                CreatedAt = now,
-                NextAttemptAt = now
-            });
-        }
-
-        return targets.Count;
+            Id = Guid.NewGuid(),
+            Type = organizationId is { } organization ? $"{OrganizationMessageTypePrefix}{organization:N}" : MessageType,
+            ProtectedPayload = _protector.Protect(JsonSerializer.Serialize(payload)),
+            CreatedAt = now,
+            NextAttemptAt = now
+        });
     }
 
     internal Payload Read(OutboxMessage message) =>

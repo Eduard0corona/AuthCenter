@@ -37,7 +37,8 @@ public sealed class EventHookDispatcherService : BackgroundService
                 using var request = new HttpRequestMessage(HttpMethod.Post, delivery.EventHook.Url) { Content = new StringContent(delivery.PayloadJson, Encoding.UTF8, "application/json") }; request.Headers.Add("X-AuthCenter-Event-Id", delivery.EventId.ToString()); request.Headers.Add("X-AuthCenter-Idempotency-Key", delivery.EventId.ToString()); request.Headers.Add("X-AuthCenter-Timestamp", timestamp); request.Headers.Add("X-AuthCenter-Signature", signature);
                 using var response = await _clients.CreateClient("EventHooks").SendAsync(request, ct); if (!response.IsSuccessStatusCode) throw new HttpRequestException($"Event hook returned HTTP {(int)response.StatusCode}."); delivery.DeliveredAt = DateTime.UtcNow; delivery.LockedUntil = null; delivery.LastError = null;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            // Only stopping the service cancels a delivery. A timeout is a cancellation too, and a failed attempt.
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 delivery.AttemptCount++; delivery.LockedUntil = null; delivery.LastError = ex.Message.Length <= 2000 ? ex.Message : ex.Message[..2000]; if (delivery.AttemptCount >= 10) { delivery.DeadLetteredAt = DateTime.UtcNow; delivery.LastReplayIdempotencyKey = null; } else delivery.NextAttemptAt = DateTime.UtcNow.AddMinutes(Math.Min(60, Math.Pow(2, Math.Min(delivery.AttemptCount, 5)))); outcome = delivery.DeadLetteredAt.HasValue ? "dead_letter" : "retry"; activity?.SetStatus(ActivityStatusCode.Error, outcome); _logger.LogWarning(ex, "Event hook delivery {DeliveryId} failed on attempt {Attempt}", id, delivery.AttemptCount);
             }

@@ -157,9 +157,13 @@ public sealed class BackchannelLogoutRelationalTests
         for (var attempt = 0; attempt < 100 && await db.OutboxMessages.AnyAsync(message => message.ProcessedAt == null && message.AttemptCount == 0); attempt++)
             await Task.Delay(100);
         Assert.Equal(internalOne, Assert.Single(received));
-        var refused = Assert.Single(await db.OutboxMessages.AsNoTracking().Where(message => message.Type == BackchannelLogoutQueue.MessageType && message.ProcessedAt == null).ToListAsync());
+        var refused = Assert.Single(await db.OutboxMessages.AsNoTracking().Where(message => message.ProcessedAt == null).ToListAsync());
         Assert.Equal(external, scope.ServiceProvider.GetRequiredService<BackchannelLogoutQueue>().Read(refused).ClientId);
+        Assert.Equal($"backchannel-logout.org.v1:{organization:N}", refused.Type);
         Assert.Contains("does not resolve only to public addresses", refused.LastError, StringComparison.Ordinal);
+
+        // Nor does its server take long, however slow it is.
+        Assert.Equal(TimeSpan.FromSeconds(5), factory.Services.GetRequiredService<IHttpClientFactory>().CreateClient("OrganizationBackchannelLogout").Timeout);
 
         // Nor through a redirect.
         var handler = factory.Services.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler("OrganizationBackchannelLogout");

@@ -161,7 +161,7 @@ internal static class ExternalApplicationSteps
     {
         await using var scope = app.Host.Services.CreateAsyncScope();
         var messages = await scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>().OutboxMessages.AsNoTracking()
-            .Where(message => message.Type == BackchannelLogoutQueue.MessageType).ToListAsync();
+            .Where(message => message.Type != OutboxEmailService.MessageType).ToListAsync();
         return messages.Select(scope.ServiceProvider.GetRequiredService<BackchannelLogoutQueue>().Read)
             .Where(notice => notice.UserId == person.Id && notice.ClientId == app.ClientId).Select(notice => notice.EndedSessionId).ToList();
     }
