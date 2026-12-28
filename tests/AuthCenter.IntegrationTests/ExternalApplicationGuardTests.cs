@@ -401,9 +401,12 @@ public sealed class ExternalApplicationGuardTests(AuthCenterWebApplicationFactor
         Assert.True(await added.InDatabaseAsync(db => db.UserApplicationAccesses.AnyAsync(item => item.UserId == person.Id && item.ApplicationSystemId == added.Application.Id && item.IsActive)));
         Assert.True(await added.InDatabaseAsync(db => db.UserRoles.AnyAsync(item => item.UserId == person.Id && item.RoleId == added.AssignedRole.Id)));
 
-        // Another role of the external application is still not given with it.
-        var given = await admin.PutAsJsonAsync($"/api/users/{person.Id}/access", new { applicationSystemIds = applications, roleIds = roles.Append(external.FreeRole.Id) });
-        Assert.False(given.IsSuccessStatusCode);
+        // Another role of the external application is still not given with it. With the application, or it would be refused for that.
+        await AssertRefusedAsync(await admin.PutAsJsonAsync($"/api/users/{person.Id}/access", new
+        {
+            applicationSystemIds = applications.Append(external.Application.Id).Distinct(),
+            roleIds = roles.Append(external.FreeRole.Id)
+        }));
         Assert.Empty(await external.ChangesSinceAsync(before));
     }
 
@@ -429,7 +432,12 @@ public sealed class ExternalApplicationGuardTests(AuthCenterWebApplicationFactor
         Assert.True(await added.InDatabaseAsync(db => db.GroupRoleAssignments.AnyAsync(item => item.GroupId == external.LinkedGroup.Id && item.RoleId == added.AssignedRole.Id)));
 
         // Neither another group can be given it, nor this one another of its roles.
-        Assert.False((await admin.PutAsJsonAsync($"/api/groups/{external.FreeGroup.Id}/access", new { applicationSystemIds = new[] { external.Application.Id }, roleIds = Array.Empty<Guid>() })).IsSuccessStatusCode);
+        var givenToAnother = await admin.PutAsJsonAsync($"/api/groups/{external.FreeGroup.Id}/access", new { applicationSystemIds = new[] { external.Application.Id }, roleIds = Array.Empty<Guid>() });
+        if (active)
+            await AssertRefusedAsync(givenToAnother);
+        else
+            // Nobody is given an inactive application, whoever owns it.
+            Assert.Equal("APP_INACTIVE", await ErrorCodeAsync(givenToAnother));
         await AssertRefusedAsync(await admin.PutAsJsonAsync(path, new
         {
             applicationSystemIds = new[] { external.Application.Id, added.Application.Id },
