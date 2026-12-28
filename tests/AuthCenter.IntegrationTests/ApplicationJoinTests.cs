@@ -368,6 +368,45 @@ public sealed class ApplicationJoinTests(ApplicationJoinHosts hosts) : IClassFix
         Assert.False(await HasAccessRowAsync(person));
     }
 
+    /// <summary>Joining is another way in, so it follows the domains that registering does.</summary>
+    [Fact]
+    public async Task EmailDomainThePanelDoesNotAllow_IsNotOfferedToJoin()
+    {
+        var stranger = await CreatePersonAsync();
+        var member = await CreatePersonAsync();
+        await AddToOrganizationAsync(member, OrganizationStatus.Active);
+        var accepted = await CreatePersonAsync();
+        using var late = Browser(On);
+        var offer = await ReadDataAsync(await LoginAsync(late, accepted));
+        await AllowDomainsAsync("acme.test");
+        try
+        {
+            using var browser = Browser(On);
+            await AssertDeniedAsync(await LoginAsync(browser, stranger));
+            await AssertNotInAsync(stranger);
+
+            // Offered before the domains changed.
+            await AssertDeniedAsync(await JoinAsync(late, offer));
+            await AssertNotInAsync(accepted);
+
+            // Whoever is in an organization was let in by its team or by AuthCenter's administrator.
+            Assert.True((await ReadDataAsync(await LoginAsync(browser, member))).GetProperty("requiresJoin").GetBoolean());
+
+            await AllowDomainsAsync("acme.test, @Example.com");
+            Assert.True((await ReadDataAsync(await LoginAsync(browser, stranger))).GetProperty("requiresJoin").GetBoolean());
+        }
+        finally
+        {
+            await AllowDomainsAsync(null);
+        }
+    }
+
+    private Task AllowDomainsAsync(string? domains) => InDatabaseAsync(async db =>
+    {
+        (await db.ApplicationRegistrationSettings.SingleAsync(item => item.ApplicationSystem.Code == Panel)).AllowedEmailDomains = domains;
+        return await db.SaveChangesAsync();
+    });
+
     /// <summary>A passkey does not ask for a confirmed address by itself, so joining has to.</summary>
     [RelationalFact]
     public async Task PasskeySignIn_OffersNothing_ToWhoMayNotJoin()

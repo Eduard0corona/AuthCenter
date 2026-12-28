@@ -502,18 +502,10 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
         }
 
         Assert.False(await HasAdministratorAsync());
+        // What is missing is the panel, not the role they already have.
+        Assert.Equal("PANEL_ACCESS_WITHDRAWN", await ErrorCodeAsync(await AppointAsync(host, console, organization, withdrawn.Email)));
 
-        // A group that gives the panel lets them in, whatever their own access says.
-        await InDatabaseAsync(factory, async db =>
-        {
-            var now = DateTime.UtcNow;
-            var panel = await db.ApplicationSystems.Where(item => item.Code == DomainConstants.SystemCodes.Organizations).Select(item => item.Id).SingleAsync();
-            var group = new DirectoryGroup { Id = Guid.NewGuid(), Name = $"Group {Guid.NewGuid():N}", NormalizedName = $"GROUP {Guid.NewGuid():N}", IsActive = true, CreatedAt = now };
-            db.DirectoryGroups.Add(group);
-            db.GroupApplicationAssignments.Add(new GroupApplicationAssignment { GroupId = group.Id, ApplicationSystemId = panel, CreatedAt = now });
-            db.UserGroupMemberships.Add(new UserGroupMembership { GroupId = group.Id, UserId = withdrawn.Id, CreatedAt = now });
-            return await db.SaveChangesAsync();
-        });
+        await GivePanelThroughGroupAsync(factory, withdrawn);
         Assert.True(await HasAdministratorAsync());
         await InDatabaseAsync(factory, async db =>
         {

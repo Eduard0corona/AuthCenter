@@ -72,7 +72,7 @@ public class OrganizationListItemDto
     /// <summary>Active, Suspended or Closed.</summary>
     public string Status { get; init; } = string.Empty;
 
-    /// <summary>Whether an administrator with an active account is left.</summary>
+    /// <summary>Whether an administrator who can open the panel is left: see <see cref="OrganizationMemberDto.CanOpenPanel"/>.</summary>
     public bool HasAdministrator { get; init; }
     public int MemberCount { get; init; }
     public int ApplicationCount { get; init; }

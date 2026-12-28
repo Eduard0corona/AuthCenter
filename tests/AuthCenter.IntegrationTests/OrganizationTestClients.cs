@@ -94,6 +94,18 @@ internal static class OrganizationTestClients
         return await db.SaveChangesAsync();
     });
 
+    /// <summary>Gives the person the panel through an active group, whatever their own access says.</summary>
+    public static Task GivePanelThroughGroupAsync(WebApplicationFactory<Program> factory, OrganizationPerson person) => InDatabaseAsync(factory, async db =>
+    {
+        var now = DateTime.UtcNow;
+        var panel = await db.ApplicationSystems.Where(item => item.Code == DomainConstants.SystemCodes.Organizations).Select(item => item.Id).SingleAsync();
+        var group = new DirectoryGroup { Id = Guid.NewGuid(), Name = $"Group {Guid.NewGuid():N}", NormalizedName = $"GROUP {Guid.NewGuid():N}", IsActive = true, CreatedAt = now };
+        db.DirectoryGroups.Add(group);
+        db.GroupApplicationAssignments.Add(new GroupApplicationAssignment { GroupId = group.Id, ApplicationSystemId = panel, CreatedAt = now });
+        db.UserGroupMemberships.Add(new UserGroupMembership { GroupId = group.Id, UserId = person.Id, CreatedAt = now });
+        return await db.SaveChangesAsync();
+    });
+
     public static async Task<AuthResponse> IssueSessionAsync(WebApplicationFactory<Program> factory, OrganizationPerson person, string applicationCode)
     {
         await using var scope = factory.Services.CreateAsyncScope();

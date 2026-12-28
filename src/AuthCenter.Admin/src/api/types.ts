@@ -802,7 +802,7 @@ export interface OrganizationListItem {
   id: string;
   name: string;
   status: OrganizationStatus;
-  /** Whether somebody with an active account can manage it. */
+  /** Whether it has an administrator who can open the panel. */
   hasAdministrator: boolean;
   memberCount: number;
   applicationCount: number;

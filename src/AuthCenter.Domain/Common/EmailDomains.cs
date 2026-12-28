@@ -1,9 +1,9 @@
 namespace AuthCenter.Domain.Common;
 
-/// <summary>The rule for the email domains that an application is restricted to.</summary>
+/// <summary>Which email domains an application accepts, for every way of entering it on one's own or being invited.</summary>
 public static class EmailDomains
 {
-    /// <summary>Whether the address belongs to one of the comma-separated domains; any does when there are none.</summary>
+    /// <param name="allowedDomains">Separated by commas, with or without "@"; empty when any domain is accepted.</param>
     public static bool IsAllowed(string email, string? allowedDomains)
     {
         if (string.IsNullOrWhiteSpace(allowedDomains))

@@ -43,6 +43,6 @@ public sealed class OrganizationQuery : PaginationQuery
     /// <summary>Active, Suspended or Closed.</summary>
     public string? Status { get; init; }
 
-    /// <summary>True for those nobody with an active account administers; false for the others.</summary>
+    /// <summary>True for those without an administrator who can open the panel; false for the others.</summary>
     public bool? WithoutAdministrator { get; init; }
 }

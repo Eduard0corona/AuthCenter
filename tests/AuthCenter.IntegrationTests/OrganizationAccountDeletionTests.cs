@@ -83,6 +83,48 @@ public sealed class OrganizationAccountDeletionTests(ApplicationJoinHosts hosts)
         Assert.Equal((person.Id, "2026-12"), (stored.CreatedByUserId, stored.AcceptedTermsVersion));
     }
 
+    [Fact] public Task WithAnotherAdministratorWhoCannotOpenThePanel_TheAccountIsKept() => KeepWithoutUsefulAdministratorAsync(On);
+    [RelationalFact] public Task WithAnotherAdministratorWhoCannotOpenThePanel_TheAccountIsKept_OnSqlServer() => KeepWithoutUsefulAdministratorAsync(hosts.SqlServer);
+
+    private static async Task KeepWithoutUsefulAdministratorAsync(WebApplicationFactory<Program> factory)
+    {
+        var person = await CreatePersonAsync(factory);
+        var other = await CreatePersonAsync(factory);
+        var organization = await CreateOrganizationAsync(factory, person, (other, Administrator));
+        await SetPanelAccessAsync(factory, other, active: false);
+        using var client = await PanelClientAsync(factory, person);
+
+        var response = await DeleteAccountAsync(client, person.Password);
+
+        Assert.Equal((HttpStatusCode.Conflict, Refusal), (response.StatusCode, await ErrorCodeAsync(response)));
+        Assert.Null((await UserAsync(factory, person)).DeletedAt);
+        Assert.Equal(1, await MembershipCountAsync(factory, person));
+        Assert.Empty(await RemovalsAsync(factory, organization));
+
+        await GivePanelThroughGroupAsync(factory, other);
+        Assert.Equal(HttpStatusCode.OK, (await DeleteAccountAsync(client, person.Password)).StatusCode);
+        Assert.Single(await RemovalsAsync(factory, organization));
+    }
+
+    /// <summary>They could neither appoint another nor close it, and the organization has already nobody who manages it.</summary>
+    [Fact] public Task SoleAdministratorWhoCannotOpenThePanel_CanDeleteTheAccount() => DeleteWithoutPanelAsync(On);
+    [RelationalFact] public Task SoleAdministratorWhoCannotOpenThePanel_CanDeleteTheAccount_OnSqlServer() => DeleteWithoutPanelAsync(hosts.SqlServer);
+
+    private static async Task DeleteWithoutPanelAsync(WebApplicationFactory<Program> factory)
+    {
+        var person = await CreatePersonAsync(factory);
+        var organization = await CreateOrganizationAsync(factory, person);
+        await SetPanelAccessAsync(factory, person, active: false);
+        // Signed in to another application, from which the account is deleted.
+        using var client = await PanelClientAsync(factory, person, DomainConstants.SystemCodes.AuthCenter);
+
+        Assert.Equal(HttpStatusCode.OK, (await DeleteAccountAsync(client, person.Password)).StatusCode);
+
+        Assert.NotNull((await UserAsync(factory, person)).DeletedAt);
+        Assert.Equal(0, await MembershipCountAsync(factory, person));
+        Assert.Single(await RemovalsAsync(factory, organization));
+    }
+
     [Theory]
     [InlineData(OrganizationStatus.Suspended)]
     [InlineData(OrganizationStatus.Closed)]
@@ -141,7 +183,7 @@ public sealed class OrganizationAccountDeletionTests(ApplicationJoinHosts hosts)
             var responses = await Task.WhenAll(DeleteAccountAsync(onePanel, one.Password), DeleteAccountAsync(otherPanel, other.Password));
 
             Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Conflict], responses.Select(response => response.StatusCode).Order());
-            Assert.Equal(1, await ActiveAdministratorCountAsync(factory, organization));
+            Assert.Equal(1, await AdministratorsWithActiveAccountAsync(factory, organization));
         }
     }
 
@@ -169,7 +211,7 @@ public sealed class OrganizationAccountDeletionTests(ApplicationJoinHosts hosts)
         });
 
         Assert.Equal(Refusal, await ErrorCodeAsync(response));
-        Assert.Equal(1, await ActiveAdministratorCountAsync(factory, organization));
+        Assert.Equal(1, await AdministratorsWithActiveAccountAsync(factory, organization));
     }
 
     // --- Requests and data -----------------------------------------------------------------------
@@ -183,7 +225,7 @@ public sealed class OrganizationAccountDeletionTests(ApplicationJoinHosts hosts)
     private static Task<int> MembershipCountAsync(WebApplicationFactory<Program> factory, OrganizationPerson person) =>
         InDatabaseAsync(factory, db => db.OrganizationMembers.CountAsync(member => member.UserId == person.Id));
 
-    private static Task<int> ActiveAdministratorCountAsync(WebApplicationFactory<Program> factory, Guid organization) =>
+    private static Task<int> AdministratorsWithActiveAccountAsync(WebApplicationFactory<Program> factory, Guid organization) =>
         InDatabaseAsync(factory, db => db.OrganizationMembers.CountAsync(member =>
             member.OrganizationId == organization && member.Role == Administrator && member.User.IsActive));
 

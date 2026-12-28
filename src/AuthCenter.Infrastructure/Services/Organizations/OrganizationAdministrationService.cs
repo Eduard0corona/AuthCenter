@@ -144,12 +144,13 @@ public sealed class OrganizationAdministrationService(
         if (person is null)
             return OperationResult<Appointment>.Failure("USER_NOT_ELIGIBLE", "The person needs an active AuthCenter account with a confirmed email.");
 
-        var member = await db.OrganizationMembers.SingleOrDefaultAsync(item => item.OrganizationId == id && item.UserId == person.Id, ct);
-        if (member is { Role: OrganizationMemberRole.Administrator })
-            return OperationResult<Appointment>.Failure("USER_ALREADY_ADMINISTRATOR", "The person is already an administrator of the organization.");
         // They could not sign in to the panel, and joining does not undo a withdrawal.
         if (await OrganizationMemberships.WithdrawnFromPanel(db).AnyAsync(access => access.UserId == person.Id, ct))
             return OperationResult<Appointment>.Failure("PANEL_ACCESS_WITHDRAWN", "The person's access to the organizations panel was withdrawn. Restore it first.");
+
+        var member = await db.OrganizationMembers.SingleOrDefaultAsync(item => item.OrganizationId == id && item.UserId == person.Id, ct);
+        if (member is { Role: OrganizationMemberRole.Administrator })
+            return OperationResult<Appointment>.Failure("USER_ALREADY_ADMINISTRATOR", "The person is already an administrator of the organization.");
         var now = clock.UtcNow;
         var from = member?.Role.ToString();
         if (member is null)

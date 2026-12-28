@@ -275,7 +275,8 @@ test("an administrator without access to the panel is told apart from an inactiv
   await expect(team.filter({ hasText: "ana@acme.test" })).toContainText("ActivaSin acceso al panel");
   await expect(team.filter({ hasText: "leo@acme.test" })).toContainText("Inactiva");
   await expect(team.filter({ hasText: "leo@acme.test" })).not.toContainText("Sin acceso al panel");
-  await expect(page.getByText("Nadie puede administrar esta empresa")).toBeVisible();
+  await expect(page.getByText("Nadie puede administrar esta empresa: no tiene ningún administrador que pueda entrar al panel.")).toBeVisible();
+  await expect(page.getByText("ningún administrador con la cuenta activa")).toHaveCount(0);
   await expectAccessible(page);
 });
 
