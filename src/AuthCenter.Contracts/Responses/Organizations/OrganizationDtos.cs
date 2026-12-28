@@ -98,6 +98,9 @@ public sealed class OrganizationDetailDomainDto
     public string State { get; init; } = string.Empty;
     public DateTime? VerifiedAt { get; init; }
     public DateTime? LostAt { get; init; }
+
+    /// <summary>As in <see cref="OrganizationDomainDto.LosesOn"/>.</summary>
+    public DateTime? LosesOn { get; init; }
 }
 
 public sealed class OrganizationDetailApplicationDto

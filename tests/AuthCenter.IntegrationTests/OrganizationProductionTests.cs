@@ -149,6 +149,25 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
         Assert.Equal(missing.Select(address => (address, address.StartsWith("http:") ? "NotHttps" : "DomainNotVerified")), ProblemsOf(read));
     }
 
+    /// <summary>Until it is lost it counts as any other: a miss may be a failure of the DNS.</summary>
+    [Fact]
+    public async Task Promote_WithADomainThatHasMisses_IsAllowed()
+    {
+        using var panel = await PanelAsync();
+        var app = await RegisterAsync(panel);
+        var domain = await VerifiedAsync(panel, "example.test");
+        await InDatabaseAsync(Factory, async db =>
+        {
+            (await db.OrganizationDomains.SingleAsync(item => item.Id == Id(domain))).FailedChecks = 2;
+            return await db.SaveChangesAsync();
+        });
+
+        var promoted = await PromotedAsync(panel, app);
+
+        Assert.False(promoted.GetProperty("inTesting").GetBoolean());
+        Assert.Empty(ProblemsOf(promoted));
+    }
+
     [Fact]
     public async Task Promote_NeedsProofAndTheConnectionThatWasSeen()
     {

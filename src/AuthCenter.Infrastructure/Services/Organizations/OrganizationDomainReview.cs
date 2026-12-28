@@ -193,7 +193,7 @@ public sealed class OrganizationDomainReview(
     private async Task NotifyAsync(IEmailService email, AuthCenterDbContext db, Loss loss)
     {
         var origin = oidc.Value.NormalizedPublicOrigin;
-        var told = $"AuthCenter buscó tres veces seguidas el registro que demuestra que el dominio {loss.DomainName} es de la empresa «{loss.OrganizationName}» y no pudo encontrarlo, " +
+        var told = $"AuthCenter buscó el registro que demuestra que el dominio {loss.DomainName} es de la empresa «{loss.OrganizationName}» y no pudo encontrarlo, " +
             $"así que ya no cuenta como comprobado. {EffectOn(loss.Applications)} " +
             (loss.IsCovered ? "" : "Mientras tanto, el dominio no sirve para añadir direcciones ni para pasar aplicaciones a producción. ") +
             (loss.BySilence ? "El DNS del dominio no contesta. " : "");

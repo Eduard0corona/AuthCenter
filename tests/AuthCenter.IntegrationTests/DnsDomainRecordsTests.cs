@@ -7,6 +7,7 @@ using System.Text;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Infrastructure.Services.Organizations;
 using AuthCenter.Infrastructure.Settings;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -181,6 +182,40 @@ public sealed class DnsDomainRecordsTests
         Assert.Equal(DomainRecordResult.Found, await Records(silentOnce.Address).FindTxtAsync(Name, Value));
         Assert.Equal(DomainRecordResult.Found, await Records(failingOnce.Address).FindTxtAsync(Name, Value));
         Assert.Equal((2, 2), (silentOnce.Asked.Count, failingOnce.Asked.Count));
+    }
+
+    /// <summary>
+    /// The operator looks for these words in the log. It may have been read while the system had no
+    /// network: it goes on by itself once there is one.
+    /// </summary>
+    [Fact]
+    public async Task WithoutAServerToAsk_ItIsLogged_AndTriedAgain()
+    {
+        using var dns = new FakeDns { Answer = query => FakeDns.Reply(query, FakeDns.Txt(Value)) };
+        var settings = new OrganizationSettings { DnsServers = ["nowhere"] };
+        var log = new WarningLog();
+        var records = new DnsDomainRecords(Options.Create(settings), log);
+
+        Assert.Equal(DomainRecordResult.NoAnswer, await records.FindTxtAsync(Name, Value));
+        Assert.Equal(DomainRecordResult.NoAnswer, await records.FindTxtAsync(Name, Value));
+        Assert.Equal(Enumerable.Repeat($"There is no DNS server to ask for {Name}.", 2), log.Warnings);
+
+        settings.DnsServers = [dns.Address];
+        Assert.Equal(DomainRecordResult.Found, await records.FindTxtAsync(Name, Value));
+        Assert.Equal(2, log.Warnings.Count);
+    }
+
+    private sealed class WarningLog : ILogger<DnsDomainRecords>
+    {
+        public List<string> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning)
+                Warnings.Add(formatter(state, exception));
+        }
     }
 
     /// <summary>Whoever asked has left: that says nothing about the record.</summary>

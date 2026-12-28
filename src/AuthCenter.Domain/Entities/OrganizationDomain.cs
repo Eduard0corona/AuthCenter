@@ -26,14 +26,17 @@ public class OrganizationDomain : IVersionedEntity
 
     /// <summary>
     /// The last time that the DNS answered, whatever it said: its silence counts from here. If AuthCenter
-    /// asked again late, it is moved forward, as if it had asked on time.
+    /// asked again late, or the organization was stopped, it is moved forward, as if it had asked on time.
     /// </summary>
     public DateTime? AnsweredAt { get; set; }
 
     /// <summary>When to look for the record again; null while there is nothing to repeat.</summary>
     public DateTime? NextCheckAt { get; set; }
 
-    /// <summary>How many checks in a row did not find the record of a verified domain.</summary>
+    /// <summary>
+    /// How many checks in a row did not find the record of a verified domain. Those that nobody made while
+    /// the organization was stopped for long count too.
+    /// </summary>
     public int FailedChecks { get; set; }
 
     public Organization Organization { get; set; } = null!;

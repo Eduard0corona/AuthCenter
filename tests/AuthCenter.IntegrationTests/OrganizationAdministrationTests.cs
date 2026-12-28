@@ -605,13 +605,14 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
         var stranger = await CreateOrganizationAsync(factory, person);
         var (promoted, testing) = (await CreateApplicationAsync(factory, organization), await CreateApplicationAsync(factory, organization));
         var now = DateTime.UtcNow;
-        var (proven, lost, production) = (now.AddDays(-30), now.AddDays(-2), now.AddDays(-20));
+        var (proven, lost, missedAt, production) = (now.AddDays(-30), now.AddDays(-2), now.AddDays(-1), now.AddDays(-20));
         await InDatabaseAsync(factory, async db =>
         {
             db.OrganizationDomains.AddRange(
                 Domain(organization, "waiting.example", null, null),
                 Domain(organization, "lost.example", proven, lost),
                 Domain(organization, "proven.example", proven, null),
+                Domain(organization, "missed.example", proven, null, missedAt),
                 Domain(stranger, "stranger.example", proven, null));
             (await db.ApplicationSystems.SingleAsync(item => item.Id == promoted.Id)).ProductionAt = production;
             return await db.SaveChangesAsync();
@@ -621,16 +622,17 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
         var detail = await DataAsync(await console.GetAsync($"{Api}/{organization}"));
 
         Assert.Equal(
-            [("lost.example", "Lost", proven, lost), ("proven.example", "Verified", proven, null), ("waiting.example", "Pending", null, null)],
+            [("lost.example", "Lost", proven, lost, null), ("missed.example", "Verified", proven, null, missedAt.AddDays(14)), ("proven.example", "Verified", proven, null, null), ("waiting.example", "Pending", null, null, null)],
             detail.GetProperty("domains").EnumerateArray().Select(domain =>
-                (domain.GetProperty("name").GetString()!, domain.GetProperty("state").GetString()!, DateOf(domain, "verifiedAt"), DateOf(domain, "lostAt"))));
+                (domain.GetProperty("name").GetString()!, domain.GetProperty("state").GetString()!, DateOf(domain, "verifiedAt"), DateOf(domain, "lostAt"), DateOf(domain, "losesOn"))));
         Assert.Equal(
             new[] { (promoted.Id, (DateTime?)production), (testing.Id, null) }.OrderBy(item => item.Item1),
             detail.GetProperty("applications").EnumerateArray().Select(application => (application.GetProperty("id").GetGuid(), DateOf(application, "productionAt"))).OrderBy(item => item.Item1));
 
-        static OrganizationDomain Domain(Guid organization, string name, DateTime? verifiedAt, DateTime? lostAt) => new()
+        static OrganizationDomain Domain(Guid organization, string name, DateTime? verifiedAt, DateTime? lostAt, DateTime? missedAt = null) => new()
         {
-            Id = Guid.NewGuid(), OrganizationId = organization, Name = name, Token = Guid.NewGuid().ToString("N"), CreatedAt = DateTime.UtcNow, VerifiedAt = verifiedAt, LostAt = lostAt
+            Id = Guid.NewGuid(), OrganizationId = organization, Name = name, Token = Guid.NewGuid().ToString("N"), CreatedAt = DateTime.UtcNow, VerifiedAt = verifiedAt, LostAt = lostAt,
+            FailedChecks = missedAt is null ? 0 : 1, AnsweredAt = missedAt, NextCheckAt = missedAt?.AddDays(7)
         };
 
         // Without the "Z", browsers would take it for local time.

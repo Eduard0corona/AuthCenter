@@ -19,7 +19,8 @@ public enum OrganizationStatusChange
 /// <summary>
 /// Changes the status of an organization and, with it, its applications: suspending or closing turns
 /// them off and ends what their clients were granted; reactivating or reopening turns back on those
-/// that the organization did not have off already. All of it, with its audit event, or nothing.
+/// that the organization did not have off already, and has its proven domains checked again. All of it,
+/// with its audit event, or nothing.
 /// </summary>
 public sealed class OrganizationStatusChanges(
     AuthCenterDbContext db,
@@ -89,6 +90,9 @@ public sealed class OrganizationStatusChanges(
             application.DeactivatedWithOrganization = turnsOff;
             application.UpdatedAt = now;
         }
+
+        if (!turnsOff)
+            await OrganizationDomains.StartAgainAsync(db, organization, now, ct);
 
         var from = organization.Status;
         organization.Status = change switch

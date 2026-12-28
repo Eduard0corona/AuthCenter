@@ -43,6 +43,27 @@ internal static class OrganizationDomains
     }
 
     /// <summary>
+    /// Has the verified domains of an organization that comes back from being suspended or closed checked in
+    /// the next round. Up to the weeks of misses that lose a domain, those from before are forgiven. After
+    /// more, those weeks have already passed without anybody asking: the first miss loses it.
+    /// </summary>
+    /// <param name="organization">As it was while it was stopped.</param>
+    public static async Task StartAgainAsync(AuthCenterDbContext db, Organization organization, DateTime now, CancellationToken ct)
+    {
+        var misses = now - organization.StatusChangedAt > MissesToLose * CheckInterval ? MissesToLose - 1 : 0;
+        var domains = await db.OrganizationDomains
+            .Where(domain => domain.OrganizationId == organization.Id && domain.VerifiedAt != null && domain.LostAt == null)
+            .ToListAsync(ct);
+        foreach (var domain in domains)
+        {
+            domain.FailedChecks = misses;
+            // As if the check that is due now were on time: a silence before the stop, or in it, is over.
+            domain.AnsweredAt = Later(domain.AnsweredAt!.Value, now - CheckInterval);
+            domain.NextCheckAt = now;
+        }
+    }
+
+    /// <summary>
     /// When a verified domain with misses will be lost if the DNS goes on as it is, which is one check a
     /// week from the next one that counts. Null if it has none, or if nobody checks it. A check under way
     /// does not change it, but for the hour that it may take.

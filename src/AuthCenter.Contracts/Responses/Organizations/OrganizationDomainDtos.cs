@@ -24,7 +24,10 @@ public sealed class OrganizationDomainDto
     public DateTime? VerifiedAt { get; init; }
     public DateTime? LostAt { get; init; }
 
-    /// <summary>How many checks in a row did not find the record of a verified domain.</summary>
+    /// <summary>
+    /// How many checks in a row did not find the record of a verified domain. Those that nobody made while
+    /// the organization was stopped for long count too.
+    /// </summary>
     public int FailedChecks { get; init; }
 
     /// <summary>When AuthCenter looks for the record again on its own; null while the domain is pending.</summary>

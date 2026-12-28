@@ -84,6 +84,7 @@ public sealed class OrganizationAdministrationService(
             .OrderBy(application => application.Name).ThenBy(application => application.Id)
             .Select(application => new OrganizationDetailApplicationDto { Id = application.Id, Code = application.Code, Name = application.Name, IsActive = application.IsActive, ProductionAt = application.ProductionAt.AsUtc() })
             .ToListAsync(ct);
+        var now = clock.UtcNow;
         return new OrganizationDetailDto
         {
             Id = organization.Id,
@@ -99,7 +100,8 @@ public sealed class OrganizationAdministrationService(
             Members = members,
             Domains = domains.Select(domain => new OrganizationDetailDomainDto
             {
-                Name = domain.Name, State = domain.State.ToString(), VerifiedAt = domain.VerifiedAt.AsUtc(), LostAt = domain.LostAt.AsUtc()
+                Name = domain.Name, State = domain.State.ToString(), VerifiedAt = domain.VerifiedAt.AsUtc(), LostAt = domain.LostAt.AsUtc(),
+                LosesOn = OrganizationDomains.LosesOn(domain, organization, now).AsUtc()
             }).ToList(),
             Applications = applications
         };
