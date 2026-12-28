@@ -43,9 +43,8 @@ async function start(candidate) {
 before(async () => {
   // The first one is busy, as any other may be.
   const busy = createSocket("udp4");
-  const candidate = await freePort();
-  await new Promise(resolve => busy.bind(candidate, "127.0.0.1", resolve));
-  assert.equal(await start(candidate), false);
+  await new Promise(resolve => busy.bind(0, "127.0.0.1", resolve));
+  assert.equal(await start(busy.address().port), false);
   busy.close();
 
   let attempts = 0;
