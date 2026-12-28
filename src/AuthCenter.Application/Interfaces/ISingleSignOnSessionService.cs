@@ -10,4 +10,10 @@ namespace AuthCenter.Application.Interfaces;
 public interface ISingleSignOnSessionService
 {
     Task<OperationResult> EndSessionAsync(Guid userId, Guid sessionId, string reason, CancellationToken ct = default);
+
+    /// <summary>
+    /// Ends what the client of an organization's application holds from the session: its refresh tokens and
+    /// unredeemed codes, telling only that client. The session goes on. Does nothing if the client was not in it.
+    /// </summary>
+    Task EndClientAsync(Guid userId, Guid sessionId, Guid oauthClientId, CancellationToken ct = default);
 }

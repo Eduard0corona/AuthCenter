@@ -91,7 +91,8 @@ export async function createClient(request, token, applicationId, { autoConsent 
   return { clientId, redirectUri };
 }
 
-export function authorizeUrl({ clientId, redirectUri }) {
+/** What the application asks for, and what it needs afterwards to exchange the code. */
+export function authorizationRequest({ clientId, redirectUri }) {
   const verifier = randomBytes(32).toString("base64url");
   const query = new URLSearchParams({
     response_type: "code",
@@ -103,7 +104,29 @@ export function authorizeUrl({ clientId, redirectUri }) {
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
     code_challenge_method: "S256"
   });
-  return `/oauth/authorize?${query}`;
+  return { url: `/oauth/authorize?${query}`, verifier };
+}
+
+export function authorizeUrl(client) {
+  return authorizationRequest(client).url;
+}
+
+/** The ID token that the application gets with the code: from its own site, so without the browser's cookies. */
+export async function exchangeForIdToken(request, { clientId, redirectUri }, code, verifier) {
+  const response = await request.post("/oauth/token", {
+    form: { grant_type: "authorization_code", client_id: clientId, code, redirect_uri: redirectUri, code_verifier: verifier }
+  });
+  const tokens = await response.json();
+  if (!response.ok()) throw new Error(`The code was not exchanged: ${JSON.stringify(tokens)}`);
+  return tokens.id_token;
+}
+
+/** Where the application sends the browser to sign out, with its ID token or without. */
+export function logoutUrl({ clientId, postLogoutRedirectUri }, idToken) {
+  const query = new URLSearchParams({ client_id: clientId });
+  if (postLogoutRedirectUri) { query.set("post_logout_redirect_uri", postLogoutRedirectUri); query.set("state", "bye"); }
+  if (idToken) query.set("id_token_hint", idToken);
+  return `/oauth/logout?${query}`;
 }
 
 /** An account with a confirmed email and no access to any application, created by the administrator. */
@@ -131,7 +154,10 @@ export async function createExternalApplication(playwright, token, { name = `Tie
     await required(panel, "PUT", `/api/organizations/${id}/applications/${application.id}`, {
       data: { name, entry, version: application.version }, headers: { "X-AuthCenter-CSRF": csrfToken }
     });
-    return { id: application.id, name, organization, clientId: application.clientId, redirectUri: application.redirectUris[0], maxPeople: application.maxPeopleInTesting };
+    return {
+      id: application.id, name, organization, clientId: application.clientId, redirectUri: application.redirectUris[0],
+      postLogoutRedirectUri: application.postLogoutRedirectUris[0], maxPeople: application.maxPeopleInTesting
+    };
   } finally { await panel.dispose(); }
 }
 

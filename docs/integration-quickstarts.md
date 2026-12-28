@@ -128,6 +128,11 @@ el BFF (`/auth/login?…`), el SDK TypeScript (`createSignInUrl`) y `/oauth/auth
 - Logout global: `GET /auth/logout?sid=…` (BFF) o `signOutRedirect` (SPA) llaman al
   `end_session_endpoint` con `id_token_hint`; AuthCenter cierra la sesión SSO y vuelve al
   post-logout redirect URI registrado.
+- Aplicación de una empresa: el mismo logout termina sólo lo de esa aplicación (sus refresh tokens, sus
+  códigos sin canjear y su aviso back-channel) y AuthCenter pregunta a la persona si quiere cerrar
+  también su sesión. Con cualquiera de las dos respuestas vuelve al post-logout redirect URI, con su
+  `state`. Sin el `id_token_hint` de la sesión del navegador no cambia nada hasta que responde. El
+  access token ya emitido vale hasta que caduca.
 - Back-channel: cuando el usuario sale desde otra aplicación, AuthCenter envía un `logout_token` a
   la back-channel logout URI y el BFF invalida las sesiones de ese `sid` en todas sus instancias.
 

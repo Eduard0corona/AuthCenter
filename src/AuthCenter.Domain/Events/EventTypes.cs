@@ -36,7 +36,7 @@ public static class EventTypes
         ]),
         ("sessions",
         [
-            "LOGOUT", "REVOKE_SESSION", "REVOKE_ALL_SESSIONS", "SSO_SESSION_ENDED",
+            "LOGOUT", "REVOKE_SESSION", "REVOKE_ALL_SESSIONS", "SSO_SESSION_ENDED", "APPLICATION_SIGNED_OUT",
             "TRUSTED_DEVICE_CREATED", "TRUSTED_DEVICE_REVOKED", "TRUSTED_DEVICES_REVOKED"
         ]),
         ("tokens",

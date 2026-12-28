@@ -146,7 +146,7 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--brand-strong); o
 #federation-hint, #register-password-hint { margin-top: -.65rem; font-size: .85rem; }
 #restart, #next { margin: 0; }
 /* The names are the organization's: long, or with nowhere to break. */
-#entry-view { min-width: 0; overflow-wrap: anywhere; }
+#entry-view, .auth-heading { min-width: 0; overflow-wrap: anywhere; }
 #entry-title:focus { outline: none; }
 #entry-data { display: grid; gap: .35rem; margin: .5rem 0 0; padding-left: 1.25rem; font-weight: 600; }
 #entry-data:empty { display: none; }

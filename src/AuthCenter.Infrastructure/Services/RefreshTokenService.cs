@@ -245,6 +245,11 @@ public class RefreshTokenService : IRefreshTokenService
             _db.RefreshTokens.Where(token => token.UserId == userId && token.OAuthClientId != null && clientIds.Contains(token.OAuthClientId)), ct);
     }
 
+    public Task RevokeSessionGrantsAsync(Guid userId, Guid sessionId, Guid oauthClientId, CancellationToken ct = default) => EndGrantsAsync(
+        _db.OAuthAuthorizationCodes.Where(code => code.UserId == userId && code.SessionId == sessionId && code.OAuthClientId == oauthClientId),
+        _db.RefreshTokens.Where(token => token.UserId == userId && token.SessionId == sessionId &&
+            _db.OAuthClients.Any(client => client.Id == oauthClientId && client.ClientId == token.OAuthClientId)), ct);
+
     private Task<List<string>> ClientIdsAsync(Guid applicationSystemId, CancellationToken ct) =>
         _db.OAuthClients.Where(client => client.ApplicationSystemId == applicationSystemId).Select(client => client.ClientId).ToListAsync(ct);
 

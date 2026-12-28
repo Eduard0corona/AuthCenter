@@ -1,8 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import {
-  addVirtualAuthenticator, adminToken, authorizeUrl, baseURL, call, createApplication, createClient, createExternalApplication, createPerson, enterExternalApplication,
-  expectPortal, linkIn, newEmail, newPassword, registerUser, signInWithPassword, statusOf, waitForMail
+  addVirtualAuthenticator, adminToken, authorizationRequest, authorizeUrl, baseURL, call, createApplication, createClient, createExternalApplication, createPerson,
+  enterExternalApplication, exchangeForIdToken, expectPortal, linkIn, logoutUrl, newEmail, newPassword, registerUser, signInWithPassword, statusOf, waitForMail
 } from "./support.mjs";
 
 // Entering the application of an organization: the hosted login says whose it is and what it would
@@ -300,6 +300,106 @@ test("the portal says what each application gets, and that one was already left 
   await expect(item(page, apps[0])).toHaveCount(0);
   await expect(item(page, apps[1])).toBeVisible();
   await expect(page.locator("#consents-title")).toBeFocused();
+});
+
+// --- Signing out -----------------------------------------------------------------------------------
+
+const ABOUT_THE_REST = "¿Quieres cerrar también tu sesión de AuthCenter? Saldrás de las demás aplicaciones en las que entraste con ella.";
+const logoutPage = page => page.locator(".auth-content");
+const isSignedIn = async page => (await call(page.request, "GET", "/ui-api/session")).ok;
+
+/** Signs in, accepts and gives the application its ID token. */
+async function enterWithIdToken(page, request, person, app) {
+  const { url, verifier } = authorizationRequest(app);
+  await signInWithPassword(page, person, url);
+  await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+  return exchangeForIdToken(request, app, (await answerOf(page, app)).get("code"), verifier);
+}
+
+test("somebody signs out of the application and stays in AuthCenter", async ({ page, playwright, request }) => {
+  const app = await createExternalApplication(playwright, token, { name: LONG_NAME, organization: LONG_ORGANIZATION });
+  const idToken = await enterWithIdToken(page, request, await createPerson(request, token), app);
+
+  await page.goto(logoutUrl(app, idToken));
+
+  await expect(page.getByRole("heading", { name: `Saliste de ${app.name}`, exact: true })).toBeVisible();
+  await expect(page.locator("#logout-description")).toHaveText(ABOUT_THE_REST);
+  await expect(logoutPage(page).getByRole("button")).toHaveText(["Cerrar también AuthCenter", "Seguir conectado"]);
+  await expect(statusOf(page)).toBeEmpty();
+  await expectAccessible(page);
+  await page.getByRole("button", { name: "Seguir conectado" }).click();
+  await page.waitForURL(`${app.postLogoutRedirectUri}?state=bye`);
+
+  // The way back asks for nothing.
+  expect(await isSignedIn(page)).toBe(true);
+  await page.goto(authorizeUrl(app));
+  expect((await answerOf(page, app)).get("code")).toBeTruthy();
+});
+
+test("somebody signs out of the application and of AuthCenter, when a link could have sent them", async ({ page, request }) => {
+  await signInWithPassword(page, await createPerson(request, token), authorizeUrl(shop));
+  await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+  await answerOf(page, shop);
+
+  await page.goto(logoutUrl(shop));
+  const asked = page.url();
+  const another = await page.context().newPage();
+  await another.goto(asked);
+
+  // They have not left it yet.
+  await expect(page.getByRole("heading", { name: `Salir de ${shop.name}`, exact: true })).toBeVisible();
+  await expect(page.locator("#logout-description")).toHaveText(ABOUT_THE_REST);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: "Cerrar también AuthCenter" }).click();
+  await page.waitForURL(`${shop.postLogoutRedirectUri}?state=bye`);
+  expect(await isSignedIn(page)).toBe(false);
+
+  // It was answered: neither the other tab nor coming back to the page answers again.
+  await another.getByRole("button", { name: "Seguir conectado" }).click();
+  await expect(statusOf(another)).toHaveText("Esta solicitud de cierre de sesión expiró o ya la respondiste.");
+  await expect(logoutPage(another).getByRole("button")).toHaveCount(0);
+  await page.goto(asked);
+  await expect(statusOf(page)).toHaveText("Esta solicitud de cierre de sesión expiró o se abrió en otro navegador.");
+  await expect(logoutPage(page).getByRole("button")).toHaveCount(0);
+  await expectAccessible(page);
+});
+
+test("without a session there is only the way back to the application", async ({ page, request }) => {
+  const idToken = await enterWithIdToken(page, request, await createPerson(request, token), shop);
+  await page.goto(logoutUrl(shop, idToken));
+  const { data } = await call(page.request, "GET", "/ui-api/session");
+  await call(page.request, "POST", "/ui-api/session/logout", { headers: { "X-AuthCenter-CSRF": data.csrfToken } });
+
+  await page.reload();
+
+  await expect(page.getByRole("heading", { name: `Saliste de ${shop.name}`, exact: true })).toBeVisible();
+  await expect(page.locator("#logout-description")).toHaveText("No tienes una sesión activa en AuthCenter.");
+  await expect(logoutPage(page).getByRole("button")).toHaveText(["Continuar"]);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: "Continuar" }).click();
+  await page.waitForURL(`${shop.postLogoutRedirectUri}?state=bye`);
+});
+
+test("an internal application keeps its sign-out page", async ({ page, request }) => {
+  const own = await createApplication(request, token);
+  const client = await createClient(request, token, own.id);
+  const person = await registerUser(request, own.code);
+  await signInWithPassword(page, person, authorizeUrl(client));
+  await answerOf(page, client);
+
+  await page.goto(logoutUrl(client));
+
+  await expect(page.getByRole("heading", { name: "Cerrar sesión", exact: true })).toBeVisible();
+  await expect(page.locator("#logout-description")).toHaveText(`¿Quieres cerrar la sesión de ${person.email} en AuthCenter? La solicitud viene de Cliente E2E.`);
+  await expect(logoutPage(page).getByRole("button")).toHaveText(["Cerrar sesión", "Seguir conectado"]);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: "Seguir conectado" }).click();
+  await expectPortal(page);
+
+  await page.goto(logoutUrl(client));
+  await page.getByRole("button", { name: "Cerrar sesión" }).click();
+  await page.waitForURL(url => url.pathname === "/login");
+  expect(await isSignedIn(page)).toBe(false);
 });
 
 test("the console and an internal application keep their sign-in", async ({ page, request }) => {

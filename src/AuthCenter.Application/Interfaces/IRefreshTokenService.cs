@@ -43,4 +43,10 @@ public interface IRefreshTokenService
     /// not again when those sessions end. Call it in the transaction that takes the person's access away.
     /// </summary>
     Task RevokeApplicationGrantsAsync(Guid applicationSystemId, Guid userId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Ends the grants that one client got from one session of the person, without telling it. Call it in
+    /// the transaction that forgets that the client was in the session.
+    /// </summary>
+    Task RevokeSessionGrantsAsync(Guid userId, Guid sessionId, Guid oauthClientId, CancellationToken ct = default);
 }
