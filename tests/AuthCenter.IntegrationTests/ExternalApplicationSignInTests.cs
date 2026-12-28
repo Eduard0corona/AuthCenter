@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AuthCenter.Application.Interfaces;
@@ -8,16 +7,15 @@ using AuthCenter.Contracts.Requests.Auth;
 using AuthCenter.Contracts.Requests.Federation;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
-using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Services;
 using AuthCenter.Infrastructure.Services.Organizations;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using static AuthCenter.IntegrationTests.ExternalApplicationTestData;
 using static AuthCenter.IntegrationTests.OrganizationTestClients;
 
 namespace AuthCenter.IntegrationTests;
@@ -28,11 +26,7 @@ namespace AuthCenter.IntegrationTests;
 /// </summary>
 public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) : IClassFixture<ApplicationJoinHosts>
 {
-    private const string RedirectUri = "https://app.example.test/signin-authcenter";
-
     private WebApplicationFactory<Program> On => hosts.SwitchedOn;
-
-    private sealed record App(Guid Id, string Code, string ClientId, WebApplicationFactory<Program> Host);
 
     // --- Proving who one is --------------------------------------------------------------------
 
@@ -49,10 +43,7 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
         Assert.Equal(person.Email, session.GetProperty("user").GetProperty("email").GetString());
         await AssertSignedInWithoutAccessAsync(browser, person.Id, app);
         // Until the person accepts, the application gets no code.
-        var answer = await AuthorizeAsync(browser, app);
-        Assert.StartsWith(RedirectUri, answer);
-        Assert.Contains("error=access_denied", answer);
-        Assert.DoesNotContain("code=", answer);
+        Assert.StartsWith("/login?interaction_id=", await AuthorizeAsync(browser, app));
     }
 
     [Fact]
@@ -245,7 +236,7 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
         var person = await CreatePersonAsync(On);
         await SetPanelAccessAsync(On, person, active: true);
         var organization = await CreateOrganizationAsync(On, person);
-        var others = await CreateInternalClientAsync();
+        var others = await CreateInternalClientAsync(On);
         using var browser = Browser();
         var panel = await PanelAsync();
         // The second factor the panel asks for has its own tests.
@@ -281,7 +272,7 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
     [InlineData("25-people", EntryEligibility.Full)]
     public async Task Eligibility_SaysWhoCouldEnterByAccepting(string situation, EntryEligibility expected)
     {
-        var app = situation == "internal" ? await CreateInternalAsync() : await RegisterAsync(situation == "invite-only" ? "InviteOnly" : "Open");
+        var app = situation == "internal" ? await CreateInternalAsync(On) : await RegisterAsync(situation == "invite-only" ? "InviteOnly" : "Open");
         var person = await CreatePersonAsync(On, emailConfirmed: situation != "unconfirmed");
         await (situation switch
         {
@@ -325,7 +316,7 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
 
         // Begun in the hosted login and finished in the API.
         var withFactor = await PersonAsync();
-        var secret = await EnableTotpAsync(withFactor);
+        var secret = await EnableTotpAsync(On, withFactor);
         var pending = await DataAsync(await LoginAsync(api, withFactor, app));
         await AssertRefusedAsync(await api.PostAsJsonAsync("/api/auth/mfa/verify", Verify(pending, secret)), "ACCESS_DENIED", HttpStatusCode.BadRequest);
 
@@ -482,7 +473,7 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
     [InlineData("/api/auth")]
     public async Task OtherInternalApplications_KeepTheirBehaviour(string path)
     {
-        var app = await CreateInternalAsync();
+        var app = await CreateInternalAsync(On);
         var newcomer = new OrganizationPerson(Guid.Empty, "Ana Nueva", $"new-{Guid.NewGuid():N}@example.com", TestSecretGenerator.CreatePassword());
         var person = await CreatePersonAsync(On);
         using var browser = Browser();
@@ -501,7 +492,7 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
     [Fact]
     public async Task ItsOwnIdentityProvider_WouldLetNobodyIn()
     {
-        var app = await CreateInternalAsync();
+        var app = await CreateInternalAsync(On);
         var idp = hosts.IdentityProviders.CreateOidc();
         var provider = await CreateProviderAsync(app, idp);
         var owner = await RegisterAsync();
@@ -531,23 +522,20 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
 
     // --- Steps ---------------------------------------------------------------------------------
 
-    private HttpClient Browser(WebApplicationFactory<Program>? host = null) => (host ?? On).CreateClient(new WebApplicationFactoryClientOptions
-    {
-        BaseAddress = new Uri(HttpsAuthCenterFactory.Authority), AllowAutoRedirect = false, HandleCookies = true
-    });
+    private HttpClient Browser(WebApplicationFactory<Program>? host = null) => BrowserOf(host ?? On);
 
-    private static Task<HttpResponseMessage> LoginAsync(HttpClient browser, OrganizationPerson person, App app, string path = "/ui-api/session/login") =>
+    private static Task<HttpResponseMessage> LoginAsync(HttpClient browser, OrganizationPerson person, ExternalApp app, string path = "/ui-api/session/login") =>
         browser.PostAsJsonAsync(path, new LoginRequest { Email = person.Email, Password = person.Password, ApplicationCode = app.Code });
 
-    private static Task<HttpResponseMessage> RegisterAsync(HttpClient browser, OrganizationPerson person, App app, string path = "/ui-api/session/register") =>
+    private static Task<HttpResponseMessage> RegisterAsync(HttpClient browser, OrganizationPerson person, ExternalApp app, string path = "/ui-api/session/register") =>
         browser.PostAsJsonAsync(path, new RegisterRequest { FullName = person.FullName, Email = person.Email, Password = person.Password, ApplicationCode = app.Code });
 
-    private async Task<HttpResponseMessage> SignInAsync(HttpClient browser, OrganizationPerson person, App app, string method)
+    private async Task<HttpResponseMessage> SignInAsync(HttpClient browser, OrganizationPerson person, ExternalApp app, string method)
     {
         switch (method)
         {
             case "second-factor":
-                var secret = await EnableTotpAsync(person);
+                var secret = await EnableTotpAsync(On, person);
                 return await browser.PostAsJsonAsync("/ui-api/session/mfa", Verify(await DataAsync(await LoginAsync(browser, person, app)), secret));
             case "new-second-factor":
                 await ConfigureAsync(app, settings => settings.RequireMfa = true);
@@ -568,7 +556,7 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
     private static ForcedChangePasswordRequest NewPassword(JsonElement change) =>
         new() { ForcedChangePendingToken = change.GetProperty("passwordChangeToken").GetString()!, NewPassword = TestSecretGenerator.CreatePassword() };
 
-    private async Task<HttpResponseMessage> LoginWithTemporaryPasswordAsync(HttpClient browser, OrganizationPerson person, App app)
+    private async Task<HttpResponseMessage> LoginWithTemporaryPasswordAsync(HttpClient browser, OrganizationPerson person, ExternalApp app)
     {
         await InDatabaseAsync(app.Host, async db =>
         {
@@ -578,13 +566,13 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
         return await LoginAsync(browser, person, app);
     }
 
-    private async Task<VerifyMagicLinkRequest> MagicLinkAsync(HttpClient browser, OrganizationPerson person, App app)
+    private async Task<VerifyMagicLinkRequest> MagicLinkAsync(HttpClient browser, OrganizationPerson person, ExternalApp app)
     {
         await browser.PostAsJsonAsync("/api/auth/magic-link/request", new MagicLinkRequest { Email = person.Email, ApplicationCode = app.Code });
         return new VerifyMagicLinkRequest { Token = (await MailAsync("magic-link", person)).Secret, ApplicationCode = app.Code };
     }
 
-    private static async Task<HttpResponseMessage> PasskeyLoginAsync(HttpClient browser, TestPasskey passkey, OrganizationPerson person, App app, string path = "/ui-api/session/passkey")
+    private static async Task<HttpResponseMessage> PasskeyLoginAsync(HttpClient browser, TestPasskey passkey, OrganizationPerson person, ExternalApp app, string path = "/ui-api/session/passkey")
     {
         var options = await DataAsync(await browser.PostAsJsonAsync($"{path}/options", new BeginPasskeyLoginRequest { ApplicationCode = app.Code, Email = person.Email }));
         return await browser.PostAsJsonAsync($"{path}/complete", new CompletePasskeyLoginRequest
@@ -595,7 +583,7 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
     }
 
     /// <summary>Where the browser is sent when the application asks for its person.</summary>
-    private static async Task<string> AuthorizeAsync(HttpClient browser, App app)
+    private static async Task<string> AuthorizeAsync(HttpClient browser, ExternalApp app)
     {
         var answer = await browser.GetAsync($"/oauth/authorize?response_type=code&client_id={app.ClientId}&redirect_uri={Uri.EscapeDataString(RedirectUri)}" +
             $"&scope=openid&state=state&nonce=nonce&code_challenge={new string('a', 43)}&code_challenge_method=S256");
@@ -605,117 +593,21 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
 
     // --- Data ----------------------------------------------------------------------------------
 
-    /// <summary>An application that an organization registered, and opened if asked to, from its panel.</summary>
-    private async Task<App> RegisterAsync(string entry = "Open", WebApplicationFactory<Program>? host = null)
-    {
-        host ??= On;
-        var administrator = await CreatePersonAsync(host);
-        var organization = await CreateOrganizationAsync(host, administrator);
-        using var panel = await PanelClientAsync(host, administrator);
-        var (application, _) = await RegisterApplicationAsync(panel, organization);
-        var id = application.GetProperty("id").GetGuid();
-        await DataAsync(await panel.PutAsJsonAsync($"/api/organizations/{organization}/applications/{id}", new { name = $"App {Guid.NewGuid():N}", entry }));
-        var code = await InDatabaseAsync(host, db => db.ApplicationSystems.Where(item => item.Id == id).Select(item => item.Code).SingleAsync());
-        return new App(id, code, application.GetProperty("clientId").GetString()!, host);
-    }
+    private Task<ExternalApp> RegisterAsync(string entry = "Open", WebApplicationFactory<Program>? host = null) => RegisterExternalAsync(host ?? On, entry);
 
-    private async Task<App> CreateInternalAsync()
-    {
-        using var admin = await AdministratorAsync();
-        var code = "SIGN" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
-        var created = await DataAsync(await admin.PostAsJsonAsync("/api/applications", new { Code = code, Name = "Open " + code, RegistrationMode = "Open", AllowPasswordLogin = true }));
-        return new App(created.GetProperty("id").GetGuid(), code, "", On);
-    }
-
-    /// <summary>Another application of AuthCenter's own, connected as the external ones are.</summary>
-    private async Task<App> CreateInternalClientAsync()
-    {
-        var app = await CreateInternalAsync();
-        var clientId = $"client-{Guid.NewGuid():N}";
-        await InDatabaseAsync(On, db =>
-        {
-            db.OAuthClients.Add(new OAuthClient
-            {
-                Id = Guid.NewGuid(), ApplicationSystemId = app.Id, ClientId = clientId, DisplayName = clientId, ClientType = OAuthClientType.Public,
-                GrantTypesJson = """["authorization_code"]""", AllowedScopesJson = """["openid"]""", RedirectUrisJson = $"""["{RedirectUri}"]""",
-                LoginUrl = "/login", AccessTokenLifetimeSeconds = 900, RequirePkce = true, AutoConsent = true, IsActive = true, CreatedAt = DateTime.UtcNow
-            });
-            return db.SaveChangesAsync();
-        });
-        return app with { ClientId = clientId };
-    }
-
-    private async Task<App> PanelAsync() => new(
+    private async Task<ExternalApp> PanelAsync() => new(
         await InDatabaseAsync(On, db => db.ApplicationSystems.Where(item => item.Code == DomainConstants.SystemCodes.Organizations).Select(item => item.Id).SingleAsync()),
-        DomainConstants.SystemCodes.Organizations, "", On);
+        DomainConstants.SystemCodes.Organizations, "", null, On);
 
-    private async Task<Guid> CreateProviderAsync(App app, FakeOidcProvider idp)
+    private async Task<Guid> CreateProviderAsync(ExternalApp app, FakeOidcProvider idp)
     {
-        using var admin = await AdministratorAsync();
+        using var admin = await AdministratorAsync(On);
         await admin.AddReauthenticationProofAsync(AuthCenterWebApplicationFactory.AdminPassword, "admin.federation.change");
         return (await DataAsync(await admin.PostAsJsonAsync("/api/federation/providers", new UpsertFederationProviderRequest
         {
             ApplicationSystemId = app.Id, Name = $"Idp-{Guid.NewGuid():N}", Protocol = "Oidc", Issuer = idp.Issuer, ClientId = idp.ClientId, ClientSecret = idp.ClientSecret,
             JitProvisioningEnabled = true, AccountLinkingMode = "VerifiedEmail", RequireVerifiedEmail = true
         }))).GetProperty("id").GetGuid();
-    }
-
-    private async Task<HttpClient> AdministratorAsync()
-    {
-        var client = Browser();
-        var login = await DataAsync(await client.PostAsJsonAsync("/api/auth/login", new LoginRequest
-        {
-            Email = AuthCenterWebApplicationFactory.AdminEmail, Password = AuthCenterWebApplicationFactory.AdminPassword, ApplicationCode = DomainConstants.SystemCodes.AuthCenter
-        }));
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.GetProperty("accessToken").GetString());
-        return client;
-    }
-
-    private static async Task ConfigureAsync(App app, Action<ApplicationRegistrationSettings> change)
-    {
-        await InDatabaseAsync(app.Host, async db =>
-        {
-            change(await db.ApplicationRegistrationSettings.SingleAsync(item => item.ApplicationSystemId == app.Id));
-            return await db.SaveChangesAsync();
-        });
-        app.Host.Services.GetRequiredService<IMemoryCache>().Remove($"app_settings:{app.Code}");
-    }
-
-    private static Task GiveAccessAsync(OrganizationPerson person, App app, bool active = true) => InDatabaseAsync(app.Host, db =>
-    {
-        db.UserApplicationAccesses.Add(new UserApplicationAccess
-        {
-            Id = Guid.NewGuid(), UserId = person.Id, ApplicationSystemId = app.Id, IsActive = active, CreatedAt = DateTime.UtcNow, RevokedAt = active ? null : DateTime.UtcNow
-        });
-        return db.SaveChangesAsync();
-    });
-
-    /// <summary>So many people inside, and one who left and takes no place.</summary>
-    private static Task FillAsync(App app, int people) => InDatabaseAsync(app.Host, db =>
-    {
-        foreach (var number in Enumerable.Range(0, people + 1))
-            db.UserApplicationAccesses.Add(new UserApplicationAccess { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), ApplicationSystemId = app.Id, IsActive = number < people, CreatedAt = DateTime.UtcNow });
-        return db.SaveChangesAsync();
-    });
-
-    /// <summary>A role of the application with one permission.</summary>
-    private static Task<Guid> AddRoleAsync(App app) => InDatabaseAsync(app.Host, async db =>
-    {
-        var name = $"role-{Guid.NewGuid():N}";
-        var role = new ApplicationRole { Id = Guid.NewGuid(), Name = name, NormalizedName = name.ToUpperInvariant(), DisplayName = "Seller", ApplicationSystemId = app.Id, CreatedAt = DateTime.UtcNow };
-        var permission = new Permission { Id = Guid.NewGuid(), Code = "SELL", Name = "Sell", ApplicationSystemId = app.Id, CreatedAt = DateTime.UtcNow };
-        db.AddRange(role, permission, new RolePermission { RoleId = role.Id, PermissionId = permission.Id });
-        await db.SaveChangesAsync();
-        return role.Id;
-    });
-
-    private async Task<string> EnableTotpAsync(OrganizationPerson person)
-    {
-        await using var scope = On.Services.CreateAsyncScope();
-        var mfa = scope.ServiceProvider.GetRequiredService<IMfaService>();
-        var secret = (await mfa.SetupTotpAsync(person.Id)).Data!.SecretBase32;
-        Assert.True((await mfa.EnableTotpAsync(person.Id, new EnableMfaRequest { TotpCode = TestTotp.Code(secret) })).IsSuccess);
-        return secret;
     }
 
     private async Task<TestPasskey> AddPasskeyAsync(OrganizationPerson person)
@@ -743,7 +635,7 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
     // --- Expectations --------------------------------------------------------------------------
 
     /// <summary>A session that says who the person is, and nothing in the application that its organization could see.</summary>
-    private static async Task AssertSignedInWithoutAccessAsync(HttpClient browser, Guid userId, App app)
+    private static async Task AssertSignedInWithoutAccessAsync(HttpClient browser, Guid userId, ExternalApp app)
     {
         var user = (await DataAsync(await browser.GetAsync("/ui-api/session"))).GetProperty("user");
         Assert.Equal(userId, user.GetProperty("id").GetGuid());
@@ -752,7 +644,7 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
         await AssertHasNothingAsync(userId, app);
     }
 
-    private static async Task AssertHasNothingAsync(Guid userId, App app)
+    private static async Task AssertHasNothingAsync(Guid userId, ExternalApp app)
     {
         Assert.False(await InDatabaseAsync(app.Host, db => db.UserApplicationAccesses.AnyAsync(item => item.UserId == userId && item.ApplicationSystemId == app.Id)));
         Assert.False(await InDatabaseAsync(app.Host, db => db.UserRoles.AnyAsync(item => item.UserId == userId)));

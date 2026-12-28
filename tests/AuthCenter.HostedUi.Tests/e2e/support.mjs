@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect } from "@playwright/test";
+import { totp } from "./totp.mjs";
 
 export const baseURL = process.env.HOSTED_UI_BASE_URL;
 const mailDirectory = process.env.HOSTED_UI_MAIL_DIR;
@@ -69,7 +70,7 @@ export async function registerUser(request, applicationCode, { email = newEmail(
 }
 
 /** A public OAuth client of the application whose login is the hosted page. */
-export async function createClient(request, token, applicationId) {
+export async function createClient(request, token, applicationId, { autoConsent = true } = {}) {
   const clientId = `e2e-${randomBytes(5).toString("hex")}`;
   const redirectUri = `${baseURL}/e2e-callback`;
   await required(request, "POST", "/api/oauth/clients", {
@@ -84,7 +85,7 @@ export async function createClient(request, token, applicationId) {
       grantTypes: ["authorization_code"],
       loginUrl: `${baseURL}/login`,
       requirePkce: true,
-      autoConsent: true
+      autoConsent
     }
   });
   return { clientId, redirectUri };
@@ -103,6 +104,50 @@ export function authorizeUrl({ clientId, redirectUri }) {
     code_challenge_method: "S256"
   });
   return `/oauth/authorize?${query}`;
+}
+
+/** An account with a confirmed email and no access to any application, created by the administrator. */
+export async function createPerson(request, token, fullName = "Ana Prueba") {
+  const person = { email: newEmail(), password: newPassword(), fullName };
+  await required(request, "POST", "/api/users", { token, data: person });
+  return person;
+}
+
+/**
+ * A browser application of a new organization, open to everybody unless told otherwise and with its
+ * callback at /callback, registered through the API of the panel by an administrator of its own.
+ */
+export async function createExternalApplication(playwright, token, { name = `Tienda ${randomBytes(4).toString("hex")}`, organization = `Acme ${randomBytes(4).toString("hex")}`, entry = "Open" } = {}) {
+  const panel = await playwright.request.newContext({ baseURL });
+  try {
+    const { email, password } = await createPerson(panel, token);
+    const step = (url, data, csrf) => required(panel, "POST", url, { data, headers: csrf ? { "X-AuthCenter-CSRF": csrf } : {} });
+    const offer = await step("/ui-api/session/login", { email, password, applicationCode: "AUTHCENTER_ORGANIZATIONS" });
+    const { enrollmentToken } = await step("/ui-api/session/join", { joinToken: offer.joinToken });
+    const { secretBase32 } = await step("/ui-api/session/mfa/enrollment/start", { enrollmentToken });
+    const { csrfToken } = await step("/ui-api/session/mfa/enrollment/complete", { enrollmentToken, totpCode: await totp(secretBase32) });
+    const { id } = await step("/api/organizations", { name: organization, acceptedTermsVersion: "e2e-1" }, csrfToken);
+    const { application } = await step(`/api/organizations/${id}/applications`, { name, type: "Browser", url: baseURL }, csrfToken);
+    await required(panel, "PUT", `/api/organizations/${id}/applications/${application.id}`, {
+      data: { name, entry, version: application.version }, headers: { "X-AuthCenter-CSRF": csrfToken }
+    });
+    return { id: application.id, name, organization, clientId: application.clientId, redirectUri: application.redirectUris[0], maxPeople: application.maxPeopleInTesting };
+  } finally { await panel.dispose(); }
+}
+
+/** Somebody signs in to the external application and accepts, as the hosted login does, without its pages. */
+export async function enterExternalApplication(playwright, person, application) {
+  const browser = await playwright.request.newContext({ baseURL });
+  try {
+    const authorize = await browser.get(authorizeUrl(application), { maxRedirects: 0 });
+    const interactionId = new URL(authorize.headers().location, baseURL).searchParams.get("interaction_id");
+    const { applicationCode } = await required(browser, "GET", `/oauth/interactions/${interactionId}/context`);
+    const { csrfToken } = await required(browser, "POST", "/ui-api/session/login", { data: { email: person.email, password: person.password, applicationCode } });
+    const { redirectUrl } = await required(browser, "POST", "/oauth/authorize/complete", {
+      data: { interactionId, consent: true }, headers: { "X-AuthCenter-CSRF": csrfToken, "X-AuthCenter-UI": "1" }
+    });
+    expect(new URL(redirectUrl).searchParams.get("code")).toBeTruthy();
+  } finally { await browser.dispose(); }
 }
 
 // --- Email pickup ---------------------------------------------------------------------------

@@ -1,0 +1,190 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test } from "@playwright/test";
+import {
+  adminToken, authorizeUrl, baseURL, createApplication, createClient, createExternalApplication, createPerson, enterExternalApplication,
+  expectPortal, linkIn, newEmail, newPassword, registerUser, signInWithPassword, statusOf, waitForMail
+} from "./support.mjs";
+
+// Entering the application of an organization: the hosted login says whose it is and what it would
+// get, and nothing happens until the person accepts.
+
+const TESTING = "Aplicación en pruebas. AuthCenter todavía no ha comprobado de quién es.";
+// As long as they may be, and with nowhere to break the line.
+const LONG_NAME = `Reservas y pedidos del restaurante ${"W".repeat(65)}`;
+const LONG_ORGANIZATION = `Comercializadora ${"Ñ".repeat(60)} S.A. de C.V.`;
+
+let token;
+let shop;
+
+test.beforeAll(async ({ playwright }) => {
+  const request = await playwright.request.newContext({ baseURL });
+  token = await adminToken(request);
+  await request.dispose();
+  shop = await createExternalApplication(playwright, token);
+});
+
+test.beforeEach(async ({ page }) => {
+  // The application itself: only what it receives matters here.
+  await page.route(url => ["/callback", "/e2e-callback"].includes(url.pathname), route => route.fulfill({ status: 200, contentType: "text/plain", body: "callback" }));
+});
+
+const entry = page => page.locator("#entry-view");
+const title = (page, name) => page.getByRole("heading", { name: `Entrar a ${name}`, exact: true });
+
+/** axe and nothing out of the page, on a phone and on a desktop. */
+async function expectAccessible(page) {
+  for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+    await page.setViewportSize(viewport);
+    const { violations } = await new AxeBuilder({ page }).options({ rules: { "target-size": { enabled: true } } }).analyze();
+    expect(violations.map(violation => `${viewport.width} · ${violation.id}: ${violation.nodes.map(node => node.target.join(" ")).join(", ")}`)).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `width at ${viewport.width}`).toBeLessThanOrEqual(viewport.width);
+  }
+}
+
+/** What the application received, once the browser is back at it. */
+async function answerOf(page, { redirectUri }) {
+  await page.waitForURL(url => url.pathname === new URL(redirectUri).pathname);
+  return new URL(page.url()).searchParams;
+}
+
+test("a person with an account accepts and enters", async ({ page, request }) => {
+  const person = await createPerson(request, token);
+
+  await signInWithPassword(page, person, authorizeUrl(shop));
+
+  await expect(title(page, shop.name)).toBeFocused();
+  await expect(entry(page)).toContainText(`${shop.organization} recibirá:`);
+  await expect(entry(page).getByRole("listitem")).toHaveText(["Tu nombre", `Tu correo, ${person.email}`]);
+  await expect(entry(page)).toContainText("No recibe tu contraseña ni sabe qué otras aplicaciones usas.");
+  await expect(page.getByText(TESTING)).toBeVisible();
+  await expect(page.locator("#consent")).toBeHidden();
+  await expectAccessible(page);
+  await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+  expect((await answerOf(page, shop)).get("code")).toBeTruthy();
+
+  // The second time there is nothing to ask.
+  await page.goto(authorizeUrl(shop));
+  expect((await answerOf(page, shop)).get("code")).toBeTruthy();
+});
+
+test("a new person signs up from the application and enters", async ({ page }) => {
+  const email = newEmail("customer");
+  const password = newPassword();
+  await page.goto(authorizeUrl(shop));
+  await expect(page.getByText(TESTING)).toBeVisible();
+  await expectAccessible(page);
+
+  await page.getByRole("button", { name: "Crear cuenta" }).click();
+  await expect(page.locator("#register-description")).toHaveText(`Con esta cuenta entrarás a ${shop.name}.`);
+  await page.getByLabel("Nombre completo").fill("Eva Clienta");
+  await page.locator("#register-email").fill(email);
+  await page.locator("#register-password").fill(password);
+  await page.locator("#register-confirm").fill(password);
+  await page.getByRole("button", { name: "Crear cuenta", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Revisa tu correo" })).toBeVisible();
+  await page.goto(linkIn(await waitForMail(email, "Email confirmation")));
+  await page.getByRole("button", { name: "Confirmar correo" }).click();
+  await page.getByRole("link", { name: "Continuar e iniciar sesión" }).click();
+  await page.locator("#email").fill(email);
+  await page.locator("#password").fill(password);
+  await page.getByRole("button", { name: "Continuar", exact: true }).click();
+
+  await expect(entry(page).getByRole("listitem")).toHaveText(["Tu nombre", `Tu correo, ${email}`]);
+  await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+  expect((await answerOf(page, shop)).get("code")).toBeTruthy();
+});
+
+test("somebody declines and goes back to the application", async ({ page, request }) => {
+  const person = await createPerson(request, token);
+  await signInWithPassword(page, person, authorizeUrl(shop));
+
+  await page.getByRole("button", { name: "No entrar" }).click();
+  expect((await answerOf(page, shop)).get("error")).toBe("access_denied");
+
+  // They may change their mind.
+  await page.goto(authorizeUrl(shop));
+  await expect(title(page, shop.name)).toBeVisible();
+});
+
+test("a full application explains it and offers the way back", async ({ page, playwright, request }) => {
+  const full = await createExternalApplication(playwright, token, { name: LONG_NAME, organization: LONG_ORGANIZATION });
+  const people = await Promise.all(Array.from({ length: full.maxPeople }, () => createPerson(request, token)));
+  const person = await createPerson(request, token);
+  for (const some of [people.slice(1, 13), people.slice(13)]) await Promise.all(some.map(one => enterExternalApplication(playwright, one, full)));
+
+  // There is one place left when the page opens, and none when they accept.
+  await signInWithPassword(page, person, authorizeUrl(full));
+  await expect(title(page, full.name)).toBeVisible();
+  await expect(entry(page)).toContainText(`${full.organization} recibirá:`);
+  await expectAccessible(page);
+  await enterExternalApplication(playwright, people[0], full);
+  await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+
+  const explained = "Esta aplicación está en pruebas y ya llegó a su límite de personas. Díselo a quien te la compartió.";
+  await expect(entry(page)).toContainText(explained);
+  await expect(entry(page).getByRole("button")).toHaveText(["Volver a la aplicación"]);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: "Volver a la aplicación" }).click();
+  expect((await answerOf(page, full)).get("error")).toBe("access_denied");
+
+  // From now on it is the first thing they are told.
+  await page.goto(authorizeUrl(full));
+  await expect(entry(page)).toContainText(explained);
+  await expect(page.getByRole("button", { name: "Aceptar y entrar" })).toBeHidden();
+});
+
+test("somebody who has not confirmed their email is told what to do", async ({ page, request }) => {
+  const lenient = await createApplication(request, token);
+  const person = await registerUser(request, lenient.code);
+  await signInWithPassword(page, person, `/login?application=${lenient.code}&return_url=/portal`);
+  await expectPortal(page);
+
+  await page.goto(authorizeUrl(shop));
+
+  await expect(title(page, shop.name)).toBeVisible();
+  await expect(entry(page)).toContainText("Confirma tu correo para entrar: abre el enlace del mensaje que te enviamos.");
+  await expect(entry(page).getByRole("button")).toHaveText(["Volver a la aplicación"]);
+  await expectAccessible(page);
+});
+
+test("the application that wants no data says so", async ({ page, request }) => {
+  const person = await createPerson(request, token);
+
+  await signInWithPassword(page, person, authorizeUrl(shop).replace("openid+profile+email", "openid"));
+
+  await expect(entry(page)).toContainText(`${shop.organization} no recibirá tu nombre ni tu correo.`);
+  await expect(entry(page).getByRole("listitem")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Aceptar y entrar" })).toBeVisible();
+});
+
+test("what the person never answered is asked, not taken for accepted", async ({ page, request }) => {
+  const person = await createPerson(request, token);
+  // As if there had been nothing to ask when the page looked: the consent was withdrawn right after.
+  await page.route(/\/oauth\/interactions\/[^/]+$/, async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: { ...body, data: { ...body.data, requiresConsent: false } } });
+  }, { times: 1 });
+
+  await signInWithPassword(page, person, authorizeUrl(shop));
+
+  await expect(title(page, shop.name)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Aceptar y entrar" })).toBeEnabled();
+});
+
+test("the console and an internal application keep their sign-in", async ({ page, request }) => {
+  await page.goto("/login?application=AUTHCENTER");
+  await expect(page.locator("#login-form")).toBeVisible();
+  await expect(page.getByText(TESTING)).toBeHidden();
+
+  const own = await createApplication(request, token);
+  const client = await createClient(request, token, own.id, { autoConsent: false });
+  await signInWithPassword(page, await registerUser(request, own.code), authorizeUrl(client));
+  await expect(page.getByRole("heading", { name: "Autorizar aplicación" })).toBeVisible();
+  await expect(page.locator("#consent-description")).toHaveText(`Cliente E2E solicita acceso a Aplicación ${own.code}.`);
+  await expect(page.getByText(TESTING)).toBeHidden();
+  await expect(entry(page)).toBeHidden();
+  await expect(statusOf(page)).toBeEmpty();
+  await page.getByRole("button", { name: "Permitir" }).click();
+  expect((await answerOf(page, client)).get("code")).toBeTruthy();
+});

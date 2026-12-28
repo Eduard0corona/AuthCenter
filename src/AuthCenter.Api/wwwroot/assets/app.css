@@ -110,6 +110,9 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--brand-strong); o
 .status.error { border-color: var(--danger-border); color: var(--danger); background-color: var(--danger-soft); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b42318' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3 2.5 20h19z'/%3E%3Cpath d='M12 10v4M12 17h.01'/%3E%3C/svg%3E"); font-weight: 500; }
 .status.success { border-color: var(--success-border); color: var(--success); background-color: var(--success-soft); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23067647' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='m8.5 12 2.5 2.5 4.5-5'/%3E%3C/svg%3E"); font-weight: 500; }
 
+/* Something to know before going on that is nobody's mistake. */
+.notice { padding: .75rem .9rem; border: 1px solid var(--warning-border); border-radius: var(--radius-sm); color: var(--warning); background: var(--warning-soft); font-size: .92rem; font-weight: 500; line-height: 1.45; }
+
 .stack { display: grid; gap: 1.1rem; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
 .link-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .35rem 1rem; font-size: .9rem; }
@@ -142,6 +145,11 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--brand-strong); o
 #register-prompt { text-align: center; }
 #federation-hint, #register-password-hint { margin-top: -.65rem; font-size: .85rem; }
 #restart, #next { margin: 0; }
+/* The names are the organization's: long, or with nowhere to break. */
+#entry-view { min-width: 0; overflow-wrap: anywhere; }
+#entry-title:focus { outline: none; }
+#entry-data { display: grid; gap: .35rem; margin: .5rem 0 0; padding-left: 1.25rem; font-weight: 600; }
+#entry-data:empty { display: none; }
 .auth-footer { display: grid; justify-items: center; gap: .6rem; width: 100%; max-width: 25.5rem; padding-top: 1.25rem; border-top: 1px solid var(--border); color: var(--muted); font-size: .82rem; }
 .secure-note { display: flex; align-items: center; gap: .45rem; }
 .secure-note .icon { width: 1rem; height: 1rem; color: var(--success); stroke-width: 2; }

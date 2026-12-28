@@ -27,6 +27,7 @@
         <h1 id="page-title">Inicia sesión</h1>
         <p id="page-subtitle" class="muted">Usa tu cuenta organizacional. Nunca compartiremos tus credenciales con la aplicación.</p>
       </div>
+      <p id="testing-notice" class="notice" hidden>Aplicación en pruebas. AuthCenter todavía no ha comprobado de quién es.</p>
       <p id="status" class="status" role="status" aria-live="polite"></p>
 
       <form id="login-form" class="stack" novalidate data-view method="post">
@@ -126,6 +127,22 @@
         <p id="consent-description"></p>
         <div id="consent-scopes"></div>
         <div class="actions"><button id="consent-allow" type="button">Permitir</button><button id="consent-deny" class="secondary" type="button">Denegar</button></div>
+      </section>
+
+      <section id="entry-view" class="stack" hidden data-view aria-labelledby="entry-title">
+        <h2 id="entry-title" tabindex="-1"></h2>
+        <div id="entry-request" class="stack">
+          <div>
+            <p id="entry-organization"></p>
+            <ul id="entry-data"></ul>
+          </div>
+          <p class="muted">No recibe tu contraseña ni sabe qué otras aplicaciones usas.</p>
+          <div class="actions"><button id="entry-accept" type="button">Aceptar y entrar</button><button id="entry-decline" class="secondary" type="button">No entrar</button></div>
+        </div>
+        <div id="entry-problem" class="stack">
+          <p id="entry-problem-text"></p>
+          <div class="actions"><button id="entry-return" type="button">Volver a la aplicación</button></div>
+        </div>
       </section>
 
       <p id="restart" hidden><a id="restart-link" class="button secondary" href="/login">Volver a iniciar sesión</a></p>

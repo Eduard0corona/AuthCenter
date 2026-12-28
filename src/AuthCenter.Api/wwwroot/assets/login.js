@@ -18,6 +18,7 @@ const passkeyEnrollView = document.querySelector("#enroll-passkey-view");
 const passwordChangeForm = document.querySelector("#password-change-form");
 const joinView = document.querySelector("#join-view");
 const consentView = document.querySelector("#consent");
+const entryView = document.querySelector("#entry-view");
 const registerForm = document.querySelector("#register-form");
 const registerSentView = document.querySelector("#register-sent-view");
 const PENDING_KEY = "authcenter.pendingSignIn";
@@ -791,7 +792,9 @@ async function showConsent() {
   try { details = await api(`/oauth/interactions/${encodeURIComponent(interactionId)}`); }
   catch (error) { return handleInteractionError(error); }
   if (details.requiresReauthentication) return requireFreshSignIn();
-  if (!details.requiresConsent) return completeConsent(true);
+  // Nobody was asked. An organization's application needs that known, in case there is something to ask by then.
+  if (!details.requiresConsent) return completeConsent(details.external ? undefined : true);
+  if (details.external) return showEntry(details);
   showView(consentView, document.querySelector("#consent-allow"));
   status(message, "");
   document.querySelector("#consent-description").textContent = `${details.clientDisplayName} solicita acceso a ${details.applicationName}.`;
@@ -801,6 +804,50 @@ async function showConsent() {
   }));
   document.querySelector("#consent-allow").onclick = () => completeConsent(true);
   document.querySelector("#consent-deny").onclick = () => completeConsent(false);
+}
+
+// What the organization behind the application would get, before it gets anything. Its names are only
+// ever written as text. The title takes the focus: a key still pressed from signing in must not accept.
+function showEntry({ external, scopes }) {
+  if (external.blockedCode) return showEntryProblem(external.blockedCode);
+  const data = [
+    ...(scopes.includes("profile") ? ["Tu nombre"] : []),
+    ...(scopes.includes("email") ? [`Tu correo, ${external.email}`] : [])
+  ];
+  document.querySelector("#entry-organization").textContent = data.length
+    ? `${external.organizationName} recibirá:`
+    : `${external.organizationName} no recibirá tu nombre ni tu correo.`;
+  document.querySelector("#entry-data").replaceChildren(...data.map(text => {
+    const item = document.createElement("li"); item.textContent = text; return item;
+  }));
+  showEntryPart("#entry-request");
+}
+
+const entryProblems = {
+  APPLICATION_TEST_LIMIT_REACHED: "Esta aplicación está en pruebas y ya llegó a su límite de personas. Díselo a quien te la compartió.",
+  EMAIL_NOT_CONFIRMED: "Confirma tu correo para entrar: abre el enlace del mensaje que te enviamos."
+};
+
+function showEntryProblem(code) {
+  document.querySelector("#entry-problem-text").textContent = entryProblems[code];
+  showEntryPart("#entry-problem");
+}
+
+function showEntryPart(part) {
+  for (const id of ["#entry-request", "#entry-problem"]) document.querySelector(id).hidden = id !== part;
+  const title = document.querySelector("#entry-title");
+  title.textContent = `Entrar a ${interaction.applicationName}`;
+  showView(entryView, title);
+  status(message, "");
+}
+
+for (const [id, consent] of [["#entry-accept", true], ["#entry-decline", false], ["#entry-return", false]]) {
+  document.querySelector(id).addEventListener("click", async () => {
+    const buttons = [...entryView.querySelectorAll("button")];
+    for (const button of buttons) button.disabled = true;
+    await completeConsent(consent);
+    if (!leaving) for (const button of buttons) button.disabled = false;
+  });
 }
 
 async function completeConsent(consent) {
@@ -815,6 +862,8 @@ async function completeConsent(consent) {
     leaving = true;
     location.assign(result.redirectUrl);
   } catch (error) {
+    if (entryProblems[error.code]) return showEntryProblem(error.code);
+    if (error.code === "CONSENT_REQUIRED") return showConsent();
     if (error.code !== "STEP_UP_REQUIRED") return handleInteractionError(error);
     pendingConsent = consent;
     await startStepUp();
@@ -865,6 +914,7 @@ async function initialize() {
   document.querySelector("#magic-link").hidden = !magicLinkAllowed;
   document.querySelector("#federation-hint").hidden = !federationAvailable;
   document.querySelector("#register-prompt").hidden = !selfRegistrationAllowed;
+  document.querySelector("#testing-notice").hidden = options?.inTesting !== true;
   document.querySelector("#passkey").hidden = !window.PublicKeyCredential;
   watchInteractionExpiry();
   current = await currentSession();

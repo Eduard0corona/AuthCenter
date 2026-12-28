@@ -12,6 +12,7 @@ using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services.Organizations;
 using AuthCenter.Infrastructure.Settings;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -42,6 +43,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
     private readonly IRoleService _roleService;
     private readonly IAccessPolicyService _accessPolicies;
     private readonly ISsoAccessGate _accessGate;
+    private readonly ExternalApplicationEntry _entry;
     private readonly JwtSettings _jwtSettings;
 
     public OAuthAuthorizationService(
@@ -54,6 +56,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         IRoleService roleService,
         IAccessPolicyService accessPolicies,
         ISsoAccessGate accessGate,
+        ExternalApplicationEntry entry,
         IOptions<JwtSettings> jwtSettings)
     {
         _db = db;
@@ -65,6 +68,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         _roleService = roleService;
         _accessPolicies = accessPolicies;
         _accessGate = accessGate;
+        _entry = entry;
         _jwtSettings = jwtSettings.Value;
     }
 
@@ -226,6 +230,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         // Single sign-on: a valid session answers the client directly unless the request needs a
         // fresh sign-in, a different account, a stronger sign-in for this application, or consent
         // the user has not given yet. The client's application decides with its own access policy.
+        // Somebody without access who may enter it always has consent to give, so nobody enters here.
         var existing = await ResolveSessionAsync(caller, ct);
         var sessionUsable = existing is not null &&
             !RequiresReauthentication(session, existing, now) &&
@@ -239,7 +244,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             // A step-up needs the user, so a silent request cannot complete it.
             if (decision?.Outcome != SsoAccessOutcome.Allowed)
                 return OperationResult<AuthorizationEndpointResult>.Success(Error("login_required", "The user must sign in."));
-            if (await RequiresConsentAsync(session, client, existing!.UserId, ct))
+            if (await RequiresConsentAsync(session, client, existing!.UserId, decision.Entry, ct))
                 return OperationResult<AuthorizationEndpointResult>.Success(Error("consent_required", "The user must grant consent."));
             return Answer(await IssueAuthorizationCodeAsync(session, client, existing, recordConsent: false, ct));
         }
@@ -247,7 +252,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         if (decision?.Outcome == SsoAccessOutcome.Allowed &&
             !prompt.Contains(PromptLogin) &&
             !prompt.Contains(PromptSelectAccount) &&
-            !await RequiresConsentAsync(session, client, existing!.UserId, ct))
+            !await RequiresConsentAsync(session, client, existing!.UserId, decision.Entry, ct))
         {
             return Answer(await IssueAuthorizationCodeAsync(session, client, existing!, recordConsent: false, ct));
         }
@@ -299,6 +304,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             FederationAvailable = providers.Count > 0,
             AllowSelfRegistration = settings is not null &&
                 ApplicationRegistrationSettings.AllowsSelfRegistration(settings.RegistrationMode, settings.AllowPasswordLogin),
+            InTesting = ExternalApplications.IsInTesting(client.ApplicationSystem),
             IdentityProvider = identityProvider is null ? null : new FederationProviderSummary
             {
                 Id = identityProvider.Id,
@@ -337,6 +343,13 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         if (client is null || client.ApplicationSystemId != session.ApplicationSystemId)
             return OperationResult<OAuthInteractionResponse>.Failure("INVALID_CLIENT", "OAuth client is no longer active.");
 
+        var organizationName = client.ApplicationSystem.OrganizationId is { } organizationId
+            ? await _db.Organizations.Where(organization => organization.Id == organizationId).Select(organization => organization.Name).SingleAsync(ct)
+            : null;
+        EntryEligibility? entry = organizationName is null || await _userAccessService.HasActiveAccessAsync(caller.UserId.Value, client.ApplicationSystemId, ct)
+            ? null
+            : await _entry.CheckAsync(caller.UserId.Value, client.ApplicationSystemId, ct);
+
         var existing = await ResolveSessionAsync(caller, ct);
         return OperationResult<OAuthInteractionResponse>.Success(new OAuthInteractionResponse
         {
@@ -345,9 +358,18 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             ApplicationCode = client.ApplicationSystem.Code,
             ApplicationName = client.ApplicationSystem.Name,
             Scopes = session.Scopes,
-            RequiresConsent = await RequiresConsentAsync(session, client, caller.UserId.Value, ct),
+            // Nothing to ask whoever cannot enter: completing the request gives the application the refusal.
+            RequiresConsent = entry != EntryEligibility.NotOpen && await RequiresConsentAsync(session, client, caller.UserId.Value, entry, ct),
             RequiresReauthentication = existing is null || RequiresReauthentication(session, existing, _dateTimeProvider.UtcNow) ||
                 (session.IdTokenHintSubject is not null && !string.Equals(session.IdTokenHintSubject, caller.UserId.Value.ToString(), StringComparison.OrdinalIgnoreCase)),
+            External = organizationName is null ? null : new ExternalInteractionResponse
+            {
+                OrganizationName = organizationName,
+                Email = await _db.Users.Where(user => user.Id == caller.UserId).Select(user => user.Email).SingleOrDefaultAsync(ct),
+                InTesting = ExternalApplications.IsInTesting(client.ApplicationSystem),
+                IsFirstEntry = entry is not null,
+                BlockedCode = ExternalApplicationEntry.BlockedCode(entry)
+            },
             ExpiresAt = DateTime.SpecifyKind(session.CreatedAt, DateTimeKind.Utc).AddMinutes(AuthorizationLifetimeMinutes)
         });
     }
@@ -370,6 +392,12 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         if (client is null || client.ApplicationSystemId != session.ApplicationSystemId)
             return OperationResult<AuthorizationResponse>.Failure("INVALID_CLIENT", "OAuth client is no longer active.");
 
+        // What an organization gets is what the person accepts on the hosted page. Somebody who holds
+        // one of their tokens, as every application of AuthCenter's JSON API does, cannot say it for them.
+        var isExternal = client.ApplicationSystem.OrganizationId is not null;
+        if (isExternal && !caller.RequiresBrowserBinding)
+            return OperationResult<AuthorizationResponse>.Failure(ExternalApplicationEntry.AccessDeniedCode, "This application is only entered from the hosted login.");
+
         // The interaction is only consumed once the current session satisfies it, so the hosted
         // login can ask for a fresh sign-in and complete the same request afterwards.
         var existing = await ResolveSessionAsync(caller, ct);
@@ -383,17 +411,33 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         // A stronger sign-in keeps the interaction, so the hosted login can step up and complete
         // the same request; a denial is final and goes back to the client.
         var decision = await EvaluateTargetAsync(session, client, existing, caller, ct);
-        if (decision.Outcome == SsoAccessOutcome.StepUp)
+        var requiresConsent = await RequiresConsentAsync(session, client, existing.UserId, decision.Entry, ct);
+        // To an organization, no is no, even if they had accepted before.
+        var declines = request.Consent == false && (requiresConsent || isExternal);
+        if (isExternal && requiresConsent && request.Consent is null && decision.Outcome != SsoAccessOutcome.Denied)
+            return OperationResult<AuthorizationResponse>.Failure("CONSENT_REQUIRED", "The user must accept or decline first.");
+        // Declining to give an organization anything takes no second factor.
+        if (decision.Outcome == SsoAccessOutcome.StepUp && !(isExternal && declines))
             return OperationResult<AuthorizationResponse>.Failure("STEP_UP_REQUIRED", "This application requires a stronger sign-in.");
 
-        var requiresConsent = await RequiresConsentAsync(session, client, existing.UserId, ct);
+        // Before the interaction is consumed, so that whoever is told that there is no room, or to
+        // confirm their address, can still go back to the application or try again. Repeating it is harmless.
+        if (decision is { Outcome: SsoAccessOutcome.Allowed, Entry: not null } && !declines)
+        {
+            var entered = await _entry.EnterAsync(existing.UserId, client, [.. session.Scopes], ct);
+            if (entered.ErrorCode == ExternalApplicationEntry.AccessDeniedCode)
+                decision = new SsoAccessDecision(SsoAccessOutcome.Denied, decision.RequiredAssurance, null, "NoApplicationAccess");
+            else if (!entered.IsSuccess)
+                return OperationResult<AuthorizationResponse>.Failure(entered.ErrorCode, entered.Message);
+        }
+
         if (await _transientState.TakeAsync(SessionPrefix, request.InteractionId, ct) is null)
             return OperationResult<AuthorizationResponse>.Failure("INVALID_INTERACTION", "Interaction not found or expired. Start a new authorization request.");
 
         if (decision.Outcome == SsoAccessOutcome.Denied)
             return OperationResult<AuthorizationResponse>.Success(await DenyAsync(session, client, existing.UserId, decision, ct));
 
-        if (requiresConsent && !request.Consent)
+        if (declines)
         {
             AddAudit("OAUTH_CONSENT_DENIED", existing.UserId, client, metadata: new { scopes = session.Scopes });
             await _db.SaveChangesAsync(ct);
@@ -401,7 +445,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         }
 
         return OperationResult<AuthorizationResponse>.Success(
-            await IssueAuthorizationCodeAsync(session, client, existing, recordConsent: request.Consent && !client.AutoConsent, ct));
+            await IssueAuthorizationCodeAsync(session, client, existing, recordConsent: isExternal ? request.Consent == true : request.Consent != false && !client.AutoConsent, ct));
     }
 
     public async Task<OperationResult<StepUpRequirement>> GetStepUpRequirementAsync(
@@ -439,7 +483,9 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
 
     /// <summary>
     /// Decides whether a single sign-on session may be used for the client's application now (the
-    /// shared <see cref="ISsoAccessGate"/>), with the acr_values requested.
+    /// shared <see cref="ISsoAccessGate"/>), with the acr_values requested. Whoever may enter an
+    /// organization's application passes with an <see cref="SsoAccessDecision.Entry"/>, which always
+    /// requires consent.
     /// </summary>
     private Task<SsoAccessDecision> EvaluateTargetAsync(
         OAuthAuthorizationSession request,
@@ -447,7 +493,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         SsoSessionInfo session,
         AuthorizationCaller caller,
         CancellationToken ct) =>
-        _accessGate.EvaluateAsync(session, client.ApplicationSystemId, RequestedAssurance(request.AcrValues), caller.IpAddress, caller.UserAgent, ct);
+        _accessGate.EvaluateAsync(session, client.ApplicationSystemId, RequestedAssurance(request.AcrValues), caller.IpAddress, caller.UserAgent, offersEntry: true, ct);
 
     /// <summary>
     /// acr_values lists acceptable classes in order of preference, so the least demanding one the
@@ -524,9 +570,11 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             (session.MaxAge is { } maxAge && (now - existing.AuthenticatedAt).TotalSeconds > maxAge);
     }
 
-    private async Task<bool> RequiresConsentAsync(OAuthAuthorizationSession session, OAuthClient client, Guid userId, CancellationToken ct) =>
+    // An earlier consent does not enter for somebody without access, and no organization skips the question.
+    private async Task<bool> RequiresConsentAsync(OAuthAuthorizationSession session, OAuthClient client, Guid userId, EntryEligibility? entry, CancellationToken ct) =>
+        entry is not null ||
         session.Prompt.Contains(PromptConsent) ||
-        (!client.AutoConsent && !await HasConsentAsync(userId, client.Id, session.Scopes, ct));
+        ((!client.AutoConsent || client.ApplicationSystem.OrganizationId is not null) && !await HasConsentAsync(userId, client.Id, session.Scopes, ct));
 
     private async Task<AuthorizationResponse> IssueAuthorizationCodeAsync(
         OAuthAuthorizationSession session,

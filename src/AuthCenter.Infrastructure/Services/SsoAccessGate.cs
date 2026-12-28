@@ -3,6 +3,7 @@ using AuthCenter.Application.Models;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services.Organizations;
 using Microsoft.EntityFrameworkCore;
 
 namespace AuthCenter.Infrastructure.Services;
@@ -14,19 +15,22 @@ public sealed class SsoAccessGate : ISsoAccessGate
     private readonly IAccessPolicyService _accessPolicies;
     private readonly IAuthenticationRiskService _authenticationRisk;
     private readonly IDateTimeProvider _clock;
+    private readonly ExternalApplicationEntry _entry;
 
     public SsoAccessGate(
         AuthCenterDbContext db,
         IUserAccessService userAccess,
         IAccessPolicyService accessPolicies,
         IAuthenticationRiskService authenticationRisk,
-        IDateTimeProvider clock)
+        IDateTimeProvider clock,
+        ExternalApplicationEntry entry)
     {
         _db = db;
         _userAccess = userAccess;
         _accessPolicies = accessPolicies;
         _authenticationRisk = authenticationRisk;
         _clock = clock;
+        _entry = entry;
     }
 
     public async Task<SsoSessionInfo?> ResolveSessionAsync(Guid? userId, Guid? sessionId, CancellationToken ct = default)
@@ -59,10 +63,16 @@ public sealed class SsoAccessGate : ISsoAccessGate
         AuthenticationAssuranceLevel? requestedAssurance,
         string? ipAddress,
         string? userAgent,
+        bool offersEntry = false,
         CancellationToken ct = default)
     {
+        EntryEligibility? entry = null;
         if (!await _userAccess.HasActiveAccessAsync(session.UserId, applicationSystemId, ct))
-            return new SsoAccessDecision(SsoAccessOutcome.Denied, session.Assurance, null, "NoApplicationAccess");
+        {
+            entry = offersEntry ? await _entry.CheckAsync(session.UserId, applicationSystemId, ct) : EntryEligibility.NotOpen;
+            if (entry == EntryEligibility.NotOpen)
+                return new SsoAccessDecision(SsoAccessOutcome.Denied, session.Assurance, null, "NoApplicationAccess");
+        }
 
         var signals = await _authenticationRisk.AssessAndRecordAsync(session.UserId, ipAddress, userAgent, ct: ct);
         var policy = await _accessPolicies.EvaluateAsync(new AccessPolicyEvaluationContext(
@@ -88,7 +98,7 @@ public sealed class SsoAccessGate : ISsoAccessGate
             required = requested;
 
         return session.Assurance >= required
-            ? new SsoAccessDecision(SsoAccessOutcome.Allowed, required, policy, "Allowed")
-            : new SsoAccessDecision(SsoAccessOutcome.StepUp, required, policy, "StepUpRequired");
+            ? new SsoAccessDecision(SsoAccessOutcome.Allowed, required, policy, "Allowed", entry)
+            : new SsoAccessDecision(SsoAccessOutcome.StepUp, required, policy, "StepUpRequired", entry);
     }
 }

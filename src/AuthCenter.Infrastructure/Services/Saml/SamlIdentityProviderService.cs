@@ -156,7 +156,7 @@ public sealed class SamlIdentityProviderService : ISamlIdentityProviderService
             return SamlEndpointOutcome.Redirect(await ContinueInHostedLoginAsync(interaction, ct));
         }
 
-        var decision = await _gate.EvaluateAsync(session, provider.ApplicationSystemId, interaction.RequestedAssurance, caller.IpAddress, caller.UserAgent, ct);
+        var decision = await _gate.EvaluateAsync(session, provider.ApplicationSystemId, interaction.RequestedAssurance, caller.IpAddress, caller.UserAgent, ct: ct);
         return decision.Outcome switch
         {
             SsoAccessOutcome.Allowed => SamlEndpointOutcome.Posted(await IssueAsync(provider, interaction, session, ct)),
@@ -203,7 +203,7 @@ public sealed class SamlIdentityProviderService : ISamlIdentityProviderService
         var session = await _gate.ResolveSessionAsync(caller.UserId, caller.SessionId, ct);
         if (session is null)
             return OperationResult<StepUpRequirement>.Failure("LOGIN_REQUIRED", "Sign in to continue.");
-        var decision = await _gate.EvaluateAsync(session, provider.ApplicationSystemId, interaction.RequestedAssurance, caller.IpAddress, caller.UserAgent, ct);
+        var decision = await _gate.EvaluateAsync(session, provider.ApplicationSystemId, interaction.RequestedAssurance, caller.IpAddress, caller.UserAgent, ct: ct);
         if (decision.Outcome == SsoAccessOutcome.Denied)
             return OperationResult<StepUpRequirement>.Failure("ACCESS_DENIED", "The application's access policy does not allow this sign-in.");
         return OperationResult<StepUpRequirement>.Success(new StepUpRequirement(
@@ -224,7 +224,7 @@ public sealed class SamlIdentityProviderService : ISamlIdentityProviderService
         // ForceAuthn is met by a sign-in made after the request arrived.
         if (session is null || interaction.ForceAuthn && session.AuthenticatedAt < interaction.CreatedAt)
             return OperationResult<string>.Failure("LOGIN_REQUIRED", "Sign in to continue.");
-        var decision = await _gate.EvaluateAsync(session, provider.ApplicationSystemId, interaction.RequestedAssurance, caller.IpAddress, caller.UserAgent, ct);
+        var decision = await _gate.EvaluateAsync(session, provider.ApplicationSystemId, interaction.RequestedAssurance, caller.IpAddress, caller.UserAgent, ct: ct);
         if (decision.Outcome == SsoAccessOutcome.StepUp)
             return OperationResult<string>.Failure("STEP_UP_REQUIRED", "The application requires a stronger sign-in.");
         if (await _state.TakeAsync(InteractionPurpose, interactionId, ct) is null)

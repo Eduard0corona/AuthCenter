@@ -76,6 +76,7 @@ public class ApplicationService : IApplicationService
                 item.Id,
                 item.Code,
                 item.Name,
+                IsInTesting = ExternalApplications.IsInTesting(item),
                 AllowPasswordLogin = item.RegistrationSettings == null || item.RegistrationSettings.AllowPasswordLogin,
                 AllowMagicLink = item.RegistrationSettings != null && item.RegistrationSettings.AllowMagicLink,
                 RegistrationMode = item.RegistrationSettings == null ? (ApplicationRegistrationMode?)null : item.RegistrationSettings.RegistrationMode
@@ -92,7 +93,8 @@ public class ApplicationService : IApplicationService
             FederationAvailable = await _db.FederationProviders.AnyAsync(provider => provider.ApplicationSystemId == application.Id && provider.IsActive, ct),
             AllowSelfRegistration = application.RegistrationMode is { } mode &&
                 ApplicationRegistrationSettings.AllowsSelfRegistration(mode, application.AllowPasswordLogin) &&
-                !_organizations.ClosesRegistration(application.Code)
+                !_organizations.ClosesRegistration(application.Code),
+            InTesting = application.IsInTesting
         };
     }
 

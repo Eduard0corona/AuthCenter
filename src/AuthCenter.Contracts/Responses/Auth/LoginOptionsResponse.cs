@@ -10,4 +10,6 @@ public sealed class LoginOptionsResponse
     public bool FederationAvailable { get; init; }
     /// <summary>The hosted login offers to create an account (open or approval-based registration).</summary>
     public bool AllowSelfRegistration { get; init; }
+    /// <summary>An organization's application whose owner AuthCenter has not checked: the login says so.</summary>
+    public bool InTesting { get; init; }
 }
