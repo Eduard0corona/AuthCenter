@@ -19,7 +19,8 @@ export function forgetOrganization(queryClient: QueryClient, organizationId: str
   queryClient.removeQueries({ queryKey: homeKey });
 }
 
-export function isOrganizationId(value: string | undefined): value is string {
+/** Of an organization or an application. */
+export function isIdentifier(value: string | undefined): value is string {
   return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value ?? "");
 }
 
@@ -73,7 +74,8 @@ export function isNoLongerMember(error: unknown): boolean {
 }
 
 const OUTDATED = [
-  "ORGANIZATION_ROLE_REQUIRED", "ORGANIZATION_SUSPENDED", "ORGANIZATION_MEMBER_NOT_FOUND", "LAST_ORGANIZATION_ADMINISTRATOR", "CONCURRENCY_CONFLICT"
+  "ORGANIZATION_ROLE_REQUIRED", "ORGANIZATION_SUSPENDED", "ORGANIZATION_MEMBER_NOT_FOUND", "LAST_ORGANIZATION_ADMINISTRATOR", "CONCURRENCY_CONFLICT",
+  "APPLICATION_NOT_FOUND", "APPLICATION_LIMIT_REACHED"
 ];
 
 /** Whether the change was refused because the page no longer shows how things are. */

@@ -3,10 +3,12 @@ import { apiRequest } from "../api/client";
 import { PageHeader } from "../components/PageHeader";
 import { StatusBadge } from "../components/StatusBadge";
 import { formatDate } from "../utils/format";
+import { ApplicationList } from "./applications/ApplicationList";
 import { IdentityDialog } from "./IdentityDialog";
 import { roleLabel } from "./organizations";
 import { useOrganization, useOrganizationChanges } from "./useOrganization";
 
+/** Its applications; below, the state of the organization and closing it. */
 export function OverviewPage() {
   const { organization, canManage, depart } = useOrganization();
   const { attempt, refusal } = useOrganizationChanges();
@@ -22,6 +24,7 @@ export function OverviewPage() {
     <>
       <PageHeader title={organization.name} />
       {refusal ? <p className="alert alert--error" role="alert">{refusal}</p> : null}
+      <ApplicationList />
       <section className="settings-panel" aria-label="Datos de la empresa">
         <dl className="detail-list panel-details">
           <div><dt>Estado</dt><dd><StatusBadge active={organization.status === "Active"} activeLabel="Activa" inactiveLabel="Suspendida" /></dd></div>

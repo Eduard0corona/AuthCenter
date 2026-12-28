@@ -795,6 +795,53 @@ export interface OrganizationMember {
   version: number;
 }
 
+/** Web, with a server that keeps a secret, or in the browser, without one. */
+export type ApplicationType = "Web" | "Browser";
+
+export interface OrganizationApplicationSummary {
+  id: string;
+  name: string;
+  type: ApplicationType;
+  isActive: boolean;
+  inTesting: boolean;
+  /** How many have access to it. */
+  people: number;
+}
+
+export interface OrganizationApplicationList {
+  applications: OrganizationApplicationSummary[];
+  maxPeopleInTesting: number;
+  /** Of whoever asks: also false for a reader and in a suspended organization. */
+  canCreate: boolean;
+}
+
+/** Who enters: whoever has an account, or only those who are invited. */
+export type ApplicationEntry = "Open" | "InviteOnly";
+
+export interface OrganizationApplication extends OrganizationApplicationSummary {
+  clientId: string;
+  /** Null when AuthCenter has no public address configured. */
+  authority: string | null;
+  scopes: string[];
+  entry: ApplicationEntry;
+  redirectUris: string[];
+  postLogoutRedirectUris: string[];
+  allowedOrigins: string[];
+  backchannelLogoutUri: string | null;
+  maxPeopleInTesting: number;
+  createdAt: string;
+  /** Sent back with the name and who enters. */
+  version: number;
+  /** Sent back with the addresses. A new name and a new secret change it too. */
+  connectionVersion: number;
+}
+
+export interface CreatedOrganizationApplication {
+  application: OrganizationApplication;
+  /** Shown only here; null for an application in the browser. */
+  clientSecret: string | null;
+}
+
 export type OrganizationStatus = "Active" | "Suspended" | "Closed";
 
 /** An organization as the administration console sees it. */

@@ -34,6 +34,44 @@
 .panel-close h2 { margin-bottom: .25rem; font-size: 1rem; }
 .panel-close p { margin: 0; color: var(--slate-600); font-size: .88rem; }
 
+/* The applications of an organization. */
+.panel-applications { margin-bottom: 1.75rem; }
+.panel-applications__heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1rem; min-height: 2.5rem; margin-bottom: .85rem; }
+.panel-applications__heading h2 { margin: 0; font-size: 1.15rem; }
+.panel-applications > .alert { margin-bottom: 1rem; }
+.panel-empty { padding: 1.5rem; border: 1px dashed var(--slate-300); border-radius: .75rem; text-align: center; }
+.panel-empty p { max-width: 30rem; margin: .25rem auto 0; color: var(--slate-600); font-size: .9rem; }
+
+.panel-sections { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+.alert + .panel-sections { margin-top: 1.25rem; }
+.panel-sections .settings-panel:not(.panel-close) { grid-template-columns: minmax(0, 1fr); }
+.panel-sections .panel-close { display: grid; gap: .9rem 1.25rem; }
+.panel-sections .panel-form-title, .panel-sections .panel-close h2 { font-size: 1.05rem; }
+.panel-text { margin: .25rem 0 0; color: var(--slate-600); font-size: .88rem; }
+.panel-technical { color: var(--slate-500); font-weight: 500; }
+.panel-options { display: grid; gap: .6rem; }
+.panel-options legend { margin-bottom: .5rem; padding: 0; font-size: .82rem; font-weight: 600; }
+.panel-options .permission-option { font-size: .88rem; cursor: pointer; }
+.panel-options .permission-option:has(:checked) { border-color: var(--blue-700); background: #eff4ff; }
+.panel-options .permission-option small { color: var(--slate-600); font-size: .82rem; line-height: 1.45; }
+.panel-options .panel-field-error, .panel-field-help { margin: 0; font-size: .82rem; }
+.panel-addresses textarea { overflow-x: auto; font-size: .85rem; }
+.panel-addresses .field-error { overflow-wrap: anywhere; white-space: pre-line; }
+
+.panel-values { display: grid; gap: .9rem; margin: 0; }
+.panel-values div { min-width: 0; }
+.panel-values dt { margin-bottom: .2rem; color: var(--slate-700); font-size: .82rem; font-weight: 600; }
+.panel-values dd { margin: 0; overflow-wrap: anywhere; font-size: .9rem; }
+.panel-copyable { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; }
+.panel-copyable > code { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.panel-copied { flex-basis: 100%; color: var(--slate-600); font-size: .8rem; text-align: right; }
+.panel-code { margin-top: .6rem; }
+.panel-code .code-block { max-height: none; margin: .4rem 0 .6rem; }
+.panel-steps { display: grid; gap: 1.1rem; margin: 0; padding-left: 1.4rem; font-size: .9rem; }
+.panel-steps > li { min-width: 0; padding-left: .25rem; }
+.panel-steps h3 { margin: 0 0 .2rem; font-size: .92rem; }
+.panel-steps p { margin: 0 0 .4rem; }
+
 @media (max-width: 760px) {
   .panel-member { grid-template-columns: minmax(0, 1fr) auto; }
   .panel-member__actions { grid-column: 1 / -1; justify-content: flex-start; text-align: left; }

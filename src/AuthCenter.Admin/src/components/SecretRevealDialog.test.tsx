@@ -20,4 +20,11 @@ describe("SecretRevealDialog", () => {
     await userEvent.click(screen.getByRole("button", { name: "Ya guardé el secreto" }));
     expect(onClose).toHaveBeenCalledOnce();
   });
+
+  it("speaks of the console unless another frontend says otherwise", () => {
+    const { rerender } = render(<SecretRevealDialog open secret="one-time-secret" title="Secreto nuevo" onClose={vi.fn()} />);
+    expect(screen.getByText("Cerrar esta ventana elimina el secreto de la memoria de la consola.")).toBeInTheDocument();
+    rerender(<SecretRevealDialog open secret="one-time-secret" title="Secreto nuevo" keptBy="del panel" onClose={vi.fn()} />);
+    expect(screen.getByText("Cerrar esta ventana elimina el secreto de la memoria del panel.")).toBeInTheDocument();
+  });
 });

@@ -15,10 +15,10 @@ import { SaveError } from "../../components/SaveError";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
 import { ReauthenticationDialog } from "../../components/ReauthenticationDialog";
+import { SecretRevealDialog } from "../../components/SecretRevealDialog";
 import { StatusBadge } from "../../components/StatusBadge";
 import { oauthClientDefaults, oauthClientPayload, oauthClientSchema, oauthGrants, oauthScopes, tokenExchangeGrant, type OAuthClientFormValues } from "./oauth-client";
 import { ApiScopePicker } from "./ApiScopePicker";
-import { SecretRevealDialog } from "./SecretRevealDialog";
 
 type SensitiveAction = "rotate" | "deactivate" | "activate" | null;
 

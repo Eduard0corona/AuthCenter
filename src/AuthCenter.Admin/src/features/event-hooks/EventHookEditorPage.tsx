@@ -15,10 +15,10 @@ import { HistoryLink } from "../../components/HistoryLink";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
 import { ReauthenticationDialog } from "../../components/ReauthenticationDialog";
+import { SecretRevealDialog } from "../../components/SecretRevealDialog";
 import { StatusBadge } from "../../components/StatusBadge";
 import { useApplicationOwners } from "../../hooks/useApplicationOwners";
 import { formatDate } from "../../utils/format";
-import { SecretRevealDialog } from "../oauth-clients/SecretRevealDialog";
 import { createEventHookPayload, eventHookDefaults, eventHookSchema, SIGNATURE_SNIPPET, updateEventHookPayload, type EventHookFormValues } from "./event-hook";
 import { EventTypePicker } from "./EventTypePicker";
 
