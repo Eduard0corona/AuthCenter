@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Data.Common;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Reflection;
@@ -277,6 +278,42 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
         }
     }
 
+    /// <summary>Nothing was lost, so there is nothing to tell.</summary>
+    [RelationalFact]
+    public async Task Loss_ThatIsNotSaved_IsNotLoggedAsOne()
+    {
+        var beforeSaving = new BeforeSavingADomain();
+        await using var host = hosts.SqlServer.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<AuthCenterDbContext>(options => options.AddInterceptors(beforeSaving))));
+        foreach (var isStopping in new[] { false, true })
+        {
+            using var panel = await PanelAsync();
+            var domain = await VerifiedAsync(panel);
+            await SetAsync(domain, item => item.FailedChecks = 2);
+            hosts.Records.Answer(domain.RecordName, DomainRecordResult.Missing);
+            _clock.UtcNow = domain.NextCheckAt!.Value;
+            var log = new ErrorLog();
+            using var stopping = new CancellationTokenSource();
+            beforeSaving.Next = () =>
+            {
+                if (!isStopping)
+                    throw new InvalidOperationException("Unavailable.");
+                stopping.Cancel();
+                return Task.FromCanceled(stopping.Token);
+            };
+
+            var reviewing = Review(host, logger: log).RunDueAsync(stopping.Token);
+            if (isStopping)
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reviewing);
+            else
+                Assert.Equal(0, await reviewing);
+
+            Assert.Null(beforeSaving.Next);
+            Assert.Equal((OrganizationDomainState.Verified, 2), await StateAsync(domain));
+            Assert.Equal(isStopping ? [] : [$"The check of the domain {domain.Id} failed."], log.Errors);
+        }
+    }
+
     /// <summary>From the commit of a loss on, nothing works.</summary>
     private sealed class DownAfterALoss : DbTransactionInterceptor
     {
@@ -380,12 +417,7 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
             if (interrupted)
             {
                 // The first round stops too, and leaves the check for an hour later.
-                var (asked, _) = Hold(domain);
-                using var stopping = new CancellationTokenSource();
-                var reviewing = Review().RunDueAsync(stopping.Token);
-                await asked.WaitAsync(TimeSpan.FromSeconds(30));
-                await stopping.CancelAsync();
-                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reviewing.WaitAsync(TimeSpan.FromSeconds(10)));
+                await RunInterruptedAsync(domain);
                 _clock.UtcNow += TimeSpan.FromHours(1);
             }
             hosts.Records.Answer(domain.RecordName, DomainRecordResult.NoAnswer);
@@ -462,26 +494,19 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
             using var panel = await PanelAsync();
             var domain = await VerifiedAsync(panel);
             var told = new List<DateTime?>();
-            async Task<DateTime?> TellAsync()
-            {
-                var stored = await InDatabaseAsync(hosts.SqlServer, db => db.OrganizationDomains.AsNoTracking().Include(item => item.Organization).SingleAsync(item => item.Id == domain.Id));
-                var losesOn = OrganizationDomains.LosesOn(stored, stored.Organization, _clock.UtcNow);
-                Assert.Equal(stored is { State: OrganizationDomainState.Verified, FailedChecks: > 0 }, losesOn is not null);
-                return losesOn;
-            }
             for (var check = 0; (await StateAsync(domain)).State == OrganizationDomainState.Verified; check++)
             {
                 var answer = answers[Math.Min(check, answers.Length - 1)];
                 _clock.UtcNow = (await DomainAsync(domain)).NextCheckAt!.Value.AddMinutes(14);
-                hosts.Records.Answer(domain.RecordName, async _ => { told.Add(await TellAsync()); return answer; });
+                hosts.Records.Answer(domain.RecordName, async _ => { told.Add(await LosesOnAsync(domain)); return answer; });
                 // Nothing that was said before the DNS changed what it says for the last time could know.
                 if (check < answers.Length)
                     told.Clear();
-                told.Add(await TellAsync());
+                told.Add(await LosesOnAsync(domain));
                 Assert.Equal(1, await RunAsync());
                 if (check < answers.Length)
                     told.Clear();
-                told.Add(await TellAsync());
+                told.Add(await LosesOnAsync(domain));
             }
 
             var lostAt = (await DomainAsync(domain)).LostAt!.Value;
@@ -490,6 +515,33 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
             Assert.All(days, day => Assert.InRange(day, lostAt - Day, lostAt + TimeSpan.FromHours(1)));
             // It does not go back, except for the hour that a check may take.
             Assert.All(days.Zip(days.Skip(1)), pair => Assert.True(pair.Second >= pair.First - TimeSpan.FromHours(1), $"{pair.First:O} then {pair.Second:O}"));
+        }
+    }
+
+    /// <summary>The review was stopped, for less or more than what starts a silence again, and stops again in its first round.</summary>
+    [RelationalFact]
+    public async Task LosesOn_SaysTheDay_WhenTheReviewWasStopped()
+    {
+        foreach (var (silentDays, stoppedDays) in new[] { (0, 2), (0, 10), (1, 2), (10, 2), (10, 10), (24, 2), (24, 10) })
+        {
+            using var panel = await PanelAsync();
+            var domain = await VerifiedAsync(panel);
+            await NextAsync(domain, DomainRecordResult.Missing);
+            // It starts a week after the answer: with 24 days it has counted once.
+            for (var day = 0; day < silentDays; day++)
+                await NextAsync(domain, DomainRecordResult.NoAnswer);
+            _clock.UtcNow = (await DomainAsync(domain)).NextCheckAt!.Value + stoppedDays * Day;
+
+            var told = new List<DateTime?> { await LosesOnAsync(domain) };
+            await RunInterruptedAsync(domain, async () => told.Add(await LosesOnAsync(domain)));
+            told.Add(await LosesOnAsync(domain));
+            _clock.UtcNow += TimeSpan.FromHours(1);
+            told.Add(await LosesOnAsync(domain));
+
+            hosts.Records.Answer(domain.RecordName, silentDays == 0 ? DomainRecordResult.Missing : DomainRecordResult.NoAnswer);
+            await PassAsync(60 * Day, domain);
+            var lostAt = (await DomainAsync(domain)).LostAt!.Value;
+            Assert.All(told, day => Assert.True(day >= lostAt - Day && day <= lostAt + TimeSpan.FromHours(1), $"{silentDays} silent, {stoppedDays} stopped: {day:O}, lost at {lostAt:O}"));
         }
     }
 
@@ -509,6 +561,37 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
         // Nothing is lost while the organization is not active.
         organization.Status = OrganizationStatus.Suspended;
         Assert.Null(OrganizationDomains.LosesOn(missed, organization, _clock.UtcNow));
+    }
+
+    /// <summary>With no zone, the panel would read them in the time of its own computer.</summary>
+    [RelationalFact]
+    public async Task EveryDateOfADomainAndOfProduction_SaysThatItIsUtc()
+    {
+        using var panel = await PanelAsync();
+        var missed = await VerifiedAsync(panel);
+        var lost = await VerifiedAsync(panel);
+        var app = await RegisterAsync(panel, "Tienda", $"https://{missed.Name}");
+        await PromotedAsync(panel, app);
+        await SetAsync(missed, item => item.FailedChecks = 1);
+        await SetAsync(lost, item => (item.LostAt, item.NextCheckAt) = (DateTime.UtcNow, null));
+
+        var listed = (await DataAsync(await panel.Client.GetAsync($"{panel.Route}/domains"))).GetProperty("domains").EnumerateArray().ToDictionary(item => item.GetProperty("id").GetGuid());
+        var stored = await DomainAsync(missed);
+        AssertUtc(stored.VerifiedAt, listed[missed.Id], "verifiedAt");
+        AssertUtc(stored.NextCheckAt, listed[missed.Id], "nextCheckAt");
+        AssertUtc(stored.AnsweredAt + 2 * Week, listed[missed.Id], "losesOn");
+        AssertUtc((await DomainAsync(lost)).LostAt, listed[lost.Id], "lostAt");
+        AssertUtc(stored.VerifiedAt, await DataAsync(await panel.Client.PostAsync($"{panel.Route}/domains/{missed.Id}/check", null)), "verifiedAt");
+
+        var production = await InDatabaseAsync(hosts.SqlServer, db => db.ApplicationSystems.Where(item => item.Id == app.Id).Select(item => item.ProductionAt).SingleAsync());
+        AssertUtc(production, await DataAsync(await panel.Client.GetAsync($"{panel.Route}/applications/{app.Id}")), "productionAt");
+
+        static void AssertUtc(DateTime? expected, JsonElement item, string property)
+        {
+            var text = item.GetProperty(property).GetString()!;
+            Assert.EndsWith("Z", text);
+            Assert.Equal(expected, DateTimeOffset.Parse(text, CultureInfo.InvariantCulture).UtcDateTime);
+        }
     }
 
     // --- Several at the same time --------------------------------------------------------------
@@ -539,14 +622,9 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
     {
         using var panel = await PanelAsync();
         var domain = await VerifiedAsync(panel);
-        var (asked, _) = Hold(domain);
         _clock.UtcNow = domain.NextCheckAt!.Value;
-        using var stopping = new CancellationTokenSource();
 
-        var reviewing = Review().RunDueAsync(stopping.Token);
-        await asked.WaitAsync(TimeSpan.FromSeconds(30));
-        await stopping.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reviewing.WaitAsync(TimeSpan.FromSeconds(10)));
+        await RunInterruptedAsync(domain);
 
         hosts.Records.Answer(domain.RecordName, DomainRecordResult.Missing);
         _clock.UtcNow += TimeSpan.FromMinutes(59);
@@ -857,6 +935,19 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
 
     private Task<int> RunAsync(OrganizationDomainReview? review = null) => (review ?? Review()).RunDueAsync(CancellationToken.None);
 
+    /// <summary>A round that stops while the DNS answers about the domain, after doing this.</summary>
+    private async Task RunInterruptedAsync(OrganizationDomain domain, Func<Task>? meanwhile = null)
+    {
+        var (asked, _) = Hold(domain);
+        using var stopping = new CancellationTokenSource();
+        var reviewing = Review().RunDueAsync(stopping.Token);
+        await asked.WaitAsync(TimeSpan.FromSeconds(30));
+        if (meanwhile is not null)
+            await meanwhile();
+        await stopping.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reviewing.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
     /// <summary>Goes to the next check of the domain, in which the DNS says this.</summary>
     private async Task<OrganizationDomain> NextAsync(OrganizationDomain domain, DomainRecordResult answer)
     {
@@ -975,6 +1066,15 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
     {
         var stored = await DomainAsync(domain);
         return (stored.State, stored.FailedChecks);
+    }
+
+    /// <summary>What the panel says now of when it will be lost, which is something if it has misses.</summary>
+    private async Task<DateTime?> LosesOnAsync(OrganizationDomain domain)
+    {
+        var stored = await InDatabaseAsync(hosts.SqlServer, db => db.OrganizationDomains.AsNoTracking().Include(item => item.Organization).SingleAsync(item => item.Id == domain.Id));
+        var losesOn = OrganizationDomains.LosesOn(stored, stored.Organization, _clock.UtcNow);
+        Assert.Equal(stored is { State: OrganizationDomainState.Verified, FailedChecks: > 0 }, losesOn is not null);
+        return losesOn;
     }
 
     private Task SetAsync(OrganizationDomain domain, Action<OrganizationDomain> change) => InDatabaseAsync(hosts.SqlServer, async db =>

@@ -831,7 +831,7 @@ let entryPersonId = null;
 function showEntry({ external, scopes }) {
   entryPersonId = external.personId;
   const origin = document.querySelector("#entry-origin");
-  origin.textContent = originOf(external);
+  origin.replaceChildren(...originOf(external));
   origin.classList.toggle("notice", !external.verifiedDomain);
   if (external.blockedCode) return showEntryProblem(external.blockedCode);
   const data = [
@@ -850,11 +850,15 @@ function showEntry({ external, scopes }) {
   showEntryPart("#entry-request");
 }
 
-/** What AuthCenter knows of whose the application is. */
+/** What AuthCenter knows of whose the application is, in pieces: a name written from right to left must not disorder what follows it. */
 function originOf({ organizationName, inTesting, verifiedDomain, redirectHost }) {
-  if (inTesting) return document.querySelector("#testing-notice").textContent;
-  if (verifiedDomain) return `AuthCenter comprobó que ${organizationName} controla ${verifiedDomain}.`;
-  return `AuthCenter ya no puede comprobar que esta dirección sea de ${organizationName}: ${redirectHost}.`;
+  if (inTesting) return [document.querySelector("#testing-notice").textContent];
+  const [organization, address] = [organizationName, verifiedDomain ?? redirectHost].map(text => {
+    const isolated = document.createElement("bdi"); isolated.textContent = text; return isolated;
+  });
+  return verifiedDomain
+    ? ["AuthCenter comprobó que ", organization, " controla ", address, "."]
+    : ["AuthCenter ya no puede comprobar que esta dirección sea de ", organization, ": ", address, "."];
 }
 
 const entryProblems = {
@@ -871,7 +875,7 @@ function showEntryPart(part) {
   for (const id of ["#entry-request", "#entry-problem"]) document.querySelector(id).hidden = id !== part;
   const title = document.querySelector("#entry-title");
   // Read with the title, which takes the focus: nothing else announces the refusal, nor whose the application is.
-  title.setAttribute("aria-describedby", part === "#entry-problem" ? "entry-problem-text" : "entry-origin");
+  title.setAttribute("aria-describedby", part === "#entry-problem" ? "entry-origin entry-problem-text" : "entry-origin");
   title.textContent = `Entrar a ${interaction.applicationName}`;
   showView(entryView, title);
   status(message, "");

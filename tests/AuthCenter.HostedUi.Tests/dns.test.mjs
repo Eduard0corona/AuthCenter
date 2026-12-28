@@ -14,17 +14,42 @@ let port;
 let records;
 const resolver = new Resolver({ timeout: 2_000, tries: 1 });
 
-before(async () => {
+/** A port that no TCP server uses. Whether UDP does is only known when the DNS starts. */
+async function freePort() {
   const free = createServer().listen(0, "127.0.0.1");
   await once(free, "listening");
-  ({ port } = free.address());
+  const { port } = free.address();
   await new Promise(resolve => free.close(resolve));
+  return port;
+}
+
+/** Whether it started: it ends by itself if another process has the port. */
+async function start(candidate) {
+  port = candidate;
   records = `http://127.0.0.1:${port}/records`;
-  dns = spawn(process.execPath, [fileURLToPath(new URL("dns.mjs", import.meta.url)), String(port)], { stdio: ["pipe", "inherit", "inherit"] });
+  let errors = "";
+  dns = spawn(process.execPath, [fileURLToPath(new URL("dns.mjs", import.meta.url)), String(port)], { stdio: ["pipe", "inherit", "pipe"] });
+  dns.stderr.on("data", data => { errors += data; });
+  const ended = once(dns, "close").then(() => true);
   while (!(await fetch(records).catch(() => null))?.ok) {
-    assert.equal(dns.exitCode, null, "it ended before it started to listen");
-    await new Promise(resolve => setTimeout(resolve, 50));
+    if (!await Promise.race([ended, new Promise(resolve => setTimeout(resolve, 50, false))])) continue;
+    assert.match(errors, /EADDRINUSE/);
+    return false;
   }
+  dns.stderr.pipe(process.stderr);
+  return true;
+}
+
+before(async () => {
+  // The first one is busy, as any other may be.
+  const busy = createSocket("udp4");
+  const candidate = await freePort();
+  await new Promise(resolve => busy.bind(candidate, "127.0.0.1", resolve));
+  assert.equal(await start(candidate), false);
+  busy.close();
+
+  let attempts = 0;
+  while (!await start(await freePort())) assert.ok(++attempts < 5, "every port was busy");
   resolver.setServers([`127.0.0.1:${port}`]);
 });
 

@@ -381,7 +381,7 @@ public sealed class OrganizationApplicationService(
             BackchannelLogoutUri = client.BackchannelLogoutUri,
             MaxPeopleInTesting = _settings.MaxPeopleInTesting,
             CreatedAt = application.CreatedAt,
-            ProductionAt = application.ProductionAt,
+            ProductionAt = application.ProductionAt.AsUtc(),
             ProductionProblems = problems.Select(problem => new ApplicationAddressProblemDto { Address = problem.Address, Reason = problem.Reason }).ToList(),
             Version = application.Version,
             ConnectionVersion = client.Version

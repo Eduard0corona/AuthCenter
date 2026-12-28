@@ -25,8 +25,8 @@ public class OrganizationDomain : IVersionedEntity
     public DateTime? LostAt { get; set; }
 
     /// <summary>
-    /// The last time that the DNS answered, whatever it said: its silence counts from here. After some
-    /// time in which AuthCenter did not ask, a week before it asked again, as if that check were on time.
+    /// The last time that the DNS answered, whatever it said: its silence counts from here. If AuthCenter
+    /// asked again late, it is moved forward, as if it had asked on time.
     /// </summary>
     public DateTime? AnsweredAt { get; set; }
 

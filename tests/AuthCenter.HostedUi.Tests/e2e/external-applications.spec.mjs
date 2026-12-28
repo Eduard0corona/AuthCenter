@@ -43,13 +43,42 @@ async function expectAccessible(page) {
   }
 }
 
+const origin = page => page.locator("#entry-title + p");
+
 /** Whose the application is: right after the title, which keeps the focus and says it too. */
 async function expectOrigin(page, name, text) {
   await expect(title(page, name)).toBeFocused();
   await expect(title(page, name)).toHaveAccessibleDescription(text);
-  await expect(page.locator("#entry-title + p")).toBeVisible();
-  await expect(page.locator("#entry-title + p")).toHaveText(text);
+  await expect(origin(page)).toBeVisible();
+  await expect(origin(page)).toHaveText(text);
   await expect(page.getByText(TESTING).filter({ visible: true })).toHaveCount(text === TESTING ? 1 : 0);
+}
+
+/** The end of whose the application is, seen on the screen character after character. */
+async function expectInOrder(page, end) {
+  const seen = await origin(page).evaluate((paragraph, length) => {
+    const characters = [];
+    const texts = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) for (let at = 0; at < texts.currentNode.length; at++) {
+      const range = document.createRange();
+      range.setStart(texts.currentNode, at);
+      range.setEnd(texts.currentNode, at + 1);
+      const { top, left } = range.getBoundingClientRect();
+      characters.push({ character: range.toString(), top: Math.round(top), left });
+    }
+    return characters.slice(-length).sort((one, other) => one.top - other.top || one.left - other.left).map(({ character }) => character).join("");
+  }, end.length);
+  expect(seen).toBe(end);
+}
+
+/** As the server answers once the weekly review loses the domain, which takes three weeks. */
+async function loseDomain(page, domain) {
+  await page.route(/\/oauth\/interactions\/[^/]+$/, async route => {
+    const response = await route.fetch();
+    const { data, ...body } = await response.json();
+    expect(data.external.verifiedDomain).toBe(domain);
+    await route.fulfill({ response, json: { ...body, data: { ...data, external: { ...data.external, verifiedDomain: null } } } });
+  });
 }
 
 /** What the application received, once the browser is back at it. */
@@ -134,13 +163,7 @@ test("in production, people read which domain AuthCenter checked instead of the 
 test("in production without its domain, people read where they go back to, and enter", async ({ page, playwright, request }) => {
   const app = await createExternalApplication(playwright, token, { name: LONG_NAME, organization: LONG_ORGANIZATION, url: `https://app.${LONG_DOMAIN}` });
   await promote(playwright, app, LONG_DOMAIN);
-  // As the server answers once the weekly review loses the domain, which takes three weeks.
-  await page.route(/\/oauth\/interactions\/[^/]+$/, async route => {
-    const response = await route.fetch();
-    const { data, ...body } = await response.json();
-    expect(data.external.verifiedDomain).toBe(LONG_DOMAIN);
-    await route.fulfill({ response, json: { ...body, data: { ...data, external: { ...data.external, verifiedDomain: null } } } });
-  });
+  await loseDomain(page, LONG_DOMAIN);
 
   await signInWithPassword(page, await createPerson(request, token), authorizeUrl(app));
 
@@ -148,6 +171,19 @@ test("in production without its domain, people read where they go back to, and e
   await expectAccessible(page);
   await page.getByRole("button", { name: "Aceptar y entrar" }).click();
   expect((await answerOf(page, app)).get("code")).toBeTruthy();
+});
+
+test("a name written from right to left does not disorder the address after it", async ({ page, playwright, request }) => {
+  const app = await createExternalApplication(playwright, token, { organization: "מאפיית השיבולת", url: "https://123.example.test" });
+  await promote(playwright, app, "123.example.test");
+  await signInWithPassword(page, await createPerson(request, token), authorizeUrl(app));
+  await expectOrigin(page, app.name, `AuthCenter comprobó que ${app.organization} controla 123.example.test.`);
+  await expectInOrder(page, " controla 123.example.test.");
+
+  await loseDomain(page, "123.example.test");
+  await page.goto(authorizeUrl(app));
+  await expectOrigin(page, app.name, `AuthCenter ya no puede comprobar que esta dirección sea de ${app.organization}: 123.example.test.`);
+  await expectInOrder(page, ": 123.example.test.");
 });
 
 test("somebody declines and goes back to the application", async ({ page, request }) => {
@@ -180,7 +216,8 @@ test("a full application explains it and offers the way back", async ({ page, pl
   await expect(entry(page)).toContainText(explained);
   // The title takes the focus and says why with it, so a screen reader does too.
   await expect(title(page, full.name)).toBeFocused();
-  await expect(title(page, full.name)).toHaveAccessibleDescription(explained);
+  await expect(title(page, full.name)).toHaveAccessibleDescription(`${TESTING} ${explained}`);
+  await expect(origin(page)).toBeVisible();
   await expect(entry(page).getByRole("button")).toHaveText(["Volver a la aplicación"]);
   await expectAccessible(page);
   await page.getByRole("button", { name: "Volver a la aplicación" }).click();
@@ -201,7 +238,8 @@ test("somebody who has not confirmed their email is told what to do", async ({ p
   await page.goto(authorizeUrl(shop));
 
   await expect(title(page, shop.name)).toBeVisible();
-  await expect(title(page, shop.name)).toHaveAccessibleDescription("Confirma tu correo para entrar: abre el enlace del mensaje que te enviamos.");
+  await expect(title(page, shop.name)).toHaveAccessibleDescription(`${TESTING} Confirma tu correo para entrar: abre el enlace del mensaje que te enviamos.`);
+  await expect(origin(page)).toBeVisible();
   await expect(entry(page).getByRole("button")).toHaveText(["Volver a la aplicación"]);
   await expectAccessible(page);
 });

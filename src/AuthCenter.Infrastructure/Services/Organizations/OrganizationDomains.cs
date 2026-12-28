@@ -21,28 +21,46 @@ internal static class OrganizationDomains
     /// <summary>From this long without an answer, not answering is as good as not having the record.</summary>
     private static readonly TimeSpan SilenceAllowed = TimeSpan.FromDays(30);
 
+    /// <summary>A check that is later than this was not made because the review was stopped, or had nobody to ask for.</summary>
+    private static readonly TimeSpan Lateness = TimeSpan.FromDays(3);
+
     /// <summary>From when a check without an answer counts as one that did not find the record.</summary>
-    public static DateTime SilenceCountsFrom(OrganizationDomain domain, Organization organization) =>
+    public static DateTime SilenceCountsFrom(DateTime answeredAt, Organization organization) =>
         // Nobody asked while the organization was suspended or closed: that is no silence.
-        Later(domain.AnsweredAt!.Value, organization.StatusChangedAt ?? DateTime.MinValue) + SilenceAllowed;
+        Later(answeredAt, organization.StatusChangedAt ?? DateTime.MinValue) + SilenceAllowed;
+
+    /// <summary>
+    /// What <see cref="OrganizationDomain.AnsweredAt"/> has to be if the DNS is asked now, so that its
+    /// silence does not count the time in which nobody asked. The first check after an answer is always
+    /// taken for one on time. One in a silence, only if it is very late, and then for the second of a new silence.
+    /// </summary>
+    public static DateTime AnsweredAtIfAsked(OrganizationDomain domain, DateTime now)
+    {
+        var answeredAt = domain.AnsweredAt!.Value;
+        if (!IsSilent(domain))
+            return Later(answeredAt, now - CheckInterval);
+        return now - domain.NextCheckAt!.Value > Lateness ? now - CheckInterval - RetryInterval : answeredAt;
+    }
 
     /// <summary>
     /// When a verified domain with misses will be lost if the DNS goes on as it is, which is one check a
-    /// week from the next one that counts. Null if it has none, or if nobody checks it.
+    /// week from the next one that counts. Null if it has none, or if nobody checks it. A check under way
+    /// does not change it, but for the hour that it may take.
     /// </summary>
     public static DateTime? LosesOn(OrganizationDomain domain, Organization organization, DateTime now)
     {
         if (domain is not { State: OrganizationDomainState.Verified, FailedChecks: > 0 } || organization.Status != OrganizationStatus.Active)
             return null;
-        var answeredAt = domain.AnsweredAt!.Value;
-        var next = domain.NextCheckAt!.Value;
-        // After an answer it is a week later. Whoever claims that check puts it off by an hour, which says
-        // nothing; only a silence puts it off by a day.
-        var nextThatCounts = next < answeredAt + CheckInterval + RetryInterval
-            ? answeredAt + CheckInterval
-            : Later(next, SilenceCountsFrom(domain, organization));
+        var answeredAt = AnsweredAtIfAsked(domain, now);
+        var nextThatCounts = IsSilent(domain) ? Later(domain.NextCheckAt!.Value, SilenceCountsFrom(answeredAt, organization)) : answeredAt + CheckInterval;
         return Later(nextThatCounts, now) + (MissesToLose - domain.FailedChecks - 1) * CheckInterval;
     }
+
+    /// <summary>
+    /// Whether the DNS did not answer the last time. After an answer the next check is a week later, and
+    /// an hour more while somebody makes it; only a silence puts it off by a day.
+    /// </summary>
+    private static bool IsSilent(OrganizationDomain domain) => domain.NextCheckAt >= domain.AnsweredAt + CheckInterval + RetryInterval;
 
     private static DateTime Later(DateTime one, DateTime other) => one > other ? one : other;
 

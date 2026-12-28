@@ -337,6 +337,8 @@ export async function createOrganization(page, name) {
 export async function openInConsole(page, name) {
   await signInWithPassword(page, admin, "/login?application=AUTHCENTER&return_url=%2Fadmin-v2%2Forganizations");
   await page.getByLabel("Buscar").fill(name);
+  // The search reaches the address a moment later: until then, it would bring back whoever opens another page.
+  await expect(page).toHaveURL(url => url.searchParams.get("search") === name);
   await page.getByRole("link", { name: `Abrir ${name}` }).click();
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
   return page;

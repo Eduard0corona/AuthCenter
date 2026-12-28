@@ -32,9 +32,6 @@ public sealed class OrganizationDomainReview(
     /// <summary>What whoever claims a check has for it, before another one may repeat it.</summary>
     private static readonly TimeSpan ClaimDuration = TimeSpan.FromHours(1);
 
-    /// <summary>A check that is later than this was not made because the review was stopped, or had nobody to ask for.</summary>
-    private static readonly TimeSpan Lateness = TimeSpan.FromDays(3);
-
     /// <summary>One round over the domains that are due, those that waited longest first.</summary>
     /// <returns>How many got a result.</returns>
     public async Task<int> RunDueAsync(CancellationToken ct)
@@ -101,21 +98,17 @@ public sealed class OrganizationDomainReview(
     /// <summary>
     /// Takes the check for this instance by putting it off, unless it was done or taken since it was listed.
     /// The version stays as it is: whoever is changing the domain meanwhile has nothing to do with this.
-    /// If nobody asked for a while, the silence of the DNS starts again: it is not known to be longer.
+    /// What it notes of the last answer leaves out the time in which nobody asked.
     /// </summary>
     /// <returns>Until when; it also tells this claim from any other. Null if it was not taken.</returns>
     private async Task<DateTime?> ClaimAsync(AuthCenterDbContext db, OrganizationDomain listed, CancellationToken ct)
     {
         var now = clock.UtcNow;
         var until = now + ClaimDuration;
+        var answeredAt = OrganizationDomains.AnsweredAtIfAsked(listed, now);
         var claimed = await db.OrganizationDomains
             .Where(domain => domain.Id == listed.Id && domain.NextCheckAt == listed.NextCheckAt)
-            .ExecuteUpdateAsync(setters =>
-            {
-                setters.SetProperty(domain => domain.NextCheckAt, until);
-                if (now - listed.NextCheckAt > Lateness)
-                    setters.SetProperty(domain => domain.AnsweredAt, now - OrganizationDomains.CheckInterval);
-            }, ct);
+            .ExecuteUpdateAsync(setters => setters.SetProperty(domain => domain.NextCheckAt, until).SetProperty(domain => domain.AnsweredAt, answeredAt), ct);
         return claimed == 1 ? until : null;
     }
 
@@ -126,12 +119,13 @@ public sealed class OrganizationDomainReview(
     private async Task<(bool Saved, Loss? Loss)> SaveAsync(AuthCenterDbContext db, OrganizationDomain listed, DateTime claim, DomainRecordResult answer, CancellationToken ct)
     {
         Loss? loss = null;
+        var isLossSent = false;
         try
         {
             return (await db.RunRetriableAsync(AttemptAsync), loss);
         }
         // It may have been saved, and only the answer lost.
-        catch (Exception exception) when (loss is not null)
+        catch (Exception exception) when (isLossSent)
         {
             LogUntold(exception, listed);
             throw;
@@ -146,7 +140,7 @@ public sealed class OrganizationDomainReview(
             if (loss is not null && domain?.LostAt == loss.At)
                 return true;
 
-            loss = null;
+            (loss, isLossSent) = (null, false);
             // Removed, suspended or checked by somebody else while the DNS answered: this says nothing of how it is now.
             if (domain is not { State: OrganizationDomainState.Verified, Organization.Status: OrganizationStatus.Active } || domain.NextCheckAt != claim)
                 return false;
@@ -159,6 +153,7 @@ public sealed class OrganizationDomainReview(
                 db.AddAudit("ORGANIZATION_DOMAIN_LOST", domain.OrganizationId, null, nameof(OrganizationDomain), domain.Id, new { domain.Name, applications = loss.Applications }, now);
             }
             await db.SaveChangesAsync(ct);
+            isLossSent = loss is not null;
             // Not left half way when the service stops: what is made is told.
             await transaction.CommitAsync(CancellationToken.None);
             return true;
@@ -169,7 +164,7 @@ public sealed class OrganizationDomainReview(
     {
         if (answer != DomainRecordResult.NoAnswer)
             domain.AnsweredAt = now;
-        else if (now < OrganizationDomains.SilenceCountsFrom(domain, domain.Organization))
+        else if (now < OrganizationDomains.SilenceCountsFrom(domain.AnsweredAt!.Value, domain.Organization))
         {
             domain.NextCheckAt = now + OrganizationDomains.RetryInterval;
             return;
