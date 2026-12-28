@@ -15,7 +15,6 @@ public sealed class AuthenticationSessionIssuer : IAuthenticationSessionIssuer
     private readonly ITokenService _tokens;
     private readonly IRefreshTokenService _refreshTokens;
     private readonly IApplicationJoinService _joins;
-    private readonly IUserAccessService _access;
     private readonly AuthCenterDbContext _db;
     private readonly ExternalApplicationEntry _entry;
     private readonly SignInChannel _channel;
@@ -25,7 +24,6 @@ public sealed class AuthenticationSessionIssuer : IAuthenticationSessionIssuer
         ITokenService tokens,
         IRefreshTokenService refreshTokens,
         IApplicationJoinService joins,
-        IUserAccessService access,
         AuthCenterDbContext db,
         ExternalApplicationEntry entry,
         SignInChannel channel)
@@ -34,7 +32,6 @@ public sealed class AuthenticationSessionIssuer : IAuthenticationSessionIssuer
         _tokens = tokens;
         _refreshTokens = refreshTokens;
         _joins = joins;
-        _access = access;
         _db = db;
         _entry = entry;
         _channel = channel;
@@ -58,15 +55,15 @@ public sealed class AuthenticationSessionIssuer : IAuthenticationSessionIssuer
         // The only place that turns an accepted offer into access: every step the sign-in requires is
         // behind. It may grant nothing (the person can no longer join), and then there is no session.
         await _joins.CompleteAsync(user.Id, applicationSystemId, ct);
-        var hasAccess = await _access.HasActiveAccessAsync(user.Id, applicationSystemId, ct);
-        if (!hasAccess && !(await _entry.CheckAsync(user.Id, applicationSystemId, ct)).AllowsSignIn())
+        var signIn = await _entry.CheckSignInAsync(user.Id, applicationSystemId, ct);
+        if (!signIn.IsAllowed)
             return AccessDenied();
 
         // Without access the session only says who the person is. The application labels it, as
         // FirstPartySessionCheck needs, but what they may have there does not count yet.
         var applications = new List<string> { applicationCode };
-        var roles = hasAccess ? await _roles.GetRoleNamesForUserAsync(user.Id, applicationSystemId, ct) : [];
-        var permissions = hasAccess ? await _roles.GetPermissionCodesForUserAsync(user.Id, applicationSystemId, ct) : [];
+        var roles = signIn.HasAccess ? await _roles.GetRoleNamesForUserAsync(user.Id, applicationSystemId, ct) : [];
+        var permissions = signIn.HasAccess ? await _roles.GetPermissionCodesForUserAsync(user.Id, applicationSystemId, ct) : [];
         var (rawRefresh, refreshHash) = _tokens.GenerateRefreshToken();
         var refreshToken = await _refreshTokens.CreateAsync(
             user.Id, applicationCode, refreshHash, ipAddress, userAgent, authentication ?? AuthenticationContext.Password, ct);

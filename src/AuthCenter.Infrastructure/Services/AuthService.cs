@@ -1164,7 +1164,7 @@ public class AuthService : IAuthService
         // Asking for it is not signing in: the hosted login does it here, also for an organization's application.
         var mayEnter = appSystem.OrganizationId is null
             ? await _joins.CheckAsync(user, appSystem, AuthenticationContext.OneTimeLink, ct) is not { IsAdmitted: false, JoinToken: null }
-            : await _userAccessService.HasActiveAccessAsync(user.Id, appSystem.Id, ct) || (await _entry.CheckAsync(user.Id, appSystem.Id, ct)).AllowsSignIn();
+            : (await _entry.CheckSignInAsync(user.Id, appSystem.Id, ct)).IsAllowed;
         if (!mayEnter)
         {
             await _auditService.LogAsync("MAGIC_LINK_NOOP", user.Id, request.ApplicationCode, null, null, ipAddress, null, new { reason = "NoAccess" }, ct);

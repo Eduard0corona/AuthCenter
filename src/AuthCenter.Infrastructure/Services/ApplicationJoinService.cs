@@ -56,16 +56,16 @@ public sealed class ApplicationJoinService : IApplicationJoinService
 
     public async Task<JoinCheck> CheckAsync(ApplicationUser user, ApplicationSystem application, AuthenticationContext authentication, CancellationToken ct = default)
     {
-        // Before anything else, so that the API answers the same to those with access and without it.
-        if (application.OrganizationId is not null && !_channel.IsHostedLogin)
-            return new JoinCheck(false, null);
-        if (await _access.HasActiveAccessAsync(user.Id, application.Id, ct))
-            return new JoinCheck(true, null);
         if (application.OrganizationId is not null)
         {
-            var eligibility = await _entry.CheckAsync(user.Id, application.Id, ct);
-            return new JoinCheck(eligibility.AllowsSignIn(), null, eligibility == EntryEligibility.EmailNotConfirmed);
+            // Before anything else, so that the API answers the same to those with access and without it.
+            if (!_channel.IsHostedLogin)
+                return new JoinCheck(false, null);
+            var signIn = await _entry.CheckSignInAsync(user.Id, application.Id, ct);
+            return new JoinCheck(signIn.IsAllowed, null, signIn.NeedsConfirmedEmail);
         }
+        if (await _access.HasActiveAccessAsync(user.Id, application.Id, ct))
+            return new JoinCheck(true, null);
         if (application.Code != DomainConstants.SystemCodes.Organizations)
             return new JoinCheck(false, null);
 

@@ -9,6 +9,7 @@ using AuthCenter.Contracts.Requests.Federation;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
+using AuthCenter.Infrastructure.Services;
 using AuthCenter.Infrastructure.Services.Organizations;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -213,6 +214,56 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
         await AssertHasNothingAsync(person.Id, app);
         var newcomer = person with { Email = $"new-{Guid.NewGuid():N}@example.com" };
         Assert.True((await DataAsync(await RegisterAsync(browser, newcomer, app))).GetProperty("confirmationRequired").GetBoolean());
+    }
+
+    /// <summary>Having access already is no exception, whichever step asks.</summary>
+    [Fact]
+    public async Task UnconfirmedEmail_WithAccess_IsAskedToConfirmToo()
+    {
+        var app = await RegisterAsync();
+        await ConfigureAsync(app, settings => (settings.RequireEmailConfirmation, settings.AllowMagicLink) = (false, true));
+        var person = await CreatePersonAsync(On, emailConfirmed: false);
+        await GiveAccessAsync(person, app);
+        using var browser = Browser();
+
+        await AssertRefusedAsync(await LoginAsync(browser, person, app), "EMAIL_NOT_CONFIRMED");
+        Assert.True((await browser.PostAsJsonAsync("/api/auth/magic-link/request", new MagicLinkRequest { Email = person.Email, ApplicationCode = app.Code })).IsSuccessStatusCode);
+
+        await AssertHasNoSessionAsync(person.Id);
+        await using var scope = On.Services.CreateAsyncScope();
+        Assert.DoesNotContain(await OutboxMail.ReadAsync(scope.ServiceProvider), mail => mail.ToEmail == person.Email);
+        var user = await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByIdAsync(person.Id.ToString());
+        scope.ServiceProvider.GetRequiredService<SignInChannel>().IsHostedLogin = true;
+        Assert.Equal("ACCESS_DENIED", (await scope.ServiceProvider.GetRequiredService<IAuthenticationSessionIssuer>().IssueAsync(user!, app.Id, app.Code, null, null)).ErrorCode);
+    }
+
+    /// <summary>The session of the browser is one: the one that says only who the person is replaces what the panel allowed.</summary>
+    [Fact]
+    public async Task SessionWithoutAccess_OpensNothingElse()
+    {
+        var app = await RegisterAsync();
+        var person = await CreatePersonAsync(On);
+        await SetPanelAccessAsync(On, person, active: true);
+        var organization = await CreateOrganizationAsync(On, person);
+        var others = await CreateInternalClientAsync();
+        using var browser = Browser();
+        var panel = await PanelAsync();
+        // The second factor the panel asks for has its own tests.
+        await ConfigureAsync(panel, settings => settings.RequireMfa = false);
+        await DataAsync(await LoginAsync(browser, person, panel));
+        await ConfigureAsync(panel, settings => settings.RequireMfa = true);
+        Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync($"/api/organizations/{organization}")).StatusCode);
+
+        var csrf = (await DataAsync(await browser.GetAsync("/ui-api/session"))).GetProperty("csrfToken").GetString();
+        browser.DefaultRequestHeaders.Add("X-AuthCenter-CSRF", csrf);
+        await DataAsync(await LoginAsync(browser, person, app));
+
+        await AssertSignedInWithoutAccessAsync(browser, person.Id, app);
+        Assert.Equal("ORGANIZATION_SIGN_IN_REQUIRED", await ErrorCodeAsync(await browser.GetAsync($"/api/organizations/{organization}")));
+        var answer = await AuthorizeAsync(browser, others);
+        Assert.StartsWith(RedirectUri, answer);
+        Assert.Contains("error=access_denied", answer);
+        Assert.Equal(HttpStatusCode.Forbidden, (await browser.GetAsync("/api/users")).StatusCode);
     }
 
     [Theory]
@@ -575,6 +626,28 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
         var created = await DataAsync(await admin.PostAsJsonAsync("/api/applications", new { Code = code, Name = "Open " + code, RegistrationMode = "Open", AllowPasswordLogin = true }));
         return new App(created.GetProperty("id").GetGuid(), code, "", On);
     }
+
+    /// <summary>Another application of AuthCenter's own, connected as the external ones are.</summary>
+    private async Task<App> CreateInternalClientAsync()
+    {
+        var app = await CreateInternalAsync();
+        var clientId = $"client-{Guid.NewGuid():N}";
+        await InDatabaseAsync(On, db =>
+        {
+            db.OAuthClients.Add(new OAuthClient
+            {
+                Id = Guid.NewGuid(), ApplicationSystemId = app.Id, ClientId = clientId, DisplayName = clientId, ClientType = OAuthClientType.Public,
+                GrantTypesJson = """["authorization_code"]""", AllowedScopesJson = """["openid"]""", RedirectUrisJson = $"""["{RedirectUri}"]""",
+                LoginUrl = "/login", AccessTokenLifetimeSeconds = 900, RequirePkce = true, AutoConsent = true, IsActive = true, CreatedAt = DateTime.UtcNow
+            });
+            return db.SaveChangesAsync();
+        });
+        return app with { ClientId = clientId };
+    }
+
+    private async Task<App> PanelAsync() => new(
+        await InDatabaseAsync(On, db => db.ApplicationSystems.Where(item => item.Code == DomainConstants.SystemCodes.Organizations).Select(item => item.Id).SingleAsync()),
+        DomainConstants.SystemCodes.Organizations, "", On);
 
     private async Task<Guid> CreateProviderAsync(App app, FakeOidcProvider idp)
     {
