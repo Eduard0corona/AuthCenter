@@ -30,3 +30,18 @@ public sealed class OrganizationMemberConfiguration : IEntityTypeConfiguration<O
         builder.HasOne(member => member.User).WithMany().HasForeignKey(member => member.UserId).OnDelete(DeleteBehavior.Cascade);
     }
 }
+
+public sealed class OrganizationDomainConfiguration : IEntityTypeConfiguration<OrganizationDomain>
+{
+    public void Configure(EntityTypeBuilder<OrganizationDomain> builder)
+    {
+        builder.ToTable("OrganizationDomains");
+        builder.HasKey(domain => domain.Id);
+        builder.Property(domain => domain.Name).HasMaxLength(DomainNames.MaxLength).IsRequired();
+        builder.Property(domain => domain.Token).HasMaxLength(OrganizationDomain.TokenLength).IsRequired();
+        builder.HasIndex(domain => new { domain.OrganizationId, domain.Name }).IsUnique();
+        // For repeating the checks that are due.
+        builder.HasIndex(domain => domain.NextCheckAt);
+        builder.HasOne(domain => domain.Organization).WithMany().HasForeignKey(domain => domain.OrganizationId).OnDelete(DeleteBehavior.Cascade);
+    }
+}

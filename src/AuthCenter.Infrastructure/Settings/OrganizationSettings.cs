@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using AuthCenter.Domain.Constants;
 
 namespace AuthCenter.Infrastructure.Settings;
@@ -22,10 +24,29 @@ public sealed class OrganizationSettings
     /// <summary>How many people may have access to an application while it is in testing.</summary>
     public int MaxPeopleInTesting { get; set; } = 25;
 
+    /// <summary>How many domains one organization may have, proven or not.</summary>
+    public int MaxDomains { get; set; } = 20;
+
+    /// <summary>The DNS servers that are asked for the records of the domains, each "ip" or "ip:port"; those of the system when empty.</summary>
+    public string[] DnsServers { get; set; } = [];
+
     /// <summary>
     /// Whether nobody new may register in the application, whatever its own settings say: the panel,
     /// while self-service is off.
     /// </summary>
     public bool ClosesRegistration(string applicationCode) =>
         !Enabled && applicationCode == DomainConstants.SystemCodes.Organizations;
+
+    /// <summary>One of <see cref="DnsServers"/>, on port 53 unless it says another; null if it is not an address.</summary>
+    public static IPEndPoint? ParseDnsServer(string? server)
+    {
+        if (!IPEndPoint.TryParse(server ?? "", out var address) || address.Address.Equals(IPAddress.Any) || address.Address.Equals(IPAddress.IPv6Any))
+            return null;
+        // .NET also takes "53" for 0.0.0.53, and "010.0.0.1" for 8.0.0.1.
+        if (address.AddressFamily == AddressFamily.InterNetwork && server!.Split(':')[0] != address.Address.ToString())
+            return null;
+        if (address.Port == 0)
+            address.Port = 53;
+        return address;
+    }
 }

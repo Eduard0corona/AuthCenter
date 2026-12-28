@@ -84,6 +84,51 @@ public sealed class OrganizationSettingsValidatorTests
         }
     }
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(1000, true)]
+    [InlineData(1001, false)]
+    public void Domains_StayWithinTheirLimits(int limit, bool valid)
+    {
+        Assert.Equal(20, new OrganizationSettings().MaxDomains);
+        var result = Validate(new OrganizationSettings { MaxDomains = limit });
+
+        Assert.Equal(valid, result.Succeeded);
+        if (!valid)
+            Assert.Contains("Organizations:MaxDomains", result.FailureMessage);
+    }
+
+    [Theory]
+    [InlineData("192.0.2.53", true)]
+    [InlineData("192.0.2.53:5353", true)]
+    [InlineData("2001:db8::53", true)]
+    [InlineData("[2001:db8::53]:5353", true)]
+    [InlineData("", false)]
+    [InlineData(" 192.0.2.53", false)]
+    [InlineData("dns.example.com", false)]
+    [InlineData("192.0.2.53:", false)]
+    [InlineData("192.0.2.53:70000", false)]
+    [InlineData("192.0.2.53,192.0.2.54", false)]
+    // .NET reads them as 0.0.0.53, 192.0.0.2 and 8.0.2.53.
+    [InlineData("53", false)]
+    [InlineData("192.2", false)]
+    [InlineData("010.0.2.53", false)]
+    [InlineData("0.0.0.0", false)]
+    [InlineData("::", false)]
+    public void DnsServers_AreAddresses(string server, bool valid)
+    {
+        Assert.Empty(new OrganizationSettings().DnsServers);
+        var result = Validate(new OrganizationSettings { DnsServers = ["192.0.2.1", server] });
+
+        Assert.Equal(valid, result.Succeeded);
+        if (!valid)
+        {
+            Assert.Contains("Organizations:DnsServers", result.FailureMessage);
+            Assert.Contains($"'{server}'", result.FailureMessage);
+        }
+    }
+
     private static Microsoft.Extensions.Options.ValidateOptionsResult Validate(OrganizationSettings settings) =>
         new OrganizationSettingsValidator().Validate(null, settings);
 }

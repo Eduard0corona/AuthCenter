@@ -26,6 +26,9 @@ public sealed class AdminApiMetadataController(IHostEnvironment environment, ICo
             ["PANEL_ACCESS_WITHDRAWN"] = "The person's access to the organizations panel was withdrawn; restore it before appointing them.",
             ["APPLICATION_NOT_FOUND"] = "The application does not exist in the organization.", ["APPLICATION_LIMIT_REACHED"] = "The organization has as many active applications as it may.",
             ["APPLICATION_WITHOUT_SECRET"] = "An application in the browser has no secret to rotate.",
+            ["DOMAIN_NOT_FOUND"] = "The domain does not exist in the organization.", ["DOMAIN_ALREADY_ADDED"] = "The organization already has the domain.",
+            ["DOMAIN_LIMIT_REACHED"] = "The organization has as many domains as it may.", ["DOMAIN_RECORD_NOT_FOUND"] = "The DNS does not have the record that proves the domain.",
+            ["DOMAIN_LOOKUP_FAILED"] = "The DNS did not answer; nothing is known about the record.", ["DOMAIN_UNAVAILABLE"] = "The domain cannot be verified in this organization at the moment.",
             ["INTERNAL_ERROR"] = "An unexpected server error occurred; provide traceId to support."
         },
         StepUpPurposes = new Dictionary<string, string>(StringComparer.Ordinal)

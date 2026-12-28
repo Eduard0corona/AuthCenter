@@ -47,6 +47,21 @@ public class StartupConfigurationTests
     }
 
     [Fact]
+    public void ADnsServerThatIsNotAnAddress_FailsStartupExplicitly()
+    {
+        using var factory = CreateProductionFactory(new Dictionary<string, string?>
+        {
+            ["Organizations:DnsServers:0"] = "192.0.2.53",
+            ["Organizations:DnsServers:1"] = "dns.example.com"
+        });
+
+        var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains("Organizations:DnsServers", exception.ToString());
+        Assert.Contains("'dns.example.com'", exception.ToString());
+    }
+
+    [Fact]
     public async Task ProductionHost_AcceptsRequestsForItsPublicHostname()
     {
         // Host filtering runs before everything else, so a hostname outside AllowedHosts is

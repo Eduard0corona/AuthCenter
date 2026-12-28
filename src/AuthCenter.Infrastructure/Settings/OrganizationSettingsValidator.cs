@@ -14,6 +14,10 @@ public sealed class OrganizationSettingsValidator : IValidateOptions<Organizatio
             failures.Add("Organizations:MaxApplications must be between 1 and 1000.");
         if (options.MaxPeopleInTesting is < 1 or > 1000)
             failures.Add("Organizations:MaxPeopleInTesting must be between 1 and 1000.");
+        if (options.MaxDomains is < 1 or > 1000)
+            failures.Add("Organizations:MaxDomains must be between 1 and 1000.");
+        foreach (var server in options.DnsServers.Where(server => OrganizationSettings.ParseDnsServer(server) is null))
+            failures.Add($"Organizations:DnsServers has '{server}', which is not an IP address with an optional port, such as 192.0.2.53 or 192.0.2.53:5353.");
         if (options.TermsVersion?.Length > Organization.TermsVersionMaxLength)
             failures.Add($"Organizations:TermsVersion must have at most {Organization.TermsVersionMaxLength} characters.");
         if (options.Enabled)

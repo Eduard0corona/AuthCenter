@@ -39,6 +39,7 @@ public static class RateLimitingExtensions
     public const string OrganizationCreate = "organization-create";
     public const string OrganizationApplicationCreate = "organization-application-create";
     public const string OrganizationApplicationChange = "organization-application-change";
+    public const string OrganizationDomainChange = "organization-domain-change";
 
     private static RateLimitRule PerIp(int permits, TimeSpan window) => new(RateLimitDimension.Ip, permits, window);
     private static RateLimitRule PerAccount(int permits, TimeSpan window) => new(RateLimitDimension.Account, permits, window);
@@ -84,6 +85,8 @@ public static class RateLimitingExtensions
             // One a minute for a whole hour: more than anybody needs to set up the ten applications of an
             // organization, and little for a script, whose every change writes the audit and may queue notices.
             [OrganizationApplicationChange] = [new(RateLimitDimension.Person, 60, TimeSpan.FromHours(1))],
+            // Enough to check again and again while a record reaches the internet. Each check asks the DNS.
+            [OrganizationDomainChange] = [new(RateLimitDimension.Person, 60, TimeSpan.FromHours(1))],
             // Server-side clients call from one address for all their users, so the token endpoints
             // count per client; only requests that name no client fall back to the address.
             [OAuthToken] =
