@@ -56,6 +56,10 @@ describe("the addresses of a connection", () => {
     expect(connectionRequest({ ...texts, allowedOrigins: "https://Tienda.acme.com/\nhttps://a.com:443\nhttps://a.com" }).allowedOrigins).toEqual(["https://tienda.acme.com", "https://a.com"]);
   });
 
+  it("are compared as they would be sent, also while they are being written", () => {
+    expect(connectionRequest({ ...texts, allowedOrigins: "https://a.com/ruta\nhttps://\ntienda" }).allowedOrigins).toEqual(["https://a.com/ruta", "https://", "tienda"]);
+  });
+
   it("are told apart when one is wrong", () => {
     expect(connectionProblems(texts)).toEqual({});
     expect(connectionProblems({ ...texts, redirectUris: " \n" }).redirectUris).toContain("al menos una");

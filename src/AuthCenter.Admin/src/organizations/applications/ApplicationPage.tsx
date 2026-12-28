@@ -14,8 +14,9 @@ import { AccessForm } from "./AccessForm";
 import { applicationKey, applicationState, applicationsUrl, describeApplicationError, nobodyEnters, typeLabel } from "./applications";
 import { ConnectionForm } from "./ConnectionForm";
 import { Instructions } from "./Instructions";
+import { LeaveQuestion } from "./LeaveQuestion";
 import { NewSecretDialog } from "./NewSecretDialog";
-import { useApplicationChanges } from "./useApplications";
+import { useApplicationChanges, useGone } from "./useApplications";
 
 export default function ApplicationPage() {
   const { applicationId } = useParams();
@@ -126,16 +127,23 @@ interface SecretSectionProps {
 function SecretSection({ application, rotateSecret }: SecretSectionProps) {
   const { showSecret } = useOrganization();
   const [asking, setAsking] = useState(false);
+  const gone = useGone();
+  const [rotating, setRotating] = useState(false);
   const [unanswered, setUnanswered] = useState(false);
 
   async function rotate(proofToken: string): Promise<void> {
+    // They left while their password was being checked.
+    if (gone.current) return;
     setUnanswered(false);
+    setRotating(true);
     try {
       const value = await rotateSecret(proofToken);
       if (value) showSecret({ applicationId: application.id, value });
     } catch (error) {
       if (!mayHaveBeenCreated(error)) throw error;
       setUnanswered(true);
+    } finally {
+      setRotating(false);
     }
     setAsking(false);
   }
@@ -154,6 +162,10 @@ function SecretSection({ application, rotateSecret }: SecretSectionProps) {
           onCancel={() => setAsking(false)} onProof={rotate}
         />
       ) : null}
+      <LeaveQuestion
+        active={rotating} title="¿Salir mientras se cambia el secreto?" detail="El actual puede dejar de funcionar y quizá no veas el nuevo: tendrías que cambiarlo otra vez."
+        leaveLabel="Salir" stayLabel="Esperar"
+      />
     </section>
   );
 }

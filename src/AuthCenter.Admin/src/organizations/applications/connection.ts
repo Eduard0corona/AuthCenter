@@ -29,14 +29,20 @@ function addressList(text: string): string[] {
   return [...new Set(text.split("\n").map((line) => line.trim()).filter(Boolean))];
 }
 
-/** Once the addresses are right. The sites go as the server stores them: nothing but their origin. */
+/** What is sent of what is written, right or not yet. The sites go as the server stores them: nothing but their origin. */
 export function connectionRequest(texts: AddressTexts) {
   return {
     redirectUris: addressList(texts.redirectUris),
     postLogoutRedirectUris: addressList(texts.postLogoutRedirectUris),
-    allowedOrigins: [...new Set(addressList(texts.allowedOrigins).map((address) => new URL(address).origin))],
+    allowedOrigins: [...new Set(addressList(texts.allowedOrigins).map(siteOf))],
     backchannelLogoutUri: texts.backchannelLogoutUri.trim() || null
   };
+}
+
+function siteOf(address: string): string {
+  if (!URL.canParse(address)) return address;
+  const { origin, pathname, search, hash } = new URL(address);
+  return pathname === "/" && !search && !hash ? origin : address;
 }
 
 /** Why an address would be refused; to be read after it. */

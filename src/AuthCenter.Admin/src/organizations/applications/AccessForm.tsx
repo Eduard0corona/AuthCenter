@@ -5,14 +5,17 @@ import { NAME_RULE, nameError } from "../organizations";
 import { useOrganization } from "../useOrganization";
 import { entryLabel, nobodyEnters, whoEntered } from "./applications";
 import { SaveFooter } from "./SaveFooter";
-import { useApplicationForm } from "./useApplications";
+import { type ApplicationPart, useApplicationForm } from "./useApplications";
 
-const valuesOf = ({ name, entry }: OrganizationApplication) => ({ name, entry });
+const ACCESS: ApplicationPart<Pick<OrganizationApplication, "name" | "entry">> = {
+  read: ({ name, entry }) => ({ name, entry }),
+  request: ({ name, entry }) => ({ name: name.trim(), entry })
+};
 
 /** The name and who enters; for whoever cannot change them, only the latter: the name is the title. */
 export function AccessForm({ application, entryChoice }: { application: OrganizationApplication; entryChoice: RefObject<HTMLFieldSetElement | null> }) {
   const { canManage } = useOrganization();
-  const form = useApplicationForm(application, valuesOf);
+  const form = useApplicationForm(application, ACCESS);
   const nameInput = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const { name, entry } = form.values;
@@ -37,7 +40,7 @@ export function AccessForm({ application, entryChoice }: { application: Organiza
     const wrong = nameError(name);
     setProblem(wrong);
     if (wrong) return nameInput.current?.focus();
-    if (await form.save("", { name: name.trim(), entry }, application.version)) {
+    if (await form.save("", application.version)) {
       setProblem(NAME_RULE);
       nameInput.current?.focus();
     }

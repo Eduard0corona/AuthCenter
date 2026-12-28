@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiRequest, ApiError } from "../../api/client";
 import type { OrganizationApplication, OrganizationApplicationList } from "../../api/types";
 import { organizationKey } from "../organizations";
@@ -20,6 +20,16 @@ export function useApplicationList() {
   });
 }
 
+/** Whether the person has left the part of the page that asks, for what goes on after an answer. */
+export function useGone() {
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => { gone.current = true; };
+  }, []);
+  return gone;
+}
+
 /** Changes to one application. See useOrganizationChanges. */
 export function useApplicationChanges(applicationId: string) {
   const { organization } = useOrganization();
@@ -28,17 +38,27 @@ export function useApplicationChanges(applicationId: string) {
   const key = applicationKey(organization.id, applicationId);
   const url = `${applicationsUrl(organization.id)}/${applicationId}`;
 
-  /** The application as the change left it, with its new versions; null when it was refused. */
-  async function change(action: "" | "/connection" | "/activate" | "/deactivate", request: RequestInit): Promise<OrganizationApplication | null> {
+  /**
+   * The application as the change left it, with its new versions; null when it was refused. A save
+   * whose answer was lost is later in conflict with itself: with what was sent, it is told apart.
+   */
+  async function change(action: "" | "/connection" | "/activate" | "/deactivate", request: RequestInit, sent?: Partial<OrganizationApplication>): Promise<OrganizationApplication | null> {
     let changed = null as OrganizationApplication | null;
+    let conflict = false;
     await attempt(async () => {
-      changed = await apiRequest<OrganizationApplication>(url + action, request);
+      changed = await apiRequest<OrganizationApplication>(url + action, request).catch((error: unknown) => {
+        conflict = error instanceof ApiError && error.code === "CONCURRENCY_CONFLICT";
+        throw error;
+      });
       // A reading that began before would bring the previous one back.
       await queryClient.cancelQueries({ queryKey: key });
       queryClient.setQueryData(key, changed);
       void queryClient.invalidateQueries({ queryKey: applicationsKey(organization.id), exact: true });
     });
-    return changed;
+    const latest = queryClient.getQueryData<OrganizationApplication>(key);
+    if (!conflict || !sent || !latest || !isStored(latest, sent)) return changed;
+    clearRefusal();
+    return latest;
   }
 
   /** The new secret, shown only here; null when it was refused. */
@@ -53,27 +73,36 @@ export function useApplicationChanges(applicationId: string) {
     return secret;
   }
 
-  /** What is known of it now, also inside a change that began before. */
-  const latest = () => queryClient.getQueryData<OrganizationApplication>(key);
-
-  return { change, rotateSecret, latest, refusal, clearRefusal };
+  return { change, rotateSecret, refusal, clearRefusal };
 }
 
 const same = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other);
 
+/** A part of the application that a form changes. */
+export interface ApplicationPart<T> {
+  /** As it is written, from what is stored. */
+  read: (application: OrganizationApplication) => T;
+  /** What is sent of what is written. */
+  request: (values: T) => Partial<OrganizationApplication>;
+}
+
 /**
  * What a form is changing of the application. What is being written is not lost when the application
- * is read again, but it is not saved over what somebody else changed there either.
+ * is read again, but it is not saved over what somebody else changed there either. Both are compared
+ * by what would be sent: spaces and blank lines are not a change.
  */
-export function useApplicationForm<T extends object>(application: OrganizationApplication, valuesOf: (application: OrganizationApplication) => T) {
-  const { change, latest, refusal, clearRefusal } = useApplicationChanges(application.id);
-  const current = valuesOf(application);
+export function useApplicationForm<T extends object>(application: OrganizationApplication, { read, request }: ApplicationPart<T>) {
+  const { change, refusal, clearRefusal } = useApplicationChanges(application.id);
+  const current = read(application);
   const [draft, setDraft] = useState<{ base: T; values: T } | null>(null);
   const [sending, setSending] = useState(false);
   const [saved, setSaved] = useState(false);
   const [failure, setFailure] = useState("");
-  // Saved, or written back as it was.
-  if (draft && same(draft.values, current)) setDraft(null);
+  const moved = draft !== null && !isStored(application, request(draft.base));
+  // Nothing is being changed: it is as it was, or was until it changed elsewhere.
+  if (draft && (same(draft.values, current) || (moved && same(request(draft.values), request(draft.base))))) setDraft(null);
+  // A save without an answer had arrived. It stays as it is written, over what is stored now: the person may be in the middle of a line.
+  else if (moved && isStored(application, request(draft.values))) setDraft({ base: current, values: draft.values });
 
   const values = draft?.values ?? current;
   function edit(changes: Partial<T>): void {
@@ -84,18 +113,17 @@ export function useApplicationForm<T extends object>(application: OrganizationAp
   }
 
   /** The refusal of what was written, for the form to explain in its place. */
-  async function save(action: "" | "/connection", values: Partial<OrganizationApplication>, version: number): Promise<ApiError | null> {
+  async function save(action: "" | "/connection", version: number): Promise<ApiError | null> {
+    const sent = request(values);
     setSending(true);
     setSaved(false);
     setFailure("");
     try {
-      const changed = await change(action, { method: "PUT", body: JSON.stringify({ ...values, version }) });
-      const now = changed ?? latest();
-      // It may be refused only because it had already arrived, and its answer was lost.
-      if (!now || (!changed && !isStored(now, values))) return null;
-      setDraft({ base: current, values: valuesOf(now) });
-      clearRefusal();
-      setSaved(true);
+      const now = await change(action, { method: "PUT", body: JSON.stringify({ ...sent, version }) }, sent);
+      if (now) {
+        setDraft({ base: current, values: read(now) });
+        setSaved(true);
+      }
     } catch (error) {
       if (error instanceof ApiError && error.code === "VALIDATION_FAILED") return error;
       setFailure(describeApplicationError(error));
@@ -108,7 +136,7 @@ export function useApplicationForm<T extends object>(application: OrganizationAp
   return {
     values, edit, save, sending, saved, failure, refusal, setFailure,
     /** Somebody else changed the same while it was being written. */
-    outdated: draft !== null && !sending && !same(draft.base, current),
+    outdated: moved && !sending,
     discard: () => { setDraft(null); clearRefusal(); }
   };
 }

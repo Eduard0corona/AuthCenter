@@ -4,7 +4,7 @@ import { Field } from "../../components/Field";
 import { useOrganization } from "../useOrganization";
 import { ADDRESS_FIELDS, type AddressProblems, type AddressTexts, addressTexts, connectionProblems, connectionRequest, refusedAddresses } from "./connection";
 import { SaveFooter } from "./SaveFooter";
-import { useApplicationForm } from "./useApplications";
+import { type ApplicationPart, useApplicationForm } from "./useApplications";
 
 interface AddressField {
   label: string;
@@ -22,9 +22,11 @@ const FIELDS: Record<keyof AddressTexts, AddressField> = {
   backchannelLogoutUri: { label: "Aviso de cierre de sesión", technicalName: "Back-channel logout URI", help: "AuthCenter avisa aquí a tu servidor cuando alguien cierra su sesión. Tiene que estar en internet: déjalo vacío mientras trabajas en tu equipo.", only: "Web" }
 };
 
+const CONNECTION: ApplicationPart<AddressTexts> = { read: addressTexts, request: connectionRequest };
+
 export function ConnectionForm({ application }: { application: OrganizationApplication }) {
   const { canManage } = useOrganization();
-  const form = useApplicationForm(application, addressTexts);
+  const form = useApplicationForm(application, CONNECTION);
   const controls = useRef<Partial<Record<keyof AddressTexts, HTMLTextAreaElement | HTMLInputElement | null>>>({});
   const [problems, setProblems] = useState<AddressProblems>({});
   const stored = addressTexts(application);
@@ -57,7 +59,7 @@ export function ConnectionForm({ application }: { application: OrganizationAppli
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (show(connectionProblems(form.values))) return;
-    const refused = await form.save("/connection", connectionRequest(form.values), application.connectionVersion);
+    const refused = await form.save("/connection", application.connectionVersion);
     if (refused && !show(refusedAddresses(refused.details, form.values)))
       form.setFailure("AuthCenter no aceptó alguna de las direcciones. Revisa que estén bien escritas.");
   }

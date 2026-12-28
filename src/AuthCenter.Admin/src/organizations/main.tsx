@@ -32,6 +32,14 @@ const queryClient = new QueryClient({
   }
 });
 
+// It moves the focus as the browser would, but without a step in the history that the router does not know.
+document.querySelector(".skip-link")?.addEventListener("click", (event) => {
+  event.preventDefault();
+  const content = document.getElementById("main-content");
+  content?.scrollIntoView();
+  content?.focus({ preventScroll: true });
+});
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>

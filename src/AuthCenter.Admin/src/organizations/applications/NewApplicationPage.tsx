@@ -1,10 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { apiRequest, ApiError } from "../../api/client";
 import type { ApplicationType, CreatedOrganizationApplication, OrganizationApplicationList, OrganizationApplicationSummary } from "../../api/types";
 import { Breadcrumbs } from "../../components/Breadcrumbs";
-import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Field } from "../../components/Field";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
@@ -13,8 +12,8 @@ import { type CreationAttempt, creationAttempt, mayHaveBeenCreated, NAME_RULE, n
 import { useMembershipLoss, useOrganization, useOrganizationChanges } from "../useOrganization";
 import { applicationKey, applicationsKey, applicationsUrl, describeApplicationError, limitReached, typeLabel } from "./applications";
 import { urlHelp, urlProblem } from "./connection";
-import { useApplicationList } from "./useApplications";
-import { useLeaveQuestion } from "./useLeaveQuestion";
+import { LeaveQuestion } from "./LeaveQuestion";
+import { useApplicationList, useGone } from "./useApplications";
 
 const TYPES: Record<ApplicationType, string> = {
   Web: "Tus páginas las genera un servidor que puede guardar un secreto, como ASP.NET, PHP o Node.js. Si tienes dudas, es la más segura.",
@@ -90,12 +89,7 @@ function NewApplicationForm({ home, applications, onSent, readAgain }: NewApplic
   const [problems, setProblems] = useState<{ name?: string | null; type?: string | null; url?: string | null }>({});
   const [failure, setFailure] = useState<ReactNode>(null);
   const [sending, setSending] = useState(false);
-  const { asking, stay, leave } = useLeaveQuestion(sending);
-  const gone = useRef(false);
-  useEffect(() => {
-    gone.current = false;
-    return () => { gone.current = true; };
-  }, []);
+  const gone = useGone();
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
@@ -219,10 +213,9 @@ function NewApplicationForm({ home, applications, onSent, readAgain }: NewApplic
       </Field>
       {failure || refusal ? <div className="alert alert--error panel-notice" role="alert">{failure || refusal}</div> : null}
       <div className="form-footer"><Link className="button button--secondary" to={home}>Cancelar</Link><button className="button" disabled={sending}>{sending ? "Creando…" : "Crear aplicación"}</button></div>
-      <ConfirmDialog
-        open={asking} title="¿Salir mientras se crea la aplicación?" confirmLabel="Salir" cancelLabel="Esperar" dangerous
+      <LeaveQuestion
+        active={sending} title="¿Salir mientras se crea la aplicación?" leaveLabel="Salir" stayLabel="Esperar"
         detail={type === "Browser" ? "Puede que se cree igualmente. Si es así, la verás en la lista." : "Puede que se cree igualmente, pero no verás su secreto: tendrías que cambiarlo por otro."}
-        onConfirm={leave} onCancel={stay}
       />
     </form>
   );

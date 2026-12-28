@@ -510,6 +510,168 @@ test("a saving whose answer was lost is not blamed on somebody else", async ({ p
   }
 });
 
+test("a saving that arrived is recognized when the application is read again", async ({ page }) => {
+  await page.clock.install();
+  const api = await open(page, new ApplicationsApi([browserShop()]), shopPath);
+  const access = section(page, "Nombre y quién entra");
+  const connection = section(page, "Direcciones");
+  const texts = { returns: "https://tienda.acme.com/callback\nhttps://tienda.acme.com/otra\n", sites: "https://Tienda.acme.com/\n" };
+  let lost = 2;
+  await page.route((url) => url.pathname.includes(shopId), async (route) => {
+    if (route.request().method() !== "PUT" || !lost) return route.fallback();
+    lost -= 1;
+    if (route.request().url().endsWith("/connection")) Object.assign(api.applications[0]!, { redirectUris: texts.returns.trim().split("\n"), connectionVersion: 11 });
+    else Object.assign(api.applications[0]!, { name: "Otra tienda", version: 5, connectionVersion: 10 });
+    return route.abort("connectionreset");
+  });
+  await page.getByLabel("Nombre de la aplicación").fill("Otra tienda ");
+  await page.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect(access.getByRole("alert")).toContainText("Revisa tu conexión");
+  await page.getByLabel("Direcciones de regreso").fill(texts.returns);
+  await page.getByLabel("Sitios que se conectan").fill(texts.sites);
+  await page.getByRole("button", { name: "Guardar direcciones" }).click();
+  await expect(connection.getByRole("alert")).toContainText("Revisa tu conexión");
+
+  // Back to the tab after a while.
+  const reads = api.reads.length;
+  await page.clock.fastForward("00:40");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+  await expect.poll(() => api.reads.length).toBeGreaterThan(reads);
+  await expect(heading(page, "Otra tienda")).toBeVisible();
+  await expect(page.getByText("Alguien cambió")).toHaveCount(0);
+
+  // It goes on from what is stored, with whatever else is written.
+  await page.getByLabel("Direcciones de regreso").pressSequentially("https://tienda.acme.com/tercera\n");
+  await expect(page.getByLabel("Direcciones de regreso")).toHaveValue(`${texts.returns}https://tienda.acme.com/tercera\n`);
+  for (const [name, form] of [["Guardar cambios", access], ["Guardar direcciones", connection]] as const) {
+    await page.getByRole("button", { name }).click();
+    await expect(form.getByRole("status")).toContainText("Guardado");
+  }
+  expect(api.applications[0]).toMatchObject({ name: "Otra tienda", redirectUris: ["https://tienda.acme.com/callback", "https://tienda.acme.com/otra", "https://tienda.acme.com/tercera"], allowedOrigins: ["https://tienda.acme.com"] });
+});
+
+test("whoever stopped administering is told why nothing was saved, even without changes", async ({ page }) => {
+  const api = await open(page, new ApplicationsApi([shop()]), shopPath);
+  await expect(page.getByRole("button", { name: "Guardar cambios" })).toBeVisible();
+  api.role = "Reader";
+  await page.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect(section(page, "Quién entra").getByRole("alert")).toContainText("Ya no administras esta empresa");
+});
+
+/** The answer of a request waits until it is released. */
+async function hold(page: Page, path: string): Promise<() => void> {
+  let release = () => undefined as void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route((url) => url.pathname.endsWith(path), async (route) => {
+    if (route.request().method() === "POST") await held;
+    return route.fallback();
+  });
+  return release;
+}
+
+test("asks before leaving while the secret is being changed", async ({ page }) => {
+  const api = await open(page, new ApplicationsApi([shop()]));
+  await page.getByRole("link", { name: /Tienda web/ }).click();
+  // Whoever leaves before, while the password is being checked, changes nothing.
+  const checked = await hold(page, "/reauth/password");
+  await page.getByRole("button", { name: "Cambiar el secreto" }).click();
+  await confirmIdentity(page, "Cambiar el secreto de Tienda web", "Cambiar el secreto");
+  await expect(page.getByRole("button", { name: "Verificando…" })).toBeVisible();
+  await page.goBack();
+  await expect(heading(page, "Acme")).toBeVisible();
+  const proved = page.waitForResponse((response) => response.url().endsWith("/reauth/password"));
+  checked();
+  await proved;
+  await page.waitForTimeout(300);
+  expect(api.changes).toEqual([]);
+
+  await page.getByRole("link", { name: /Tienda web/ }).click();
+  const release = await hold(page, "/rotate-secret");
+  const asked = page.waitForRequest((request) => request.url().endsWith("/rotate-secret"));
+  await page.getByRole("button", { name: "Cambiar el secreto" }).click();
+  await confirmIdentity(page, "Cambiar el secreto de Tienda web", "Cambiar el secreto");
+  await asked;
+  await page.goBack();
+  const question = page.getByRole("dialog", { name: "¿Salir mientras se cambia el secreto?" });
+  await expect(question).toContainText("quizá no veas el nuevo");
+  await expectAccessible(page);
+  await question.getByRole("button", { name: "Esperar" }).click();
+  await expect(page).toHaveURL(`/empresas/${acmeId}${shopPath}`);
+  release();
+  await expect(secretDialog(page, "Tienda web")).toContainText(secondSecret);
+  await expect(question).toHaveCount(0);
+});
+
+test("quick steps back leave the address of the page on screen", async ({ page }) => {
+  await open(page, new ApplicationsApi([shop()]));
+  await page.getByRole("link", { name: /Tienda web/ }).click();
+  const url = `/empresas/${acmeId}${shopPath}`;
+  await expect(page).toHaveURL(url);
+  await page.getByRole("button", { name: "Cambiar el secreto" }).click();
+  await confirmIdentity(page, "Cambiar el secreto de Tienda web", "Cambiar el secreto");
+  await expect(secretDialog(page, "Tienda web")).toContainText(secondSecret);
+  const question = page.getByRole("dialog", { name: "¿Salir sin guardar el secreto?" });
+  // The second one would leave the panel: the browser asks, and forgets the step that was bringing the page back.
+  for (let times = 0; times < 5; times += 1) {
+    await page.evaluate(() => { window.history.back(); setTimeout(() => window.history.back()); });
+    await question.getByRole("button", { name: "Volver al secreto" }).click();
+    await expect(page).toHaveURL(url);
+    await page.waitForTimeout(300);
+    await expect(page).toHaveURL(url);
+    await expect(secretDialog(page, "Tienda web")).toContainText(secondSecret);
+  }
+  await secretDialog(page, "Tienda web").getByRole("button", { name: "Ya guardé el secreto" }).click();
+  await page.goBack();
+  await expect(heading(page, "Acme")).toBeVisible();
+});
+
+test("the skip link does not open a way out of a creation", async ({ page }) => {
+  await open(page, new ApplicationsApi());
+  await page.getByRole("link", { name: "Nueva aplicación" }).click();
+  await page.getByRole("link", { name: "Saltar al contenido" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#main-content")).toBeFocused();
+  await expect(page).toHaveURL(`/empresas/${acmeId}/aplicaciones/nueva`);
+  await hold(page, "/applications");
+  await fillNew(page, "Tienda web", "Web con servidor", "https://tienda.acme.com");
+  await page.getByRole("button", { name: "Crear aplicación" }).click();
+  await page.goBack();
+  await expect(page.getByRole("dialog", { name: "¿Salir mientras se crea la aplicación?" })).toBeVisible();
+});
+
+test("an expired session goes to the sign-in without asking during a creation", async ({ page }) => {
+  const api = await open(page, new ApplicationsApi(), "/aplicaciones/nueva");
+  const questions: string[] = [];
+  page.on("dialog", async (question) => { questions.push(question.type()); await question.dismiss(); });
+  await fillNew(page, "Tienda web", "Web con servidor", "https://tienda.acme.com");
+  await page.route((url) => url.pathname.endsWith("/applications"), (route) => json(route, refusal("UNAUTHORIZED"), 401));
+  await page.getByRole("button", { name: "Crear aplicación" }).click();
+  await expect(page).toHaveURL(/\/login\?application=AUTHCENTER_ORGANIZATIONS/);
+  expect(questions).toEqual([]);
+  expect(api.logins).toBe(1);
+});
+
+test("an expired session does not take the secret away, and signing in is possible afterwards", async ({ page }) => {
+  await page.clock.install();
+  const api = await open(page, new ApplicationsApi([shop()]), shopPath);
+  await page.getByRole("button", { name: "Cambiar el secreto" }).click();
+  await confirmIdentity(page, "Cambiar el secreto de Tienda web", "Cambiar el secreto");
+  const dialog = secretDialog(page, "Tienda web");
+  await expect(dialog).toContainText(secondSecret);
+  const questions: string[] = [];
+  page.on("dialog", async (question) => { questions.push(question.type()); await question.dismiss(); });
+  await page.route((url) => url.pathname.startsWith("/api/organizations"), (route) => json(route, refusal("UNAUTHORIZED"), 401));
+  // Back from the place where it was saved.
+  await page.clock.fastForward("00:40");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+  await expect.poll(() => questions.length).toBeGreaterThan(0);
+  await expect(dialog).toContainText(secondSecret);
+  expect(api.logins).toBe(0);
+  await dialog.getByRole("button", { name: "Ya guardé el secreto" }).click();
+  await page.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect(page).toHaveURL(/\/login\?application=AUTHCENTER_ORGANIZATIONS/);
+});
+
 test("whoever knows of the first one may create another", async ({ page }) => {
   const api = await open(page, new ApplicationsApi(), "/aplicaciones/nueva");
   const names: string[] = [];
@@ -640,6 +802,12 @@ test("does not overwrite what another administrator changed", async ({ page }) =
   await expect(returns).toHaveValue("https://tienda.acme.com/mia");
   await expect(page.getByRole("button", { name: "Guardar direcciones" })).toBeDisabled();
   await expectAccessible(page);
+  // Spaces are not a change to protect: the name of the other administrator takes their place.
+  await page.getByLabel("Nombre de la aplicación").fill("Tienda web  ");
+  Object.assign(api.applications[0]!, { name: "Tienda suya", version: 5 });
+  await page.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect(page.getByLabel("Nombre de la aplicación")).toHaveValue("Tienda suya");
+  await expect(section(page, "Nombre y quién entra").getByRole("alert")).toContainText("Alguien cambió la aplicación mientras tanto");
   // The errors of what was written go with it.
   await connection.getByRole("button", { name: "Cargar lo actual" }).click();
   await returns.fill("tienda");
