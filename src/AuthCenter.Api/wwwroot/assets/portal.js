@@ -339,11 +339,22 @@ function renderProviders(providers, linkable) {
 function renderConsents(consents) {
   renderList("consents-list", consents, item => [
     item.clientDisplayName,
-    `${item.organizationName ?? item.applicationName} · ${item.scopes.join(", ")} · desde ${formatDate(item.grantedAt)}`
+    `${item.organizationName ? `${item.organizationName} · ${receivedData(item.scopes)}` : `${item.applicationName} · ${item.scopes.join(", ")}`} · desde ${formatDate(item.grantedAt)}`
   ], item => [item.organizationName
-    ? button("Salir de la aplicación", "danger", () => leaveApplication(item))
-    : button("Revocar", "danger", () => mutate(`/oauth/consents/${item.id}`, "DELETE", null, "Consentimiento revocado."))
+    ? leaveButton(item)
+    : button("Revocar", "danger", () => endConsent(item, "Consentimiento revocado."))
   ], "No has autorizado aplicaciones de terceros.");
+}
+
+function leaveButton(item) {
+  const node = button("Salir de la aplicación", "danger", () => leaveApplication(item));
+  node.setAttribute("aria-label", `Salir de la aplicación ${item.applicationName}`);
+  return node;
+}
+
+function receivedData(scopes) {
+  const data = [scopes.includes("profile") && "tu nombre", scopes.includes("email") && "tu correo"].filter(Boolean);
+  return data.length ? `Recibe ${data.join(" y ")}` : "No recibe tu nombre ni tu correo";
 }
 
 function renderAccount() {
@@ -445,7 +456,21 @@ async function revokeSession(item) {
 
 async function leaveApplication(item) {
   if (!window.confirm(`¿Salir de ${item.applicationName}? ${item.organizationName} dejará de verte en su lista. Conserva los datos que ya recibió.`)) return;
-  await mutate(`/oauth/consents/${item.id}`, "DELETE", null, `Saliste de ${item.applicationName}.`);
+  await endConsent(item, `Saliste de ${item.applicationName}.`);
+}
+
+async function endConsent(item, done) {
+  try {
+    await api(`/oauth/consents/${item.id}`, { method: "DELETE" });
+    status(message, done, "success");
+  } catch (error) {
+    status(message, errorText(error), "error");
+    // Ended in another tab: the list is out of date.
+    if (error.code !== "CONSENT_NOT_FOUND") return;
+  }
+  await refresh();
+  // The button went with its item.
+  if (document.activeElement === document.body) document.querySelector("#consents-title").focus();
 }
 
 document.querySelector("#revoke-all-sessions").addEventListener("click", async () => {
@@ -788,6 +813,7 @@ const errorMessages = {
   SETUP_NOT_INITIATED: "El código expiró. Vuelve a empezar.",
   MFA_ALREADY_ENABLED: "La verificación en dos pasos ya está activa.",
   PASSWORD_CHANGE_FAILED: "No se pudo cambiar la contraseña: revisa la contraseña actual y que la nueva no sea común ni contenga tu nombre o correo.",
+  CONSENT_NOT_FOUND: "Esa aplicación ya no está en tu lista.",
   EMAIL_TAKEN: "Ese correo ya está en uso por otra cuenta.",
   SAME_EMAIL: "Ese ya es el correo de tu cuenta.",
   INVALID_PASSWORD: "La contraseña no es correcta.",

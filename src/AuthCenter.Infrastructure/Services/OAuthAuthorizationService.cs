@@ -15,6 +15,7 @@ using AuthCenter.Infrastructure.Persistence;
 using AuthCenter.Infrastructure.Services.Organizations;
 using AuthCenter.Infrastructure.Settings;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -696,9 +697,10 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         {
             await _db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException exception) when (_db.Database.CurrentTransaction is null || exception.InnerException is SqlException { Number: 2601 or 2627 })
         {
-            // A concurrent authorization for the same session and client recorded it first.
+            // A concurrent authorization for the same session and client recorded it first. Any other fault
+            // may have ended the transaction, if there is one: it is for whoever repeats the whole of it.
             _db.Entry(participation).State = EntityState.Detached;
         }
     }
@@ -828,7 +830,9 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
     {
         var grants = await _db.OAuthConsentGrants
             .AsNoTracking()
-            .Where(item => item.UserId == userId && item.OAuthClient.IsActive && item.OAuthClient.ApplicationSystem.IsActive)
+            .Where(item => item.UserId == userId && item.OAuthClient.IsActive &&
+                // Whoever is in an organization's application can leave it, also while it is off.
+                (item.OAuthClient.ApplicationSystem.IsActive || item.OAuthClient.ApplicationSystem.OrganizationId != null))
             .OrderByDescending(item => item.UpdatedAt)
             .Select(item => new
             {

@@ -232,8 +232,12 @@ test("somebody leaves from the portal and is asked again", async ({ page, playwr
   await page.goto("/portal#consents");
   const external = page.locator("#consents-list .item", { hasText: app.name });
   const internal = page.locator("#consents-list .item", { hasText: "Cliente E2E" });
-  await expect(external).toContainText(app.organization);
+  await expect(page.locator("#consents .muted").first()).toHaveText("Las aplicaciones a las que diste permiso para usar tu cuenta. Si se lo quitas, dejan de tener tu sesión y te lo volverán a pedir.");
+  await expect(external.locator(".detail")).toContainText(`${app.organization} · Recibe tu nombre y tu correo · desde `);
   await expect(external.getByRole("button")).toHaveText(["Salir de la aplicación"]);
+  // Which one it leaves, for whoever goes from button to button.
+  await expect(external.getByRole("button")).toHaveAccessibleName(`Salir de la aplicación ${app.name}`);
+  await expect(internal.locator(".detail")).toHaveText(/^Aplicación \w+ · email, openid, profile · desde /);
   await expect(internal.getByRole("button")).toHaveText(["Revocar"]);
   await expectAccessible(page);
 
@@ -249,12 +253,14 @@ test("somebody leaves from the portal and is asked again", async ({ page, playwr
   await external.getByRole("button", { name: "Salir de la aplicación" }).click();
   await expect(statusOf(page)).toHaveText(`Saliste de ${app.name}.`);
   await expect(external).toHaveCount(0);
+  await expect(page.locator("#consents-title")).toBeFocused();
   await expect(page.locator("#applications-list")).not.toContainText(app.name);
   await expectAccessible(page);
 
   // An application of AuthCenter's own is revoked as always, without a question, and they stay in it.
   await internal.getByRole("button", { name: "Revocar" }).click();
   await expect(statusOf(page)).toHaveText("Consentimiento revocado.");
+  await expect(page.locator("#consents-title")).toBeFocused();
   await expect(page.locator("#applications-list")).toContainText(own.code);
 
   // Their session goes on, and the application they left has to ask them again.
@@ -262,6 +268,38 @@ test("somebody leaves from the portal and is asked again", async ({ page, playwr
   await expect(title(page, app.name)).toBeVisible();
   await page.getByRole("button", { name: "Aceptar y entrar" }).click();
   expect((await answerOf(page, app)).get("code")).toBeTruthy();
+});
+
+test("the portal says what each application gets, and that one was already left in another tab", async ({ page, playwright, request }) => {
+  const person = await createPerson(request, token);
+  const apps = [];
+  for (const [scope, gets] of [["openid", "No recibe tu nombre ni tu correo"], ["openid+profile", "Recibe tu nombre"], ["openid+email", "Recibe tu correo"]]) {
+    const app = await createExternalApplication(playwright, token);
+    const url = authorizeUrl(app).replace("openid+profile+email", scope);
+    if (apps.length) await page.goto(url);
+    else await signInWithPassword(page, person, url);
+    await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+    await answerOf(page, app);
+    apps.push({ ...app, gets });
+  }
+  const item = (tab, app) => tab.locator("#consents-list .item", { hasText: app.name });
+  const leave = async (tab, app) => {
+    tab.once("dialog", dialog => dialog.accept());
+    await item(tab, app).getByRole("button", { name: "Salir de la aplicación" }).click();
+  };
+
+  await page.goto("/portal#consents");
+  for (const app of apps) await expect(item(page, app).locator(".detail")).toContainText(`${app.organization} · ${app.gets} · desde `);
+  const another = await page.context().newPage();
+  await another.goto("/portal#consents");
+  await leave(another, apps[0]);
+  await expect(statusOf(another)).toHaveText(`Saliste de ${apps[0].name}.`);
+
+  await leave(page, apps[0]);
+  await expect(statusOf(page)).toHaveText("Esa aplicación ya no está en tu lista.");
+  await expect(item(page, apps[0])).toHaveCount(0);
+  await expect(item(page, apps[1])).toBeVisible();
+  await expect(page.locator("#consents-title")).toBeFocused();
 });
 
 test("the console and an internal application keep their sign-in", async ({ page, request }) => {

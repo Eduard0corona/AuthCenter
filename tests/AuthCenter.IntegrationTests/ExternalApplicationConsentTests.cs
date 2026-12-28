@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
@@ -17,8 +18,12 @@ using AuthCenter.Infrastructure.Services;
 using AuthCenter.Infrastructure.Services.Organizations;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using static AuthCenter.IntegrationTests.ExternalApplicationTestData;
@@ -772,23 +777,51 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
             await InDatabaseAsync(On, db => db.AuditLogs.Where(item => item.UserId == person.Id && item.OrganizationId == organization).OrderBy(item => item.CreatedAt).Select(item => item.Action).ToArrayAsync()));
     }
 
-    /// <summary>The portal does not list it meanwhile, as before; whoever had it open may still leave.</summary>
-    [Fact]
-    public async Task Leaving_WorksWhileTheOrganizationIsSuspended()
+    /// <summary>Nobody has to wait for the organization to come back to stop being in its application.</summary>
+    [Theory]
+    [InlineData("application-off")]
+    [InlineData("organization-suspended")]
+    [InlineData("organization-closed")]
+    public async Task Leaving_IsPossibleWhileTheApplicationIsOff(string situation)
     {
         var app = await RegisterExternalAsync(On);
         var person = await CreatePersonAsync(On);
         using var browser = await SignedInElsewhereAsync(person);
         await EnterAndExchangeAsync(browser, app);
-        var grant = await GrantAsync(browser, app);
-        await ChangeStatusAsync(app, OrganizationStatusChange.Suspension);
-        Assert.Equal(0, (await DataAsync(await browser.GetAsync("/oauth/consents"))).GetArrayLength());
+        await SwitchAsync(on: false);
 
-        await LeaveAsync(browser, grant);
+        await LeaveAsync(browser, await GrantAsync(browser, app));
 
-        await ChangeStatusAsync(app, OrganizationStatusChange.Reactivation);
         Assert.Equal(0, await PeopleAsync(app));
-        Assert.StartsWith("/login?interaction_id=", await AuthorizeAsync(browser, app));
+        Assert.Empty(await GrantsAsync(browser));
+        await SwitchAsync(on: true);
+        Assert.True((await DetailsAsync(browser, InteractionId(await AuthorizeAsync(browser, app)))).GetProperty("external").GetProperty("isFirstEntry").GetBoolean());
+
+        Task SwitchAsync(bool on) => situation switch
+        {
+            "application-off" => SetActiveAsync(app, on),
+            "organization-suspended" => ChangeStatusAsync(app, on ? OrganizationStatusChange.Reactivation : OrganizationStatusChange.Suspension),
+            _ => ChangeStatusAsync(app, on ? OrganizationStatusChange.Reopening : OrganizationStatusChange.Closure)
+        };
+    }
+
+    [Fact]
+    public async Task AnInternalApplicationThatIsOff_IsNotListed()
+    {
+        var app = await CreateInternalClientAsync(On, autoConsent: false);
+        var person = await CreatePersonAsync(On);
+        await GiveAccessAsync(person, app);
+        using var browser = await SignedInElsewhereAsync(person);
+        Assert.NotEmpty((await AnswerAsync(await CompleteAsync(browser, InteractionId(await AuthorizeAsync(browser, app)))))["code"].ToString());
+        Assert.Single(await GrantsAsync(browser));
+
+        await InDatabaseAsync(On, async db =>
+        {
+            (await db.ApplicationSystems.SingleAsync(item => item.Id == app.Id)).IsActive = false;
+            return await db.SaveChangesAsync();
+        });
+
+        Assert.Empty(await GrantsAsync(browser));
     }
 
     [Fact]
@@ -851,6 +884,52 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
             async Task<Dictionary<string, StringValues>> SignInAsync() => interaction is null
                 ? Answer(await AuthorizeAsync(browser, app))
                 : await AnswerAsync(await CompleteAsync(browser, interaction, personId: person.Id));
+        }
+    }
+
+    /// <summary>
+    /// The last thing written with a code is which session it came from. A database that fails there takes
+    /// the transaction with it, so the whole sign-in is repeated; another tab that wrote it first does not matter.
+    /// </summary>
+    [RelationalFact]
+    public async Task ASignIn_SurvivesAFaultOrAnotherTab_WhereItsSessionIsRecorded()
+    {
+        var fault = new SessionClientFault();
+        using var host = hosts.SqlServer.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<AuthCenterDbContext>(options => options.AddInterceptors(fault))));
+        var app = await RegisterExternalAsync(host);
+        foreach (var next in new Func<DbCommand, Task>[] { LoseTheTransactionAsync, RecordItFirstAsync })
+        {
+            var person = await CreatePersonAsync(host);
+            using var browser = await SignedInAsync(person, app);
+            var interaction = InteractionId(await AuthorizeAsync(browser, app));
+            fault.Next = next;
+
+            Assert.Equal("code", await OutcomeAsync(await CompleteAsync(browser, interaction)));
+
+            Assert.Null(fault.Next);
+            Assert.Equal((1, 1), await InDatabaseAsync(host, async db => (
+                await db.OAuthAuthorizationCodes.CountAsync(item => item.UserId == person.Id), await db.SingleSignOnSessionClients.CountAsync(item => item.UserId == person.Id))));
+        }
+
+        // As the victim of a deadlock: the server has already undone everything.
+        static async Task LoseTheTransactionAsync(DbCommand command)
+        {
+            await using var rollback = command.Connection!.CreateCommand();
+            (rollback.Transaction, rollback.CommandText) = (command.Transaction, "ROLLBACK");
+            await rollback.ExecuteNonQueryAsync();
+            throw new TimeoutException("A transient fault.");
+        }
+
+        async Task RecordItFirstAsync(DbCommand command)
+        {
+            await using var otherTab = new SqlConnection(host.Services.GetRequiredService<IConfiguration>().GetConnectionString("DefaultConnection"));
+            await otherTab.OpenAsync();
+            await using var same = otherTab.CreateCommand();
+            same.CommandText = command.CommandText;
+            foreach (DbParameter parameter in command.Parameters)
+                same.Parameters.Add(((ICloneable)parameter).Clone());
+            await same.ExecuteNonQueryAsync();
         }
     }
 
@@ -1057,6 +1136,14 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
         return await db.SaveChangesAsync();
     });
 
+    /// <summary>What its organization does from the panel.</summary>
+    private static async Task SetActiveAsync(ExternalApp app, bool active)
+    {
+        var access = await OrganizationOfAsync(app, organization => new OrganizationAccess(organization.Id, organization.CreatedByUserId, OrganizationMemberRole.Administrator));
+        await using var scope = app.Host.Services.CreateAsyncScope();
+        Assert.True((await scope.ServiceProvider.GetRequiredService<IOrganizationApplicationService>().SetActiveAsync(access, app.Id, active)).IsSuccess);
+    }
+
     private static async Task ChangeStatusAsync(ExternalApp app, OrganizationStatusChange change)
     {
         var organization = await OrganizationOfAsync(app, item => item.Id);
@@ -1101,5 +1188,22 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
         Assert.False(await InDatabaseAsync(app.Host, db => db.UserRoles.AnyAsync(item => item.UserId == person.Id)));
         Assert.False(await InDatabaseAsync(app.Host, db => db.AuditLogs.AnyAsync(item => item.UserId == person.Id && item.OrganizationId != null)));
         Assert.Empty(await ConsentedScopesAsync(person, app));
+    }
+
+    /// <summary>Does something once, right before a session's client is recorded.</summary>
+    private sealed class SessionClientFault : DbCommandInterceptor
+    {
+        public Func<DbCommand, Task>? Next { get; set; }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (Next is { } next && command.CommandText.Contains("INSERT INTO [SingleSignOnSessionClients]", StringComparison.Ordinal))
+            {
+                Next = null;
+                await next(command);
+            }
+            return result;
+        }
     }
 }
