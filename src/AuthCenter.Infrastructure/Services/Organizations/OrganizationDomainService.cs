@@ -22,7 +22,6 @@ public sealed class OrganizationDomainService(
     IOptions<OrganizationSettings> options) : IOrganizationDomainService
 {
     private const string TokenCharacters = "abcdefghijklmnopqrstuvwxyz234567";
-    private static readonly TimeSpan CheckInterval = TimeSpan.FromDays(7);
 
     private static readonly (string Code, string Message) NotFound = ("DOMAIN_NOT_FOUND", "Domain not found in this organization.");
 
@@ -93,7 +92,7 @@ public sealed class OrganizationDomainService(
             }
             domain.FailedChecks = 0;
             domain.AnsweredAt = now;
-            domain.NextCheckAt = now + CheckInterval;
+            domain.NextCheckAt = now + OrganizationDomains.CheckInterval;
             Audit("ORGANIZATION_DOMAIN_VERIFIED", access, domain, new { domain.Name, from = from.ToString() });
             await db.SaveChangesAsync(ct);
             return OperationResult<OrganizationDomainDto>.Success(ToDto(domain));
@@ -106,7 +105,7 @@ public sealed class OrganizationDomainService(
         {
             if (await DomainsOf(access).SingleOrDefaultAsync(domain => domain.Id == domainId, ct) is not { } domain)
                 return Failure(NotFound.Code, NotFound.Message);
-            if (await ApplicationsThatNeedAsync(domain, ct) is { Count: > 0 } applications)
+            if (await OrganizationDomains.ApplicationsThatNeedAsync(db, domain, ct) is { Count: > 0 } applications)
                 return Failure("DOMAIN_IN_USE", $"Applications in production need this domain: {string.Join(", ", applications)}.");
 
             db.OrganizationDomains.Remove(domain);
@@ -132,28 +131,6 @@ public sealed class OrganizationDomainService(
         return db.OrganizationDomains.AnyAsync(domain =>
             domain.Organization.Status == OrganizationStatus.Suspended && domain.VerifiedAt != null &&
             (itAndThoseAbove.Contains(domain.Name) || domain.Name.EndsWith(below)), ct);
-    }
-
-    /// <summary>
-    /// The names of the applications in production with an address in this domain and in no other
-    /// verified one. Those that are off count, because they can be turned on; and so does a domain that
-    /// was lost, because it is the one to recover.
-    /// </summary>
-    private async Task<List<string>> ApplicationsThatNeedAsync(OrganizationDomain domain, CancellationToken ct)
-    {
-        // It never let anything into production.
-        if (domain.State == OrganizationDomainState.Pending)
-            return [];
-        var others = (await OrganizationDomains.VerifiedAsync(db, domain.OrganizationId, ct)).Where(name => name != domain.Name).ToList();
-        var clients = await db.OAuthClients.AsNoTracking().Include(client => client.ApplicationSystem).ThenInclude(application => application.BrandingSettings)
-            .Where(client => client.ApplicationSystem.OrganizationId == domain.OrganizationId)
-            .OrderBy(client => client.ApplicationSystem.Name)
-            .ToListAsync(ct);
-        return clients
-            .Where(client => !ExternalApplications.IsInTesting(client.ApplicationSystem) && ProductionRules.Addresses(client, client.ApplicationSystem.BrandingSettings)
-                .Any(address => ProductionRules.DomainOf(address, [domain.Name]) is not null && ProductionRules.DomainOf(address, others) is null))
-            .Select(client => client.ApplicationSystem.Name)
-            .ToList();
     }
 
     private void Audit(string action, OrganizationAccess access, OrganizationDomain domain, object metadata) =>

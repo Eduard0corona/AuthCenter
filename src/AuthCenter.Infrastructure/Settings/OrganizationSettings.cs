@@ -15,7 +15,7 @@ public sealed class OrganizationSettings
     public string? TermsUrl { get; set; }
     public string? DataProcessingUrl { get; set; }
 
-    /// <summary>Who runs AuthCenter: hears of the applications of organizations that go to production.</summary>
+    /// <summary>Who runs AuthCenter: hears of the applications of organizations that go to production and of the domains that stop being proven.</summary>
     public string? AdministratorEmail { get; set; }
 
     /// <summary>How many organizations one person may create.</summary>

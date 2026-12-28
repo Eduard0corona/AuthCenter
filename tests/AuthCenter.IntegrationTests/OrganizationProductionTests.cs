@@ -1,4 +1,3 @@
-using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Reflection;
@@ -14,7 +13,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -622,21 +620,6 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
         Assert.Null(lost.Next);
         Assert.Single(await AuditedAsync(panel), Promoted);
         Assert.Single(await MailsAsync(panel));
-    }
-
-    /// <summary>Loses the answer to one commit, after it was made.</summary>
-    private sealed class LostCommit : DbTransactionInterceptor
-    {
-        public Func<DbContext, bool>? Next { get; set; }
-
-        public override Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
-        {
-            if (Next is null || !Next(eventData.Context!))
-                return Task.CompletedTask;
-            Next = null;
-            // One of the faults after which EF Core tries again.
-            throw new TimeoutException("The answer to the commit was lost.");
-        }
     }
 
     // --- Requests ------------------------------------------------------------------------------
