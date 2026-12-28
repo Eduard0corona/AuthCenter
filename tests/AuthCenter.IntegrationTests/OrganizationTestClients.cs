@@ -7,6 +7,7 @@ using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -107,6 +108,8 @@ internal static class OrganizationTestClients
             await db.SaveChangesAsync();
         }
         var user = await db.Users.SingleAsync(item => item.Id == person.Id);
+        // As the hosted login does: nothing else signs in to the application of an organization.
+        scope.ServiceProvider.GetRequiredService<SignInChannel>().IsHostedLogin = true;
         var issued = await scope.ServiceProvider.GetRequiredService<IAuthenticationSessionIssuer>().IssueAsync(user, applicationId, applicationCode, null, null);
         Assert.True(issued.IsSuccess, issued.ErrorCode);
         return issued.Data!;

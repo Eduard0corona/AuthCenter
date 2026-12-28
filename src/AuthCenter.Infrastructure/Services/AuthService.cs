@@ -3,11 +3,13 @@ using AuthCenter.Application.Interfaces;
 using AuthCenter.Application.Models;
 using AuthCenter.Contracts.Requests.Auth;
 using AuthCenter.Contracts.Responses.Auth;
+using AuthCenter.Domain.Common;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
 using AuthCenter.Infrastructure.Security;
+using AuthCenter.Infrastructure.Services.Organizations;
 using AuthCenter.Infrastructure.Settings;
 using Microsoft.AspNetCore.Identity;
 using System.Security.Cryptography;
@@ -45,6 +47,8 @@ public class AuthService : IAuthService
     private readonly IAuthenticationRiskService _authenticationRisk;
     private readonly IApplicationJoinService _joins;
     private readonly OrganizationSettings _organizations;
+    private readonly ExternalApplicationEntry _entry;
+    private readonly SignInChannel _channel;
 
     public AuthService(
         UserManager<ApplicationUser> userManager,
@@ -71,7 +75,9 @@ public class AuthService : IAuthService
         IAccessPolicyService accessPolicies,
         IAuthenticationRiskService authenticationRisk,
         IApplicationJoinService joins,
-        IOptions<OrganizationSettings> organizations)
+        IOptions<OrganizationSettings> organizations,
+        ExternalApplicationEntry entry,
+        SignInChannel channel)
     {
         _userManager = userManager;
         _signInManager = signInManager;
@@ -98,6 +104,8 @@ public class AuthService : IAuthService
         _authenticationRisk = authenticationRisk;
         _joins = joins;
         _organizations = organizations.Value;
+        _entry = entry;
+        _channel = channel;
     }
 
     public async Task<OperationResult<AuthResponse>> RegisterAsync(RegisterRequest request, string? ipAddress, string? userAgent, CancellationToken ct = default)
@@ -116,10 +124,12 @@ public class AuthService : IAuthService
         if (!settings.AllowPasswordLogin)
             return OperationResult<AuthResponse>.Failure("PASSWORD_LOGIN_DISABLED", "Password login is not allowed for this application.");
 
-        if (settings.RegistrationMode is ApplicationRegistrationMode.Closed or ApplicationRegistrationMode.InviteOnly || _organizations.ClosesRegistration(appSystem.Code))
+        var isExternal = appSystem.OrganizationId is not null;
+        if (settings.RegistrationMode is ApplicationRegistrationMode.Closed or ApplicationRegistrationMode.InviteOnly || _organizations.ClosesRegistration(appSystem.Code) ||
+            (isExternal && (!_channel.IsHostedLogin || settings.RegistrationMode != ApplicationRegistrationMode.Open)))
             return OperationResult<AuthResponse>.Failure("REGISTRATION_CLOSED", "Self-registration is not allowed for this application.");
 
-        if (!IsEmailDomainAllowed(request.Email, settings.AllowedEmailDomains))
+        if (!EmailDomains.IsAllowed(request.Email, settings.AllowedEmailDomains))
             return OperationResult<AuthResponse>.Failure("EMAIL_DOMAIN_NOT_ALLOWED", "Email domain is not allowed for this application.");
 
         var existing = await _userManager.FindByEmailAsync(request.Email);
@@ -164,10 +174,14 @@ public class AuthService : IAuthService
                 return (Failure: OperationResult<AuthResponse>.Failure(code, string.Join("; ", errors), errors), User: (ApplicationUser?)null);
             }
 
-            var accessIsActive = settings.RegistrationMode == ApplicationRegistrationMode.Open;
-            await _userAccessService.GrantAccessAsync(user.Id, appSystem.Id, accessIsActive, ct);
+            // An organization's application gets the person when they accept, at consent.
+            if (!isExternal)
+            {
+                var accessIsActive = settings.RegistrationMode == ApplicationRegistrationMode.Open;
+                await _userAccessService.GrantAccessAsync(user.Id, appSystem.Id, accessIsActive, ct);
+            }
 
-            if (settings.DefaultRoleId.HasValue)
+            if (!isExternal && settings.DefaultRoleId.HasValue)
             {
                 var role = await _db.Roles.FindAsync([settings.DefaultRoleId.Value], ct);
                 if (role?.Name is not null)
@@ -193,7 +207,8 @@ public class AuthService : IAuthService
         var registered = created.User!;
         await _auditService.LogAsync("USER_REGISTERED", registered.Id, appSystem.Code, nameof(ApplicationUser), registered.Id.ToString(), ipAddress, userAgent, ct: ct);
 
-        if (settings.RequireEmailConfirmation)
+        // An organization would take the address for proven, whatever its settings say.
+        if (settings.RequireEmailConfirmation || isExternal)
             return OperationResult<AuthResponse>.Failure("EMAIL_CONFIRMATION_REQUIRED", "Please confirm your email before signing in.");
         if (settings.RegistrationMode == ApplicationRegistrationMode.ApprovalRequired)
             return OperationResult<AuthResponse>.Failure("APPROVAL_REQUIRED", "Your registration is pending approval.");
@@ -413,7 +428,12 @@ public class AuthService : IAuthService
         if (settings is null || !isProviderAllowed(settings))
             return OperationResult<AuthResponse>.Failure(providerDisabledCode, providerDisabledMessage);
 
-        if (!IsEmailDomainAllowed(payload.Email, settings.AllowedEmailDomains))
+        // Only the JSON API signs in with a provider's token, and it opens no organization's
+        // application. Before looking for the account, so that nothing tells whether there is one.
+        if (appSystem.OrganizationId is not null)
+            return OperationResult<AuthResponse>.Failure("ACCESS_DENIED", "You do not have access to this application.");
+
+        if (!EmailDomains.IsAllowed(payload.Email, settings.AllowedEmailDomains))
             return OperationResult<AuthResponse>.Failure("EMAIL_DOMAIN_NOT_ALLOWED", "Email domain is not allowed for this application.");
 
         var now = _dateTimeProvider.UtcNow;
@@ -434,7 +454,7 @@ public class AuthService : IAuthService
         // An address the provider does not vouch for (a Microsoft tenant sets it freely) proves no
         // domain. A linked account may still prove it with its own confirmed address.
         if (!string.IsNullOrWhiteSpace(settings.AllowedEmailDomains) && !payload.EmailVerified &&
-            !(user is { EmailConfirmed: true, Email: { } confirmedEmail } && IsEmailDomainAllowed(confirmedEmail, settings.AllowedEmailDomains)))
+            !(user is { EmailConfirmed: true, Email: { } confirmedEmail } && EmailDomains.IsAllowed(confirmedEmail, settings.AllowedEmailDomains)))
         {
             return OperationResult<AuthResponse>.Failure("EMAIL_DOMAIN_NOT_ALLOWED", "Email domain is not allowed for this application.");
         }
@@ -807,6 +827,8 @@ public class AuthService : IAuthService
         var join = await _joins.CheckAsync(user, appSystem, authentication, ct);
         if (join.IsAdmitted)
             return null;
+        if (join.NeedsConfirmedEmail)
+            return OperationResult<AuthResponse>.Failure("EMAIL_NOT_CONFIRMED", "Please confirm your email before signing in.");
         if (join.JoinToken is not { } token)
             return OperationResult<AuthResponse>.Failure("ACCESS_DENIED", "You do not have access to this application.");
         // Whoever gets here proved the account, also through the API, which answers with a denial.
@@ -928,7 +950,8 @@ public class AuthService : IAuthService
         if (!storedToken.User.IsActive)
             return OperationResult<AuthResponse>.Failure("USER_INACTIVE", "User account is inactive.");
 
-        var hasAccess = await _userAccessService.HasActiveAccessAsync(storedToken.UserId, appSystem.Id, ct);
+        // An organization's application has its tokens from its OAuth client, never from here.
+        var hasAccess = appSystem.OrganizationId is null && await _userAccessService.HasActiveAccessAsync(storedToken.UserId, appSystem.Id, ct);
         if (!hasAccess)
             return OperationResult<AuthResponse>.Failure("ACCESS_DENIED", "You do not have access to this application.");
 
@@ -1138,7 +1161,11 @@ public class AuthService : IAuthService
         }
 
         // The link may also end in the offer to join. That one is made, and audited, when it is opened.
-        if (await _joins.CheckAsync(user, appSystem, AuthenticationContext.OneTimeLink, ct) is { IsAdmitted: false, JoinToken: null })
+        // Asking for it is not signing in: the hosted login does it here, also for an organization's application.
+        var mayEnter = appSystem.OrganizationId is null
+            ? await _joins.CheckAsync(user, appSystem, AuthenticationContext.OneTimeLink, ct) is not { IsAdmitted: false, JoinToken: null }
+            : await _userAccessService.HasActiveAccessAsync(user.Id, appSystem.Id, ct) || (await _entry.CheckAsync(user.Id, appSystem.Id, ct)).AllowsSignIn();
+        if (!mayEnter)
         {
             await _auditService.LogAsync("MAGIC_LINK_NOOP", user.Id, request.ApplicationCode, null, null, ipAddress, null, new { reason = "NoAccess" }, ct);
             return OperationResult.Success();
@@ -1445,22 +1472,5 @@ public class AuthService : IAuthService
             return null;
 
         return userAgent.Length <= 100 ? userAgent : userAgent[..100];
-    }
-
-    private static bool IsEmailDomainAllowed(string email, string? allowedEmailDomains)
-    {
-        if (string.IsNullOrWhiteSpace(allowedEmailDomains))
-            return true;
-
-        var at = email.LastIndexOf('@');
-        if (at < 0 || at == email.Length - 1)
-            return false;
-
-        var domain = email[(at + 1)..].Trim().ToLowerInvariant();
-        var allowed = allowedEmailDomains
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(d => d.TrimStart('@').ToLowerInvariant());
-
-        return allowed.Contains(domain);
     }
 }

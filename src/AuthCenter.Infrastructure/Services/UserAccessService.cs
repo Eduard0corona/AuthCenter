@@ -8,6 +8,7 @@ using AuthCenter.Contracts.Requests.Common;
 using AuthCenter.Contracts.Requests.Users;
 using AuthCenter.Contracts.Responses;
 using AuthCenter.Contracts.Responses.Users;
+using AuthCenter.Domain.Common;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
@@ -240,7 +241,7 @@ public class UserAccessService : IUserAccessService
         if (app is null || !app.IsActive)
             return OperationResult<UserDto>.Failure("APP_NOT_FOUND", "Application not found or inactive.");
 
-        if (!IsEmailDomainAllowed(request.Email, app.RegistrationSettings?.AllowedEmailDomains))
+        if (!EmailDomains.IsAllowed(request.Email, app.RegistrationSettings?.AllowedEmailDomains))
             return OperationResult<UserDto>.Failure("EMAIL_DOMAIN_NOT_ALLOWED", "Email domain is not allowed for this application.");
         var requestedRoles = await _db.Roles.Where(role => request.RoleIds.Contains(role.Id)).ToListAsync(ct);
         if (requestedRoles.Count != request.RoleIds.Distinct().Count())
@@ -1042,22 +1043,5 @@ public class UserAccessService : IUserAccessService
         }
 
         return OperationResult.Success();
-    }
-
-    private static bool IsEmailDomainAllowed(string email, string? allowedEmailDomains)
-    {
-        if (string.IsNullOrWhiteSpace(allowedEmailDomains))
-            return true;
-
-        var at = email.LastIndexOf('@');
-        if (at < 0 || at == email.Length - 1)
-            return false;
-
-        var domain = email[(at + 1)..].Trim().ToLowerInvariant();
-        var allowed = allowedEmailDomains
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(d => d.TrimStart('@').ToLowerInvariant());
-
-        return allowed.Contains(domain);
     }
 }

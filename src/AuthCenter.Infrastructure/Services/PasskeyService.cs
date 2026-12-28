@@ -203,6 +203,8 @@ public sealed class PasskeyService : IPasskeyService
         var user = assertion.User;
         var app = await _db.ApplicationSystems.AsNoTracking().FirstOrDefaultAsync(item => item.Id == appId && item.IsActive, ct);
         var join = !user.IsActive || app is null ? null : await _joins.CheckAsync(user, app, AuthenticationContext.Passkey, ct);
+        if (join is { NeedsConfirmedEmail: true })
+            return OperationResult<AuthResponse>.Failure("EMAIL_NOT_CONFIRMED", "Please confirm your email before signing in.");
         if (app is null || join is null or { IsAdmitted: false, JoinToken: null })
             return OperationResult<AuthResponse>.Failure("ACCESS_DENIED", "User or application access is inactive.");
         var signals = await _authenticationRisk.AssessAndRecordAsync(user.Id, ipAddress, userAgent, ct: ct);

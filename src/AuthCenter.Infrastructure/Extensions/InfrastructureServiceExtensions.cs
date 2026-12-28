@@ -156,6 +156,7 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<ISingleSignOnSessionService, SingleSignOnSessionService>();
         services.AddScoped<IEndSessionService, EndSessionService>();
         services.AddScoped<IApiResourceService, ApiResourceService>();
+        services.AddScoped<SignInChannel>();
         services.AddScoped<IApplicationJoinService, ApplicationJoinService>();
         services.AddScoped<IAuthenticationSessionIssuer, AuthenticationSessionIssuer>();
         services.AddScoped<IAuditService, AuditService>();
@@ -194,6 +195,7 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<IOrganizationAccessService, Services.Organizations.OrganizationAccessService>();
         services.AddScoped<IOrganizationService, Services.Organizations.OrganizationService>();
         services.AddScoped<IOrganizationApplicationService, Services.Organizations.OrganizationApplicationService>();
+        services.AddScoped<Services.Organizations.ExternalApplicationEntry>();
         services.AddScoped<Services.Organizations.OrganizationStatusChanges>();
         services.AddScoped<IOrganizationAdministrationService, Services.Organizations.OrganizationAdministrationService>();
         services.AddScoped<IPasskeyService, PasskeyService>();
