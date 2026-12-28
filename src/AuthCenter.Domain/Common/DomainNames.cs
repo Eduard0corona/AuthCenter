@@ -12,14 +12,22 @@ public static partial class DomainNames
     /// <summary>With <see cref="RecordPrefix"/> before it, it fits in the 253 characters of the DNS.</summary>
     public const int MaxLength = 240;
 
+    /// <summary>
+    /// How much is read, which costs the square of the Unicode labels in it. More than <see cref="MaxLength"/>,
+    /// because what browsers leave out, or join in one character, makes a name longer than what it gives.
+    /// </summary>
+    private const int MaxTypedLength = 1000;
+
     private static readonly IdnMapping Idn = new();
 
     /// <summary>The name as browsers send it, or null if it is not a domain that a company can prove.</summary>
     public static string? Normalize(string? value)
     {
         var name = value?.Trim();
+        if (string.IsNullOrEmpty(name) || name.Length > MaxTypedLength)
+            return null;
         // The rest of an address, which its host would leave out.
-        if (string.IsNullOrEmpty(name) || name.IndexOfAny(['/', '\\', '?', '#', '@', ':', '%']) >= 0)
+        if (name.IndexOfAny(['/', '\\', '?', '#', '@', ':', '%']) >= 0)
             return null;
         var address = $"https://{name}";
         if (!WebAddresses.IsWellFormed(address))

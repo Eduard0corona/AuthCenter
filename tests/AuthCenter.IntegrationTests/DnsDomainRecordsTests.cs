@@ -130,13 +130,57 @@ public sealed class DnsDomainRecordsTests
         }
     }
 
+    /// <summary>The first that says yes or no decides: a server that is down must not turn a "no" into silence.</summary>
     [Fact]
-    public async Task AServerThatDoesNotAnswer_LeavesItsPlaceToTheNext()
+    public async Task TheFirstThatSaysNo_Decides()
     {
-        using var silent = new FakeDns { Answer = _ => null };
-        using var dns = new FakeDns { Answer = query => FakeDns.Reply(query, FakeDns.Txt(Value)) };
+        foreach (var no in new Func<byte[], byte[]>[] { query => FakeDns.Reply(query, FakeDns.NxDomain), query => FakeDns.Reply(query), query => FakeDns.Reply(query, FakeDns.Txt("another value")) })
+        {
+            using var first = new FakeDns { Answer = no };
+            using var silent = new FakeDns { Answer = _ => null };
+            var watch = Stopwatch.StartNew();
 
-        Assert.Equal(DomainRecordResult.Found, await Records(silent.Address, dns.Address).FindTxtAsync(Name, Value));
+            Assert.Equal(DomainRecordResult.Missing, await Records(first.Address, silent.Address).FindTxtAsync(Name, Value));
+
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"{watch.Elapsed}");
+            Assert.Empty(silent.Asked);
+        }
+    }
+
+    [Fact]
+    public async Task WithoutAnAnswer_TheNextIsAsked()
+    {
+        const int refused = 5;
+        using var silent = new FakeDns { Answer = _ => null };
+        using var alsoSilent = new FakeDns { Answer = _ => null };
+        using var failing = new FakeDns { Answer = query => FakeDns.Reply(query, FakeDns.ServerFailure) };
+        using var refusing = new FakeDns { Answer = query => FakeDns.Reply(query, refused) };
+        using var yes = new FakeDns { Answer = query => FakeDns.Reply(query, FakeDns.Txt(Value)) };
+        using var no = new FakeDns { Answer = query => FakeDns.Reply(query, FakeDns.NxDomain) };
+
+        var results = await Task.WhenAll(new string[][]
+        {
+            [silent.Address, yes.Address], [failing.Address, yes.Address], [refusing.Address, yes.Address],
+            // Two of three down.
+            [silent.Address, alsoSilent.Address, yes.Address],
+            [silent.Address, no.Address]
+        }.Select(servers => Records(servers).FindTxtAsync(Name, Value)));
+
+        Assert.Equal([DomainRecordResult.Found, DomainRecordResult.Found, DomainRecordResult.Found, DomainRecordResult.Found, DomainRecordResult.Missing], results);
+    }
+
+    /// <summary>An answer that got lost, or a server that failed for a moment.</summary>
+    [Fact]
+    public async Task EachServer_IsAskedTwice()
+    {
+        using var silentOnce = new FakeDns();
+        using var failingOnce = new FakeDns();
+        silentOnce.Answer = query => silentOnce.Asked.Count == 1 ? null : FakeDns.Reply(query, FakeDns.Txt(Value));
+        failingOnce.Answer = query => failingOnce.Asked.Count == 1 ? FakeDns.Reply(query, FakeDns.ServerFailure) : FakeDns.Reply(query, FakeDns.Txt(Value));
+
+        Assert.Equal(DomainRecordResult.Found, await Records(silentOnce.Address).FindTxtAsync(Name, Value));
+        Assert.Equal(DomainRecordResult.Found, await Records(failingOnce.Address).FindTxtAsync(Name, Value));
+        Assert.Equal((2, 2), (silentOnce.Asked.Count, failingOnce.Asked.Count));
     }
 
     /// <summary>Whoever asked has left: that says nothing about the record.</summary>

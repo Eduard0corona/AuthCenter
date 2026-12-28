@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Domain.Entities;
@@ -114,6 +116,21 @@ public sealed class OrganizationDomainTests(OrganizationDomainHosts hosts) : ICl
 
         await AssertRefusedAsync(await AddAsync(panel, name), HttpStatusCode.BadRequest, "VALIDATION_FAILED");
         Assert.Empty((await ListAsync(panel)).GetProperty("domains").EnumerateArray());
+    }
+
+    /// <summary>As much as a request may carry, which cost half a minute to read as a domain.</summary>
+    [Fact]
+    public async Task Add_RefusesAHugeName_AtOnce()
+    {
+        using var panel = await PanelAsync();
+        await AddedAsync(panel, $"ñandú.{NewDomain()}");
+        using var body = new StringContent($$"""{"name":"{{string.Concat(Enumerable.Repeat("ñ.", 690_000))}}com"}""", Encoding.UTF8, "application/json");
+        var watch = Stopwatch.StartNew();
+
+        var response = await panel.Client.PostAsync(panel.Route, body);
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"{watch.Elapsed}");
+        await AssertRefusedAsync(response, HttpStatusCode.BadRequest, "VALIDATION_FAILED");
     }
 
     [Fact]

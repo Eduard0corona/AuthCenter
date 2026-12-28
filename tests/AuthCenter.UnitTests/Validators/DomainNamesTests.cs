@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AuthCenter.Domain.Common;
 
 namespace AuthCenter.UnitTests.Validators;
@@ -89,6 +90,30 @@ public sealed class DomainNamesTests
         Assert.Null(DomainNames.Normalize($"{new string('a', 64)}.com"));
         Assert.Null(DomainNames.Normalize($"{new string('ñ', 60)}.com"));
         Assert.Null(DomainNames.Normalize(new string('a', 100_000) + ".com"));
+    }
+
+    /// <summary>Writing Unicode labels in ASCII costs the square of how many there are: what is too long is refused before.</summary>
+    [Fact]
+    public void Normalize_RefusesWhatIsTooLong_WithoutReadingIt()
+    {
+        DomainNames.Normalize("ñandú.mx");
+        var watch = Stopwatch.StartNew();
+
+        Assert.Null(DomainNames.Normalize($"{string.Concat(Enumerable.Repeat("ñ.", 700_000))}com"));
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"{watch.Elapsed}");
+    }
+
+    /// <summary>What browsers leave out makes a good name longer than what is stored.</summary>
+    [Fact]
+    public void Normalize_TakesANameLongerThanWhatItGives()
+    {
+        var labels = string.Concat(Enumerable.Repeat($"a{new string('\u00ad', 49)}.", 19));
+        var expected = $"{string.Concat(Enumerable.Repeat("a.", 19))}acme.com";
+        string Padded(int length) => $"{labels}acme{new string('\u00ad', length - labels.Length - "acme.com".Length)}.com";
+
+        Assert.Equal(expected, DomainNames.Normalize(Padded(1000)));
+        Assert.Null(DomainNames.Normalize(Padded(1001)));
     }
 
     [Theory]

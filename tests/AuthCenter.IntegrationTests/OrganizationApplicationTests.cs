@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -357,6 +358,38 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
         Assert.Null(Text(changed, "backchannelLogoutUri"));
 
         Task<HttpResponseMessage> ConnectAsync(object connection) => panel.Client.PutAsJsonAsync($"{panel.Route}/{id}/connection", connection);
+    }
+
+    /// <summary>As much as a request may carry, in one address or in many: one alone cost half a minute.</summary>
+    [Theory]
+    [InlineData("url", 1)]
+    [InlineData("redirectUris", 1)]
+    [InlineData("postLogoutRedirectUris", 1)]
+    [InlineData("allowedOrigins", 1)]
+    [InlineData("backchannelLogoutUri", 1)]
+    [InlineData("redirectUris", 345)]
+    public async Task HugeAddresses_AreRefusedAtOnce(string field, int count)
+    {
+        using var panel = await PanelAsync();
+        var id = Id((await RegisterApplicationAsync(panel.Client, panel.Organization)).Application);
+        var path = $"{panel.Route}/{id}/connection";
+        await DataAsync(await panel.Client.PutAsJsonAsync(path, Connection(["https://peñafiel.example/callback"])));
+        var address = $"\"https://{string.Concat(Enumerable.Repeat("ñ.", 680_000 / count))}com\"";
+        var list = $"[{string.Join(',', Enumerable.Repeat(address, count))}]";
+        var body = field switch
+        {
+            "url" => $$"""{"name":"Tienda","type":"Web","url":{{address}}}""",
+            "redirectUris" => $$"""{"redirectUris":{{list}}}""",
+            _ => $$"""{"redirectUris":["https://acme.example/callback"],"{{field}}":{{(field == "backchannelLogoutUri" ? address : list)}}}"""
+        };
+        Assert.InRange(Encoding.UTF8.GetByteCount(body), 1_900_000, 2 * 1024 * 1024);
+        using var content = new StringContent(body, Encoding.UTF8, "application/json");
+        var watch = Stopwatch.StartNew();
+
+        var response = await (field == "url" ? panel.Client.PostAsync(panel.Route, content) : panel.Client.PutAsync(path, content));
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"{watch.Elapsed}");
+        await AssertRefusedAsync(response, HttpStatusCode.BadRequest, "VALIDATION_FAILED");
     }
 
     [Theory]
