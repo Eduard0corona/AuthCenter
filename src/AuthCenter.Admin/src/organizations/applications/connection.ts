@@ -1,4 +1,4 @@
-import type { OrganizationApplication } from "../../api/types";
+import type { ApplicationType, OrganizationApplication } from "../../api/types";
 
 /** The addresses of a connection as they are written: one per line. */
 export interface AddressTexts {
@@ -29,11 +29,12 @@ function addressList(text: string): string[] {
   return [...new Set(text.split("\n").map((line) => line.trim()).filter(Boolean))];
 }
 
+/** Once the addresses are right. The sites go as the server stores them: nothing but their origin. */
 export function connectionRequest(texts: AddressTexts) {
   return {
     redirectUris: addressList(texts.redirectUris),
     postLogoutRedirectUris: addressList(texts.postLogoutRedirectUris),
-    allowedOrigins: addressList(texts.allowedOrigins),
+    allowedOrigins: [...new Set(addressList(texts.allowedOrigins).map((address) => new URL(address).origin))],
     backchannelLogoutUri: texts.backchannelLogoutUri.trim() || null
   };
 }
@@ -48,6 +49,14 @@ export function addressProblem(address: string): string | null {
   if (address.includes("#")) return "no puede llevar # ni lo que va detrás.";
   if (url.username || url.password) return "no puede llevar usuario ni contraseña.";
   return null;
+}
+
+const PUBLIC_EXAMPLE = "Donde la abre la gente, como https://tienda.acme.com.";
+
+/** Each type with an address that its library works at: the cookies of the .NET one need HTTPS, also on localhost. */
+export function urlHelp(type: ApplicationType | null): string {
+  if (!type) return PUBLIC_EXAMPLE;
+  return `${PUBLIC_EXAMPLE} Para probarla en tu equipo, donde arranca ahí, como ${type === "Web" ? "https://localhost:7001" : "http://localhost:5173"}.`;
 }
 
 /** The same of the address of a new application, as a sentence. */
@@ -131,13 +140,21 @@ export function dotnetSettings({ clientId, scopes }: OrganizationApplication, au
 }`;
 }
 
+/** A whole program, the one of /desarrolladores without its example of an API. */
 export const DOTNET_PROGRAM = `using AuthCenter.Client;
 
+var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddAuthCenterBff(builder.Configuration.GetRequiredSection("AuthCenter"));
+
 var app = builder.Build();
+app.UseHttpsRedirection();
 app.UseAuthentication();
 app.UseAuthorization();
-app.MapAuthCenterBff();`;
+
+app.MapAuthCenterBff();
+app.MapGet("/", (HttpContext context) => $"Hola, {context.User.FindFirst("name")?.Value ?? "visitante"}");
+
+app.Run();`;
 
 export function browserCode({ clientId, redirectUris, postLogoutRedirectUris }: OrganizationApplication, authority: string): string {
   const [returning = "/"] = redirectUris;
@@ -158,7 +175,9 @@ const client = new AuthCenterClient({
 await client.signInRedirect();
 
 // En la página a la que vuelve la gente
-const { tokens, claims } = await client.handleCallback();
+const { tokens, claims, returnTo } = await client.handleCallback();
+// Quita de la dirección el código, que sirve una sola vez
+history.replaceState(null, "", returnTo ?? "/");
 
 // En el botón de salir
 await client.signOutRedirect({ idTokenHint: tokens.id_token });`;

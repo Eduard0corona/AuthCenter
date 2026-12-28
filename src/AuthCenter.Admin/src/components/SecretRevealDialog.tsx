@@ -10,7 +10,7 @@ interface SecretRevealDialogProps {
   keptBy?: string;
   /**
    * Holds the secret until the person says that they saved it: the second Escape, which browsers do
-   * not let a page refuse, opens it again. Without permission to copy, leaves it selected for the keyboard.
+   * not let a page refuse, opens it again. Copying it comes first, and without permission leaves it selected for the keyboard.
    */
   guarded?: boolean;
 }
@@ -33,6 +33,7 @@ export function SecretRevealDialog({ open, secret, title, onClose, keptBy = "de 
     }
   }
 
+  const copyFirst = guarded && !copied;
   return <dialog ref={dialog} className="dialog" aria-labelledby={titleId} onCancel={(event) => event.preventDefault()} onClose={() => { if (guarded && open) dialog.current?.showModal(); }}>
     <div className="dialog__content">
       <p className="eyebrow">Secreto de un solo uso</p>
@@ -42,9 +43,9 @@ export function SecretRevealDialog({ open, secret, title, onClose, keptBy = "de 
       {copyError ? <p className="alert alert--error" role="alert">No pudimos copiarlo automáticamente. Selecciona el valor y cópialo manualmente.</p> : null}
       {copied ? <p className="alert alert--success" role="status">Secreto copiado. Evita pegarlo en chats, tickets o logs.</p> : <p className="alert alert--warning">Cerrar esta ventana elimina el secreto de la memoria {keptBy}.</p>}
     </div>
-    <div className="dialog__actions">
-      <button className="button button--secondary" type="button" onClick={() => void copy()}>{copied ? "Copiado" : "Copiar secreto"}</button>
-      <button className="button" type="button" onClick={() => { setCopied(false); setCopyError(false); onClose(); }}>Ya guardé el secreto</button>
+    <div className={`dialog__actions ${guarded ? "dialog__actions--in-order" : ""}`.trim()}>
+      <button className={`button ${copyFirst ? "" : "button--secondary"}`.trim()} type="button" onClick={() => void copy()}>{copied ? "Copiado" : "Copiar secreto"}</button>
+      <button className={`button ${copyFirst ? "button--secondary" : ""}`.trim()} type="button" onClick={() => { setCopied(false); setCopyError(false); onClose(); }}>Ya guardé el secreto</button>
     </div>
   </dialog>;
 }

@@ -1,6 +1,6 @@
 import { ApiError } from "../../api/client";
 import type { OrganizationApplication } from "../../api/types";
-import { applicationState, describeApplicationError, limitReached, whoEntered } from "./applications";
+import { applicationState, describeApplicationError, isStored, limitReached, nobodyEnters, whoEntered } from "./applications";
 
 const application: OrganizationApplication = {
   id: "5f0f5a3c-6a0e-4a53-9a55-0d8f4f4f4f4f", name: "Tienda web", type: "Web", isActive: true, inTesting: true, people: 3, clientId: "app-1", authority: "https://authcenter.example",
@@ -25,6 +25,24 @@ describe("what the list says of an application", () => {
     expect(whoEntered({ ...application, people: 25 })).toContain("nadie más puede entrar");
     expect(whoEntered({ ...application, people: 25, inTesting: false })).toBeNull();
   });
+});
+
+it("knows when nobody can enter", () => {
+  const closed: OrganizationApplication = { ...application, entry: "InviteOnly", people: 0 };
+  expect(nobodyEnters(closed)).toBe(true);
+  expect(nobodyEnters({ ...closed, people: 1 })).toBe(false);
+  expect(nobodyEnters({ ...closed, entry: "Open" })).toBe(false);
+  // It is off, which is what is told of it.
+  expect(nobodyEnters({ ...closed, isActive: false })).toBe(false);
+});
+
+it("recognizes what was sent in what is stored", () => {
+  expect(isStored(application, { name: "Tienda web", entry: "Open" })).toBe(true);
+  expect(isStored(application, { name: "Tienda", entry: "Open" })).toBe(false);
+  expect(isStored(application, { redirectUris: application.redirectUris, backchannelLogoutUri: null })).toBe(true);
+  // The server stores the host as browsers send it.
+  expect(isStored({ ...application, redirectUris: [`https://${new URL("https://tiendañ.com").host}/x`] }, { redirectUris: ["https://tiendañ.com/x"] })).toBe(true);
+  expect(isStored({ ...application, redirectUris: ["https://a.com/"] }, { redirectUris: ["https://a.com"] })).toBe(false);
 });
 
 it("explains the refusals of an application in its own words", () => {

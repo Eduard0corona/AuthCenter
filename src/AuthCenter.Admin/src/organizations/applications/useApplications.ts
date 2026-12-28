@@ -4,7 +4,7 @@ import { apiRequest, ApiError } from "../../api/client";
 import type { OrganizationApplication, OrganizationApplicationList } from "../../api/types";
 import { organizationKey } from "../organizations";
 import { useOrganization, useOrganizationChanges } from "../useOrganization";
-import { applicationKey, applicationsKey, applicationsUrl, describeApplicationError } from "./applications";
+import { applicationKey, applicationsKey, applicationsUrl, describeApplicationError, isStored } from "./applications";
 
 export function useApplicationList() {
   const { organization, canManage } = useOrganization();
@@ -53,7 +53,10 @@ export function useApplicationChanges(applicationId: string) {
     return secret;
   }
 
-  return { change, rotateSecret, refusal, clearRefusal };
+  /** What is known of it now, also inside a change that began before. */
+  const latest = () => queryClient.getQueryData<OrganizationApplication>(key);
+
+  return { change, rotateSecret, latest, refusal, clearRefusal };
 }
 
 const same = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other);
@@ -63,7 +66,7 @@ const same = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stri
  * is read again, but it is not saved over what somebody else changed there either.
  */
 export function useApplicationForm<T extends object>(application: OrganizationApplication, valuesOf: (application: OrganizationApplication) => T) {
-  const { change, refusal, clearRefusal } = useApplicationChanges(application.id);
+  const { change, latest, refusal, clearRefusal } = useApplicationChanges(application.id);
   const current = valuesOf(application);
   const [draft, setDraft] = useState<{ base: T; values: T } | null>(null);
   const [sending, setSending] = useState(false);
@@ -81,16 +84,18 @@ export function useApplicationForm<T extends object>(application: OrganizationAp
   }
 
   /** The refusal of what was written, for the form to explain in its place. */
-  async function save(action: "" | "/connection", request: object): Promise<ApiError | null> {
+  async function save(action: "" | "/connection", values: Partial<OrganizationApplication>, version: number): Promise<ApiError | null> {
     setSending(true);
     setSaved(false);
     setFailure("");
     try {
-      const changed = await change(action, { method: "PUT", body: JSON.stringify(request) });
-      if (changed) {
-        setDraft({ base: current, values: valuesOf(changed) });
-        setSaved(true);
-      }
+      const changed = await change(action, { method: "PUT", body: JSON.stringify({ ...values, version }) });
+      const now = changed ?? latest();
+      // It may be refused only because it had already arrived, and its answer was lost.
+      if (!now || (!changed && !isStored(now, values))) return null;
+      setDraft({ base: current, values: valuesOf(now) });
+      clearRefusal();
+      setSaved(true);
     } catch (error) {
       if (error instanceof ApiError && error.code === "VALIDATION_FAILED") return error;
       setFailure(describeApplicationError(error));

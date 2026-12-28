@@ -47,6 +47,8 @@
 .panel-sections .settings-panel:not(.panel-close) { grid-template-columns: minmax(0, 1fr); }
 .panel-sections .panel-close { display: grid; gap: .9rem 1.25rem; }
 .panel-sections .panel-form-title, .panel-sections .panel-close h2 { font-size: 1.05rem; }
+.alert + .panel-closed { margin-top: 1.25rem; }
+.panel-closed p { flex: 1 1 20rem; }
 .panel-text { margin: .25rem 0 0; color: var(--slate-600); font-size: .88rem; }
 .panel-technical { color: var(--slate-500); font-weight: 500; }
 .panel-options { display: grid; gap: .6rem; }
@@ -59,6 +61,7 @@
 .panel-addresses .field-error { overflow-wrap: anywhere; white-space: pre-line; }
 
 .panel-values { display: grid; gap: .9rem; margin: 0; }
+.panel-text + .panel-values { margin-top: .85rem; }
 .panel-values div { min-width: 0; }
 .panel-values dt { margin-bottom: .2rem; color: var(--slate-700); font-size: .82rem; font-weight: 600; }
 .panel-values dd { margin: 0; overflow-wrap: anywhere; font-size: .9rem; }
@@ -76,6 +79,7 @@
   .panel-member { grid-template-columns: minmax(0, 1fr) auto; }
   .panel-member__actions { grid-column: 1 / -1; justify-content: flex-start; text-align: left; }
   .panel-details, .panel-close { grid-template-columns: 1fr; }
+  .dialog__actions--in-order { flex-direction: column; }
   .topbar__actions { gap: .5rem; }
   .topbar__actions .button { padding: .5rem .7rem; white-space: nowrap; }
 }

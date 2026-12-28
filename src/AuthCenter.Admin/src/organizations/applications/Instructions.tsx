@@ -31,11 +31,15 @@ export function Instructions({ application }: { application: OrganizationApplica
           <Step title="Configúralo"><Code label="appsettings.json" text={dotnetSettings(application, authority)} {...copyable} /></Step>
           <Step title="Guarda el secreto aparte">
             <p>Nunca en el código. En tu equipo, con estos comandos y tu secreto en lugar de <code>&lt;tu-secreto&gt;</code>; en producción, en el almacén de secretos de tu servidor.</p>
-            <pre className="mono code-block" tabIndex={0} aria-label="Comandos para guardar el secreto">{'dotnet user-secrets init\ndotnet user-secrets set "AuthCenter:ClientSecret" "<tu-secreto>"'}</pre>
+            <Code label="Comandos del secreto" text={'dotnet user-secrets init\ndotnet user-secrets set "AuthCenter:ClientSecret" "<tu-secreto>"'} {...copyable} />
           </Step>
           <Step title="Conéctalo">
             <Code label="Program.cs" text={DOTNET_PROGRAM} {...copyable} />
-            <p>Para entrar, lleva a la gente a <code>/auth/login</code>.</p>
+            <p>Si tu proyecto ya tiene un <code>Program.cs</code>, añádele sólo el <code>using</code>, <code>AddAuthCenterBff</code> antes de <code>Build()</code> y, después, las tres líneas de <code>UseAuthentication</code>, <code>UseAuthorization</code> y <code>MapAuthCenterBff</code>.</p>
+            <p>Para entrar, lleva a la gente a <code>/auth/login</code>. Para salir, llévala al <code>logoutUrl</code> que entrega <code>/auth/session</code>.</p>
+          </Step>
+          <Step title="Arráncalo con HTTPS">
+            En tu equipo, con <code>dotnet run --launch-profile https</code>: con <code>http://</code> no se puede entrar. Si arranca en otra dirección que la registrada, añade las suyas en «Direcciones»: cambia sólo el principio de las que ya están.
           </Step>
         </ol>
       ) : (
@@ -44,7 +48,13 @@ export function Instructions({ application }: { application: OrganizationApplica
           <Step title="Entra y sal"><Code label="Código de tu página" text={browserCode(application, authority)} {...copyable} /></Step>
         </ol>
       )}
-      <p className="muted panel-text">{web ? "¿Usas otro lenguaje? Configura su biblioteca de OpenID Connect con los datos de arriba y el secreto." : "¿Usas otra biblioteca de OpenID Connect? Configúrala con los datos de arriba."}</p>
+      {web ? (
+        <div>
+          <h3 className="panel-form-title">¿Usas otro lenguaje, como PHP o Node.js?</h3>
+          <p className="panel-text">Su biblioteca de OpenID Connect necesita los tres datos de arriba, el secreto, tu dirección de regreso, que tiene que estar en «Direcciones», y esta dirección, de la que lee todo lo demás:</p>
+          <dl className="panel-values"><Value label="Dirección de descubrimiento" technicalName="Discovery" text={`${authority}/.well-known/openid-configuration`} {...copyable} /></dl>
+        </div>
+      ) : <p className="muted panel-text">¿Usas otra biblioteca de OpenID Connect? Configúrala con los datos de arriba.</p>}
     </section>
   );
 }

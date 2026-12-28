@@ -68,11 +68,20 @@ passkeys, sesiones, aplicaciones y proveedores vinculados.
 ```
 
 ```csharp
+using AuthCenter.Client;
+
+var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddAuthCenterBff(builder.Configuration.GetRequiredSection("AuthCenter")); // ClientSecret desde el secret store
+
 var app = builder.Build();
+app.UseHttpsRedirection();
 app.UseAuthentication();
 app.UseAuthorization();
+
 app.MapAuthCenterBff(); // /auth/login, /auth/session, /auth/refresh, /auth/logout, /auth/backchannel-logout
+app.MapGet("/", (HttpContext context) => $"Hola, {context.User.FindFirst("name")?.Value ?? "visitante"}");
+
+app.Run();
 ```
 
 El navegador sólo recibe una cookie opaca `__Host-`; el access token se agrega a las llamadas

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { json, mockStepUp } from "./support";
@@ -216,6 +217,16 @@ test("registers a web application and shows its secret once", async ({ page }) =
   await expect(page.getByRole("radio", { name: "Web con servidor" })).toHaveAccessibleName(/genera un servidor/);
   await expect(page.getByRole("radio", { name: "Web con servidor" })).toHaveAccessibleDescription("Elige una de las dos.");
   await expectAccessible(page);
+  // The example is one that works with the library of each type.
+  const address = page.getByLabel("Dirección de la aplicación");
+  await address.fill("https://tienda.acme.com");
+  await page.getByRole("button", { name: "Crear aplicación" }).click();
+  await expect(page.getByText("https://localhost:7001")).toHaveCount(0);
+  await page.getByRole("radio", { name: "En el navegador" }).check();
+  await expect(page.getByText(/http:\/\/localhost:5173/)).toBeVisible();
+  await fillNew(page, "  Tienda web ", "Web con servidor", "");
+  await expect(page.getByText(/https:\/\/localhost:7001/)).toBeVisible();
+  await expect(page.locator("main")).not.toContainText("http://localhost");
   await fillNew(page, "  Tienda web ", "Web con servidor", "tienda.acme.com");
   await page.getByRole("button", { name: "Crear aplicación" }).click();
   await expect(page.locator(".field-error")).toHaveText("Debe empezar por https://. Sólo localhost puede usar http://.");
@@ -227,6 +238,10 @@ test("registers a web application and shows its secret once", async ({ page }) =
   const dialog = secretDialog(page, "Tienda web");
   await expect(dialog).toContainText(firstSecret);
   await expect(dialog).toContainText("la memoria del panel");
+  // Copying it goes first, also where the buttons are one above the other.
+  const [copyButton, savedButton] = [dialog.getByRole("button", { name: "Copiar secreto" }), dialog.getByRole("button", { name: "Ya guardé el secreto" })];
+  const [copyBox, savedBox] = [(await copyButton.boundingBox())!, (await savedButton.boundingBox())!];
+  expect(copyBox.y < savedBox.y || copyBox.x < savedBox.x).toBe(true);
   await expect(dialog).not.toContainText("consola");
   await expectAccessible(page);
   expect(api.changes).toHaveLength(1);
@@ -244,7 +259,20 @@ test("registers a web application and shows its secret once", async ({ page }) =
   await expect(guide.getByRole("link", { name: /Desarrolladores/ })).toHaveAttribute("href", "/desarrolladores#dotnet");
   await expect(page.locator("body")).not.toContainText(firstSecret);
   // Nobody can enter yet, and it says how to try it.
-  await expect(page.getByText("Las invitaciones todavía no están disponibles. Para probarla, ábrela.")).toBeVisible();
+  const closed = page.getByText("Todavía no puede entrar nadie. Las invitaciones aún no están disponibles: para probarla, elige «Cualquiera con cuenta» y guarda.");
+  await expect(closed).toBeVisible();
+  expect((await closed.boundingBox())!.y).toBeLessThan((await guide.boundingBox())!.y);
+  await expect(page.getByText(/invitaciones/)).toHaveCount(1);
+  await page.getByRole("button", { name: "Ir a «Quién entra»" }).click();
+  await expect(page.getByRole("group", { name: "Quién entra" })).toBeFocused();
+  await expect(page.getByRole("radio", { name: "Cualquiera con cuenta" })).toBeInViewport();
+  // The whole journey of the library, and what another language needs.
+  await expect(guide).toContainText("dotnet run --launch-profile https");
+  await expect(guide).toContainText("logoutUrl");
+  await expect(guide).toContainText("Si tu proyecto ya tiene un Program.cs");
+  await expect(guide).toContainText("PHP o Node.js");
+  await expect(guide).toContainText("https://authcenter.example/.well-known/openid-configuration");
+  await expect(guide.getByRole("button", { name: "Copiar Dirección de descubrimiento" })).toBeVisible();
   await expectAccessible(page);
 
   await page.reload();
@@ -366,6 +394,122 @@ test("a creation without an answer does not make a second one", async ({ page })
   expect(api.applications).toHaveLength(1);
 });
 
+const creations = (url: URL) => url.pathname.endsWith("/applications");
+
+test("sends nothing else while the first creation may still be running", async ({ page }) => {
+  const api = await open(page, new ApplicationsApi(), "/aplicaciones/nueva");
+  const names: string[] = [];
+  let answer: "gateway" | "running" | "server" = "gateway";
+  await page.route(creations, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    names.push((route.request().postDataJSON() as { name: string }).name);
+    if (answer === "gateway") return route.fulfill({ status: 504, contentType: "text/html", body: "Gateway Timeout" });
+    return answer === "running" ? json(route, refusal("IDEMPOTENCY_KEY_IN_PROGRESS"), 409) : route.fallback();
+  });
+  const name = page.getByLabel("Nombre de la aplicación");
+  const create = page.getByRole("button", { name: "Crear aplicación" });
+  await fillNew(page, "Uno", "Web con servidor", "https://uno.acme.com");
+  for (const next of ["running", "server"] as const) {
+    await create.click();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await name.fill("Dos");
+    await create.click();
+    await expect(page.getByRole("alert")).toContainText("«Uno» todavía puede estar creándose");
+    await expectAccessible(page);
+    await page.getByRole("button", { name: "Volver a poner sus datos" }).click();
+    await expect(name).toHaveValue("Uno");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    answer = next;
+  }
+  expect(names).toEqual(["Uno", "Uno"]);
+  await create.click();
+  await expect(secretDialog(page, "Uno")).toContainText(firstSecret);
+  expect(api.applications.map((application) => application.name)).toEqual(["Uno"]);
+});
+
+test("asks before leaving while it is being created, and never brings anybody back", async ({ page }) => {
+  const api = new ApplicationsApi();
+  await open(page, api);
+  await page.getByRole("link", { name: "Nueva aplicación" }).click();
+  let release = () => undefined as void;
+  const hold = () => { const held = new Promise<void>((resolve) => { release = resolve; }); return page.route(creations, async (route) => { if (route.request().method() === "POST") await held; return route.fallback(); }, { times: 1 }); };
+  await hold();
+  await fillNew(page, "Tienda web", "Web con servidor", "https://tienda.acme.com");
+  await page.getByRole("button", { name: "Crear aplicación" }).click();
+  const question = page.getByRole("dialog", { name: "¿Salir mientras se crea la aplicación?" });
+  const change = page.getByRole("link", { name: "Cambiar de empresa" });
+  await change.click();
+  await expect(question).toContainText("no verás su secreto");
+  await expectAccessible(page);
+  await question.getByRole("button", { name: "Esperar" }).click();
+  await expect(question).toBeHidden();
+  await page.goBack();
+  await expect(question).toBeVisible();
+  await question.getByRole("button", { name: "Esperar" }).click();
+  await expect(page).toHaveURL(`/empresas/${acmeId}/aplicaciones/nueva`);
+
+  // Whoever waits gets it, even with the question open.
+  await change.click();
+  await expect(question).toBeVisible();
+  release();
+  await expect(secretDialog(page, "Tienda web")).toContainText(firstSecret);
+  await expect(question).toHaveCount(0);
+  await secretDialog(page, "Tienda web").getByRole("button", { name: "Ya guardé el secreto" }).click();
+  await page.goBack();
+  await expect(heading(page, "Acme")).toBeVisible();
+
+  // Whoever leaves stays where they went.
+  await page.getByRole("link", { name: "Nueva aplicación" }).click();
+  await hold();
+  await fillNew(page, "Otra", "Web con servidor", "https://otra.acme.com");
+  await page.getByRole("button", { name: "Crear aplicación" }).click();
+  await change.click();
+  await question.getByRole("button", { name: "Salir", exact: true }).click();
+  await expect(heading(page, "Tus empresas")).toBeVisible();
+  release();
+  await expect.poll(() => api.applications.length).toBe(2);
+  await page.waitForTimeout(500);
+  await expect(heading(page, "Tus empresas")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("link", { name: /Acme/ }).click();
+  await expect(page.getByRole("link", { name: /Otra/ })).toBeVisible();
+});
+
+test("explains a refusal when the form is still there", async ({ page }) => {
+  await open(page, new ApplicationsApi(), "/aplicaciones/nueva");
+  await fillNew(page, "Otra", "En el navegador", "https://otra.acme.com");
+  // The limit was reached, and somebody made room before the list was read again.
+  await page.route(creations, (route) => route.request().method() === "POST" ? json(route, refusal("APPLICATION_LIMIT_REACHED"), 409) : route.fallback(), { times: 1 });
+  await page.getByRole("button", { name: "Crear aplicación" }).click();
+  await expect(page.getByRole("alert")).toContainText("ya tiene el máximo de aplicaciones activas");
+  await expect(page.getByLabel("Nombre de la aplicación")).toHaveValue("Otra");
+  await page.getByRole("button", { name: "Crear aplicación" }).click();
+  await expect(heading(page, "Otra")).toBeVisible();
+});
+
+test("a saving whose answer was lost is not blamed on somebody else", async ({ page }) => {
+  const api = await open(page, new ApplicationsApi([shop()]), shopPath);
+  for (const [button, name, path, change] of [
+    ["Guardar cambios", "Nombre y quién entra", `/${shopId}`, { name: "Otra tienda", version: 5, connectionVersion: 10 }],
+    ["Guardar direcciones", "Direcciones", "/connection", { postLogoutRedirectUris: ["https://tienda.acme.com/adios"], connectionVersion: 11 }]
+  ] as const) {
+    await page.route((url) => url.pathname.endsWith(path), async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      Object.assign(api.applications[0]!, change);
+      return route.abort("connectionreset");
+    });
+    if (path === "/connection") await page.getByLabel("Direcciones de salida").fill(" https://tienda.acme.com/adios\n");
+    else await page.getByLabel("Nombre de la aplicación").fill("Otra tienda ");
+    await page.getByRole("button", { name: button }).click();
+    await expect(section(page, name).getByRole("alert")).toContainText("Revisa tu conexión");
+    await page.unrouteAll({ behavior: "wait" });
+    await api.install(page);
+    await page.getByRole("button", { name: button }).click();
+    await expect(section(page, name).getByRole("status")).toContainText("Guardado");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  }
+});
+
 test("whoever knows of the first one may create another", async ({ page }) => {
   const api = await open(page, new ApplicationsApi(), "/aplicaciones/nueva");
   const names: string[] = [];
@@ -401,13 +545,14 @@ test("opens the application to anyone and explains the limit", async ({ page }) 
   const api = await open(page, new ApplicationsApi([shop({ entry: "InviteOnly", people: 0 })]), shopPath);
   const access = section(page, "Nombre y quién entra");
   await expect(access.getByRole("radio", { name: "Sólo con invitación" })).toBeChecked();
-  await expect(access).toContainText("Las invitaciones todavía no están disponibles. Para probarla, ábrela.");
+  const closed = page.getByText("Todavía no puede entrar nadie.");
+  await expect(closed).toBeVisible();
   await access.getByRole("radio", { name: "Cualquiera con cuenta" }).check();
-  await expect(access).not.toContainText("Las invitaciones todavía no están disponibles");
   await expect(access).toContainText("hasta 25 personas mientras esté en pruebas");
   await access.getByRole("button", { name: "Guardar cambios" }).click();
   await expect(access.getByRole("status")).toBeFocused();
   await expect(access.getByRole("status")).toContainText("Guardado");
+  await expect(closed).toHaveCount(0);
   expect(api.changes[0]).toMatchObject({ method: "PUT", path: `/api/organizations/${acmeId}/applications/${shopId}`, body: { name: "Tienda web", entry: "Open", version: 4 } });
 
   // The next change goes with the versions that the last answer brought.
@@ -495,8 +640,18 @@ test("does not overwrite what another administrator changed", async ({ page }) =
   await expect(returns).toHaveValue("https://tienda.acme.com/mia");
   await expect(page.getByRole("button", { name: "Guardar direcciones" })).toBeDisabled();
   await expectAccessible(page);
+  // The errors of what was written go with it.
+  await connection.getByRole("button", { name: "Cargar lo actual" }).click();
+  await returns.fill("tienda");
+  await page.getByRole("button", { name: "Guardar direcciones" }).click();
+  await expect(connection.locator(".field-error")).toHaveCount(1);
+  Object.assign(api.applications[0]!, { redirectUris: ["https://tienda.acme.com/suya"], postLogoutRedirectUris: [], connectionVersion: 11 });
+  await page.getByLabel("Nombre de la aplicación").fill("Otra");
+  await page.getByRole("button", { name: "Guardar cambios" }).click();
   await connection.getByRole("button", { name: "Cargar lo actual" }).click();
   await expect(connection.getByRole("alert")).toHaveCount(0);
+  await expect(connection.locator(".field-error")).toHaveCount(0);
+  await expect(returns).toBeFocused();
   await expect(returns).toHaveValue("https://tienda.acme.com/suya");
   await returns.fill("https://tienda.acme.com/suya\nhttps://tienda.acme.com/mia");
   await page.getByRole("button", { name: "Guardar direcciones" }).click();
@@ -583,7 +738,14 @@ test("copies a value, and leaves it selected without permission", async ({ page,
   await page.keyboard.press("Enter");
   await expect(section(page, "Conecta tu aplicación").getByRole("status")).toContainText("Copiado");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("app-k3m5q7s2u4w6y2a4c6e2g4i6");
+  // The program is the one of the developers page, which compiles, without its example of an API.
+  const developers = readFileSync(new URL("../../AuthCenter.Api/wwwroot/desarrolladores.html", import.meta.url), "utf8");
+  const published = await page.evaluate((html) => new DOMParser().parseFromString(html, "text/html").querySelector("#dotnet-program")!.textContent, developers);
+  await page.getByRole("button", { name: "Copiar Program.cs" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(published.replace(/app\.MapGet\("\/api\/me"[^;]*;\n/, ""));
   // The code goes without the secret.
+  await page.getByRole("button", { name: "Copiar Comandos del secreto" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('"<tu-secreto>"');
   await page.getByRole("button", { name: "Copiar appsettings.json" }).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('"ClientId": "app-k3m5q7s2u4w6y2a4c6e2g4i6"');
   expect(await page.evaluate(() => navigator.clipboard.readText())).not.toContain("secreto");

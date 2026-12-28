@@ -11,7 +11,7 @@ import { LoadError } from "../LoadError";
 import { isIdentifier, mayHaveBeenCreated } from "../organizations";
 import { useMembershipLoss, useOrganization } from "../useOrganization";
 import { AccessForm } from "./AccessForm";
-import { applicationKey, applicationState, applicationsUrl, describeApplicationError, typeLabel } from "./applications";
+import { applicationKey, applicationState, applicationsUrl, describeApplicationError, nobodyEnters, typeLabel } from "./applications";
 import { ConnectionForm } from "./ConnectionForm";
 import { Instructions } from "./Instructions";
 import { NewSecretDialog } from "./NewSecretDialog";
@@ -51,6 +51,7 @@ function OpenApplication({ application }: { application: OrganizationApplication
   const [turned, setTurned] = useState<boolean | null>(null);
   const state = useRef<HTMLDivElement>(null);
   const problem = useRef<HTMLParagraphElement>(null);
+  const entryChoice = useRef<HTMLFieldSetElement>(null);
   const problemText = refusal || failure;
   // The button that turned it on or off is gone, so the focus goes to the result.
   useEffect(() => { if (turned === application.isActive) state.current?.focus(); }, [turned, application.isActive]);
@@ -87,9 +88,15 @@ function OpenApplication({ application }: { application: OrganizationApplication
             {canManage ? <button className="button button--small" type="button" disabled={activating} onClick={() => void activate()}>{activating ? "Reactivando…" : "Reactivar"}</button> : null}
           </div>
         )}
+      {canManage && nobodyEnters(application) ? (
+        <div className="alert alert--warning save-error panel-closed">
+          <p>Todavía no puede entrar nadie. Las invitaciones aún no están disponibles: para probarla, elige «Cualquiera con cuenta» y guarda.</p>
+          <button className="button button--small button--secondary" type="button" onClick={() => entryChoice.current?.focus()}>Ir a «Quién entra»</button>
+        </div>
+      ) : null}
       <div className="panel-sections">
         <Instructions application={application} />
-        <AccessForm application={application} />
+        <AccessForm application={application} entryChoice={entryChoice} />
         <ConnectionForm application={application} />
         {application.type === "Web" && canManage ? <SecretSection application={application} rotateSecret={rotateSecret} /> : null}
         {canManage && application.isActive ? (

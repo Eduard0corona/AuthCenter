@@ -1,21 +1,23 @@
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, type RefObject, useRef, useState } from "react";
 import type { OrganizationApplication } from "../../api/types";
 import { Field } from "../../components/Field";
 import { NAME_RULE, nameError } from "../organizations";
 import { useOrganization } from "../useOrganization";
-import { entryLabel, whoEntered } from "./applications";
+import { entryLabel, nobodyEnters, whoEntered } from "./applications";
 import { SaveFooter } from "./SaveFooter";
 import { useApplicationForm } from "./useApplications";
 
 const valuesOf = ({ name, entry }: OrganizationApplication) => ({ name, entry });
 
 /** The name and who enters; for whoever cannot change them, only the latter: the name is the title. */
-export function AccessForm({ application }: { application: OrganizationApplication }) {
+export function AccessForm({ application, entryChoice }: { application: OrganizationApplication; entryChoice: RefObject<HTMLFieldSetElement | null> }) {
   const { canManage } = useOrganization();
   const form = useApplicationForm(application, valuesOf);
   const nameInput = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const { name, entry } = form.values;
+  // At the top of the page.
+  const told = nobodyEnters(application);
   const full = whoEntered(application);
   const limit = application.inTesting ? `: hasta ${application.maxPeopleInTesting} personas mientras esté en pruebas` : "";
   const notice = full ? <p className="alert alert--warning panel-notice">{full}</p> : null;
@@ -35,7 +37,7 @@ export function AccessForm({ application }: { application: OrganizationApplicati
     const wrong = nameError(name);
     setProblem(wrong);
     if (wrong) return nameInput.current?.focus();
-    if (await form.save("", { name: name.trim(), entry, version: application.version })) {
+    if (await form.save("", { name: name.trim(), entry }, application.version)) {
       setProblem(NAME_RULE);
       nameInput.current?.focus();
     }
@@ -48,21 +50,20 @@ export function AccessForm({ application }: { application: OrganizationApplicati
         <Field label="Nombre de la aplicación" help={problem ? undefined : "Lo ve la gente al entrar."} error={problem ?? undefined}>
           <input ref={nameInput} value={name} maxLength={120} autoComplete="off" readOnly={form.sending} aria-invalid={Boolean(problem)} onChange={(event) => form.edit({ name: event.target.value })} />
         </Field>
-        <fieldset className="check-group panel-options">
+        <fieldset className="check-group panel-options panel-focus" ref={entryChoice} tabIndex={-1}>
           <legend>Quién entra</legend>
           {(["InviteOnly", "Open"] as const).map((option) => (
             <label className="permission-option" key={option}>
               <input type="radio" name="entry" checked={entry === option} onChange={() => { if (!form.sending) form.edit({ entry: option }); }} />
               <span>
                 <strong>{entryLabel(option)}</strong>
-                <small>{option === "Open" ? `Quien tenga una cuenta de AuthCenter y acepte compartir sus datos${limit}.` : "Sólo la gente que invites. Quien ya entró puede seguir entrando."}</small>
+                <small>{option === "Open" ? `Quien tenga una cuenta de AuthCenter y acepte compartir sus datos${limit}.` : `Sólo la gente que invites.${told ? "" : " Las invitaciones aún no están disponibles."} Quien ya entró puede seguir entrando.`}</small>
               </span>
             </label>
           ))}
         </fieldset>
-        {entry === "InviteOnly" ? <p className="alert alert--info panel-notice">Las invitaciones todavía no están disponibles. Para probarla, ábrela.</p> : null}
         {notice}
-        <SaveFooter form={form} what="el nombre o quién entra" label="Guardar cambios" />
+        <SaveFooter form={form} what="el nombre o quién entra" label="Guardar cambios" onDiscard={() => { setProblem(null); nameInput.current?.focus(); }} />
       </form>
     </section>
   );

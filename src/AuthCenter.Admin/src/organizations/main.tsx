@@ -5,6 +5,7 @@ import { BrowserRouter } from "react-router-dom";
 import { ApiError, configureClient, loginUrl } from "../api/client";
 import { SessionProvider, type SessionTexts } from "../auth/session";
 import { ErrorBoundary } from "../components/ErrorBoundary";
+import "./historyGuard";
 import { needsSignIn, PANEL_APPLICATION_CODE, UPDATED_TITLE } from "./organizations";
 import { OrganizationsRouter } from "./OrganizationsRouter";
 import "../styles.css";

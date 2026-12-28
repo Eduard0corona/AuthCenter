@@ -21,6 +21,17 @@ describe("SecretRevealDialog", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("puts saving first in the console and copying first where it is guarded, until it is copied", async () => {
+    const props = { open: true, secret: "one-time-secret", title: "Secreto nuevo", onClose: vi.fn() };
+    const main = () => screen.getAllByRole("button").filter((button) => !button.classList.contains("button--secondary")).map((button) => button.textContent);
+    const { rerender } = render(<SecretRevealDialog {...props} />);
+    expect(main()).toEqual(["Ya guardé el secreto"]);
+    rerender(<SecretRevealDialog {...props} guarded />);
+    expect(main()).toEqual(["Copiar secreto"]);
+    await userEvent.click(screen.getByRole("button", { name: "Copiar secreto" }));
+    expect(main()).toEqual(["Ya guardé el secreto"]);
+  });
+
   it("speaks of the console unless another frontend says otherwise", () => {
     const { rerender } = render(<SecretRevealDialog open secret="one-time-secret" title="Secreto nuevo" onClose={vi.fn()} />);
     expect(screen.getByText("Cerrar esta ventana elimina el secreto de la memoria de la consola.")).toBeInTheDocument();

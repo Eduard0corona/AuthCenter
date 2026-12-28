@@ -1,5 +1,5 @@
 import type { OrganizationApplication } from "../../api/types";
-import { addressProblem, addressTexts, browserCode, connectionProblems, connectionRequest, dotnetSettings, refusedAddresses, urlProblem } from "./connection";
+import { addressProblem, addressTexts, browserCode, connectionProblems, connectionRequest, DOTNET_PROGRAM, dotnetSettings, refusedAddresses, urlHelp, urlProblem } from "./connection";
 
 const application: OrganizationApplication = {
   id: "5f0f5a3c-6a0e-4a53-9a55-0d8f4f4f4f4f", name: "Tienda web", type: "Web", isActive: true, inTesting: true, people: 3, clientId: "app-1", authority: "https://authcenter.example",
@@ -31,6 +31,17 @@ describe("the address of a new application", () => {
   });
 });
 
+describe("the example of an address", () => {
+  it("is one that works with the library of each type", () => {
+    // The cookies of the .NET library need HTTPS, also on localhost.
+    expect(urlHelp("Web")).toContain("https://localhost:7001");
+    expect(urlHelp("Web")).not.toContain("http://");
+    expect(urlHelp("Browser")).toContain("http://localhost:5173");
+    expect(urlHelp(null)).toContain("https://tienda.acme.com");
+    expect(urlHelp(null)).not.toContain("localhost");
+  });
+});
+
 describe("the addresses of a connection", () => {
   const texts = addressTexts(application);
 
@@ -39,6 +50,10 @@ describe("the addresses of a connection", () => {
     expect(connectionRequest({ ...texts, redirectUris: "\n https://a.com/x \r\nhttps://a.com/x\n\nhttps://b.com/x" })).toEqual({
       redirectUris: ["https://a.com/x", "https://b.com/x"], postLogoutRedirectUris: [], allowedOrigins: [], backchannelLogoutUri: null
     });
+  });
+
+  it("send the sites as the server stores them", () => {
+    expect(connectionRequest({ ...texts, allowedOrigins: "https://Tienda.acme.com/\nhttps://a.com:443\nhttps://a.com" }).allowedOrigins).toEqual(["https://tienda.acme.com", "https://a.com"]);
   });
 
   it("are told apart when one is wrong", () => {
@@ -78,6 +93,16 @@ describe("the code of the instructions", () => {
   it("carries the values of the application and never a secret", () => {
     expect(JSON.parse(dotnetSettings(application, "https://authcenter.example"))).toEqual({ AuthCenter: { Authority: "https://authcenter.example", ClientId: "app-1", Scopes: ["openid", "email"] } });
     expect(dotnetSettings(application, "https://authcenter.example")).not.toMatch(/secret/i);
+  });
+
+  it("is a whole program", () => {
+    for (const line of ["var builder = WebApplication.CreateBuilder(args);", "app.UseHttpsRedirection();", "app.Run();"]) expect(DOTNET_PROGRAM).toContain(line);
+  });
+
+  it("does not use the code of the address twice when the page is reloaded", () => {
+    const code = browserCode(application, "https://authcenter.example");
+    expect(code).toContain("const { tokens, claims, returnTo } = await client.handleCallback();");
+    expect(code.indexOf('history.replaceState(null, "", returnTo ?? "/");')).toBeGreaterThan(code.indexOf("handleCallback"));
   });
 
   it("returns to the registered address, on whatever site it is open", () => {

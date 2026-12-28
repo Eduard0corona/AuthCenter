@@ -21,6 +21,21 @@ export function whoEntered({ inTesting, people, maxPeopleInTesting }: Organizati
     : null;
 }
 
+/** Only those who are invited, and nobody is yet: what whoever has just registered it has to know. */
+export function nobodyEnters({ isActive, entry, people }: OrganizationApplication): boolean {
+  return isActive && entry === "InviteOnly" && people === 0;
+}
+
+/** Whether the application is already as a change asked. The server stores the hosts of the addresses as browsers send them. */
+export function isStored(application: OrganizationApplication, change: Partial<OrganizationApplication>): boolean {
+  const stored = (value: unknown): unknown => Array.isArray(value) ? value.map(stored) : typeof value === "string" ? withBrowserHost(value) : value;
+  return Object.entries(change).every(([field, value]) => JSON.stringify(stored(value)) === JSON.stringify(stored(application[field as keyof OrganizationApplication])));
+}
+
+function withBrowserHost(value: string): string {
+  return value.replace(/^(https?:\/\/)([^/?#]*[^\x20-\x7e/?#][^/?#]*)/i, (address, scheme: string) => URL.canParse(address) ? scheme + new URL(address).host : address);
+}
+
 /** Those that are off do not count. */
 export function limitReached(applications: OrganizationApplicationSummary[]): string {
   return `La empresa ya tiene el máximo de aplicaciones activas (${applications.filter((application) => application.isActive).length}). Para crear otra, desactiva antes una que no uses.`;

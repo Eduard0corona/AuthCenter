@@ -57,7 +57,7 @@ export function ConnectionForm({ application }: { application: OrganizationAppli
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (show(connectionProblems(form.values))) return;
-    const refused = await form.save("/connection", { ...connectionRequest(form.values), version: application.connectionVersion });
+    const refused = await form.save("/connection", connectionRequest(form.values), application.connectionVersion);
     if (refused && !show(refusedAddresses(refused.details, form.values)))
       form.setFailure("AuthCenter no aceptó alguna de las direcciones. Revisa que estén bien escritas.");
   }
@@ -82,7 +82,7 @@ export function ConnectionForm({ application }: { application: OrganizationAppli
             </Field>
           );
         })}
-        <SaveFooter form={form} what="las direcciones" label="Guardar direcciones" />
+        <SaveFooter form={form} what="las direcciones" label="Guardar direcciones" onDiscard={() => { setProblems({}); controls.current.redirectUris?.focus(); }} />
       </form>
     </section>
   );
