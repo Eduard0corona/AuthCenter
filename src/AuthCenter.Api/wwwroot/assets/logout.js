@@ -8,6 +8,7 @@ const description = document.querySelector("#logout-description");
 const actions = document.querySelector("#logout-actions");
 const confirmButton = document.querySelector("#logout-confirm");
 const cancelButton = document.querySelector("#logout-cancel");
+const accountLink = document.querySelector("#logout-account");
 const logoutId = new URLSearchParams(location.search).get("logout_id");
 
 let pending = null;
@@ -26,7 +27,7 @@ try {
 } catch { /* No session: there is nothing to end. */ }
 
 if (!pending) {
-  status(message, "Esta solicitud de cierre de sesión expiró o se abrió en otro navegador.", "error");
+  showSpent("Esta solicitud de cierre de sesión expiró o se abrió en otro navegador.");
 } else {
   if (!signedIn) description.textContent = "No tienes una sesión activa en AuthCenter.";
   confirmButton.textContent = signedIn ? "Cerrar sesión" : "Continuar";
@@ -36,14 +37,27 @@ if (!pending) {
 
 // The name is the organization's: only ever written as text.
 function showExternal() {
-  document.querySelector("#page-title").textContent = `${pending.signedOutOfApplication ? "Saliste" : "Salir"} de ${pending.applicationName}`;
+  const title = `${pending.signedOutOfApplication ? "Saliste" : "Salir"} de ${pending.applicationName}`;
+  document.querySelector("#page-title").textContent = title;
+  document.title = `${title} · AuthCenter`;
   cancelButton.hidden = !signedIn;
   if (!signedIn) return;
   description.textContent = "¿Quieres cerrar también tu sesión de AuthCenter? Saldrás de las demás aplicaciones en las que entraste con ella.";
   confirmButton.textContent = "Cerrar también AuthCenter";
 }
 
-async function answer(name, progress) {
+// Nothing is left to answer, so nothing is asked.
+function showSpent(text) {
+  actions.hidden = true;
+  accountLink.hidden = false;
+  description.textContent = "Puedes volver a la aplicación o ir a tu cuenta.";
+  status(message, text, "error");
+}
+
+// The other errors of the API are in English.
+const knownErrors = ["NETWORK_ERROR", "SESSION_CHANGED"];
+
+async function answer(button, name, progress) {
   // The request takes one answer: a second click must not spend it, or say that it failed.
   confirmButton.disabled = cancelButton.disabled = true;
   status(message, progress);
@@ -53,15 +67,20 @@ async function answer(name, progress) {
     location.replace(result.redirectUrl);
   } catch (error) {
     confirmButton.disabled = cancelButton.disabled = false;
-    if (error.code !== "INVALID_LOGOUT_REQUEST") return status(message, error.message, "error");
-    actions.hidden = true;
-    status(message, "Esta solicitud de cierre de sesión expiró o ya la respondiste.", "error");
+    if (error.code === "INVALID_LOGOUT_REQUEST") {
+      showSpent("Esta solicitud de cierre de sesión expiró o ya la respondiste.");
+      accountLink.querySelector("a").focus();
+      return;
+    }
+    status(message, knownErrors.includes(error.code) ? error.message : "No pudimos completar la salida. Inténtalo de nuevo.", "error");
+    // Disabled, it had lost it.
+    button.focus();
   }
 }
 
-confirmButton.addEventListener("click", () => answer("confirm", "Cerrando sesión…"));
+confirmButton.addEventListener("click", () => answer(confirmButton, "confirm", "Cerrando sesión…"));
 
 cancelButton.addEventListener("click", () => {
-  if (external) return answer("keep", "Un momento…");
+  if (external) return answer(cancelButton, "keep", "Un momento…");
   location.replace(safeLocalPath("/portal", location.origin, "/portal"));
 });

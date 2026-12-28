@@ -78,12 +78,11 @@ public sealed class EndSessionService : IEndSessionService
         }
 
         var organizationId = client?.ApplicationSystem.OrganizationId;
+        Guid? hintUserId = Guid.TryParse(hint?.Subject, out var subject) ? subject : null;
         if (!await HasActiveSessionAsync(caller, ct))
         {
-            // The application may be signed in for longer than the browser. There is nobody to ask, and what
-            // its own ID token names is its own to end.
-            if (organizationId is not null && hint?.SessionId is { } named && Guid.TryParse(hint.Subject, out var person))
-                await _sessions.EndClientAsync(person, [named], client!.Id, notify: false, ct);
+            if (organizationId is not null)
+                await EndNamedSessionAsync(client!.Id, hintUserId, hint?.SessionId, ct);
             return OperationResult<EndSessionResult>.Success(new EndSessionResult { RedirectUrl = redirectUrl });
         }
 
@@ -102,11 +101,12 @@ public sealed class EndSessionService : IEndSessionService
             await _sessions.EndClientAsync(caller.UserId!.Value, [caller.SessionId!.Value], client!.Id, notify: false, ct);
 
         var logoutId = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
-        var pending = new PendingLogout(client?.ClientId, client?.DisplayName, client?.ApplicationSystem.Name, redirectUrl, HashBinding(caller.BrowserBinding), _clock.UtcNow,
+        var now = _clock.UtcNow;
+        var pending = new PendingLogout(client?.ClientId, client?.DisplayName, client?.ApplicationSystem.Name, redirectUrl, HashBinding(caller.BrowserBinding), now,
             organizationId is null ? null : new ExternalLogout(
                 client!.Id, await _db.Organizations.Where(organization => organization.Id == organizationId).Select(organization => organization.Name).SingleAsync(ct),
-                hintMatchesSession, hint?.SessionId));
-        await _transientState.SetAsync(PendingPrefix, logoutId, JsonSerializer.Serialize(pending), _clock.UtcNow.AddMinutes(PendingMinutes), ct);
+                hintMatchesSession, hintUserId, hint?.SessionId));
+        await _transientState.SetAsync(PendingPrefix, logoutId, JsonSerializer.Serialize(pending), now.AddMinutes(PendingMinutes), ct);
         return OperationResult<EndSessionResult>.Success(new EndSessionResult { RedirectUrl = $"/logout?logout_id={logoutId}", LogoutId = logoutId });
     }
 
@@ -130,17 +130,16 @@ public sealed class EndSessionService : IEndSessionService
         var pending = await FindAsync(logoutId, caller.BrowserBinding, ct);
         if (pending is null)
             return Failure("INVALID_LOGOUT_REQUEST", "The sign-out request expired or was opened in another browser.");
-        if (await _transientState.TakeAsync(PendingPrefix, logoutId, ct) is null)
-            return Failure("INVALID_LOGOUT_REQUEST", "The sign-out request expired or was already used.");
-
-        var ended = false;
-        if (await HasActiveSessionAsync(caller, ct))
+        return await AnswerAsync(logoutId, pending, async () =>
         {
+            var isSignedIn = await HasActiveSessionAsync(caller, ct);
             // The session first: it tells every application, this one too, that it ended.
-            ended = (await _sessions.EndSessionAsync(caller.UserId!.Value, caller.SessionId!.Value, "rp_initiated_logout", ct)).IsSuccess;
-            await SignOutOfApplicationAsync(pending, caller, ct);
-        }
-        return OperationResult<EndSessionResult>.Success(new EndSessionResult { RedirectUrl = pending.RedirectUrl, SessionEnded = ended });
+            var ended = isSignedIn ? await _sessions.EndSessionAsync(caller.UserId!.Value, caller.SessionId!.Value, "rp_initiated_logout", ct) : null;
+            await SignOutOfApplicationAsync(pending, isSignedIn ? caller : null, ct);
+            return ended?.ErrorCode == VersionedUpdates.ConflictCode
+                ? Failure(ended.ErrorCode, ended.Message)
+                : OperationResult<EndSessionResult>.Success(new EndSessionResult { RedirectUrl = pending.RedirectUrl, SessionEnded = ended?.IsSuccess ?? false });
+        }, ct);
     }
 
     public async Task<OperationResult<EndSessionResult>> KeepAsync(string logoutId, EndSessionCaller caller, CancellationToken ct = default)
@@ -148,22 +147,60 @@ public sealed class EndSessionService : IEndSessionService
         var pending = await FindAsync(logoutId, caller.BrowserBinding, ct);
         if (pending?.External is null)
             return Failure("INVALID_LOGOUT_REQUEST", "The sign-out request expired, was opened in another browser or has no such answer.");
-        if (await _transientState.TakeAsync(PendingPrefix, logoutId, ct) is null)
+        return await AnswerAsync(logoutId, pending, async () =>
+        {
+            await SignOutOfApplicationAsync(pending, await HasActiveSessionAsync(caller, ct) ? caller : null, ct);
+            return OperationResult<EndSessionResult>.Success(new EndSessionResult { RedirectUrl = pending.RedirectUrl == SignedOutPage ? PortalPage : pending.RedirectUrl });
+        }, ct);
+    }
+
+    /// <summary>Spends the request, which takes one answer. If the answer could not be carried out it may be given again, for as long as it could before.</summary>
+    private async Task<OperationResult<EndSessionResult>> AnswerAsync(
+        string logoutId, PendingLogout pending, Func<Task<OperationResult<EndSessionResult>>> work, CancellationToken ct)
+    {
+        if (await _transientState.TakeAsync(PendingPrefix, logoutId, ct) is not { } stored)
             return Failure("INVALID_LOGOUT_REQUEST", "The sign-out request expired or was already used.");
 
-        if (await HasActiveSessionAsync(caller, ct))
-            await SignOutOfApplicationAsync(pending, caller, ct);
-        return OperationResult<EndSessionResult>.Success(new EndSessionResult { RedirectUrl = pending.RedirectUrl == SignedOutPage ? PortalPage : pending.RedirectUrl });
+        var isDone = false;
+        try
+        {
+            var result = await work();
+            isDone = result.IsSuccess;
+            return result;
+        }
+        finally
+        {
+            // Also when it was the browser that gave up waiting.
+            if (!isDone)
+                await _transientState.SetAsync(PendingPrefix, logoutId, stored, pending.CreatedAt.AddMinutes(PendingMinutes), CancellationToken.None);
+        }
     }
 
     /// <summary>Whichever the answer, an organization's application that was not signed out yet is now.</summary>
-    private Task SignOutOfApplicationAsync(PendingLogout pending, EndSessionCaller caller, CancellationToken ct)
+    /// <param name="caller">Null if the browser has no session any more.</param>
+    private async Task SignOutOfApplicationAsync(PendingLogout pending, EndSessionCaller? caller, CancellationToken ct)
     {
         if (pending.External is not { IsSignedOut: false } external)
-            return Task.CompletedTask;
+            return;
+        if (caller is null)
+        {
+            await EndNamedSessionAsync(external.OAuthClientId, external.HintUserId, external.HintSessionId, ct);
+            return;
+        }
+
         // The application may have entered with an earlier session of this same person: nobody else's is ended.
         var sessions = new[] { caller.SessionId, external.HintSessionId }.OfType<Guid>().Distinct().ToList();
-        return _sessions.EndClientAsync(caller.UserId!.Value, sessions, external.OAuthClientId, notify: true, ct);
+        await _sessions.EndClientAsync(caller.UserId!.Value, sessions, external.OAuthClientId, notify: true, ct);
+    }
+
+    /// <summary>
+    /// Without a session in the browser there is nobody to ask, and what the application's own ID token
+    /// names is its own to end: it may be signed in for longer than the browser.
+    /// </summary>
+    private async Task EndNamedSessionAsync(Guid oauthClientId, Guid? userId, Guid? sessionId, CancellationToken ct)
+    {
+        if (userId is { } person && sessionId is { } named)
+            await _sessions.EndClientAsync(person, [named], oauthClientId, notify: false, ct);
     }
 
     /// <summary>The request, if it is still pending and this browser made it.</summary>
@@ -209,6 +246,7 @@ public sealed class EndSessionService : IEndSessionService
         ExternalLogout? External);
 
     /// <param name="IsSignedOut">The ID token proved it, so the application was signed out when it asked.</param>
-    /// <param name="HintSessionId">The session that its ID token names, which may not be the browser's.</param>
-    private sealed record ExternalLogout(Guid OAuthClientId, string OrganizationName, bool IsSignedOut, Guid? HintSessionId);
+    /// <param name="HintUserId">The person that its ID token names, who may not be the one in the browser.</param>
+    /// <param name="HintSessionId">The session that it names, which may not be the browser's.</param>
+    private sealed record ExternalLogout(Guid OAuthClientId, string OrganizationName, bool IsSignedOut, Guid? HintUserId, Guid? HintSessionId);
 }

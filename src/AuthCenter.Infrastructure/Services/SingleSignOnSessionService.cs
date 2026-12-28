@@ -8,6 +8,8 @@ namespace AuthCenter.Infrastructure.Services;
 
 public sealed class SingleSignOnSessionService : ISingleSignOnSessionService
 {
+    private const int MaximumAttempts = 5;
+
     private readonly AuthCenterDbContext _db;
     private readonly BackchannelLogoutQueue _backchannel;
     private readonly IRefreshTokenService _refreshTokens;
@@ -26,44 +28,50 @@ public sealed class SingleSignOnSessionService : ISingleSignOnSessionService
 
     public async Task<OperationResult> EndSessionAsync(Guid userId, Guid sessionId, string reason, CancellationToken ct = default)
     {
-        var session = await _db.RefreshTokens.FirstOrDefaultAsync(
-            token => token.Id == sessionId && token.UserId == userId && token.OAuthClientId == null, ct);
-        if (session is null)
-            return OperationResult.Failure("SESSION_NOT_FOUND", "Session not found.");
-        if (session.RevokedAt is not null)
-            return OperationResult.Failure("SESSION_ALREADY_REVOKED", "Session is already revoked.");
-
-        var now = _clock.UtcNow;
-        session.RevokedAt = now;
-
-        // The application grants the session authorized end with it: their refresh tokens would
-        // otherwise keep the user signed in to those applications after signing out here.
-        var grants = await _db.RefreshTokens
-            .Where(token => token.UserId == userId && token.SessionId == sessionId && token.OAuthClientId != null && token.RevokedAt == null)
-            .ToListAsync(ct);
-        foreach (var grant in grants)
-            grant.RevokedAt = now;
-
-        var notified = await _backchannel.EnqueueAsync(userId, [sessionId], null, ct);
-        try
+        for (var attempt = 1; attempt <= MaximumAttempts; attempt++)
         {
-            await _db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            // None of this was saved, and it must not be with whatever the caller saves next.
-            _db.ChangeTracker.Clear();
-            return OperationResult.Failure("SESSION_ALREADY_REVOKED", "Session is already revoked.");
+            var session = await _db.RefreshTokens.FirstOrDefaultAsync(
+                token => token.Id == sessionId && token.UserId == userId && token.OAuthClientId == null, ct);
+            if (session is null)
+                return OperationResult.Failure("SESSION_NOT_FOUND", "Session not found.");
+            if (session.RevokedAt is not null)
+                return OperationResult.Failure("SESSION_ALREADY_REVOKED", "Session is already revoked.");
+
+            var now = _clock.UtcNow;
+            session.RevokedAt = now;
+
+            // The application grants the session authorized end with it: their refresh tokens would
+            // otherwise keep the user signed in to those applications after signing out here.
+            var grants = await _db.RefreshTokens
+                .Where(token => token.UserId == userId && token.SessionId == sessionId && token.OAuthClientId != null && token.RevokedAt == null)
+                .ToListAsync(ct);
+            foreach (var grant in grants)
+                grant.RevokedAt = now;
+
+            var notified = await _backchannel.EnqueueAsync(userId, [sessionId], null, ct);
+            try
+            {
+                await _db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // A grant was renewed or revoked meanwhile, or the session itself ended. None of this was
+                // saved: it is read again, and whatever the caller saves next must not carry it.
+                _db.ChangeTracker.Clear();
+                continue;
+            }
+
+            await _audit.LogAsync(
+                "SSO_SESSION_ENDED",
+                userId: userId,
+                entityName: "Session",
+                entityId: sessionId.ToString(),
+                metadata: new { reason, revokedGrants = grants.Count, notifiedClients = notified },
+                ct: ct);
+            return OperationResult.Success();
         }
 
-        await _audit.LogAsync(
-            "SSO_SESSION_ENDED",
-            userId: userId,
-            entityName: "Session",
-            entityId: sessionId.ToString(),
-            metadata: new { reason, revokedGrants = grants.Count, notifiedClients = notified },
-            ct: ct);
-        return OperationResult.Success();
+        return OperationResult.Failure(VersionedUpdates.ConflictCode, "The session is still active: its tokens kept changing while it was being ended.");
     }
 
     public Task EndClientAsync(Guid userId, IReadOnlyCollection<Guid> sessionIds, Guid oauthClientId, bool notify, CancellationToken ct = default) =>

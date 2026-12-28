@@ -323,8 +323,10 @@ test("somebody signs out of the application and stays in AuthCenter", async ({ p
   await page.goto(logoutUrl(app, idToken));
 
   await expect(page.getByRole("heading", { name: `Saliste de ${app.name}`, exact: true })).toBeVisible();
+  await expect(page).toHaveTitle(`Saliste de ${app.name} · AuthCenter`);
   await expect(page.locator("#logout-description")).toHaveText(ABOUT_THE_REST);
   await expect(logoutPage(page).getByRole("button")).toHaveText(["Cerrar también AuthCenter", "Seguir conectado"]);
+  await expect(page.getByRole("link", { name: "Ir a tu cuenta" })).toBeHidden();
   await expect(statusOf(page)).toBeEmpty();
   await expectAccessible(page);
   await page.getByRole("button", { name: "Seguir conectado" }).click();
@@ -357,11 +359,38 @@ test("somebody signs out of the application and of AuthCenter, when a link could
   // It was answered: neither the other tab nor coming back to the page answers again.
   await another.getByRole("button", { name: "Seguir conectado" }).click();
   await expect(statusOf(another)).toHaveText("Esta solicitud de cierre de sesión expiró o ya la respondiste.");
-  await expect(logoutPage(another).getByRole("button")).toHaveCount(0);
+  await expect(another.getByRole("link", { name: "Ir a tu cuenta" })).toBeFocused();
   await page.goto(asked);
   await expect(statusOf(page)).toHaveText("Esta solicitud de cierre de sesión expiró o se abrió en otro navegador.");
-  await expect(logoutPage(page).getByRole("button")).toHaveCount(0);
-  await expectAccessible(page);
+  for (const tab of [another, page]) {
+    // Nothing is asked any more.
+    await expect(logoutPage(tab)).not.toContainText("¿");
+    await expect(logoutPage(tab).getByRole("button")).toHaveCount(0);
+    await expect(tab.getByRole("link", { name: "Ir a tu cuenta" })).toHaveAttribute("href", "/portal");
+    await expectAccessible(tab);
+  }
+});
+
+test("an answer that fails is said in Spanish and can be given again", async ({ page, request }) => {
+  const idToken = await enterWithIdToken(page, request, await createPerson(request, token), shop);
+  await page.goto(logoutUrl(shop, idToken));
+  const answers = /\/oauth\/logout\/[^/]+\/(confirm|keep)$/;
+  await page.route(answers, route => route.fulfill({ status: 500, json: { success: false, errorCode: "INTERNAL_ERROR", message: "An unexpected error occurred." } }));
+
+  for (const name of ["Cerrar también AuthCenter", "Seguir conectado"]) {
+    await page.getByRole("button", { name }).click();
+    await expect(statusOf(page)).toHaveText("No pudimos completar la salida. Inténtalo de nuevo.");
+    await expect(page.getByRole("button", { name })).toBeFocused();
+  }
+  await page.unroute(answers);
+
+  // What is known about the connection is said as everywhere else.
+  await page.route(answers, route => route.abort());
+  await page.getByRole("button", { name: "Seguir conectado" }).click();
+  await expect(statusOf(page)).toHaveText("No pudimos conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.");
+  await page.unroute(answers);
+  await page.getByRole("button", { name: "Seguir conectado" }).click();
+  await page.waitForURL(`${shop.postLogoutRedirectUri}?state=bye`);
 });
 
 test("without a session there is only the way back to the application", async ({ page, request }) => {
