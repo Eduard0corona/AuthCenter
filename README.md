@@ -319,11 +319,14 @@ The repository must provide `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRI
 `CI_MSSQL_SA_PASSWORD` as secrets, plus `AZURE_WEBAPP_NAME` and `AZURE_WEBAPP_SLOT` as variables.
 `CI_MSSQL_SA_PASSWORD` is the password of the throwaway SQL Server the tests run against; pull
 requests that get no secrets (Dependabot's, or a fork's) use one derived from the run instead.
-After deployment, `/health/live`, `/health/ready` and the branding endpoint must return HTTP 200 or
-the workflow is marked failed; on failure it prints the readiness report. The workflow then fetches
-the discovery document through the issuer's own URL: it must answer with that same issuer and a
-key set with at least one key, so a domain missing from `AllowedHosts` or not bound to the App
-Service fails the deployment.
+After deployment, `/health/live`, `/health/ready` and the branding endpoint must return HTTP 200 six
+times in a row, about 50 seconds, within five minutes or the workflow is marked failed; on failure it
+prints the readiness report. One healthy answer is not enough: App Service can answer and then return
+503 again about a minute after the deployment. The workflow then checks the hosted pages, the SDK
+packages byte by byte and the console; it repeats a request only after a connection error, a timeout
+or a 502, 503 or 504, for two minutes in total. Finally it fetches the discovery document through the
+issuer's own URL: it must answer with that same issuer and a key set with at least one key, so a
+domain missing from `AllowedHosts` or not bound to the App Service fails the deployment.
 
 Besides the tests, CI fails when an EF Core model change has no migration, when .NET coverage
 (unit and integration, merged) drops under 80% of lines or 60% of branches, when the console's
