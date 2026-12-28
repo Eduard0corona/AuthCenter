@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using AuthCenter.Contracts.Responses.Organizations;
+using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
@@ -10,9 +11,23 @@ namespace AuthCenter.Infrastructure.Services.Organizations;
 /// <summary>What leaving an organization, or deleting an account, means for memberships.</summary>
 internal static class OrganizationMemberships
 {
-    /// <summary>Only an administrator who can sign in counts.</summary>
-    public static readonly Expression<Func<OrganizationMember, bool>> IsActiveAdministrator = member =>
-        member.Role == OrganizationMemberRole.Administrator && member.User.IsActive;
+    /// <summary>The administrators who can sign in to the panel: nobody else can manage an organization.</summary>
+    public static IQueryable<OrganizationMember> ActiveAdministrators(AuthCenterDbContext db)
+    {
+        var withdrawn = WithdrawnFromPanel(db);
+        return db.OrganizationMembers.Where(member => member.Role == OrganizationMemberRole.Administrator && member.User.IsActive &&
+            !withdrawn.Any(access => access.UserId == member.UserId));
+    }
+
+    /// <summary>
+    /// The people whose access to the panel was withdrawn, which joining does not undo, unless an active
+    /// group still gives it to them. Whoever never had it is not here: they are offered to join.
+    /// </summary>
+    public static IQueryable<UserApplicationAccess> WithdrawnFromPanel(AuthCenterDbContext db) =>
+        db.UserApplicationAccesses.Where(access => !access.IsActive &&
+            access.ApplicationSystem.Code == DomainConstants.SystemCodes.Organizations &&
+            !access.ApplicationSystem.GroupAssignments.Any(assignment => assignment.Group.IsActive &&
+                assignment.Group.Memberships.Any(membership => membership.UserId == access.UserId)));
 
     public static readonly Expression<Func<OrganizationMember, OrganizationMemberDto>> ToDto = member => new OrganizationMemberDto
     {
@@ -27,7 +42,7 @@ internal static class OrganizationMemberships
 
     public static Task<bool> HasAnotherActiveAdministratorAsync(
         AuthCenterDbContext db, Guid organizationId, Guid exceptUserId, CancellationToken ct) =>
-        db.OrganizationMembers.Where(IsActiveAdministrator)
+        ActiveAdministrators(db)
             .AnyAsync(member => member.OrganizationId == organizationId && member.UserId != exceptUserId, ct);
 
     /// <summary>Removes the member and records it; the caller saves both in its transaction.</summary>

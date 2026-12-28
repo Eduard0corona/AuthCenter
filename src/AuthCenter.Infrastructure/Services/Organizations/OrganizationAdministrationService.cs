@@ -29,7 +29,7 @@ public sealed class OrganizationAdministrationService(
 {
     public async Task<PagedResult<OrganizationListItemDto>> GetAsync(OrganizationQuery query, CancellationToken ct = default)
     {
-        var administrators = db.OrganizationMembers.Where(OrganizationMemberships.IsActiveAdministrator);
+        var administrators = OrganizationMemberships.ActiveAdministrators(db);
         var organizations = db.Organizations.AsNoTracking();
         if (!string.IsNullOrWhiteSpace(query.Status))
         {
@@ -85,7 +85,7 @@ public sealed class OrganizationAdministrationService(
             Id = organization.Id,
             Name = organization.Name,
             Status = organization.Status.ToString(),
-            HasAdministrator = await db.OrganizationMembers.Where(OrganizationMemberships.IsActiveAdministrator).AnyAsync(member => member.OrganizationId == id, ct),
+            HasAdministrator = await OrganizationMemberships.ActiveAdministrators(db).AnyAsync(member => member.OrganizationId == id, ct),
             MemberCount = members.Count,
             ApplicationCount = applications.Count,
             CreatedAt = organization.CreatedAt,
@@ -148,9 +148,7 @@ public sealed class OrganizationAdministrationService(
         if (member is { Role: OrganizationMemberRole.Administrator })
             return OperationResult<Appointment>.Failure("USER_ALREADY_ADMINISTRATOR", "The person is already an administrator of the organization.");
         // They could not sign in to the panel, and joining does not undo a withdrawal.
-        if (await db.UserApplicationAccesses.AnyAsync(access => access.UserId == person.Id && !access.IsActive &&
-                access.ApplicationSystem.Code == DomainConstants.SystemCodes.Organizations &&
-                !access.ApplicationSystem.GroupAssignments.Any(assignment => assignment.Group.IsActive && assignment.Group.Memberships.Any(membership => membership.UserId == person.Id)), ct))
+        if (await OrganizationMemberships.WithdrawnFromPanel(db).AnyAsync(access => access.UserId == person.Id, ct))
             return OperationResult<Appointment>.Failure("PANEL_ACCESS_WITHDRAWN", "The person's access to the organizations panel was withdrawn. Restore it first.");
         var now = clock.UtcNow;
         var from = member?.Role.ToString();

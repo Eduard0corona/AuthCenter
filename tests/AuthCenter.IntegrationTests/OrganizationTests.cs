@@ -292,6 +292,22 @@ public sealed class OrganizationTests(ApplicationJoinHosts hosts) : IClassFixtur
     }
 
     [Fact]
+    public async Task AdministratorWithdrawnFromThePanel_DoesNotCount()
+    {
+        var administrator = await CreatePersonAsync(On);
+        var withdrawn = await CreatePersonAsync(On);
+        var organization = await CreateOrganizationAsync(On, administrator, (withdrawn, Administrator));
+        await SetPanelAccessAsync(On, withdrawn, active: false);
+        using var panel = await PanelClientAsync(On, administrator);
+
+        await AssertRefusedAsync(await ChangeAsync(panel, administrator, organization, administrator, "Reader"), HttpStatusCode.Conflict, "LAST_ORGANIZATION_ADMINISTRATOR");
+        await AssertRefusedAsync(await RemoveAsync(panel, administrator, organization, administrator), HttpStatusCode.Conflict, "LAST_ORGANIZATION_ADMINISTRATOR");
+
+        await SetPanelAccessAsync(On, withdrawn, active: true);
+        Assert.Equal(HttpStatusCode.OK, (await RemoveAsync(panel, administrator, organization, administrator)).StatusCode);
+    }
+
+    [Fact]
     public async Task StaleVersion_Conflicts()
     {
         var administrator = await CreatePersonAsync(On);
