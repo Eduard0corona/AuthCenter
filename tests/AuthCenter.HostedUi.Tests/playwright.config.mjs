@@ -10,8 +10,8 @@ import { defineConfig, devices } from "@playwright/test";
 // started from the Release build with a throwaway SQL Server database and emails written to a
 // pickup directory. Requires AUTHCENTER_RELATIONAL_TEST_CONNECTION (a server, no database).
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const port = Number(process.env.HOSTED_UI_PORT ?? 5071);
-const baseURL = `http://localhost:${port}`;
+// playwright.sdk.config.mjs gives its own address.
+const baseURL = process.env.HOSTED_UI_BASE_URL ?? `http://localhost:${process.env.HOSTED_UI_PORT ?? 5071}`;
 const connection = process.env.AUTHCENTER_RELATIONAL_TEST_CONNECTION;
 if (!connection) throw new Error("Set AUTHCENTER_RELATIONAL_TEST_CONNECTION to a SQL Server (without a database) to run the hosted UI end-to-end tests.");
 

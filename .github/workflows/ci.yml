@@ -209,6 +209,12 @@ jobs:
         working-directory: tests/AuthCenter.HostedUi.Tests
         run: npx playwright test
 
+      # A company registers its application in the panel and connects samples/dotnet-web, on the .NET
+      # SDK, over HTTPS: sign-in, consent, sign-out and suspension.
+      - name: Journey with the .NET SDK
+        working-directory: tests/AuthCenter.HostedUi.Tests
+        run: npm run test:sdk
+
       - name: Upload hosted UI end-to-end report
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

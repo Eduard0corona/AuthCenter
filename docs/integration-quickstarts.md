@@ -61,6 +61,12 @@ confirmación y cambio de correo, enlace de acceso) abran las páginas hospedada
 de AuthCenter. El portal de cuenta (`/portal`) permite al usuario gestionar contraseña, MFA,
 passkeys, sesiones, aplicaciones y proveedores vinculados.
 
+La aplicación de una empresa no se registra aquí: su equipo la da de alta en `/empresas/`, que propone
+esas direcciones, muestra los datos para conectarla y, si es web con servidor, su secreto una sola vez.
+Nace «Sólo con invitación»; para probarla hay que elegir «Cualquiera con cuenta». La gente entra tras
+aceptar qué datos recibe la empresa, y mientras esté en pruebas caben 25 personas. Para una dirección de
+`localhost` no se propone la de aviso de cierre: AuthCenter no puede llegar a ella.
+
 ## BFF .NET
 
 ```json
@@ -110,7 +116,8 @@ Ejemplo completo: `samples/dotnet-api`.
 ```ts
 const client = new AuthCenterClient({ authority, clientId: "shop-spa", redirectUri: `${location.origin}/callback`, postLogoutRedirectUri: `${location.origin}/` });
 await client.signInRedirect();                   // en el botón de login
-const { tokens, claims } = await client.handleCallback(); // en /callback: valida state, PKCE e ID token
+const { tokens, claims, returnTo } = await client.handleCallback(); // en /callback: valida state, PKCE e ID token
+history.replaceState(null, "", returnTo ?? "/"); // quita de la dirección el código, que sirve una sola vez
 await client.signOutRedirect({ idTokenHint: tokens.id_token });
 ```
 

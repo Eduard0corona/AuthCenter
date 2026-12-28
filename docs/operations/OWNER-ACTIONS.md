@@ -345,8 +345,9 @@ El workflow funciona cuando está en `main` y el repositorio tiene:
 
 ## OPS-19 · Autoservicio para empresas externas
 
-El panel `/empresas/` deja que una empresa se registre y administre a su equipo. Viene **apagado**:
-nadie nuevo puede registrarse ni crear empresas, y las que ya existan siguen funcionando.
+El panel `/empresas/` deja que una empresa se registre, administre a su equipo y conecte sus propias
+aplicaciones. Viene **apagado**: nadie nuevo puede registrarse ni crear empresas, y las que ya existan
+siguen funcionando.
 
 **Al desplegar el código, con el autoservicio apagado:**
 
@@ -375,10 +376,22 @@ nadie nuevo puede registrarse ni crear empresas, y las que ya existan siguen fun
 
 **Antes de encenderlo.** No conviene hacerlo antes de la entrega 5 del
 [diseño](../superpowers/specs/2026-12-27-organization-self-service-design.md): hasta entonces una empresa
-puede registrarse, pero no tiene todo lo que necesita para trabajar sola. Antes también hay que cambiar
-el código de `GET /api/admin-metadata`: hoy responde a cualquier cuenta con sesión, así que lo vería la
-gente de las empresas. Da nombres de permisos y códigos de error, ningún dato de clientes, pero debería
-exigir una sesión de la consola.
+puede registrarse y conectar una aplicación de prueba, pero no tiene todo lo que necesita para trabajar
+sola: por ejemplo, todavía no puede invitar a nadie. Antes también hay que cambiar el código de
+`GET /api/admin-metadata`: hoy responde a cualquier cuenta con sesión, así que lo vería la gente de las
+empresas. Da nombres de permisos y códigos de error, ningún dato de clientes, pero debería exigir una
+sesión de la consola.
+
+**Qué puede hacer una empresa.** Hay dos límites:
+
+- 10 aplicaciones encendidas por empresa. Las que apaga no cuentan.
+- 25 personas en cada aplicación mientras esté en pruebas. Por ahora todas lo están.
+
+Se cambian con `Organizations__MaxApplications` y `Organizations__MaxPeopleInTesting`. Una persona entra en
+una aplicación cuando acepta qué datos recibe la empresa. Hasta entonces la empresa no la ve y no ocupa
+plaza.
+
+**Para encenderlo:**
 
 1. Redacta los términos del servicio y las condiciones de tratamiento de datos, y pide su revisión
    legal: AuthCenter guardaría datos de usuarios de terceros.

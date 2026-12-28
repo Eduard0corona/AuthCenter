@@ -72,6 +72,10 @@ az webapp config set -g <resource-group> -n <app-name> `
    anterior no conoce el panel de empresas, lo trata como una aplicación abierta al registro: apágalo
    con `UPDATE ApplicationSystems SET IsActive = 0 WHERE Code = 'AUTHCENTER_ORGANIZATIONS';` y vuelve a
    ponerlo en `1` al desplegar otra vez (`OWNER-ACTIONS.md`, OPS-19).
+4. Mientras conviven dos versiones, una instancia anterior a las aplicaciones de empresas puede enviar los
+   avisos de cierre que hablan de una persona, y no de una sesión, con un `sid` lleno de ceros. Esos
+   avisos no cierran nada y no se repiten. AuthCenter ya retiró los permisos de renovar, así que la
+   aplicación pierde a la persona cuando intenta renovar o cuando caduca su propia sesión.
 
 ## Key Vault
 

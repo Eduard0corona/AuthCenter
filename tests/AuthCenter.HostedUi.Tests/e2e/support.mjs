@@ -6,6 +6,7 @@ import { totp } from "./totp.mjs";
 
 export const baseURL = process.env.HOSTED_UI_BASE_URL;
 const mailDirectory = process.env.HOSTED_UI_MAIL_DIR;
+const admin = { email: process.env.HOSTED_UI_ADMIN_EMAIL, password: process.env.HOSTED_UI_ADMIN_PASSWORD };
 
 // --- API helpers (administration and setup) -----------------------------------------------
 
@@ -27,7 +28,7 @@ async function required(request, method, url, options) {
 
 export async function adminToken(request) {
   const auth = await required(request, "POST", "/api/auth/login", {
-    data: { email: process.env.HOSTED_UI_ADMIN_EMAIL, password: process.env.HOSTED_UI_ADMIN_PASSWORD, applicationCode: "AUTHCENTER" }
+    data: { ...admin, applicationCode: "AUTHCENTER" }
   });
   return auth.accessToken;
 }
@@ -224,11 +225,31 @@ export async function addVirtualAuthenticator(page) {
   return { session, authenticatorId };
 }
 
-export async function signInWithPassword(page, { email, password }, path = "/login") {
-  await page.goto(path);
+export async function fillCredentials(page, { email, password }) {
   await page.locator("#email").fill(email);
   await page.locator("#password").fill(password);
   await page.getByRole("button", { name: "Continuar", exact: true }).click();
+}
+
+export async function signInWithPassword(page, person, path = "/login") {
+  await page.goto(path);
+  await fillCredentials(page, person);
+}
+
+/** Somebody without an account creates one from the sign-in that is open, confirms the address and signs in. */
+export async function signUp(page, { email, password, fullName }) {
+  await page.getByRole("button", { name: "Crear cuenta" }).click();
+  await page.getByLabel("Nombre completo").fill(fullName);
+  await page.locator("#register-email").fill(email);
+  await page.locator("#register-password").fill(password);
+  await page.locator("#register-confirm").fill(password);
+  await page.getByRole("button", { name: "Crear cuenta", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Revisa tu correo" })).toBeVisible();
+
+  await page.goto(linkIn(await waitForMail(email, "Email confirmation")));
+  await page.getByRole("button", { name: "Confirmar correo" }).click();
+  await page.getByRole("link", { name: "Continuar e iniciar sesión" }).click();
+  await fillCredentials(page, { email, password });
 }
 
 /** Signs another user in from a second tab of the same browser: the page keeps what it had loaded. */
@@ -254,4 +275,45 @@ export async function signOut(page) {
 
 export function statusOf(page) {
   return page.locator("#status");
+}
+
+// --- The organizations panel and its section of the console ---------------------------------------
+
+/** The second factor that the panel requires, for whoever has none yet. Answers its secret, for the next codes. */
+export async function enrollSecondFactor(page) {
+  await expect(page.getByRole("heading", { name: "Activa la verificación en dos pasos" })).toBeVisible();
+  await page.getByText("¿No puedes escanearlo? Escribe la clave").click();
+  const secret = await page.locator("#totp-secret").textContent();
+  await page.locator("#totp-code").fill(await totp(secret));
+  await page.getByRole("button", { name: "Activar y continuar" }).click();
+  await page.getByLabel("Guardé mis códigos en un lugar seguro").check();
+  await page.getByRole("button", { name: "Continuar", exact: true }).click();
+  await expect(page).toHaveURL(url => url.pathname.startsWith("/empresas/"));
+  return secret;
+}
+
+export async function createOrganization(page, name) {
+  await page.getByLabel("Nombre de la empresa").fill(name);
+  await page.getByRole("checkbox", { name: /Acepto los términos del servicio/ }).check();
+  await page.getByRole("button", { name: "Crear empresa" }).click();
+  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+}
+
+/** The page of the organization in the console, found by its name, in a browser where nobody is signed in. */
+export async function openInConsole(page, name) {
+  await signInWithPassword(page, admin, "/login?application=AUTHCENTER&return_url=%2Fadmin-v2%2Forganizations");
+  await page.getByLabel("Buscar").fill(name);
+  await page.getByRole("link", { name: `Abrir ${name}` }).click();
+  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+  return page;
+}
+
+export async function changeInConsole(page, action, confirm, { email, reason }) {
+  await page.getByRole("button", { name: action, exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  if (email) await dialog.getByLabel("Correo de la persona").fill(email);
+  await dialog.getByLabel("Motivo").fill(reason);
+  await dialog.getByLabel("Tu contraseña actual").fill(admin.password);
+  await dialog.getByRole("button", { name: confirm, exact: true }).click();
+  await expect(dialog).toBeHidden();
 }

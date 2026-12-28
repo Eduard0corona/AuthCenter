@@ -217,6 +217,8 @@ git-ignored and its values are for local use only.
 | `Organizations:Enabled` | Self-service for customer organizations: whether new people may register in the `/empresas/` panel and create organizations (default off). Off, the existing ones keep working. Read OPS-19 in [OWNER-ACTIONS.md](docs/operations/OWNER-ACTIONS.md) before turning it on |
 | `Organizations:TermsVersion`, `Organizations:TermsUrl`, `Organizations:DataProcessingUrl` | Version (up to 50 characters) and absolute `https` addresses of the terms and data processing conditions that whoever creates an organization accepts. Startup fails if one is missing while self-service is on |
 | `Organizations:MaxPerPerson` | Whoever already administers this many organizations, not counting closed ones, cannot create another (default 3, from 1 to 100) |
+| `Organizations:MaxApplications` | Active applications an organization may have; those it turned off do not count (default 10, from 1 to 1000) |
+| `Organizations:MaxPeopleInTesting` | People who may be in an application while it is in testing, as every application of an organization is for now (default 25, from 1 to 1000) |
 | `Email:DevelopmentPickupDirectory` | Development and tests only: write each email as a JSON file in this directory instead of sending it. Startup fails if it is set in any other environment |
 
 The API fails fast in every environment when `Jwt:RsaPrivateKeyPem` is missing, invalid, or still uses a placeholder. Outside `Development` and `Testing`, it also fails when:
@@ -361,7 +363,7 @@ seed and key rotation, SDK publishing, outbound email, registering Paquetenvia w
 | `/portal` | Account portal: password, two-step verification (authenticator or email, backup codes), passkeys, sessions and trusted devices, applications (**Abrir** signs in to a SAML application that accepts sign-ins started by AuthCenter; access requests with their status), approvals for application owners (access requests and access reviews), linked identity providers (link an organization's provider, unlink), consent grants, email change and account deletion. Sensitive changes ask for the password or a passkey again |
 | `/reset-password`, `/accept-invitation`, `/confirm-email`, `/confirm-email-change`, `/magic-link` | Pages the links in AuthCenter's emails open when `ActionLinks` point at AuthCenter. The single-use token leaves the address bar at once, the pages send no referrer and each action needs a click |
 | `/admin-v2/` | Administrative console: directory and profile schema, applications (with their owners), OAuth clients and API catalog, SAML applications, lifecycle, federation, roles, permissions and access policies, access governance (requests, reviews, separation of duties), System Log and Event Hooks, and the organizations that manage themselves (**Empresas**). `/admin` redirects here |
-| `/empresas/` | Organizations panel: whoever signs in sees only their own organizations, their team and their status. Creating an account and an organization is offered only while self-service is on (see [Organizations](#organizations)) |
+| `/empresas/` | Organizations panel: whoever signs in sees only their own organizations, with their applications, their team and their status. Creating an account and an organization is offered only while self-service is on (see [Organizations](#organizations)) |
 
 These pages use a server-issued encrypted cookie; bearer tokens and refresh tokens are never
 written to browser storage. Cookie-authenticated writes require the `X-AuthCenter-CSRF` double-
@@ -503,13 +505,16 @@ refresh token grants. Tokens are signed with RS256 and verifiable through the pu
 | GET/POST | `/oauth/authorize` | Start an authorization request (answered directly when a single sign-on session applies) |
 | GET | `/oauth/interactions/{interactionId}/context` | Application, login hint and freshness for the hosted login; only from the browser that started the request |
 | GET | `/oauth/interactions/{interactionId}` | Read safe application/scope metadata for the authenticated consent UI |
-| POST | `/oauth/authorize/complete` | Grant consent and issue the code |
+| POST | `/oauth/authorize/complete` | Grant consent and issue the code. For an organization's application, also the access (see [Organizations](#organizations)) |
 | GET | `/oauth/authorize/response/{responseId}` | One-time `form_post` delivery page for the browser that completed the interaction |
 | POST | `/oauth/interactions/{interactionId}/step-up` | Hosted login only: start the MFA or passkey step-up the client's application requires |
 | POST | `/oauth/introspect` | RFC 7662 introspection for confidential clients and the APIs a token was issued for |
 | GET/POST | `/oauth/logout` | OpenID Connect RP-initiated logout (`end_session_endpoint`) |
 | GET | `/oauth/logout/{logoutId}` | Hosted logout page context, only for the browser that started the request |
-| POST | `/oauth/logout/{logoutId}/confirm` | The user confirms a sign-out AuthCenter could not verify on its own |
+| POST | `/oauth/logout/{logoutId}/confirm` | The user confirms a sign-out AuthCenter could not verify on its own, or signs out of AuthCenter too when leaving an organization's application |
+| POST | `/oauth/logout/{logoutId}/keep` | The user signs out only of an organization's application and stays signed in to AuthCenter |
+| GET | `/oauth/consents` | What the current user consented to |
+| DELETE | `/oauth/consents/{grantId}` | Withdraw a consent. For an organization's application, leave it: the access and its roles go too |
 | POST | `/oauth/token` | Exchange code / refresh token / client credentials |
 | POST | `/oauth/revoke` | Revoke a refresh token and its complete rotation family |
 | GET | `/oauth/userinfo` | OIDC claims for the access token's subject |
@@ -576,7 +581,9 @@ post continues as a top-level GET so the session cookie is available). Ending a 
 session, from any path (RP-initiated logout, the hosted logout, revoking a session or signing out
 everywhere, deactivation, access removal), also revokes the OAuth grants it authorized and queues
 an OpenID Connect back-channel logout token (`typ: logout+jwt`, with `sid` and `sub`) for every
-client that received tokens through it. The outbox mints a fresh token on each delivery attempt
+client that received tokens through it. An organization's application signs out only of itself: its
+grants of that session end and the hosted page asks whether to end the AuthCenter session too. When only
+that application ends, its logout token carries `sub` without `sid`. The outbox mints a fresh token on each delivery attempt
 and retries up to 10 times. Access tokens already issued remain valid until they expire.
 
 Every OAuth client belongs to exactly one active `ApplicationSystem`. Authorization-code clients
@@ -618,8 +625,15 @@ before the link is followed.
 
 An application may belong to an organization (`organizationId`). The console and SCIM only read such
 an application and everything that hangs from it (clients, roles, access, policies, hooks...): a
-change answers `409 EXTERNAL_APPLICATION_READ_ONLY`. Suspending or closing the organization is what
-turns its applications off.
+change answers `409 EXTERNAL_APPLICATION_READ_ONLY`. The organization manages it in its panel, and
+suspending or closing the organization turns its applications off.
+
+`AllowPasswordLogin` and the other sign-in methods of an application only decide what its own sign-in
+offers. They do not look at how a single sign-on session was opened: one opened with a password in
+another application, which includes the organizations panel and any open application of an organization,
+also enters an application that forbids passwords, if the person has access to it. An application that
+needs more than a password says so in its [access policy](#application-access-policies), requiring MFA or
+a passkey.
 
 ### Organizations
 
@@ -641,6 +655,25 @@ did not exist.
 | PUT | `/api/organizations/{id}/members/{userId}` | Change what a member can do (`organization.member.change` proof) |
 | DELETE | `/api/organizations/{id}/members/{userId}` | Remove a member (`organization.member.change` proof) |
 | POST | `/api/organizations/{id}/close` | Close the organization (`organization.close` proof) |
+| GET | `/api/organizations/{id}/applications` | List its applications, with how many people are in each |
+| POST | `/api/organizations/{id}/applications` | Register one (`name`, `type` `Web` or `Browser`, `url`) with its addresses proposed. The secret of a `Web` one comes only in this answer; repeating the request with its `Idempotency-Key` gives it again. 20 an hour per address (`organization-application-create`) |
+| GET | `/api/organizations/{id}/applications/{applicationId}` | Read one, with what its code needs to connect |
+| PUT | `/api/organizations/{id}/applications/{applicationId}` | Change its name and who enters: `InviteOnly`, as it is created, or `Open` |
+| PUT | `/api/organizations/{id}/applications/{applicationId}/connection` | Replace its addresses |
+| POST | `/api/organizations/{id}/applications/{applicationId}/rotate-secret` | Replace its secret (`organization.application.rotate-secret` proof) |
+| POST | `/api/organizations/{id}/applications/{applicationId}/activate` | Turn it on again |
+| POST | `/api/organizations/{id}/applications/{applicationId}/deactivate` | Turn it off: its grants end and nobody enters (`organization.application.deactivate` proof) |
+
+Every member reads; only an administrator changes, and not while the organization is suspended
+(`409 ORGANIZATION_SUSPENDED`). The routes of the applications also answer `404 APPLICATION_NOT_FOUND`,
+`409 APPLICATION_LIMIT_REACHED` (`Organizations:MaxApplications`), `409 APPLICATION_WITHOUT_SECRET` (a
+`Browser` one) and `409 CONCURRENCY_CONFLICT` (it changed after the `version` that was sent).
+
+**Access to an organization's application is born at consent.** People enter it only through the hosted
+login, never through `/api/auth/*`, and signing in gives no access: the organization does not see the
+person until they accept on the hosted page what the application gets, and the application cannot skip
+that page. The error codes and the sign-out are in
+[docs/authentication-flow.md](docs/authentication-flow.md#the-applications-of-an-organization).
 
 AuthCenter's administrators use another API, with `AUTHCENTER_ORGANIZATIONS_READ` and
 `AUTHCENTER_ORGANIZATIONS_WRITE`. Its changes need a reason and an `admin.organization.change` proof:
@@ -1104,6 +1137,8 @@ dotnet test
 # Hosted pages: unit tests, then the end-to-end suite against the Release API, SQL Server and Chromium
 cd tests/AuthCenter.HostedUi.Tests && npm ci && npm test
 AUTHCENTER_RELATIONAL_TEST_CONNECTION="Server=localhost,1433;User Id=sa;Password=...;TrustServerCertificate=true" npx playwright test
+# The journey of an outside company with the sample of the .NET SDK, with the same variable (Linux)
+npm run test:sdk
 ```
 
 The end-to-end suite builds nothing: run `dotnet build -c Release` and, for the console specs,
@@ -1116,6 +1151,11 @@ axe checks (`HOSTED_UI_CHROMIUM` can point at a local Chromium). The same variab
 Server integration tests of `dotnet test`. The console's own Playwright suite (`npm run test:e2e`)
 uses mocked responses and checks every route with axe (including the WCAG 2.2 `target-size` rule)
 on desktop and mobile, and its reflow at 320 pixels.
+
+`npm run test:sdk` starts the same API on `https://localhost:5073`, with a certificate made for the run,
+and builds and starts `samples/dotnet-web` on `https://localhost:5074` with what the panel shows: a company
+registers its application, somebody else accepts and enters it, signs out, comes back, and the suspension
+of the company closes it.
 
 Coverage and capacity, as CI runs them:
 

@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test *.test.mjs",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:sdk": "playwright test --config playwright.sdk.config.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.13.0",
