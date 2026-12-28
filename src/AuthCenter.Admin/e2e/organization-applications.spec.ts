@@ -591,6 +591,8 @@ test("asks before leaving while the secret is being changed", async ({ page }) =
   await page.getByRole("button", { name: "Cambiar el secreto" }).click();
   await confirmIdentity(page, "Cambiar el secreto de Tienda web", "Cambiar el secreto");
   await asked;
+  // The page starts to guard the way out once it has drawn what it sent.
+  await page.evaluate(() => new Promise((drawn) => { requestAnimationFrame(() => { setTimeout(drawn); }); }));
   await page.goBack();
   const question = page.getByRole("dialog", { name: "¿Salir mientras se cambia el secreto?" });
   await expect(question).toContainText("quizá no veas el nuevo");
