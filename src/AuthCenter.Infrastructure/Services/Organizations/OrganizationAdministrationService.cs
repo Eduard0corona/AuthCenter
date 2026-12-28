@@ -73,7 +73,7 @@ public sealed class OrganizationAdministrationService(
         var members = await db.OrganizationMembers.AsNoTracking()
             .Where(member => member.OrganizationId == id)
             .OrderBy(member => member.User.FullName).ThenBy(member => member.UserId)
-            .Select(OrganizationMemberships.ToDto)
+            .Select(OrganizationMemberships.ToDto(db))
             .ToListAsync(ct);
         var applications = await db.ApplicationSystems.AsNoTracking()
             .Where(application => application.OrganizationId == id)

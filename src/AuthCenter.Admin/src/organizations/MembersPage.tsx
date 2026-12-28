@@ -64,7 +64,7 @@ export function MembersPage() {
         {team.map((member) => (
           <li className="panel-member" key={member.userId}>
             <div className="panel-member__person">
-              <strong>{member.fullName}</strong>{isMe(member) ? <span className="tag">Tú</span> : null}{member.isActive ? null : <span className="tag tag--inactive">Cuenta desactivada</span>}
+              <strong>{member.fullName}</strong>{isMe(member) ? <span className="tag">Tú</span> : null}{member.canOpenPanel ? null : <span className="tag tag--inactive">{member.isActive ? "Sin acceso al panel" : "Cuenta desactivada"}</span>}
               <span className="cell-detail">{member.email}</span>
             </div>
             <span className="panel-member__role">{roleLabel(member.role)}</span>

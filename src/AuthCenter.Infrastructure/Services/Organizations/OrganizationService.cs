@@ -91,7 +91,7 @@ public sealed class OrganizationService(
         await db.OrganizationMembers.AsNoTracking()
             .Where(member => member.OrganizationId == access.OrganizationId)
             .OrderBy(member => member.User.FullName).ThenBy(member => member.UserId)
-            .Select(OrganizationMemberships.ToDto)
+            .Select(OrganizationMemberships.ToDto(db))
             .ToListAsync(ct);
 
     public Task<OperationResult<OrganizationMemberDto>> ChangeMemberAsync(
@@ -122,7 +122,7 @@ public sealed class OrganizationService(
 
             var changed = await db.OrganizationMembers.AsNoTracking()
                 .Where(item => item.OrganizationId == access.OrganizationId && item.UserId == memberUserId)
-                .Select(OrganizationMemberships.ToDto)
+                .Select(OrganizationMemberships.ToDto(db))
                 .SingleAsync(ct);
             if (transaction is not null)
                 await transaction.CommitAsync(ct);

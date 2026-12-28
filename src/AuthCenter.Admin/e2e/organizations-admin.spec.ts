@@ -9,12 +9,12 @@ const externalId = "22222222-2222-4222-8222-222222222222";
 const notice = "Esta aplicación es de Acme. Sólo su equipo la cambia; tú puedes suspender la empresa.";
 
 type Status = "Active" | "Suspended" | "Closed";
-interface MockMember { userId: string; fullName: string; email: string; role: "Administrator" | "Reader"; isActive: boolean; joinedAt: string; version: number }
+interface MockMember { userId: string; fullName: string; email: string; role: "Administrator" | "Reader"; isActive: boolean; canOpenPanel: boolean; joinedAt: string; version: number }
 interface MockOrganization { id: string; name: string; status: Status; statusReason: string | null; members: MockMember[]; applications: { id: string; code: string; name: string; isActive: boolean }[] }
 
-function member(fullName: string, role: MockMember["role"], isActive = true): MockMember {
+function member(fullName: string, role: MockMember["role"], isActive = true, canOpenPanel = isActive): MockMember {
   const first = fullName.split(" ")[0]!.toLowerCase();
-  return { userId: `user-${first}`, fullName, email: `${first}@acme.test`, role, isActive, joinedAt: "2026-12-20T10:00:00Z", version: 7 };
+  return { userId: `user-${first}`, fullName, email: `${first}@acme.test`, role, isActive, canOpenPanel, joinedAt: "2026-12-20T10:00:00Z", version: 7 };
 }
 
 const internalApplication = { id: applicationId, code: "TIENDITAPP", name: "Tiendit", description: null, isActive: true, createdAt: "2026-08-11T00:00:00Z", updatedAt: null, registrationSettings: null, branding: null, organizationId: null, organizationName: null, version: 1 };
@@ -108,7 +108,7 @@ class AdministrationApi {
   }
 
   private hasAdministrator(item: MockOrganization) {
-    return item.members.some((entry) => entry.role === "Administrator" && entry.isActive);
+    return item.members.some((entry) => entry.role === "Administrator" && entry.canOpenPanel);
   }
 
   private summarize(item: MockOrganization) {
@@ -265,6 +265,18 @@ test("reopens a closed organization", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Reabrir" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Nombrar administrador" })).toBeVisible();
   expect(api.changes).toEqual([{ action: "reopen", body: { reason: "Lo pidió Iris." }, proof: "single-use-proof" }]);
+});
+
+test("an administrator without access to the panel is told apart from an inactive account", async ({ page }) => {
+  const api = await openConsole(page, "/");
+  api.organizations[0]!.members = [member("Ana Ruiz", "Administrator", true, false), member("Leo Paz", "Reader", false)];
+  await page.goto(`/admin-v2/organizations/${acmeId}`);
+  const team = page.getByRole("table", { name: "Equipo" }).getByRole("row");
+  await expect(team.filter({ hasText: "ana@acme.test" })).toContainText("ActivaSin acceso al panel");
+  await expect(team.filter({ hasText: "leo@acme.test" })).toContainText("Inactiva");
+  await expect(team.filter({ hasText: "leo@acme.test" })).not.toContainText("Sin acceso al panel");
+  await expect(page.getByText("Nadie puede administrar esta empresa")).toBeVisible();
+  await expectAccessible(page);
 });
 
 test("appoints an administrator and explains when the account is not eligible", async ({ page }) => {

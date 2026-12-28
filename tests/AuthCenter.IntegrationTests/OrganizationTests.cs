@@ -303,7 +303,12 @@ public sealed class OrganizationTests(ApplicationJoinHosts hosts) : IClassFixtur
         await AssertRefusedAsync(await ChangeAsync(panel, administrator, organization, administrator, "Reader"), HttpStatusCode.Conflict, "LAST_ORGANIZATION_ADMINISTRATOR");
         await AssertRefusedAsync(await RemoveAsync(panel, administrator, organization, administrator), HttpStatusCode.Conflict, "LAST_ORGANIZATION_ADMINISTRATOR");
 
+        // The panel is told, so that it does not offer what would be refused.
+        var member = (await MembersAsync(panel, organization))[withdrawn.Id];
+        Assert.Equal((true, false), (member.GetProperty("isActive").GetBoolean(), member.GetProperty("canOpenPanel").GetBoolean()));
+
         await SetPanelAccessAsync(On, withdrawn, active: true);
+        Assert.True((await MembersAsync(panel, organization))[withdrawn.Id].GetProperty("canOpenPanel").GetBoolean());
         Assert.Equal(HttpStatusCode.OK, (await RemoveAsync(panel, administrator, organization, administrator)).StatusCode);
     }
 

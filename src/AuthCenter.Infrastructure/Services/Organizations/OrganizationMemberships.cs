@@ -29,16 +29,22 @@ internal static class OrganizationMemberships
             !access.ApplicationSystem.GroupAssignments.Any(assignment => assignment.Group.IsActive &&
                 assignment.Group.Memberships.Any(membership => membership.UserId == access.UserId)));
 
-    public static readonly Expression<Func<OrganizationMember, OrganizationMemberDto>> ToDto = member => new OrganizationMemberDto
+    public static Expression<Func<OrganizationMember, OrganizationMemberDto>> ToDto(AuthCenterDbContext db)
     {
-        UserId = member.UserId,
-        FullName = member.User.FullName,
-        Email = member.User.Email ?? string.Empty,
-        Role = member.Role.ToString(),
-        IsActive = member.User.IsActive,
-        JoinedAt = member.CreatedAt,
-        Version = member.Version
-    };
+        var withdrawn = WithdrawnFromPanel(db);
+        return member => new OrganizationMemberDto
+        {
+            UserId = member.UserId,
+            FullName = member.User.FullName,
+            Email = member.User.Email ?? string.Empty,
+            Role = member.Role.ToString(),
+            IsActive = member.User.IsActive,
+            // What ActiveAdministrators asks of an administrator.
+            CanOpenPanel = member.User.IsActive && !withdrawn.Any(access => access.UserId == member.UserId),
+            JoinedAt = member.CreatedAt,
+            Version = member.Version
+        };
+    }
 
     public static Task<bool> HasAnotherActiveAdministratorAsync(
         AuthCenterDbContext db, Guid organizationId, Guid exceptUserId, CancellationToken ct) =>

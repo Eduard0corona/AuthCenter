@@ -97,7 +97,7 @@ export default function OrganizationDetailPage() {
         <tbody>{current.members.map((member) => <tr key={member.userId}>
           <td>{canReadUsers ? <Link to={`/users/${member.userId}`}><strong>{member.fullName}</strong></Link> : <strong>{member.fullName}</strong>}<span className="cell-detail">{member.email}</span></td>
           <td>{member.role === "Administrator" ? "Administrador" : "Lector"}</td>
-          <td><StatusBadge active={member.isActive} activeLabel="Activa" inactiveLabel="Inactiva" /></td>
+          <td><StatusBadge active={member.isActive} activeLabel="Activa" inactiveLabel="Inactiva" />{member.isActive && !member.canOpenPanel ? <span className="cell-detail">Sin acceso al panel</span> : null}</td>
           <td>{formatDate(member.joinedAt)}</td>
         </tr>)}</tbody>
       </table></div>}

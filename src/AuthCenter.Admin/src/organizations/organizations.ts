@@ -55,10 +55,10 @@ export function mayHaveBeenCreated(error: unknown): boolean {
   return !(error instanceof ApiError) || error.kind === "transient" || error.code === "IDEMPOTENCY_KEY_IN_PROGRESS";
 }
 
-/** Whether taking this member away would leave the organization without an active administrator. */
+/** Whether taking this member away would leave the organization without an administrator who can open the panel. */
 export function isOnlyAdministrator(members: OrganizationMember[], member: OrganizationMember): boolean {
   return member.role === "Administrator"
-    && !members.some((other) => other.userId !== member.userId && other.role === "Administrator" && other.isActive);
+    && !members.some((other) => other.userId !== member.userId && other.role === "Administrator" && other.canOpenPanel);
 }
 
 const IDENTITY_REFUSALS = ["INVALID_REAUTHENTICATION", "ACCOUNT_LOCKED"];
