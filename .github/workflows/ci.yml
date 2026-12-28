@@ -302,7 +302,16 @@ jobs:
         env:
           APP_URL: ${{ steps.deploy-to-webapp.outputs.webapp-url }}
         run: |
-          for attempt in {1..18}; do
+          # In the first minute after OneDeploy the App Service can answer well for some 25 seconds and then
+          # return 503 again, probably because the app restarts once more (runs 52182211156 and 52261306620).
+          # Only a healthy stretch clearly longer than that shows that it is stable.
+          # The time limits of this step (here and in fetch) keep the job inside its timeout-minutes.
+          healthy_needed=6
+          healthy=0
+          attempt=0
+          health_deadline=$((SECONDS + 300))
+          while true; do
+            attempt=$((attempt + 1))
             live_status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
               --max-time 20 "${APP_URL%/}/health/live" || true)"
             ready_status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
@@ -310,11 +319,16 @@ jobs:
             branding_status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
               --max-time 20 "${APP_URL%/}/api/applications/branding/AUTHCENTER" || true)"
             if [ "$live_status" = "200" ] && [ "$ready_status" = "200" ] && [ "$branding_status" = "200" ]; then
+              healthy=$((healthy + 1))
+            else
+              healthy=0
+            fi
+            echo "Deployment check ${attempt} returned live=${live_status:-unreachable}, ready=${ready_status:-unreachable}, branding=${branding_status:-unreachable} (${healthy}/${healthy_needed} healthy in a row)."
+            if [ "$healthy" = "$healthy_needed" ]; then
               break
             fi
-            echo "Deployment check ${attempt}/18 returned live=${live_status:-unreachable}, ready=${ready_status:-unreachable}, branding=${branding_status:-unreachable}."
-            if [ "$attempt" = "18" ]; then
-              echo "The deployment completed, but required runtime checks did not become healthy." >&2
+            if [ "$SECONDS" -ge "$health_deadline" ]; then
+              echo "The deployment completed, but required runtime checks did not become healthy and stay so." >&2
               # Names the failing readiness check; "database-schema" means migrations are pending (OPS-03).
               curl --silent --show-error --max-time 20 "${APP_URL%/}/health/ready" >&2 || true
               exit 1
@@ -322,14 +336,52 @@ jobs:
             sleep 10
           done
 
+          # fetch <path> <max seconds> [curl options]: leaves the answer in $http_status, $redirect_url, $headers and
+          # $body. It repeats only what a restart causes (no connection, a timeout, a cut transfer, 502, 503, 504),
+          # and all the calls share one time limit. Any other answer goes to the checks below, which do not repeat.
+          headers="$RUNNER_TEMP/deployment-headers"
+          body="$RUNNER_TEMP/deployment-body"
+          retry_deadline=$((SECONDS + 120))
+          fetch() {
+            local url="${APP_URL%/}/$1" max_time="$2" curl_exit result problem
+            shift 2
+            while true; do
+              rm --force "$headers" "$body"
+              curl_exit=0
+              result="$(curl --silent --show-error --dump-header "$headers" --output "$body" \
+                --write-out '%{http_code} %{redirect_url}' --max-time "$max_time" "$@" "$url")" || curl_exit=$?
+              http_status="${result%% *}"
+              redirect_url="${result#* }"
+              case "$curl_exit" in
+                0)
+                  case "$http_status" in
+                    502 | 503 | 504) problem="HTTP ${http_status}" ;;
+                    *) return 0 ;;
+                  esac
+                  ;;
+                # DNS, connect, HTTP/2 framing, partial transfer, timeout, TLS connect, empty reply, send, receive, HTTP/2 stream.
+                6 | 7 | 16 | 18 | 28 | 35 | 52 | 55 | 56 | 92) problem="curl error ${curl_exit}" ;;
+                *)
+                  echo "${url} failed with curl error ${curl_exit}." >&2
+                  exit 1
+                  ;;
+              esac
+              if [ "$SECONDS" -ge "$retry_deadline" ]; then
+                echo "${url} still fails (${problem}) after the time allowed for retries." >&2
+                exit 1
+              fi
+              echo "${url} failed (${problem}); trying again."
+              sleep 5
+            done
+          }
+
           for ui_path in "" desarrolladores login portal login.html portal.html reset-password magic-link admin-v2/ empresas/; do
-            headers="$(curl --silent --show-error --dump-header - --output /dev/null \
-              --max-time 20 "${APP_URL%/}/${ui_path}")"
-            if ! grep --quiet --ignore-case '^content-type: text/html' <<< "$headers"; then
+            fetch "$ui_path" 20
+            if ! grep --quiet --ignore-case '^content-type: text/html' "$headers"; then
               echo "The ${ui_path} UI document is not served as text/html." >&2
               exit 1
             fi
-            if ! grep --quiet --ignore-case '^content-security-policy:' <<< "$headers"; then
+            if ! grep --quiet --ignore-case '^content-security-policy:' "$headers"; then
               echo "The ${ui_path} UI document is missing Content-Security-Policy." >&2
               exit 1
             fi
@@ -339,39 +391,40 @@ jobs:
           sdk_packages="$(cd app/wwwroot && find sdk -name '*.nupkg' -o -name '*.tgz')"
           test -n "$sdk_packages"
           while read -r package; do
-            if ! curl --fail --silent --show-error --max-time 60 "${APP_URL%/}/${package}" | cmp - "app/wwwroot/${package}"; then
-              echo "The hosted SDK package ${package} is missing or differs from the published one." >&2
+            fetch "$package" 60
+            if [ "$http_status" != "200" ] || ! cmp "$body" "app/wwwroot/${package}"; then
+              echo "The hosted SDK package ${package} is missing or differs from the published one (HTTP ${http_status})." >&2
               exit 1
             fi
           done <<< "$sdk_packages"
           # The indexes that name them. npm escapes the slash of a scoped name, which a proxy may alter.
           for index in nuget/index.json nuget/registration/authcenter.client/index.json npm/@authcenter%2fclient; do
-            sdk_index="$(curl --fail --silent --show-error --max-time 20 "${APP_URL%/}/sdk/${index}")"
-            if ! grep --quiet '"https://[^"]*/sdk/' <<< "$sdk_index"; then
-              echo "The SDK index ${index} does not name its packages by their public address." >&2
+            fetch "sdk/${index}" 20
+            if [ "$http_status" != "200" ] || ! grep --quiet '"https://[^"]*/sdk/' "$body"; then
+              echo "The SDK index ${index} does not name its packages by their public address (HTTP ${http_status})." >&2
               exit 1
             fi
           done
 
           # The retired /admin console redirects to the current one.
-          admin_redirect="$(curl --silent --show-error --output /dev/null --write-out '%{http_code} %{redirect_url}' --max-time 20 "${APP_URL%/}/admin")"
-          if [ "${admin_redirect%% *}" != "302" ] || [[ "${admin_redirect#* }" != */admin-v2/ ]]; then
-            echo "The retired /admin console does not redirect to /admin-v2/ (${admin_redirect})." >&2
+          fetch admin 20
+          if [ "$http_status" != "302" ] || [[ "$redirect_url" != */admin-v2/ ]]; then
+            echo "The retired /admin console does not redirect to /admin-v2/ (${http_status} ${redirect_url})." >&2
             exit 1
           fi
 
-          admin_v2_html="$(curl --fail --silent --show-error --max-time 20 "${APP_URL%/}/admin-v2/")"
-          admin_v2_asset="$(grep --only-matching --max-count=1 '/admin-v2/assets/[^\" ]*\.js' <<< "$admin_v2_html")"
-          if [ -z "$admin_v2_asset" ]; then
-            echo "The admin-v2 document does not reference a hashed JavaScript asset." >&2
+          fetch admin-v2/ 20
+          admin_v2_asset="$(grep --only-matching --max-count=1 '/admin-v2/assets/[^\" ]*\.js' "$body" || true)"
+          if [ "$http_status" != "200" ] || [ -z "$admin_v2_asset" ]; then
+            echo "The admin-v2 document does not reference a hashed JavaScript asset (HTTP ${http_status})." >&2
             exit 1
           fi
-          asset_headers="$(curl --fail --silent --show-error --compressed --header 'Accept-Encoding: br, gzip' --dump-header - --output /dev/null --max-time 20 "${APP_URL%/}${admin_v2_asset}")"
-          if ! grep --quiet --ignore-case '^cache-control: .*immutable' <<< "$asset_headers"; then
-            echo "The admin-v2 asset is not served with immutable caching." >&2
+          fetch "${admin_v2_asset#/}" 20 --compressed --header 'Accept-Encoding: br, gzip'
+          if [ "$http_status" != "200" ] || ! grep --quiet --ignore-case '^cache-control: .*immutable' "$headers"; then
+            echo "The admin-v2 asset is not served with immutable caching (HTTP ${http_status})." >&2
             exit 1
           fi
-          if ! grep --quiet --ignore-case '^content-encoding: \(br\|gzip\)' <<< "$asset_headers"; then
+          if ! grep --quiet --ignore-case '^content-encoding: \(br\|gzip\)' "$headers"; then
             echo "The admin-v2 asset is not served with Brotli or Gzip compression." >&2
             exit 1
           fi
