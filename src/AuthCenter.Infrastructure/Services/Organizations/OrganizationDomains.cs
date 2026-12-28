@@ -104,7 +104,7 @@ internal static class OrganizationDomains
     /// </summary>
     public static async Task<List<string>> ApplicationsThatNeedAsync(AuthCenterDbContext db, OrganizationDomain domain, CancellationToken ct)
     {
-        // It never let anything into production.
+        // It lets nothing into production, now or, unless an operator freed it (RUNBOOKS.md), ever.
         if (domain.State == OrganizationDomainState.Pending)
             return [];
         var others = await VerifiedBesidesAsync(db, domain, ct);

@@ -708,6 +708,8 @@ AuthCenter looks for the record of each proven domain again every week. After th
 domain is lost: it admits no new addresses, and the administrators of the organization and
 `Organizations:AdministratorEmail` get an email. The applications that use it go on as they were. When the
 DNS does not answer, it asks again the next day, and that only counts as a miss after 30 days of silence.
+An organization that comes back from being suspended or closed starts again without misses, but after more
+than 21 days the first miss loses the domain.
 Whoever administers the organization recovers a lost domain by checking it again.
 
 The dates of the domains, and `productionAt` of the applications, are in UTC and end in `Z`.
