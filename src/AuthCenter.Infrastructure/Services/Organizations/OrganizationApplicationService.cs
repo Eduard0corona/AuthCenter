@@ -138,7 +138,7 @@ public sealed class OrganizationApplicationService(
                     .Concat(allowedOrigins.Except(Values(client.AllowedCorsOriginsJson)));
                 if (backchannelLogoutUri is not null && backchannelLogoutUri != client.BackchannelLogoutUri)
                     added = added.Append(backchannelLogoutUri);
-                if (ProductionRules.Problems(added, await VerifiedDomainsAsync(access.OrganizationId, ct)) is { Count: > 0 } problems)
+                if (ProductionRules.Problems(added, await OrganizationDomains.VerifiedAsync(db, access.OrganizationId, ct)) is { Count: > 0 } problems)
                     return AddressesRefused("ADDRESS_NOT_IN_VERIFIED_DOMAIN", "The application is in production, which does not admit some of the new addresses.", problems);
             }
             client.RedirectUrisJson = JsonSerializer.Serialize(redirectUris);
@@ -213,7 +213,7 @@ public sealed class OrganizationApplicationService(
                 return OperationResult<OrganizationApplicationDto>.Failure("APPLICATION_INACTIVE", "The application is off. Activate it first.");
             if (client.Version != request.ConnectionVersion)
                 return OperationResult<OrganizationApplicationDto>.Failure(VersionedUpdates.ConflictCode, "The connection changed after it was loaded.");
-            var verified = await VerifiedDomainsAsync(access.OrganizationId, ct);
+            var verified = await OrganizationDomains.VerifiedAsync(db, access.OrganizationId, ct);
             if (ProductionRules.Problems(client, application.BrandingSettings, verified) is { Count: > 0 } problems)
                 return AddressesRefused("APPLICATION_NOT_READY", "The application has addresses that production does not admit.", problems);
 
@@ -253,6 +253,8 @@ public sealed class OrganizationApplicationService(
         }
         catch (Exception exception)
         {
+            // A message that could not be saved would be tried again with whatever is saved next.
+            db.ChangeTracker.Clear();
             logger.LogError(exception, "Could not queue the email about application {ApplicationId}, which went to production.", applicationId);
         }
     }
@@ -302,10 +304,6 @@ public sealed class OrganizationApplicationService(
     /// <summary>The applications of the organization, each through its one client.</summary>
     private IQueryable<OAuthClient> ClientsOf(OrganizationAccess access) =>
         db.OAuthClients.Where(client => client.ApplicationSystem.OrganizationId == access.OrganizationId);
-
-    private async Task<List<string>> VerifiedDomainsAsync(Guid organizationId, CancellationToken ct) =>
-        (await db.OrganizationDomains.AsNoTracking().Where(domain => domain.OrganizationId == organizationId).ToListAsync(ct))
-        .Where(domain => domain.State == OrganizationDomainState.Verified).Select(domain => domain.Name).ToList();
 
     private static Task<OAuthClient?> FindAsync(IQueryable<OAuthClient> clients, Guid applicationId, CancellationToken ct) => clients
         .Include(client => client.ApplicationSystem).ThenInclude(application => application.RegistrationSettings)
@@ -364,7 +362,7 @@ public sealed class OrganizationApplicationService(
     private async Task<OrganizationApplicationDto> ToDtoAsync(OAuthClient client, CancellationToken ct)
     {
         var application = client.ApplicationSystem;
-        var problems = ProductionRules.Problems(client, application.BrandingSettings, await VerifiedDomainsAsync(application.OrganizationId!.Value, ct));
+        var problems = ProductionRules.Problems(client, application.BrandingSettings, await OrganizationDomains.VerifiedAsync(db, application.OrganizationId!.Value, ct));
         return new OrganizationApplicationDto
         {
             Id = application.Id,

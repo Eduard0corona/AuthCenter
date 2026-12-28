@@ -5,7 +5,9 @@ using System.Reflection;
 using System.Text.Json;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Application.Models;
+using AuthCenter.Contracts.Requests.Organizations;
 using AuthCenter.Domain.Entities;
+using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
 using AuthCenter.Infrastructure.Services.Organizations;
 using Microsoft.AspNetCore.Hosting;
@@ -247,6 +249,29 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
         Assert.Single(await AuditedAsync(panel), Promoted);
     }
 
+    /// <summary>A message that cannot be saved must not go with whatever the request saves next.</summary>
+    [Fact]
+    public async Task Promote_AFailedEmail_LeavesNothingToSave()
+    {
+        await using var host = Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.Replace(ServiceDescriptor.Scoped(provider =>
+            {
+                var email = DispatchProxy.Create<IEmailService, OrganizationAdministrationTests.FirstCannotBeSaved>();
+                ((OrganizationAdministrationTests.FirstCannotBeSaved)(object)email).Database = provider.GetRequiredService<AuthCenterDbContext>();
+                return email;
+            }))));
+        using var panel = await PanelAsync(host);
+        var app = await RegisterAsync(panel);
+        await VerifiedAsync(panel, "example.test");
+        await using var scope = host.Services.CreateAsyncScope();
+
+        var promoted = await scope.ServiceProvider.GetRequiredService<IOrganizationApplicationService>().PromoteAsync(
+            new OrganizationAccess(panel.Organization, panel.Administrator.Id, OrganizationMemberRole.Administrator), app.Id, new PromoteApplicationRequest { ConnectionVersion = 0 });
+
+        Assert.True(promoted.IsSuccess, promoted.ErrorCode);
+        Assert.False(scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>().ChangeTracker.HasChanges());
+    }
+
     /// <summary>With self-service off nobody has to be named, and the organizations that exist go on.</summary>
     [Fact]
     public async Task Promote_WithNobodyToTell_StillWorks()
@@ -442,25 +467,32 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
     [RelationalFact]
     public async Task PromotingWhileTheDomainIsRemoved_NeverLeavesItWithoutOne()
     {
+        const int Rounds = 20;
         using var panel = await PanelAsync(hosts.SqlServer);
         var outcomes = new List<(string? Promotion, string? Removal)>();
-        for (var round = 0; round < 20; round++)
+        for (var round = 0; round < Rounds; round++)
         {
             var name = $"{Guid.NewGuid():N}.example";
             var app = await RegisterAsync(panel, url: $"https://{name}");
             var domain = await VerifiedAsync(panel, name);
             await panel.Client.AddReauthenticationProofAsync(panel.Administrator.Password, Promote);
 
-            var promotion = panel.Client.PostAsJsonAsync(PromoteRoute(panel, app), new { connectionVersion = 0 });
-            var removal = panel.Client.DeleteAsync($"{panel.Route}/domains/{Id(domain)}");
-            await Task.WhenAll(promotion, removal);
+            Func<Task<HttpResponseMessage>> promote = () => panel.Client.PostAsJsonAsync(PromoteRoute(panel, app), new { connectionVersion = 0 });
+            Func<Task<HttpResponseMessage>> remove = () => RemoveAsync(panel, domain);
+            var promotesFirst = round % 2 == 0;
+            var first = (promotesFirst ? promote : remove)();
+            // More of a head start each time, and all of it in the last two, so that each order happens on any computer.
+            await Task.WhenAny(first, Task.Delay(round < Rounds - 2 ? TimeSpan.FromMilliseconds(round / 2 * 10) : Timeout.InfiniteTimeSpan));
+            var second = (promotesFirst ? remove : promote)();
+            var (promotion, removal) = promotesFirst ? (await first, await second) : (await second, await first);
 
-            var outcome = (await ErrorCodeAsync(await promotion), await ErrorCodeAsync(await removal));
+            var outcome = (await ErrorCodeAsync(promotion), await ErrorCodeAsync(removal));
             Assert.Contains(outcome, new (string?, string?)[] { (null, "DOMAIN_IN_USE"), ("APPLICATION_NOT_READY", null) });
             outcomes.Add(outcome);
             // Off, so that it does not take the place of the next one.
             await DeactivatedAsync(panel, app);
         }
+        Assert.Equal(2, outcomes.Distinct().Count());
         Assert.Equal(outcomes.Count(outcome => outcome.Promotion is null), (await MailsAsync(panel)).Count);
     }
 
@@ -626,7 +658,7 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
         return await InDatabaseAsync(panel.Factory, async db =>
         {
             // Straight to the database, so that the connection stays as it was registered.
-            (await db.ApplicationRegistrationSettings.SingleAsync(item => item.ApplicationSystemId == id)).RegistrationMode = Domain.Enums.ApplicationRegistrationMode.Open;
+            (await db.ApplicationRegistrationSettings.SingleAsync(item => item.ApplicationSystemId == id)).RegistrationMode = ApplicationRegistrationMode.Open;
             await db.SaveChangesAsync();
             var code = await db.ApplicationSystems.Where(item => item.Id == id).Select(item => item.Code).SingleAsync();
             return new ExternalApp(id, code, application.GetProperty("clientId").GetString()!, secret, panel.Factory);

@@ -144,8 +144,7 @@ public sealed class OrganizationDomainService(
         // It never let anything into production.
         if (domain.State == OrganizationDomainState.Pending)
             return [];
-        var others = (await db.OrganizationDomains.AsNoTracking().Where(item => item.OrganizationId == domain.OrganizationId && item.Id != domain.Id).ToListAsync(ct))
-            .Where(item => item.State == OrganizationDomainState.Verified).Select(item => item.Name).ToList();
+        var others = (await OrganizationDomains.VerifiedAsync(db, domain.OrganizationId, ct)).Where(name => name != domain.Name).ToList();
         var clients = await db.OAuthClients.AsNoTracking().Include(client => client.ApplicationSystem).ThenInclude(application => application.BrandingSettings)
             .Where(client => client.ApplicationSystem.OrganizationId == domain.OrganizationId)
             .OrderBy(client => client.ApplicationSystem.Name)
