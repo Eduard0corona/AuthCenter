@@ -863,17 +863,17 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
         var domain = await VerifiedAsync(panel);
         var before = Json(domain);
         hosts.Records.Answer(domain.RecordName, DomainRecordResult.Missing);
-        foreach (var status in new[] { OrganizationStatus.Suspended, OrganizationStatus.Closed })
+        foreach (var change in new[] { OrganizationStatusChange.Closure, OrganizationStatusChange.Suspension })
         {
-            await SetStatusAsync(hosts.SqlServer, panel.Organization, status);
+            await ChangeAsync(panel, change);
             _clock.UtcNow = domain.NextCheckAt!.Value + 5 * Week;
             Assert.Equal((0, before), (await RunAsync(), Json(await DomainAsync(domain))));
         }
 
-        await SetStatusAsync(hosts.SqlServer, panel.Organization, OrganizationStatus.Active);
+        await ChangeAsync(panel, OrganizationStatusChange.Reactivation);
 
         Assert.Equal(1, await RunAsync());
-        Assert.Equal((OrganizationDomainState.Verified, 1), await StateAsync(domain));
+        Assert.Equal((OrganizationDomainState.Lost, 3), await StateAsync(domain));
     }
 
     /// <summary>
