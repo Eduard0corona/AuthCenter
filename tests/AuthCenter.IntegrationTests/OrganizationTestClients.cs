@@ -82,6 +82,17 @@ internal static class OrganizationTestClients
         return client;
     }
 
+    /// <summary>Gives the person the panel, or withdraws it, as AuthCenter's administrator does.</summary>
+    public static Task SetPanelAccessAsync(WebApplicationFactory<Program> factory, OrganizationPerson person, bool active) => InDatabaseAsync(factory, async db =>
+    {
+        var panel = await db.ApplicationSystems.Where(item => item.Code == DomainConstants.SystemCodes.Organizations).Select(item => item.Id).SingleAsync();
+        var access = await db.UserApplicationAccesses.SingleOrDefaultAsync(item => item.UserId == person.Id && item.ApplicationSystemId == panel);
+        if (access is null)
+            db.UserApplicationAccesses.Add(access = new UserApplicationAccess { Id = Guid.NewGuid(), UserId = person.Id, ApplicationSystemId = panel, CreatedAt = DateTime.UtcNow });
+        (access.IsActive, access.RevokedAt) = (active, active ? null : DateTime.UtcNow);
+        return await db.SaveChangesAsync();
+    });
+
     public static async Task<AuthResponse> IssueSessionAsync(WebApplicationFactory<Program> factory, OrganizationPerson person, string applicationCode)
     {
         await using var scope = factory.Services.CreateAsyncScope();

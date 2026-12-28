@@ -787,8 +787,10 @@ export interface OrganizationMember {
   fullName: string;
   email: string;
   role: OrganizationRole;
-  /** An administrator whose account is not active does not count as one. */
+  /** Whether the account is active. */
   isActive: boolean;
+  /** An active account whose access to the panel was not withdrawn. An administrator who cannot open it does not count as one. */
+  canOpenPanel: boolean;
   joinedAt: string;
   version: number;
 }

@@ -12,11 +12,11 @@ const acmeId = "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1";
 const birchId = "b1b1b1b1-b1b1-4b1b-8b1b-b1b1b1b1b1b1";
 
 type Role = "Administrator" | "Reader";
-interface MockMember { userId: string; fullName: string; email: string; role: Role; isActive: boolean; joinedAt: string; version: number }
+interface MockMember { userId: string; fullName: string; email: string; role: Role; isActive: boolean; canOpenPanel: boolean; joinedAt: string; version: number }
 interface MockOrganization { id: string; name: string; status: "Active" | "Suspended"; statusReason: string | null; members: MockMember[] }
 
-function member(userId: string, fullName: string, role: Role, isActive = true): MockMember {
-  return { userId, fullName, email: `${fullName.split(" ")[0]!.toLowerCase()}@acme.test`, role, isActive, joinedAt: "2026-12-20T10:00:00Z", version: 7 };
+function member(userId: string, fullName: string, role: Role, isActive = true, canOpenPanel = isActive): MockMember {
+  return { userId, fullName, email: `${fullName.split(" ")[0]!.toLowerCase()}@acme.test`, role, isActive, canOpenPanel, joinedAt: "2026-12-20T10:00:00Z", version: 7 };
 }
 
 function organization(id: string, name: string, members: MockMember[], changes: Partial<MockOrganization> = {}): MockOrganization {
@@ -473,6 +473,17 @@ test("the only administrator is told why they cannot leave", async ({ page }) =>
   await expect(row(page, "ana@acme.test").getByRole("button")).toHaveCount(0);
   await expect(row(page, "eva@acme.test")).toContainText("Cuenta desactivada");
   await expect(row(page, "eva@acme.test").getByRole("button", { name: "Quitar a Eva Soto" })).toBeVisible();
+  await expectAccessible(page);
+});
+
+test("an administrator who cannot open the panel does not count as another one", async ({ page }) => {
+  const api = new PanelApi();
+  api.organizations = [organization(acmeId, "Acme", [member(me, "Ana Ruiz", "Administrator"), member(eva, "Eva Soto", "Administrator", true, false)])];
+  await openPanel(page, `${acmeId}/equipo`, api);
+  await expect(row(page, "ana@acme.test")).toContainText("única persona que puede administrar");
+  await expect(row(page, "ana@acme.test").getByRole("button")).toHaveCount(0);
+  await expect(row(page, "eva@acme.test")).toContainText("Sin acceso al panel");
+  await expect(row(page, "eva@acme.test")).not.toContainText("Cuenta desactivada");
   await expectAccessible(page);
 });
 

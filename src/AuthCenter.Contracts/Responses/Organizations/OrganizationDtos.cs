@@ -49,8 +49,14 @@ public sealed class OrganizationMemberDto
     /// <summary>Administrator or Reader.</summary>
     public string Role { get; init; } = string.Empty;
 
-    /// <summary>Whether the person's account is active. An inactive administrator does not count as one.</summary>
+    /// <summary>Whether the person's account is active.</summary>
     public bool IsActive { get; init; }
+
+    /// <summary>
+    /// Whether the person can sign in to the panel: their account is active and their access to it was
+    /// not withdrawn. An administrator who cannot does not count as one.
+    /// </summary>
+    public bool CanOpenPanel { get; init; }
     public DateTime JoinedAt { get; init; }
 
     /// <summary>Send it back when changing the member: a change of an older version is rejected with 409.</summary>

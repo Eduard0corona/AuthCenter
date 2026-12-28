@@ -48,6 +48,7 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
     [Fact] public Task AppointAdministrator_RefusesWhomThePanelWasWithdrawnFrom() => RefuseWithdrawnAsync(InMemory);
     [Fact] public Task AppointAdministrator_LeavesALinkInTheNameOutOfTheEmail() => AppointNameWithLinkAsync(InMemory);
     [Fact] public Task WithoutAdministrator_IsMarkedAndFiltered() => WithoutAdministratorAsync(InMemory);
+    [Fact] public Task AdministratorWithdrawnFromThePanel_LeavesTheOrganizationWithoutOne() => WithdrawnAdministratorAsync(InMemory);
     [Fact] public Task EachChange_NeedsReasonProofAndPermission() => RequirementsAsync(InMemory);
     [Fact] public Task EachChange_IsAudited() => AuditAsync(InMemory);
     [Fact] public Task ApplicationAndClientLists_FilterByOrganization() => FilterListsAsync(InMemory);
@@ -65,6 +66,7 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
         await RefuseIneligibleAsync(SqlServer);
         await RefuseWithdrawnAsync(SqlServer);
         await WithoutAdministratorAsync(SqlServer);
+        await WithdrawnAdministratorAsync(SqlServer);
         await RequirementsAsync(SqlServer);
         await AuditAsync(SqlServer);
         await FilterListsAsync(SqlServer);
@@ -481,6 +483,48 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
     }
 
     // --- The console's list -----------------------------------------------------------------------
+
+    private static async Task WithdrawnAdministratorAsync(Host host)
+    {
+        var factory = host.Factory;
+        var withdrawn = await CreatePersonAsync(factory);
+        // Never opened the panel, but may: nothing was withdrawn from them.
+        var newcomer = await CreatePersonAsync(factory);
+        var organization = await CreateOrganizationAsync(factory, withdrawn, (newcomer, Reader));
+        await SetPanelAccessAsync(factory, withdrawn, active: false);
+        using var console = await ConsoleAsync(host);
+        async Task<bool> HasAdministratorAsync()
+        {
+            var shown = (await DataAsync(await console.GetAsync($"{Api}/{organization}"))).GetProperty("hasAdministrator").GetBoolean();
+            var listed = (await DataAsync(await console.GetAsync($"{Api}?search={newcomer.Email}&withoutAdministrator={!shown}"))).GetProperty("items").EnumerateArray();
+            Assert.Equal((organization, shown), (Assert.Single(listed).GetProperty("id").GetGuid(), listed.First().GetProperty("hasAdministrator").GetBoolean()));
+            return shown;
+        }
+
+        Assert.False(await HasAdministratorAsync());
+
+        // A group that gives the panel lets them in, whatever their own access says.
+        await InDatabaseAsync(factory, async db =>
+        {
+            var now = DateTime.UtcNow;
+            var panel = await db.ApplicationSystems.Where(item => item.Code == DomainConstants.SystemCodes.Organizations).Select(item => item.Id).SingleAsync();
+            var group = new DirectoryGroup { Id = Guid.NewGuid(), Name = $"Group {Guid.NewGuid():N}", NormalizedName = $"GROUP {Guid.NewGuid():N}", IsActive = true, CreatedAt = now };
+            db.DirectoryGroups.Add(group);
+            db.GroupApplicationAssignments.Add(new GroupApplicationAssignment { GroupId = group.Id, ApplicationSystemId = panel, CreatedAt = now });
+            db.UserGroupMemberships.Add(new UserGroupMembership { GroupId = group.Id, UserId = withdrawn.Id, CreatedAt = now });
+            return await db.SaveChangesAsync();
+        });
+        Assert.True(await HasAdministratorAsync());
+        await InDatabaseAsync(factory, async db =>
+        {
+            db.UserGroupMemberships.RemoveRange(await db.UserGroupMemberships.Where(item => item.UserId == withdrawn.Id).ToListAsync());
+            return await db.SaveChangesAsync();
+        });
+        Assert.False(await HasAdministratorAsync());
+
+        Assert.Equal("Administrator", RoleOf(await DataAsync(await AppointAsync(host, console, organization, newcomer.Email)), newcomer));
+        Assert.True(await HasAdministratorAsync());
+    }
 
     private static async Task WithoutAdministratorAsync(Host host)
     {

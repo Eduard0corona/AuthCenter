@@ -5,8 +5,8 @@ import {
   mayHaveBeenCreated, needsSignIn, nameError, roleLabel
 } from "./organizations";
 
-function member(userId: string, role: OrganizationMember["role"], isActive = true): OrganizationMember {
-  return { userId, role, isActive, fullName: userId, email: `${userId}@example.test`, joinedAt: "2026-12-27T10:00:00Z", version: 1 };
+function member(userId: string, role: OrganizationMember["role"], isActive = true, canOpenPanel = isActive): OrganizationMember {
+  return { userId, role, isActive, canOpenPanel, fullName: userId, email: `${userId}@example.test`, joinedAt: "2026-12-27T10:00:00Z", version: 1 };
 }
 
 describe("the links of the terms", () => {
@@ -47,6 +47,8 @@ describe("the only administrator", () => {
     const ana = member("ana", "Administrator");
     expect(isOnlyAdministrator([ana, member("leo", "Reader")], ana)).toBe(true);
     expect(isOnlyAdministrator([ana, member("eva", "Administrator", false)], ana)).toBe(true);
+    // Their account is active, but their access to the panel was withdrawn: the server does not count them.
+    expect(isOnlyAdministrator([ana, member("eva", "Administrator", true, false)], ana)).toBe(true);
     expect(isOnlyAdministrator([ana, member("eva", "Administrator")], ana)).toBe(false);
     expect(isOnlyAdministrator([ana, member("leo", "Reader")], member("leo", "Reader"))).toBe(false);
   });
