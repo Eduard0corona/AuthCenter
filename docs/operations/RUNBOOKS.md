@@ -101,7 +101,9 @@ Si no sale nada, no contiene ninguno.
 
 **Si dudas entre dos filas, usa la de arriba**: apagar de más sólo deja a gente sin entrar un rato. Tratar las
 aplicaciones como internas es grave: en las abiertas, registrarse da acceso sin aceptar nada y sin límite de
-personas, y `/api/auth/login` da tokens.
+personas, y `/api/auth/login` da tokens. Apagar de más también pierde los avisos de cierre de sesión que
+descarta el paso 4, aunque una versión con el 95 sabría entregarlos: esas aplicaciones pierden a la persona
+cuando intentan renovar o cuando caduca su propia sesión.
 
 **Si hay que apagar algo:**
 
@@ -151,7 +153,7 @@ como si estuvieran en pruebas, hasta que despliegues otra vez la nueva:
      guarda la lista entera de direcciones. Sólo importan los de las aplicaciones que la ficha de su empresa,
      en la consola, da por «En producción».
   2. Compara cada uno con el evento anterior de la misma aplicación, si lo hay: importan las direcciones
-     nuevas que no estén en un dominio que la ficha dé por «Comprobado».
+     nuevas que no estén en un dominio que la ficha dé por «Comprobado» o «Por revisar».
   3. La consola no puede cambiarlas. Pide a la empresa que las quite o que compruebe su dominio: su panel se lo
      avisa en la página de la aplicación.
 
@@ -166,14 +168,46 @@ suspendida.
 
    ```sql
    DECLARE @dominio nvarchar(240) = N'tienda.acme.com';
-   SELECT o.Id, o.Name, o.StatusReason, d.Name AS Dominio
+   SELECT o.Id, o.Name, o.StatusReason, d.Id AS DominioId, d.Name AS Dominio
    FROM OrganizationDomains d JOIN Organizations o ON o.Id = d.OrganizationId
    WHERE o.Status = 1 AND d.VerifiedAt IS NOT NULL
      AND (d.Name = @dominio OR @dominio LIKE N'%.' + d.Name OR d.Name LIKE N'%.' + @dominio);
    ```
 2. Mira si es la misma gente con otra empresa: compara los equipos en la consola, en «Empresas». Si lo es, no
    hagas nada: el bloqueo es para eso.
-3. Si no lo es, sólo se libera al reactivar la suspendida. Decide con el motivo de la suspensión delante.
+3. Si no lo es, puede que el dominio haya cambiado de dueño. Confírmalo con algo que no sea el registro, que
+   sólo dice quién lo controla hoy: la factura de la compra, por ejemplo. Entonces libera el dominio de la
+   suspendida, sin reactivarla, con el `DominioId` de la consulta. Si salieron varias filas, una por una:
+
+   ```sql
+   UPDATE OrganizationDomains
+   SET VerifiedAt = NULL, LostAt = NULL, AnsweredAt = NULL, NextCheckAt = NULL, FailedChecks = 0, Version = Version + 1
+   WHERE Id = '<DominioId>' AND OrganizationId IN (SELECT Id FROM Organizations WHERE Status = 1);
+   ```
+
+   Tiene que cambiar una fila. Anótalo en el incidente, porque no queda en el System Log, y pide a la empresa
+   nueva que vuelva a pulsar «Comprobar». La suspendida conserva el dominio en su lista, sin comprobar: si un
+   día vuelve, tendrá que demostrarlo otra vez. Sus aplicaciones en producción se quedan como están: apagadas.
+4. Si no puedes confirmarlo, el dominio sólo se libera al reactivar la suspendida. Decide con el motivo de la
+   suspensión delante.
+
+## Una empresa suspendida o cerrada vuelve
+
+Al reactivarla o reabrirla, AuthCenter busca el registro de sus dominios comprobados en la siguiente revisión,
+que es cada 15 minutos. Si está, siguen comprobados. Si no está, depende de cuánto tiempo estuvo parada:
+
+| Parada | Si no está el registro |
+|---|---|
+| Hasta 21 días | Es el primer fallo, aunque tuviera otros de antes: el dominio se pierde al tercero seguido, a uno por semana |
+| Más de 21 días | El dominio se pierde en esa primera revisión: las tres semanas de fallos ya pasaron sin que nadie preguntara |
+
+- El tiempo cuenta desde el último cambio de estado, el «desde» de su ficha. Si una empresa cerrada se
+  suspendió después, cuenta desde la suspensión.
+- Que el DNS no conteste no es un fallo hasta que lleva 30 días sin contestar, contados desde la vuelta.
+- Los dominios sin comprobar y los que ya se habían perdido se quedan como estaban.
+- Tras más de 21 días, la ficha y el panel dicen «Por revisar» hasta que se encuentre el registro. Antes de
+  reactivarla, pide a la empresa que mire si sigue puesto. Si pierde el dominio, sus aplicaciones siguen
+  funcionando y lo recupera al volver a poner el registro y pulsar «Comprobar».
 
 ## Key Vault
 

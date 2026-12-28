@@ -37,6 +37,7 @@ El diseño no las fija, o las deja a quien construya:
 6. **Hasta 20 dominios por empresa**, configurable.
 7. **El consentimiento enseña un solo dominio:** el que cubre la dirección a la que vuelve la persona.
 8. **El correo del administrador es obligatorio para encender el autoservicio**, porque es quien recibe los avisos.
+9. **Una empresa que vuelve de una suspensión o un cierre** se revisa en la siguiente vuelta. Hasta 21 días parada, empieza sin fallos; con más, las tres semanas ya pasaron sin que nadie preguntara y el primer fallo pierde el dominio. Se aparta de los «tres fallos seguidos» del diseño: si no, una prueba de hace un año valdría tres semanas más.
 
 ## Review Focus
 
@@ -223,6 +224,8 @@ Toca a los dominios `Verified` de empresas activas con `NextCheckAt` vencido, ha
 | `Missing` | `FailedChecks` + 1; siguiente en 7 días; al tercero, `LostAt` y avisos |
 | `NoAnswer` | Siguiente en 1 día, sin contar; con más de 30 días desde `AnsweredAt`, como `Missing` |
 
+Al reactivar o reabrir una empresa, en la misma transacción, sus dominios `Verified` quedan con `NextCheckAt` ahora y `FailedChecks` 0, o 2 si estuvo parada más de 21 días (decisión 9). El silencio cuenta desde la vuelta.
+
 - [ ] **Step 1: Pruebas que fallan** en `OrganizationDomainReviewTests` (`[RelationalFact]`, reloj de prueba):
   - `ThreeMissesInARow_LoseTheDomain`: a los 7, 14 y 21 días; un `Found` en medio vuelve a empezar.
   - `Loss_IsToldOnce`: correo a cada administrador activo de la empresa y al del ajuste, con las aplicaciones afectadas; ninguno más en vueltas siguientes.
@@ -279,14 +282,14 @@ Textos del consentimiento, bajo «Entrar a {aplicación}»:
 |---|---|---|
 | `Pending` | «Sin comprobar», pasos: entrar donde se administra el dominio, crear un registro TXT con este nombre y este valor (cada uno con «Copiar»), volver y pulsar «Comprobar» | Comprobar, Quitar |
 | `Verified` | «Comprobado» | Quitar |
-| `Verified` con fallos | «No encontramos el registro en la última revisión. Vuelve a ponerlo antes del {fecha} o dejará de estar comprobado.» | Comprobar, Quitar |
+| `Verified` con fallos | «En la última revisión no pudimos ver el registro. Revisa que siga puesto y que el DNS del dominio conteste antes del {fecha}, o dejará de estar comprobado.» El último día: «La próxima revisión puede ser hoy mismo. Revisa que el registro siga puesto y que el DNS del dominio conteste, o dejará de estar comprobado.» | Comprobar, Quitar |
 | `Lost` | «Dejó de estar comprobado el {fecha}. Tus aplicaciones siguen funcionando, pero no puedes añadirles direcciones.» y los pasos | Comprobar, Quitar |
 
 `DOMAIN_RECORD_NOT_FOUND` dice: «Todavía no vemos el registro. Puede tardar en llegar a internet, a veces unas horas. No cambies el valor y vuelve a comprobarlo más tarde.»
 
 **Aplicación en pruebas:** sección «Pasar a producción» después de «Direcciones». Lista las direcciones que faltan con su motivo («usa https» o «su dominio no está comprobado», con enlace a «Dominios»). Sin nada pendiente, el botón pide confirmar la identidad y avisa: «Cualquiera que pueda entrar entrará sin límite de personas. No se puede volver a pruebas; para trabajar en tu equipo, crea otra aplicación.»
 
-**Aplicación en producción:** «Direcciones» dice que sólo valen las `https` de dominios comprobados, y cada rechazo se muestra en su campo. Si `ProductionProblems` trae algo, un aviso arriba dice qué dominio volver a comprobar.
+**Aplicación en producción:** «Direcciones» dice que sólo valen las `https` de dominios comprobados, y cada rechazo se muestra en su campo. Si `ProductionProblems` trae algo, un aviso arriba dice qué dominio volver a comprobar, y qué direcciones no están en ninguno comprobado.
 
 - [ ] **Step 1: Pruebas que fallan** en `domains.test.ts` (dominio a partir de lo pegado, fecha límite con 1 y 2 fallos) y `organization-domains.spec.ts` con API simulada: añadir, copiar, comprobar sin registro y con él; quitar uno en uso; límite alcanzado; lector sin botones; empresa suspendida; paso a producción con y sin direcciones pendientes; rechazo de una dirección en producción; aviso del dominio perdido; un nombre de 240 caracteres. Axe y sin desbordar a 390 px.
 - [ ] **Step 2: Implementar**, con `lazy()` para la página de dominios.
@@ -303,7 +306,7 @@ Textos del consentimiento, bajo «Entrar a {aplicación}»:
 
 **Interfaces**
 - Consumes: todo lo anterior.
-- Produces: en `OrganizationDetailDto`, `Domains[] { Name, State, VerifiedAt, LostAt }`; en cada aplicación, `ProductionAt`.
+- Produces: en `OrganizationDetailDto`, `Domains[] { Name, State, VerifiedAt, LostAt, LosesOn }`; en cada aplicación, `ProductionAt`.
 
 - [ ] **Step 1: Pruebas que fallan** de la consola: el detalle de una empresa muestra sus dominios con su estado y qué aplicaciones están en producción, sólo de lectura.
 - [ ] **Step 2: Recorrido real que falla** en `organizations.spec.mjs`, con el DNS simulado: una empresa añade `acme.test`, comprueba sin registro, lo publica, comprueba, pasa su aplicación a producción, y otra persona entra y lee «AuthCenter comprobó que … controla acme.test».
@@ -326,4 +329,4 @@ dotnet ef migrations has-pending-model-changes --project src/AuthCenter.Infrastr
 ## Para las entregas siguientes
 
 - **4:** el logo de una aplicación en pruebas no se muestra en el login, el consentimiento ni el portal; la apariencia y sus enlaces pasan por `ProductionRules` al guardarse en producción. Lo ya anotado en el [plan de la entrega 2](2026-12-28-organization-self-service-connection.md) sigue pendiente.
-- **5:** lo anotado en ese mismo plan. La página que nombra el destino al salir sólo hace falta para aplicaciones en pruebas o con el dominio perdido.
+- **5:** lo anotado en ese mismo plan. La página que nombra el destino al salir sólo hace falta para aplicaciones en pruebas o con el dominio perdido. Un correo a la empresa al primer o segundo fallo de un dominio, y no sólo al perderlo. El runbook de suspensión dice que otra empresa de la misma gente que comprobó el dominio antes de la suspensión lo conserva.
