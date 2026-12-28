@@ -274,6 +274,7 @@ public class ApplicationService : IApplicationService
         app.UpdatedAt = _dateTimeProvider.UtcNow;
         await _db.SaveChangesAsync(ct);
         _cache.Remove($"app_settings:{app.Code}");
+        _cache.Remove(OAuthClientService.CorsOriginsCacheKey);
         await _audit.LogAsync("APPLICATION_ACTIVATED", applicationCode: app.Code, entityName: nameof(ApplicationSystem), entityId: app.Id.ToString(), metadata: new { result = "Success" }, ct: ct);
         return OperationResult.Success();
     }
@@ -316,6 +317,7 @@ public class ApplicationService : IApplicationService
         app.UpdatedAt = now;
         await _db.SaveChangesAsync(ct);
         _cache.Remove($"app_settings:{app.Code}");
+        _cache.Remove(OAuthClientService.CorsOriginsCacheKey);
         await _audit.LogAsync("APPLICATION_DEACTIVATED", applicationCode: app.Code, entityName: nameof(ApplicationSystem), entityId: app.Id.ToString(), metadata: new { result = "Success", sessionsRevoked = true }, ct: ct);
         return OperationResult.Success();
     }

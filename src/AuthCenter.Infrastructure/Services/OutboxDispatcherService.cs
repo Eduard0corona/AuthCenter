@@ -111,7 +111,7 @@ public sealed class OutboxDispatcherService : BackgroundService
     private async Task DeliverBackchannelLogoutAsync(IServiceProvider services, AuthCenterDbContext db, AuthCenter.Domain.Entities.OutboxMessage message, CancellationToken ct)
     {
         var payload = services.GetRequiredService<BackchannelLogoutQueue>().Read(message);
-        var client = await db.OAuthClients.AsNoTracking().FirstOrDefaultAsync(item => item.ClientId == payload.ClientId, ct);
+        var client = await db.OAuthClients.AsNoTracking().Include(item => item.ApplicationSystem).FirstOrDefaultAsync(item => item.ClientId == payload.ClientId, ct);
         if (client is null || !client.IsActive || string.IsNullOrWhiteSpace(client.BackchannelLogoutUri))
             return;
 
@@ -121,7 +121,8 @@ public sealed class OutboxDispatcherService : BackgroundService
         {
             Content = new FormUrlEncodedContent([new KeyValuePair<string, string>("logout_token", logoutToken)])
         };
-        using var response = await _httpClients.CreateClient(BackchannelLogoutQueue.HttpClientName).SendAsync(request, ct);
+        var httpClient = client.ApplicationSystem.OrganizationId is null ? BackchannelLogoutQueue.HttpClientName : BackchannelLogoutQueue.OrganizationHttpClientName;
+        using var response = await _httpClients.CreateClient(httpClient).SendAsync(request, ct);
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException($"Back-channel logout to client '{client.ClientId}' returned HTTP {(int)response.StatusCode}.");
     }

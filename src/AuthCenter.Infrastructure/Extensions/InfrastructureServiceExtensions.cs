@@ -92,11 +92,7 @@ public static class InfrastructureServiceExtensions
                 client.Timeout = TimeSpan.FromSeconds(10);
                 client.MaxResponseContentBufferSize = MaximumOutboundResponseBytes;
             })
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-            {
-                AllowAutoRedirect = false,
-                ConnectCallback = OutboundUrlSafety.ConnectToPublicAddressAsync
-            });
+            .ConfigurePrimaryHttpMessageHandler(CreatePublicOnlyHandler);
         // Logout tokens are posted to the exact registered URI; a redirect is a failed delivery.
         services.AddHttpClient(BackchannelLogoutQueue.HttpClientName, client =>
             {
@@ -104,6 +100,12 @@ public static class InfrastructureServiceExtensions
                 client.MaxResponseContentBufferSize = MaximumOutboundResponseBytes;
             })
             .ConfigurePrimaryHttpMessageHandler(CreateOutboundHandler);
+        services.AddHttpClient(BackchannelLogoutQueue.OrganizationHttpClientName, client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(10);
+                client.MaxResponseContentBufferSize = MaximumOutboundResponseBytes;
+            })
+            .ConfigurePrimaryHttpMessageHandler(CreatePublicOnlyHandler);
 
         services.AddIdentity<ApplicationUser, ApplicationRole>(options =>
         {
@@ -218,13 +220,17 @@ public static class InfrastructureServiceExtensions
     /// </summary>
     private static HttpMessageHandler CreateOutboundHandler(IServiceProvider services)
     {
-        var handler = new SocketsHttpHandler { AllowAutoRedirect = false };
         var allowPrivate = services.GetRequiredService<IConfiguration>().GetValue<bool?>("OutboundRequests:AllowPrivateNetworks")
             ?? services.GetRequiredService<IHostEnvironment>().IsDevelopment();
-        if (!allowPrivate)
-            handler.ConnectCallback = OutboundUrlSafety.ConnectToPublicAddressAsync;
-        return handler;
+        return allowPrivate ? new SocketsHttpHandler { AllowAutoRedirect = false } : CreatePublicOnlyHandler();
     }
+
+    /// <summary>For addresses that someone other than the operator chooses: public ones only, whatever the settings say.</summary>
+    private static HttpMessageHandler CreatePublicOnlyHandler() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        ConnectCallback = OutboundUrlSafety.ConnectToPublicAddressAsync
+    };
 
     private static void ConfigureSqlServer(DbContextOptionsBuilder options, string? connectionString)
     {

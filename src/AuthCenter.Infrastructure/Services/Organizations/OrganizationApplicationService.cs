@@ -6,6 +6,7 @@ using AuthCenter.Application.Models;
 using AuthCenter.Contracts.Requests.Organizations;
 using AuthCenter.Contracts.Responses.OAuth;
 using AuthCenter.Contracts.Responses.Organizations;
+using AuthCenter.Domain.Common;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
@@ -119,13 +120,19 @@ public sealed class OrganizationApplicationService(
             if (!client.TryAdvance(request.Version))
                 return OperationResult<OrganizationApplicationDto>.Failure(VersionedUpdates.ConflictCode, "The connection changed after it was loaded.");
 
-            client.RedirectUrisJson = JsonSerializer.Serialize(request.RedirectUris);
-            client.PostLogoutRedirectUrisJson = JsonSerializer.Serialize(request.PostLogoutRedirectUris);
-            client.AllowedCorsOriginsJson = JsonSerializer.Serialize(OAuthClientService.NormalizeOrigins(request.AllowedOrigins));
-            client.BackchannelLogoutUri = string.IsNullOrWhiteSpace(request.BackchannelLogoutUri) ? null : request.BackchannelLogoutUri;
+            // They are compared, character by character, with what browsers send.
+            client.RedirectUrisJson = JsonSerializer.Serialize(request.RedirectUris.Select(WebAddresses.WithAsciiHost));
+            client.PostLogoutRedirectUrisJson = JsonSerializer.Serialize(request.PostLogoutRedirectUris.Select(WebAddresses.WithAsciiHost));
+            client.AllowedCorsOriginsJson = JsonSerializer.Serialize(OAuthClientService.NormalizeOrigins(request.AllowedOrigins.Select(WebAddresses.WithAsciiHost)));
+            client.BackchannelLogoutUri = string.IsNullOrWhiteSpace(request.BackchannelLogoutUri) ? null : WebAddresses.WithAsciiHost(request.BackchannelLogoutUri);
             client.UpdatedAt = clock.UtcNow;
-            Audit("ORGANIZATION_APPLICATION_CONNECTION_CHANGED", access, client,
-                new { request.RedirectUris, request.PostLogoutRedirectUris, request.AllowedOrigins, client.BackchannelLogoutUri });
+            Audit("ORGANIZATION_APPLICATION_CONNECTION_CHANGED", access, client, new
+            {
+                redirectUris = Values(client.RedirectUrisJson),
+                postLogoutRedirectUris = Values(client.PostLogoutRedirectUrisJson),
+                allowedOrigins = Values(client.AllowedCorsOriginsJson),
+                client.BackchannelLogoutUri
+            });
             await db.SaveChangesAsync(ct);
             return OperationResult<OrganizationApplicationDto>.Success(await ToDtoAsync(client, ct));
         }, ct);

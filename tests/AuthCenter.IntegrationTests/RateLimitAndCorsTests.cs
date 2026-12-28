@@ -6,6 +6,8 @@ using AuthCenter.Contracts.Requests.Auth;
 using AuthCenter.Contracts.Responses;
 using AuthCenter.Contracts.Responses.Auth;
 using AuthCenter.Domain.Constants;
+using AuthCenter.Domain.Entities;
+using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -198,6 +200,50 @@ public sealed class RateLimitAndCorsTests : IClassFixture<RateLimitedAuthCenterF
         Assert.False(unknown.Headers.Contains("Access-Control-Allow-Origin"));
         var firstParty = await PreflightAsync(client, "/oauth/token", RateLimitedAuthCenterFactory.FirstPartyOrigin, "POST");
         Assert.False(firstParty.Headers.Contains("Access-Control-Allow-Origin"));
+    }
+
+    /// <summary>Reading the host of either as browsers send it fails.</summary>
+    [Theory]
+    [InlineData("https://ñ-.com")]
+    [InlineData("https://xn--ñ.com")]
+    [InlineData(null)]
+    public async Task AnOriginThatCannotBeRead_DoesNotBreakTheOthers(string? broken)
+    {
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>();
+            db.OAuthClients.Add(new OAuthClient
+            {
+                Id = Guid.NewGuid(), ApplicationSystemId = await AuthCenterApplicationIdAsync(), ClientId = $"broken-{Guid.NewGuid():N}", DisplayName = "Broken", ClientType = OAuthClientType.Public,
+                AllowedCorsOriginsJson = System.Text.Json.JsonSerializer.Serialize(new[] { broken }), LoginUrl = "/login", CreatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+        var origin = $"https://{Guid.NewGuid():N}.test";
+        await CreateSpaClientAsync(origin);
+        using var client = CreateClient();
+
+        Assert.Equal(origin, Single(await PreflightAsync(client, "/oauth/token", origin, "POST"), "Access-Control-Allow-Origin"));
+        Assert.False((await PreflightAsync(client, "/oauth/token", "https://unknown-spa.test", "POST")).Headers.Contains("Access-Control-Allow-Origin"));
+    }
+
+    [Fact]
+    public async Task DeactivatingAnApplication_StopsAdmittingItsOrigins()
+    {
+        using var admin = await CreateAdminClientAsync();
+        var created = await admin.PostAsJsonAsync("/api/applications", new { code = $"C{Guid.NewGuid():N}"[..12].ToUpperInvariant(), name = "Cors", registrationMode = "Closed", allowPasswordLogin = true });
+        var applicationId = (await created.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("data").GetProperty("id").GetGuid();
+        var origin = $"https://{Guid.NewGuid():N}.test";
+        Assert.True((await admin.PostAsJsonAsync("/api/oauth/clients", SpaClient(applicationId, origin))).IsSuccessStatusCode);
+        using var client = CreateClient();
+        Assert.True(await IsAllowedAsync());
+
+        Assert.True((await admin.PatchAsync($"/api/applications/{applicationId}/deactivate", null)).IsSuccessStatusCode);
+        Assert.False(await IsAllowedAsync());
+        Assert.True((await admin.PatchAsync($"/api/applications/{applicationId}/activate", null)).IsSuccessStatusCode);
+        Assert.True(await IsAllowedAsync());
+
+        async Task<bool> IsAllowedAsync() => (await PreflightAsync(client, "/oauth/token", origin, "POST")).Headers.Contains("Access-Control-Allow-Origin");
     }
 
     [Fact]

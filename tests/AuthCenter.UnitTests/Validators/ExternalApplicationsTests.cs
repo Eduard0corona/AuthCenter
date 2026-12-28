@@ -28,7 +28,13 @@ public sealed class ExternalApplicationsTests
     [InlineData("https://localhost:5001/")]
     [InlineData("http://127.0.0.1:5000")]
     [InlineData("http://[::1]:5000")]
-    public void Web_OnThisComputer_GetsNoLogoutNotice(string url)
+    [InlineData("https://localhost.:5001")]
+    [InlineData("https://tienda.localhost")]
+    [InlineData("https://0.0.0.0")]
+    [InlineData("https://192.168.1.10")]
+    [InlineData("https://169.254.169.254")]
+    [InlineData("https://[fd12:3456::1]")]
+    public void Web_WhereAuthCenterDoesNotReach_GetsNoLogoutNotice(string url)
     {
         var proposed = ExternalApplications.Propose(OAuthClientType.Confidential, new Uri(url));
 

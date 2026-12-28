@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using AuthCenter.Application.Interfaces;
@@ -8,6 +9,7 @@ using AuthCenter.Infrastructure.Persistence;
 using AuthCenter.Infrastructure.Security;
 using AuthCenter.Infrastructure.Services;
 using AuthCenter.Infrastructure.Settings;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -124,6 +126,63 @@ public sealed class BackchannelLogoutRelationalTests
         {
             await using var cleanup = new AuthCenterDbContext(options);
             await cleanup.Database.EnsureDeletedAsync();
+        }
+    }
+
+    /// <summary>
+    /// An operator's own applications may live in the private network. An organization decides where
+    /// its notice goes, so it never reaches that network, whatever the operator allowed.
+    /// </summary>
+    [RelationalFact]
+    public async Task WithPrivateNetworksAllowed_OnlyTheNoticesOfInternalApplicationsReachThem()
+    {
+        var received = new ConcurrentQueue<string>();
+        await using var receiver = WebApplication.CreateSlimBuilder().Build();
+        receiver.Urls.Add("http://127.0.0.1:0");
+        receiver.MapPost("/{client}", (string client) => received.Enqueue(client));
+        await receiver.StartAsync();
+        await using var factory = new SqlServerWebApplicationFactory(new Dictionary<string, string> { ["OutboundRequests:AllowPrivateNetworks"] = "true" });
+        var organization = await OrganizationTestClients.CreateOrganizationAsync(factory, await OrganizationTestClients.CreatePersonAsync(factory));
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>();
+        var internalOne = await QueueAsync(null);
+        var external = await QueueAsync(organization);
+        using var dispatcher = new OutboxDispatcherService(
+            factory.Services.GetRequiredService<IServiceScopeFactory>(), factory.Services.GetRequiredService<IDataProtectionProvider>(),
+            factory.Services.GetRequiredService<IHttpClientFactory>(), NullLogger<OutboxDispatcherService>.Instance);
+
+        await dispatcher.DispatchBatchAsync(CancellationToken.None);
+
+        // The application's own dispatcher may have taken one of them.
+        for (var attempt = 0; attempt < 100 && await db.OutboxMessages.AnyAsync(message => message.ProcessedAt == null && message.AttemptCount == 0); attempt++)
+            await Task.Delay(100);
+        Assert.Equal(internalOne, Assert.Single(received));
+        var refused = Assert.Single(await db.OutboxMessages.AsNoTracking().Where(message => message.Type == BackchannelLogoutQueue.MessageType && message.ProcessedAt == null).ToListAsync());
+        Assert.Equal(external, scope.ServiceProvider.GetRequiredService<BackchannelLogoutQueue>().Read(refused).ClientId);
+        Assert.Contains("does not resolve only to public addresses", refused.LastError, StringComparison.Ordinal);
+
+        // Nor through a redirect.
+        var handler = factory.Services.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler("OrganizationBackchannelLogout");
+        while (handler is DelegatingHandler { InnerHandler: { } inner })
+            handler = inner;
+        Assert.False(Assert.IsType<SocketsHttpHandler>(handler).AllowAutoRedirect);
+
+        async Task<string> QueueAsync(Guid? organizationId)
+        {
+            var now = DateTime.UtcNow;
+            var id = $"client-{Guid.NewGuid():N}";
+            var application = new ApplicationSystem { Id = Guid.NewGuid(), Code = $"X{Guid.NewGuid():N}"[..12], Name = "Notices", OrganizationId = organizationId, CreatedAt = now };
+            var client = new OAuthClient
+            {
+                Id = Guid.NewGuid(), ApplicationSystemId = application.Id, ClientId = id, DisplayName = "Notices", ClientType = OAuthClientType.Public, LoginUrl = "/login",
+                BackchannelLogoutUri = $"{receiver.Urls.Single()}/{id}", CreatedAt = now
+            };
+            var session = new SingleSignOnSessionClient { SessionId = Guid.NewGuid(), OAuthClientId = client.Id, UserId = Guid.NewGuid(), CreatedAt = now, LastIssuedAt = now };
+            db.AddRange(application, client, session);
+            await db.SaveChangesAsync();
+            Assert.Equal(1, await scope.ServiceProvider.GetRequiredService<BackchannelLogoutQueue>().EnqueueAsync(session.UserId, [session.SessionId], null, CancellationToken.None));
+            await db.SaveChangesAsync();
+            return id;
         }
     }
 

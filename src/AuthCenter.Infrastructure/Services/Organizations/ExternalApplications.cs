@@ -1,3 +1,4 @@
+using AuthCenter.Domain.Common;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
@@ -26,8 +27,8 @@ public static class ExternalApplications
         var origin = url.IsDefaultPort ? $"{url.Scheme}://{host}" : $"{url.Scheme}://{host}:{url.Port}";
         var address = origin + url.AbsolutePath.TrimEnd('/');
         return type == OAuthClientType.Confidential
-            // AuthCenter cannot reach the computer of whoever is developing.
-            ? new([$"{address}/signin-authcenter"], [$"{address}/signout-callback-authcenter"], [], url.IsLoopback ? null : $"{address}/auth/backchannel-logout")
+            // AuthCenter cannot reach the computer or the network of whoever is developing.
+            ? new([$"{address}/signin-authcenter"], [$"{address}/signout-callback-authcenter"], [], WebAddresses.MayBePublic(url) ? $"{address}/auth/backchannel-logout" : null)
             : new([$"{address}/callback"], [$"{address}/"], [origin], null);
     }
 }

@@ -45,7 +45,7 @@ public sealed class OrganizationApplicationDto : OrganizationApplicationSummaryD
     /// <summary>Send it back when changing the name or who enters.</summary>
     public long Version { get; init; }
 
-    /// <summary>Send it back when changing the connection. A new name changes it too.</summary>
+    /// <summary>Send it back when changing the connection. A new name and a new secret change it too.</summary>
     public long ConnectionVersion { get; init; }
 }
 

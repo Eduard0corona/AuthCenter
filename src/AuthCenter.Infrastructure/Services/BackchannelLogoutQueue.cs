@@ -17,6 +17,8 @@ public sealed class BackchannelLogoutQueue
     internal const string MessageType = "backchannel-logout.v1";
     internal const string ProtectionPurpose = "AuthCenter.Outbox.BackchannelLogout.v1";
     internal const string HttpClientName = "BackchannelLogout";
+    /// <summary>For the applications of an organization, which chooses the address: never into a private network.</summary>
+    internal const string OrganizationHttpClientName = "OrganizationBackchannelLogout";
     internal const int MaximumAttempts = 10;
 
     private readonly AuthCenterDbContext _db;

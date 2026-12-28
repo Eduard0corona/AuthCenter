@@ -34,7 +34,7 @@ public sealed class UpdateApplicationConnectionRequest
     /// <summary>Browser origins (scheme://host[:port]) that may call the token endpoint.</summary>
     public IReadOnlyList<string> AllowedOrigins { get; init; } = [];
 
-    /// <summary>Where AuthCenter tells the application that a session ended: https, and not on localhost.</summary>
+    /// <summary>Where AuthCenter tells the application that a session ended: https, on a public host.</summary>
     public string? BackchannelLogoutUri { get; init; }
 
     /// <summary>The <c>ConnectionVersion</c> the caller loaded; when sent, a connection changed since then is not overwritten (409).</summary>

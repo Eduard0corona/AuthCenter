@@ -186,7 +186,7 @@ git-ignored and its values are for local use only.
 | `Authentication:Google:ClientId` | Google OAuth Client ID |
 | `Authentication:GitHub:ClientId`, `Authentication:GitHub:ClientSecret` | GitHub OAuth app of AuthCenter. Both are needed: with the secret (a Key Vault reference) AuthCenter asks GitHub whether each access token was issued to this app, and without it GitHub sign-in answers `INVALID_GITHUB_TOKEN` |
 | `Hsts:IncludeSubDomains` | Extends `Strict-Transport-Security` (one year, sent outside Development) to every subdomain (default off). Turn it on only when all of them answer over HTTPS |
-| `OutboundRequests:AllowPrivateNetworks` | Lets federation and back-channel logout requests reach private addresses, for identity providers or applications inside the same network (default: on only in Development). Event hooks never do |
+| `OutboundRequests:AllowPrivateNetworks` | Lets federation and back-channel logout requests reach private addresses, for identity providers or applications inside the same network (default: on only in Development). Event hooks and the logout requests of an organization's applications never do |
 | `Passkeys:RelyingPartyId` | Exact WebAuthn RP host, without scheme or path |
 | `Passkeys:AllowedOrigins` | Exact HTTPS origins allowed to complete WebAuthn ceremonies |
 | `Passkeys:CeremonyMinutes` | Single-use ceremony lifetime, from 1 to 10 minutes |

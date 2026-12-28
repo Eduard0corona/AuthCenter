@@ -59,6 +59,7 @@ public sealed class OrganizationStatusChanges(
             // Whatever the outcome: a commit that failed to answer may have been made.
             foreach (var code in changedCodes)
                 cache.Remove($"app_settings:{code}");
+            cache.Remove(OAuthClientService.CorsOriginsCacheKey);
         }
     }
 

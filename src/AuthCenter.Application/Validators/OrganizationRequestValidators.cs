@@ -37,7 +37,7 @@ public sealed class CreateOrganizationApplicationRequestValidator : AbstractVali
             .Must(type => type is "Web" or "Browser")
             .WithMessage("The type must be Web or Browser.");
         RuleFor(request => request.Url)
-            .Must(url => OAuthClientValidationRules.IsSecureBrowserUri(url) && new Uri(url).AbsoluteUri.Length <= MaxUrlLength)
+            .Must(url => OrganizationAddressRules.IsAddress(url) && new Uri(url).AbsoluteUri.Length <= MaxUrlLength)
             .WithMessage($"The address must use HTTPS, or HTTP on localhost, without user info or fragment, and have at most {MaxUrlLength} characters.");
     }
 }
@@ -57,35 +57,40 @@ public sealed class UpdateApplicationConnectionRequestValidator : AbstractValida
 {
     private const int MaxAddresses = 20;
 
-    // The lists are stored as JSON, in columns of this length.
+    // What fits in their columns, where the lists are stored as JSON.
     private const int MaxStoredAddresses = 4000;
     private const int MaxStoredOrigins = 2000;
+    private const int MaxStoredNotice = 500;
 
     public UpdateApplicationConnectionRequestValidator()
     {
-        const string addressRule = "'{PropertyValue}' must use HTTPS, or HTTP on localhost, without user info or fragment.";
+        const string addressRule = "'{PropertyValue}' must be an address with HTTPS, or HTTP on localhost, without user info, fragment, surrounding spaces or control characters.";
 
         RuleFor(request => request.RedirectUris).NotEmpty().WithMessage("At least one redirect URI is required.");
         RuleFor(request => request.RedirectUris).Must(uris => IsList(uris, MaxStoredAddresses)).WithMessage(ListRule("redirect URIs"));
-        RuleForEach(request => request.RedirectUris).Must(OAuthClientValidationRules.IsSecureBrowserUri).WithMessage(addressRule);
+        RuleForEach(request => request.RedirectUris).Must(OrganizationAddressRules.IsAddress).WithMessage(addressRule);
 
         RuleFor(request => request.PostLogoutRedirectUris).Must(uris => IsList(uris, MaxStoredAddresses)).WithMessage(ListRule("post-logout redirect URIs"));
-        RuleForEach(request => request.PostLogoutRedirectUris).Must(OAuthClientValidationRules.IsSecureBrowserUri).WithMessage(addressRule);
+        RuleForEach(request => request.PostLogoutRedirectUris).Must(OrganizationAddressRules.IsAddress).WithMessage(addressRule);
 
         RuleFor(request => request.AllowedOrigins).Must(origins => IsList(origins, MaxStoredOrigins)).WithMessage(ListRule("origins"));
-        RuleForEach(request => request.AllowedOrigins).Must(OAuthClientValidationRules.IsSecureOrigin)
+        RuleForEach(request => request.AllowedOrigins).Must(origin => OrganizationAddressRules.IsAddress(origin) && OAuthClientValidationRules.IsSecureOrigin(WebAddresses.WithAsciiHost(origin)))
             .WithMessage("'{PropertyValue}' must be scheme://host[:port] only, using HTTPS, or HTTP on localhost.");
 
         RuleFor(request => request.BackchannelLogoutUri)
-            .MaximumLength(500)
-            // AuthCenter calls it, and cannot reach the computer of whoever is developing.
-            .Must(uri => OAuthClientValidationRules.IsSecureBrowserUri(uri!) && new Uri(uri!) is { Scheme: "https", IsLoopback: false })
+            // AuthCenter calls it: neither the computer of whoever is developing nor a private network.
+            .Must(uri => OrganizationAddressRules.IsAddress(uri!) && WebAddresses.WithAsciiHost(uri!).Length <= MaxStoredNotice &&
+                new Uri(uri!) is { Scheme: "https" } parsed && WebAddresses.MayBePublic(parsed))
             .When(request => !string.IsNullOrWhiteSpace(request.BackchannelLogoutUri))
-            .WithMessage("The back-channel logout URI must use HTTPS, not on localhost, without user info or fragment.");
+            .WithMessage($"The back-channel logout URI must use HTTPS on a public host, without user info or fragment, and have at most {MaxStoredNotice} characters.");
     }
 
-    private static bool IsList(IReadOnlyList<string> values, int maxStored) =>
-        values.Count <= MaxAddresses && OAuthClientValidationRules.HasUniqueValues(values) && JsonSerializer.Serialize(values).Length <= maxStored;
+    private static bool IsList(IReadOnlyList<string> values, int maxStored)
+    {
+        // As they are stored; the rule of each address answers for those that cannot be.
+        var stored = values.Select(value => value is null ? "" : WebAddresses.WithAsciiHost(value)).ToList();
+        return stored.Count <= MaxAddresses && OAuthClientValidationRules.HasUniqueValues(stored) && JsonSerializer.Serialize(stored).Length <= maxStored;
+    }
 
     private static string ListRule(string values) => $"At most {MaxAddresses} {values}, without repeating any nor being too long together.";
 }
@@ -102,6 +107,12 @@ public sealed class AppointOrganizationAdministratorRequestValidator : AbstractV
         RuleFor(request => request.Email).NotEmpty().EmailAddress();
         RuleFor(request => request.Reason).IsReason();
     }
+}
+
+internal static class OrganizationAddressRules
+{
+    /// <summary>What any OAuth client may register, if browsers can also open it.</summary>
+    public static bool IsAddress(string value) => WebAddresses.IsWellFormed(value) && OAuthClientValidationRules.IsSecureBrowserUri(value);
 }
 
 internal static class OrganizationNameValidation

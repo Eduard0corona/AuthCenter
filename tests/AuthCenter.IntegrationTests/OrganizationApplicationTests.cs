@@ -162,6 +162,12 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
     [InlineData("Tienda", "Web", "ftp://acme.example")]
     [InlineData("Tienda", "Web", "https://user@acme.example")]
     [InlineData("Tienda", "Web", "https://acme.example/#top")]
+    [InlineData("Tienda", "Web", "https://ñ-.com")]
+    [InlineData("Tienda", "Browser", "https://xn--ñ.com")]
+    [InlineData("Tienda", "Browser", "https://a\u200db.com")]
+    [InlineData("Tienda", "Web", " https://acme.example")]
+    [InlineData("Tienda", "Web", "https://acme.example/\n")]
+    [InlineData("Tienda", "Web", "https://acme.example/a\tb")]
     [InlineData("Tienda", "Browser", "acme.example")]
     [InlineData("Tienda", "Browser", "")]
     public async Task Create_WithAForbiddenNameOrAddress(string name, string type, string url)
@@ -286,6 +292,17 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
             ["an insecure notice"] = Connection(notice: "http://acme.example/logout"),
             ["a notice to this computer"] = Connection(notice: "https://localhost:5001/logout"),
             ["a notice to this computer by address"] = Connection(notice: "https://127.0.0.1/logout"),
+            ["a sign-in address no browser can open"] = Connection(redirects: ["https://ñ-.com/callback"]),
+            ["a sign-out address no browser can open"] = Connection(signOuts: ["https://xn--ñ.com/"]),
+            ["an origin no browser sends"] = Connection(origins: ["https://ñ-.com"]),
+            ["an origin with a joiner"] = Connection(origins: ["https://a\u200db.com"]),
+            ["a notice nobody can receive"] = Connection(notice: "https://ñ-.com/logout"),
+            ["surrounded by spaces"] = Connection(redirects: ["https://acme.example/callback "]),
+            ["with a line break"] = Connection(signOuts: ["https://acme.example/\r\n"]),
+            ["an origin with a tab"] = Connection(origins: ["\thttps://acme.example"]),
+            ["a notice with a control character"] = Connection(notice: "https://acme.example/log\u0001out"),
+            ["repeated as browsers send it"] = Connection(redirects: ["https://peñafiel.example/a", "https://xn--peafiel-5za.example/a"]),
+            ["a repeated origin as browsers send it"] = Connection(origins: ["https://peñafiel.example", "https://xn--peafiel-5za.example"]),
             ["a long notice"] = Connection(notice: $"https://acme.example/{new string('a', 500)}")
         })
         {
@@ -308,6 +325,54 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
         Assert.Null(Text(changed, "backchannelLogoutUri"));
 
         Task<HttpResponseMessage> ConnectAsync(object connection) => panel.Client.PutAsJsonAsync($"{panel.Route}/{id}/connection", connection);
+    }
+
+    [Theory]
+    [InlineData("localhost.")]
+    [InlineData("tienda.localhost")]
+    [InlineData("tienda.LOCALHOST.")]
+    [InlineData("ｌocalhost")]
+    [InlineData("127.1")]
+    [InlineData("127.0.0.1.")]
+    [InlineData("0.0.0.0")]
+    [InlineData("10.0.0.1")]
+    [InlineData("172.20.1.1")]
+    [InlineData("192.168.1.10")]
+    [InlineData("169.254.169.254")]
+    [InlineData("240.0.0.1")]
+    [InlineData("[::1]")]
+    [InlineData("[::]")]
+    [InlineData("[fe80::1]")]
+    [InlineData("[fd12:3456::1]")]
+    [InlineData("[::ffff:10.0.0.1]")]
+    [InlineData("93.184.215.14", true)]
+    [InlineData("[2606:4700:10::6814:179a]", true)]
+    [InlineData("localhost.example", true)]
+    public async Task Connection_TakesNoNoticeWhereAuthCenterDoesNotReach(string host, bool reached = false)
+    {
+        using var panel = await PanelAsync();
+        var id = Id((await RegisterApplicationAsync(panel.Client, panel.Organization)).Application);
+
+        var response = await panel.Client.PutAsJsonAsync($"{panel.Route}/{id}/connection", Connection(notice: $"https://{host}/logout"));
+
+        Assert.Equal(reached ? HttpStatusCode.OK : HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    /// <summary>The addresses are compared with what browsers send, character by character.</summary>
+    [Fact]
+    public async Task Connection_KeepsWhatIsTyped_ButForAHostThatBrowsersSendInAscii()
+    {
+        using var panel = await PanelAsync();
+        var id = Id((await RegisterApplicationAsync(panel.Client, panel.Organization)).Application);
+
+        var changed = await DataAsync(await panel.Client.PutAsJsonAsync($"{panel.Route}/{id}/connection", Connection(
+            ["https://Peñafiel.example:8443/Señal?De=Ñ", "https://Acme.example/Callback"], ["https://peñafiel.example"], ["https://Pen\u0303afiel.example/"], "https://peñafiel.example/logout")));
+
+        Assert.Equal(["https://xn--peafiel-5za.example:8443/Señal?De=Ñ", "https://Acme.example/Callback"], Texts(changed, "redirectUris"));
+        Assert.Equal(["https://xn--peafiel-5za.example"], Texts(changed, "postLogoutRedirectUris"));
+        Assert.Equal(["https://xn--peafiel-5za.example"], Texts(changed, "allowedOrigins"));
+        Assert.Equal("https://xn--peafiel-5za.example/logout", Text(changed, "backchannelLogoutUri"));
+        Assert.True(await IsOriginAllowedAsync("https://xn--peafiel-5za.example"));
     }
 
     [Fact]
@@ -408,6 +473,24 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
             await using var scope = factory.Services.CreateAsyncScope();
             return (await scope.ServiceProvider.GetRequiredService<IApplicationService>().GetByCodeWithSettingsAsync(application.Code))!.IsActive;
         }
+    }
+
+    [Fact]
+    public async Task AnApplicationThatIsOff_LosesItsOrigins()
+    {
+        using var panel = await PanelAsync();
+        var origin = $"https://{Guid.NewGuid():N}.example.test";
+        var id = Id((await RegisterApplicationAsync(panel.Client, panel.Organization, type: "Browser", url: origin)).Application);
+        Assert.True(await IsOriginAllowedAsync(origin));
+
+        await DataAsync(await WithProofAsync(panel, Deactivate, $"{panel.Route}/{id}/deactivate"));
+        Assert.False(await IsOriginAllowedAsync(origin));
+        await DataAsync(await panel.Client.PostAsync($"{panel.Route}/{id}/activate", null));
+        Assert.True(await IsOriginAllowedAsync(origin));
+
+        // Closing the organization turns it off too.
+        Assert.Equal(HttpStatusCode.OK, (await WithProofAsync(panel, "organization.close", $"/api/organizations/{panel.Organization}/close")).StatusCode);
+        Assert.False(await IsOriginAllowedAsync(origin));
     }
 
     // --- Audit and readers ---------------------------------------------------------------------

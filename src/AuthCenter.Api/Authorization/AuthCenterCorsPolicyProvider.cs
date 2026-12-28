@@ -9,7 +9,7 @@ namespace AuthCenter.Api.Authorization;
 /// <summary>
 /// Chooses the CORS policy by endpoint instead of one global, credentialed policy:
 /// discovery and keys are public; the token, revocation and UserInfo endpoints answer only the
-/// browser origins registered on OAuth clients, never with credentials; the first-party API
+/// browser origins registered on the OAuth clients of active applications, never with credentials; the first-party API
 /// answers the configured Cors:AllowedOrigins; the hosted UI and its cookie session get no CORS.
 /// </summary>
 public sealed class AuthCenterCorsPolicyProvider : ICorsPolicyProvider
@@ -60,11 +60,12 @@ public sealed class AuthCenterCorsPolicyProvider : ICorsPolicyProvider
             await using var scope = _scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>();
             var registered = await db.OAuthClients.AsNoTracking()
-                .Where(client => client.IsActive && client.AllowedCorsOriginsJson != "[]")
+                .Where(client => client.IsActive && client.ApplicationSystem.IsActive && client.AllowedCorsOriginsJson != "[]")
                 .Select(client => client.AllowedCorsOriginsJson)
                 .ToListAsync();
             return registered
                 .SelectMany(json => JsonSerializer.Deserialize<string[]>(json) ?? [])
+                .Where(IsUsable)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
         }) ?? [];
@@ -72,5 +73,19 @@ public sealed class AuthCenterCorsPolicyProvider : ICorsPolicyProvider
         // Browser clients authenticate with PKCE or a bearer token, never with cookies here.
         var builder = new CorsPolicyBuilder().WithMethods("GET", "POST").WithHeaders("Authorization", "Content-Type");
         return origins.Length == 0 ? builder.Build() : builder.WithOrigins(origins).Build();
+    }
+
+    /// <summary>Whether a policy can be built with it: one that cannot must not leave the other clients without theirs.</summary>
+    private static bool IsUsable(string? origin)
+    {
+        try
+        {
+            new CorsPolicyBuilder().WithOrigins(origin!);
+            return true;
+        }
+        catch (Exception exception) when (exception is UriFormatException or ArgumentException)
+        {
+            return false;
+        }
     }
 }
