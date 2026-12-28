@@ -66,7 +66,9 @@ public sealed class EventHookService : IEventHookService
 
     public async Task<OperationResult> VerifyAsync(Guid id, CancellationToken ct = default)
     {
-        var hook = await _db.EventHooks.FindAsync([id], ct); if (hook is null || !hook.IsActive) return OperationResult.Failure("EVENT_HOOK_NOT_FOUND", "Active event hook not found.");
+        var hook = await _db.EventHooks.Include(item => item.ApplicationSystem).SingleOrDefaultAsync(item => item.Id == id, ct); if (hook is null || !hook.IsActive) return OperationResult.Failure("EVENT_HOOK_NOT_FOUND", "Active event hook not found.");
+        // The endpoint is called before the result is saved.
+        ExternalApplicationWriteGuard.EnsureWritable(hook.ApplicationSystem);
         if (!await OutboundUrlSafety.IsPublicHttpsAsync(hook.Url, ct)) return OperationResult.Failure("EVENT_HOOK_UNSAFE_URL", "Event hook URL no longer resolves to a public endpoint.");
         var challenge = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(24)); using var request = new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(hook.Url, "verification_challenge", challenge)); request.Headers.Add("X-AuthCenter-Verification", challenge);
         using var response = await _clients.CreateClient("EventHooks").SendAsync(request, ct); var body = await response.Content.ReadAsStringAsync(ct); var verified = response.IsSuccessStatusCode && (response.Headers.TryGetValues("X-AuthCenter-Verification", out var values) && values.Contains(challenge, StringComparer.Ordinal) || BodyContains(body, challenge));

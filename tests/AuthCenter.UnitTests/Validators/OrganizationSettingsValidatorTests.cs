@@ -1,0 +1,71 @@
+using AuthCenter.Infrastructure.Settings;
+
+namespace AuthCenter.UnitTests.Validators;
+
+public sealed class OrganizationSettingsValidatorTests
+{
+    private const string Https = "https://authcenter.example.com/terms";
+
+    [Fact]
+    public void SwitchedOff_ByDefault_NeedsNoTerms()
+    {
+        var settings = new OrganizationSettings();
+
+        Assert.False(settings.Enabled);
+        Assert.Equal(3, settings.MaxPerPerson);
+        Assert.True(Validate(settings).Succeeded);
+    }
+
+    [Fact]
+    public void SwitchedOn_WithItsTerms_IsValid() =>
+        Assert.True(Validate(new OrganizationSettings { Enabled = true, TermsVersion = "1", TermsUrl = Https, DataProcessingUrl = Https }).Succeeded);
+
+    [Theory]
+    [InlineData(null, Https, Https, "Organizations:TermsVersion")]
+    [InlineData("  ", Https, Https, "Organizations:TermsVersion")]
+    [InlineData("1", null, Https, "Organizations:TermsUrl")]
+    [InlineData("1", "http://authcenter.example.com/terms", Https, "Organizations:TermsUrl")]
+    [InlineData("1", "/terms", Https, "Organizations:TermsUrl")]
+    [InlineData("1", Https, null, "Organizations:DataProcessingUrl")]
+    [InlineData("1", Https, "http://authcenter.example.com/data", "Organizations:DataProcessingUrl")]
+    [InlineData("1", Https, "javascript:alert(1)", "Organizations:DataProcessingUrl")]
+    public void SwitchedOn_WithoutItsTerms_IsRejected(string? version, string? terms, string? dataProcessing, string setting)
+    {
+        var result = Validate(new OrganizationSettings { Enabled = true, TermsVersion = version, TermsUrl = terms, DataProcessingUrl = dataProcessing });
+
+        Assert.True(result.Failed);
+        Assert.Contains(setting, result.FailureMessage);
+    }
+
+    /// <summary>Longer than its column, every creation would fail.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TermsVersion_FitsWhereItIsStored(bool enabled)
+    {
+        OrganizationSettings Settings(int length) => new() { Enabled = enabled, TermsVersion = new string('1', length), TermsUrl = Https, DataProcessingUrl = Https };
+
+        Assert.True(Validate(Settings(50)).Succeeded);
+        var result = Validate(Settings(51));
+
+        Assert.True(result.Failed);
+        Assert.Contains("Organizations:TermsVersion", result.FailureMessage);
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(100, true)]
+    [InlineData(101, false)]
+    public void OrganizationsPerPerson_StayWithinTheirLimits(int limit, bool valid)
+    {
+        var result = Validate(new OrganizationSettings { MaxPerPerson = limit });
+
+        Assert.Equal(valid, result.Succeeded);
+        if (!valid)
+            Assert.Contains("Organizations:MaxPerPerson", result.FailureMessage);
+    }
+
+    private static Microsoft.Extensions.Options.ValidateOptionsResult Validate(OrganizationSettings settings) =>
+        new OrganizationSettingsValidator().Validate(null, settings);
+}

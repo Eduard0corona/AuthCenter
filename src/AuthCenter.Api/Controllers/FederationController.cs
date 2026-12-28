@@ -201,8 +201,9 @@ public sealed class FederationController : ControllerBase
     }
 
     // JSON API sign-ins follow /api/auth/login: a pending second factor is not an error.
-    private IActionResult SignInResult(OperationResult<AuthResponse> result)
+    private IActionResult SignInResult(OperationResult<AuthResponse> completed)
     {
+        var result = completed.WithoutJoinOffer();
         if (!result.IsSuccess && result.ErrorCode == "MFA_REQUIRED")
             return Ok(ApiResponse<object>.Ok(new MfaPendingResponse { MfaPendingToken = result.Message, ExpiresIn = _mfa.MfaTokenExpirySeconds }));
         return result.IsSuccess ? Ok(ApiResponse<object>.Ok(result.Data!)) : Unauthorized(ApiResponse<object>.Fail(result.ErrorCode, SignInMessages.ForApi(result.ErrorCode, result.Message)));

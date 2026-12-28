@@ -16,9 +16,9 @@ interface Draft {
 }
 
 /** Who answers for the application (approves its requests, reviews its access) and whether users may request it. */
-export function ApplicationGovernancePanel({ applicationId }: { applicationId: string }) {
+export function ApplicationGovernancePanel({ applicationId, readOnly = false }: { applicationId: string; readOnly?: boolean }) {
   const { permissions } = useSession();
-  const canWrite = permissions.has("AUTHCENTER_GOVERNANCE_WRITE");
+  const canWrite = permissions.has("AUTHCENTER_GOVERNANCE_WRITE") && !readOnly;
   const canPickUsers = permissions.has("AUTHCENTER_USERS_READ");
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -60,7 +60,7 @@ export function ApplicationGovernancePanel({ applicationId }: { applicationId: s
       <SaveError error={save.error} messages={governanceMessages} onReload={() => { save.reset(); setDraft(null); void governance.refetch(); }} />
       <fieldset className="settings-fieldset" disabled={!canWrite || save.isPending}>
         <legend className="sr-only">Responsables</legend>
-        {current.owners.length === 0 ? <p className="muted">Sin responsables: las solicitudes y revisiones las decide un administrador con AUTHCENTER_GOVERNANCE_WRITE.</p> : (
+        {current.owners.length === 0 ? <p className="muted">{readOnly ? "Sin responsables." : "Sin responsables: las solicitudes y revisiones las decide un administrador con AUTHCENTER_GOVERNANCE_WRITE."}</p> : (
           <ul className="owner-list" aria-label="Responsables">
             {current.owners.map((owner) => <li key={owner.id}>
               <span><strong>{owner.fullName}</strong> {owner.email ? <span className="muted">{owner.email}</span> : null}{owner.isActive ? null : <span className="tag tag--inactive">Inactivo</span>}</span>

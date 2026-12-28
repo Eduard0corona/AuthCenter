@@ -3,6 +3,7 @@ using AuthCenter.Application.Models;
 using AuthCenter.Contracts.Requests.Governance;
 using AuthCenter.Contracts.Responses;
 using AuthCenter.Contracts.Responses.Governance;
+using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
@@ -87,6 +88,8 @@ public sealed partial class AccessGovernanceService
 
     public async Task<IReadOnlyList<RequestableApplicationDto>> GetRequestableApplicationsAsync(Guid userId, CancellationToken ct = default)
     {
+        if (!await UsesInternalApplicationsAsync(userId, ct))
+            return [];
         var applications = await _db.ApplicationGovernance.AsNoTracking()
             .Where(settings => settings.AccessRequestsEnabled && settings.ApplicationSystem.IsActive)
             .Select(settings => new { settings.ApplicationSystem.Id, settings.ApplicationSystem.Code, settings.ApplicationSystem.Name, settings.ApplicationSystem.Description })
@@ -137,7 +140,8 @@ public sealed partial class AccessGovernanceService
             .Where(settings => settings.ApplicationSystemId == request.ApplicationSystemId && settings.AccessRequestsEnabled && settings.ApplicationSystem.IsActive)
             .Select(settings => settings.ApplicationSystem)
             .SingleOrDefaultAsync(ct);
-        if (application is null)
+        // The same answer: who may not ask does not learn which applications exist.
+        if (application is null || !await UsesInternalApplicationsAsync(userId, ct))
             return OperationResult<AccessRequestDto>.Failure("ACCESS_REQUEST_NOT_ALLOWED", "This application does not take access requests.");
         ApplicationRole? role = null;
         if (request.RoleId is { } roleId)
@@ -405,6 +409,16 @@ public sealed partial class AccessGovernanceService
         foreach (var (email, name) in await OwnersToNotifyAsync(applicationSystemId, requesterId, ct))
             await _email.SendNotificationAsync(email, name, subject, detail, PortalUrl("approvals"), "Review the request", ct);
     }
+
+    /// <summary>
+    /// Whether the user has active access to an internal application other than the organizations
+    /// panel. Whoever does not is a customer, and is not told which applications the house has.
+    /// </summary>
+    private Task<bool> UsesInternalApplicationsAsync(Guid userId, CancellationToken ct) =>
+        _db.ApplicationSystems.AnyAsync(application =>
+            application.OrganizationId == null && application.Code != DomainConstants.SystemCodes.Organizations &&
+            (_db.UserApplicationAccesses.Any(access => access.UserId == userId && access.IsActive && access.ApplicationSystemId == application.Id) ||
+             application.GroupAssignments.Any(assignment => assignment.Group.IsActive && assignment.Group.Memberships.Any(membership => membership.UserId == userId))), ct);
 
     /// <summary>Of these applications, the ones the user can use: direct access or an active group's.</summary>
     private async Task<HashSet<Guid>> AccessibleApplicationIdsAsync(Guid userId, IReadOnlyCollection<Guid> applicationIds, CancellationToken ct)

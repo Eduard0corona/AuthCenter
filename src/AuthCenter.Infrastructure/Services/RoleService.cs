@@ -192,6 +192,7 @@ public class RoleService : IRoleService
     {
         var role = await _db.Roles
             .Include(item => item.RolePermissions)
+            .Include(item => item.ApplicationSystem)
             .FirstOrDefaultAsync(item => item.Id == roleId, ct);
         if (role is null)
             return OperationResult<RoleDto>.Failure("ROLE_NOT_FOUND", "Role not found.");
@@ -209,6 +210,8 @@ public class RoleService : IRoleService
         if (role.ApplicationSystemId.HasValue && permissions.Any(item => item.ApplicationSystemId != role.ApplicationSystemId.Value))
             return OperationResult<RoleDto>.Failure("PERMISSION_APP_MISMATCH", "Every permission must belong to the same application as the role.");
 
+        // The ones it already has are nothing to save, and it would be audited anyway.
+        ExternalApplicationWriteGuard.EnsureWritable(role.ApplicationSystem);
         var requestedIds = permissionIds.ToHashSet();
         var existingIds = role.RolePermissions.Select(item => item.PermissionId).ToHashSet();
         _db.RolePermissions.RemoveRange(role.RolePermissions.Where(item => !requestedIds.Contains(item.PermissionId)));
@@ -232,12 +235,14 @@ public class RoleService : IRoleService
 
     public async Task<OperationResult> ActivateAsync(Guid id, CancellationToken ct = default)
     {
-        var role = await _db.Roles.FindAsync([id], ct);
+        var role = await _db.Roles.Include(item => item.ApplicationSystem).FirstOrDefaultAsync(item => item.Id == id, ct);
         if (role is null)
             return OperationResult.Failure("ROLE_NOT_FOUND", "Role not found.");
         if (role.IsSystemRole)
             return OperationResult.Failure("SYSTEM_ROLE_PROTECTED", "System roles cannot be activated through the administrative API.");
 
+        // An active one has nothing to save, and it would be audited anyway.
+        ExternalApplicationWriteGuard.EnsureWritable(role.ApplicationSystem);
         role.IsActive = true;
         await _db.SaveChangesAsync(ct);
         await AuditAsync("ROLE_ACTIVATED", role, new { result = "Success" }, ct);
@@ -246,13 +251,15 @@ public class RoleService : IRoleService
 
     public async Task<OperationResult> DeactivateAsync(Guid id, CancellationToken ct = default)
     {
-        var role = await _db.Roles.FindAsync([id], ct);
+        var role = await _db.Roles.Include(item => item.ApplicationSystem).FirstOrDefaultAsync(item => item.Id == id, ct);
         if (role is null)
             return OperationResult.Failure("ROLE_NOT_FOUND", "Role not found.");
 
         if (role.IsSystemRole)
             return OperationResult.Failure("SYSTEM_ROLE", "System roles cannot be deactivated.");
 
+        // An inactive one has nothing to save, and the sessions of its holders would end anyway.
+        ExternalApplicationWriteGuard.EnsureWritable(role.ApplicationSystem);
         role.IsActive = false;
         await _db.SaveChangesAsync(ct);
         await _db.RevokeRoleHolderSessionsAsync([role.Id], _currentUser.UserId, _dateTimeProvider.UtcNow, ct);

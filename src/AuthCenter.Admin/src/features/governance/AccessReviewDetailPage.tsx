@@ -10,9 +10,11 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DebouncedTextField } from "../../components/DebouncedTextField";
 import { DecisionDialog } from "../../components/DecisionDialog";
 import { HistoryLink } from "../../components/HistoryLink";
+import { ExternalApplicationNotice, OwnersUnavailable } from "../../components/ExternalApplicationNotice";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
 import { Pagination } from "../../components/Pagination";
+import { useApplicationOwners } from "../../hooks/useApplicationOwners";
 import { buildQuery, formatDate } from "../../utils/format";
 import { decisionLabels, governanceMessages, reviewStatusLabels } from "./governance";
 
@@ -23,7 +25,6 @@ interface Decision {
 
 export default function AccessReviewDetailPage() {
   const { permissions } = useSession();
-  const canWrite = permissions.has("AUTHCENTER_GOVERNANCE_WRITE");
   const { reviewId = "" } = useParams();
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState("Pending");
@@ -37,6 +38,10 @@ export default function AccessReviewDetailPage() {
     queryKey: ["access-review", reviewId],
     queryFn: ({ signal }) => apiRequest<AccessReview>(`/api/governance/access-reviews/${reviewId}`, { signal })
   });
+  const owners = useApplicationOwners();
+  const mayWrite = permissions.has("AUTHCENTER_GOVERNANCE_WRITE");
+  const owner = owners.ownerOf(review.data?.applicationSystemId);
+  const canWrite = mayWrite && owners.mayChange(review.data?.applicationSystemId);
   const items = useQuery({
     queryKey: ["access-review-items", reviewId, filter, search, page, pageSize],
     placeholderData: keepPreviousData,
@@ -80,7 +85,9 @@ export default function AccessReviewDetailPage() {
 
   return <>
     <Breadcrumbs items={[{ label: "Revisiones de acceso", to: "/access-reviews" }, { label: current.name }]} />
-    <PageHeader eyebrow={current.applicationName} title={current.name} description={active ? `Decide quién conserva el acceso antes del ${formatDate(current.dueAt)}. Lo que nadie revise se ${current.revokeUnreviewed ? "revocará" : "mantendrá"}.` : `Revisión ${reviewStatusLabels[current.status].toLowerCase()} el ${formatDate(current.completedAt)}.`} actions={<><HistoryLink entityName="AccessReviewCampaign" entityId={current.id} /><Link className="button button--secondary" to="/access-reviews">Volver al listado</Link></>} />
+    <PageHeader eyebrow={current.applicationName} title={current.name} description={active ? owner ? `Abierta hasta el ${formatDate(current.dueAt)}. Aquí sólo se consulta.` : `Decide quién conserva el acceso antes del ${formatDate(current.dueAt)}. Lo que nadie revise se ${current.revokeUnreviewed ? "revocará" : "mantendrá"}.` : `Revisión ${reviewStatusLabels[current.status].toLowerCase()} el ${formatDate(current.completedAt)}.`} actions={<><HistoryLink entityName="AccessReviewCampaign" entityId={current.id} /><Link className="button button--secondary" to="/access-reviews">Volver al listado</Link></>} />
+    <ExternalApplicationNotice owner={owner} />
+    {mayWrite && owners.failed ? <OwnersUnavailable onRetry={owners.retry} /> : null}
     {feedback ? <p className="alert alert--success" role="status">{feedback}</p> : null}
     <section className="settings-panel" aria-labelledby="review-summary">
       <div className="settings-panel__heading"><div><h2 id="review-summary">Resumen</h2><p>Los responsables deciden desde su portal; revocar quita el acceso directo al momento. El acceso que dan los grupos lo quita un administrador del grupo.</p></div><span className={`tag ${active ? "tag--warning" : current.status === "Cancelled" ? "tag--inactive" : ""}`}>{reviewStatusLabels[current.status]}</span></div>

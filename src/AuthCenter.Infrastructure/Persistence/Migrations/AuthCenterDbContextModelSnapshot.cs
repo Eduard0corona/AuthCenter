@@ -17,7 +17,7 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.10")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -663,6 +663,9 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<bool>("DeactivatedWithOrganization")
+                        .HasColumnType("bit");
+
                     b.Property<string>("Description")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
@@ -675,6 +678,9 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<Guid?>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("datetime2");
 
@@ -686,6 +692,8 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Code")
                         .IsUnique();
+
+                    b.HasIndex("OrganizationId");
 
                     b.ToTable("ApplicationSystems");
                 });
@@ -828,6 +836,9 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
                     b.Property<string>("MetadataJson")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<Guid?>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("TraceId")
                         .HasMaxLength(32)
                         .IsUnicode(false)
@@ -851,6 +862,8 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
                         .HasFilter("[TraceId] IS NOT NULL");
 
                     b.HasIndex("UserId");
+
+                    b.HasIndex("OrganizationId", "CreatedAt");
 
                     b.ToTable("AuditLogs");
                 });
@@ -1597,6 +1610,84 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("OAuthConsentGrants");
+                });
+
+            modelBuilder.Entity("AuthCenter.Domain.Entities.Organization", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("AcceptedTermsAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("AcceptedTermsVersion")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("StatusChangedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("StatusReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Status");
+
+                    b.ToTable("Organizations", (string)null);
+                });
+
+            modelBuilder.Entity("AuthCenter.Domain.Entities.OrganizationMember", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Role")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("OrganizationId", "UserId")
+                        .IsUnique();
+
+                    b.ToTable("OrganizationMembers", (string)null);
                 });
 
             modelBuilder.Entity("AuthCenter.Domain.Entities.OutboxMessage", b =>
@@ -2740,6 +2831,14 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
                     b.Navigation("ApplicationSystem");
                 });
 
+            modelBuilder.Entity("AuthCenter.Domain.Entities.ApplicationSystem", b =>
+                {
+                    b.HasOne("AuthCenter.Domain.Entities.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.NoAction);
+                });
+
             modelBuilder.Entity("AuthCenter.Domain.Entities.AuthenticationObservation", b =>
                 {
                     b.HasOne("AuthCenter.Domain.Entities.ApplicationUser", "User")
@@ -2940,6 +3039,25 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("OAuthClient");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("AuthCenter.Domain.Entities.OrganizationMember", b =>
+                {
+                    b.HasOne("AuthCenter.Domain.Entities.Organization", "Organization")
+                        .WithMany("Members")
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("AuthCenter.Domain.Entities.ApplicationUser", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Organization");
 
                     b.Navigation("User");
                 });
@@ -3347,6 +3465,11 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
                     b.Navigation("AuthorizationCodes");
 
                     b.Navigation("ConsentGrants");
+                });
+
+            modelBuilder.Entity("AuthCenter.Domain.Entities.Organization", b =>
+                {
+                    b.Navigation("Members");
                 });
 
             modelBuilder.Entity("AuthCenter.Domain.Entities.Permission", b =>

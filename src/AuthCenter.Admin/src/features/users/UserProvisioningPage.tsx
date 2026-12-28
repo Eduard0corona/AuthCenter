@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { Link } from "react-router-dom";
-import { fetchAllAsPage } from "../../api/catalog";
+import { fetchAllAsPage, isAssignable } from "../../api/catalog";
 import { apiRequest } from "../../api/client";
 import { errorMessage } from "../../api/errors";
 import type { ApplicationSummary, RoleSummary, UserSummary } from "../../api/types";
@@ -72,7 +72,7 @@ export default function UserProvisioningPage({ mode }: { mode: UserProvisioningM
           <div className="settings-panel__heading"><div><h2 id="provisioning-access">Acceso inicial</h2><p>{mode === "invite" ? "La aplicación define el destino del vínculo de invitación." : "Puedes dejar la identidad sin aplicaciones y asignarlas después desde su detalle."}</p></div></div>
           {mode === "create" ? <label className="checkbox-field"><input type="checkbox" {...form.register("grantApplicationAccess")} onChange={(event) => { form.setValue("grantApplicationAccess", event.target.checked); if (!event.target.checked) { form.setValue("applicationSystemId", ""); form.setValue("roleIds", []); } }} /><span>Conceder acceso a una aplicación ahora</span></label> : null}
           {grantApplicationAccess ? <>
-            <Field label="Aplicación" error={form.formState.errors.applicationSystemId?.message}><select {...form.register("applicationSystemId")} onChange={(event) => { form.setValue("applicationSystemId", event.target.value, { shouldValidate: true }); form.setValue("roleIds", []); }}><option value="">Selecciona…</option>{applications.data?.items.filter((application) => application.isActive).map((application) => <option key={application.id} value={application.id}>{application.name} ({application.code})</option>)}</select></Field>
+            <Field label="Aplicación" error={form.formState.errors.applicationSystemId?.message}><select {...form.register("applicationSystemId")} onChange={(event) => { form.setValue("applicationSystemId", event.target.value, { shouldValidate: true }); form.setValue("roleIds", []); }}><option value="">Selecciona…</option>{applications.data?.items.filter(isAssignable).map((application) => <option key={application.id} value={application.id}>{application.name} ({application.code})</option>)}</select></Field>
             <label className="checkbox-field"><input type="checkbox" {...form.register("applicationAccessIsActive")} /><span>Conceder acceso activo inmediatamente</span></label>
             {applicationId ? <fieldset className="check-group"><legend>Roles directos opcionales en {selectedApplication?.name ?? "la aplicación"}</legend><div className="permission-matrix">{roles.isPending ? <p className="muted">Cargando roles…</p> : roles.data?.items.filter((role) => role.isActive && !role.isSystemRole).length ? roles.data.items.filter((role) => role.isActive && !role.isSystemRole).map((role) => <label className="permission-option" key={role.id}><input type="checkbox" value={role.id} {...form.register("roleIds")} /><span><strong>{role.name}</strong><small>{role.description ?? "Sin descripción"}</small></span></label>) : <p className="muted">No hay roles delegables activos.</p>}</div></fieldset> : null}
           </> : null}

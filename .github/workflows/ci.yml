@@ -375,7 +375,7 @@ jobs:
             done
           }
 
-          for ui_path in "" desarrolladores login portal login.html portal.html reset-password magic-link admin-v2/; do
+          for ui_path in "" desarrolladores login portal login.html portal.html reset-password magic-link admin-v2/ empresas/; do
             fetch "$ui_path" 20
             if ! grep --quiet --ignore-case '^content-type: text/html' "$headers"; then
               echo "The ${ui_path} UI document is not served as text/html." >&2

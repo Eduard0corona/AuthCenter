@@ -10,7 +10,7 @@ namespace AuthCenter.Application.Interfaces;
 
 public interface IApplicationService
 {
-    Task<PagedResult<ApplicationDto>> GetAllAsync(PaginationQuery pagination, CancellationToken ct = default);
+    Task<PagedResult<ApplicationDto>> GetAllAsync(PaginationQuery pagination, Guid? organizationId = null, CancellationToken ct = default);
     Task<ApplicationDto?> GetByIdAsync(Guid id, CancellationToken ct = default);
     Task<ApplicationSystem?> GetByCodeAsync(string code, CancellationToken ct = default);
     Task<ApplicationSystem?> GetByCodeWithSettingsAsync(string code, CancellationToken ct = default);

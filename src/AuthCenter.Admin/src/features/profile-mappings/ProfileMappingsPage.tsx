@@ -9,11 +9,13 @@ import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
 import { Pagination } from "../../components/Pagination";
 import { StatusBadge } from "../../components/StatusBadge";
+import { useApplicationOwners } from "../../hooks/useApplicationOwners";
 import { buildQuery, formatDate } from "../../utils/format";
 
 export default function ProfileMappingsPage() {
   const { permissions } = useSession();
   const canWrite = permissions.has("AUTHCENTER_USERS_WRITE");
+  const { ownerOf } = useApplicationOwners();
   const canReadApplications = permissions.has("AUTHCENTER_APPLICATIONS_READ");
   const [params, setParams] = useSearchParams();
   const page = Math.max(Number(params.get("page") ?? 1), 1);
@@ -51,7 +53,7 @@ export default function ProfileMappingsPage() {
     {mappings.isError ? <PageState title="No pudimos cargar los profile mappings" detail={errorMessage(mappings.error)} tone="error" action={<button className="button" onClick={() => void mappings.refetch()}>Reintentar</button>} /> : null}
     {mappings.data && mappings.data.items.length === 0 ? <PageState title="No hay profile mappings" detail="Ajusta los filtros o crea el primer mapping SCIM hacia el perfil universal." /> : null}
     {mappings.data?.items.length ? <>
-      <div className="data-table" tabIndex={0} role="region" aria-label="Profile mappings, desplazamiento horizontal"><table><caption className="sr-only">Profile mappings</caption><thead><tr><th>Origen SCIM</th><th>Atributo destino</th><th>Aplicación</th><th>Autoritativo</th><th>Creado</th><th>Estado</th><th><span className="sr-only">Acciones</span></th></tr></thead><tbody>{mappings.data.items.map((mapping) => <tr key={mapping.id}><td><strong className="mono">{mapping.sourcePath}</strong><span className="cell-detail">{mapping.sourceSystem}</span></td><td><span className="mono">{mapping.targetAttributeName}</span></td><td>{mapping.applicationName}</td><td>{mapping.isAuthoritative ? "Sí" : "No"}</td><td>{formatDate(mapping.createdAt)}</td><td><StatusBadge active={mapping.isActive} /></td><td className="table-action"><Link className="button button--small button--secondary" to={`/profile-mappings/${mapping.id}`}>{canWrite ? "Editar" : "Consultar"}</Link></td></tr>)}</tbody></table></div>
+      <div className="data-table" tabIndex={0} role="region" aria-label="Profile mappings, desplazamiento horizontal"><table><caption className="sr-only">Profile mappings</caption><thead><tr><th>Origen SCIM</th><th>Atributo destino</th><th>Aplicación</th><th>Autoritativo</th><th>Creado</th><th>Estado</th><th><span className="sr-only">Acciones</span></th></tr></thead><tbody>{mappings.data.items.map((mapping) => <tr key={mapping.id}><td><strong className="mono">{mapping.sourcePath}</strong><span className="cell-detail">{mapping.sourceSystem}</span></td><td><span className="mono">{mapping.targetAttributeName}</span></td><td>{mapping.applicationName}</td><td>{mapping.isAuthoritative ? "Sí" : "No"}</td><td>{formatDate(mapping.createdAt)}</td><td><StatusBadge active={mapping.isActive} /></td><td className="table-action"><Link className="button button--small button--secondary" to={`/profile-mappings/${mapping.id}`}>{canWrite && !ownerOf(mapping.applicationSystemId) ? "Editar" : "Consultar"}</Link></td></tr>)}</tbody></table></div>
       <Pagination page={mappings.data.page} pageSize={mappings.data.pageSize} totalCount={mappings.data.totalCount} totalPages={mappings.data.totalPages} onPageChange={(value) => update("page", String(value))} onPageSizeChange={(value) => update("pageSize", String(value))} />
     </> : null}
   </>;

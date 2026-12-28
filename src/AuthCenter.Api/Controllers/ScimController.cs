@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AuthCenter.Application.Common;
+using AuthCenter.Application.Common.Exceptions;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Application.Models;
 using AuthCenter.Infrastructure.Services.Scim;
@@ -125,6 +126,10 @@ public sealed class ScimController : ControllerBase
         try
         {
             result = check.Principal is null ? Refused(check, scope) : await operation(check.Principal);
+        }
+        catch (ExternalApplicationReadOnlyException exception)
+        {
+            result = Error(StatusCodes.Status409Conflict, null, exception.Message);
         }
         catch (Exception exception) when (check.TokenId.HasValue && !ct.IsCancellationRequested)
         {

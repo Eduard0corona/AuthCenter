@@ -15,6 +15,12 @@ public sealed class PasskeyEnrollmentRequest
     public string? Name { get; init; }
 }
 
+/// <summary>Accepts the offer to join an application, made during a sign-in to it.</summary>
+public sealed class JoinApplicationRequest
+{
+    public string JoinToken { get; init; } = string.Empty;
+}
+
 /// <summary>
 /// Redeems an emailed sign-in link from the hosted <c>/magic-link</c> page. The link does not name
 /// the application: it is the one the signed token was issued for.

@@ -221,6 +221,36 @@ public class RefreshTokenService : IRefreshTokenService
         await _db.SaveChangesAsync(ct);
     }
 
+    public async Task RevokeApplicationGrantsAsync(Guid applicationSystemId, CancellationToken ct = default)
+    {
+        if (await _backchannel.EnqueueForApplicationAsync(applicationSystemId, ct) > 0)
+            await _db.SaveChangesAsync(ct);
+
+        var now = _dateTimeProvider.UtcNow;
+        var clientIds = await _db.OAuthClients.Where(client => client.ApplicationSystemId == applicationSystemId).Select(client => client.ClientId).ToListAsync(ct);
+        var codes = _db.OAuthAuthorizationCodes.Where(code => code.OAuthClient.ApplicationSystemId == applicationSystemId && !code.IsUsed && code.ExpiresAt > now);
+        var tokens = _db.RefreshTokens.Where(token => token.OAuthClientId != null && clientIds.Contains(token.OAuthClientId) && token.RevokedAt == null);
+        if (_db.Database.IsRelational())
+        {
+            // The codes first: this waits for whoever is exchanging one, and then sees the token they got.
+            await codes.ExecuteUpdateAsync(setters => setters.SetProperty(code => code.IsUsed, true), ct);
+            // While any is left, however many a pass revoked: one that waits for a token being rotated
+            // then finds it revoked, and may already be past the place where its replacement appeared.
+            do
+            {
+                await tokens.ExecuteUpdateAsync(setters => setters.SetProperty(token => token.RevokedAt, now), ct);
+            }
+            while (await tokens.AnyAsync(ct));
+            return;
+        }
+
+        foreach (var code in await codes.ToListAsync(ct))
+            code.IsUsed = true;
+        foreach (var token in await tokens.ToListAsync(ct))
+            token.RevokedAt = now;
+        await _db.SaveChangesAsync(ct);
+    }
+
     private async Task<List<(Guid Id, string ApplicationCode)>> ActiveSessionsAsync(Guid userId, CancellationToken ct)
     {
         var now = _dateTimeProvider.UtcNow;

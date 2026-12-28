@@ -10,6 +10,7 @@ using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services.Organizations;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 
@@ -94,7 +95,7 @@ public class OAuthClientService : IOAuthClientService
 
         return OperationResult<OAuthClientCreatedResponse>.Success(new OAuthClientCreatedResponse
         {
-            Client = MapToResponse(client),
+            Client = await ToResponseAsync(client, ct),
             ClientSecret = plainSecret
         });
     }
@@ -116,6 +117,8 @@ public class OAuthClientService : IOAuthClientService
 
         if (request.ApplicationSystemId.HasValue)
             query = query.Where(client => client.ApplicationSystemId == request.ApplicationSystemId.Value);
+        if (request.OrganizationId.HasValue)
+            query = query.Where(client => client.ApplicationSystem.OrganizationId == request.OrganizationId.Value);
         if (request.ClientType.HasValue)
             query = query.Where(client => (int)client.ClientType == request.ClientType.Value);
         if (request.IsActive.HasValue)
@@ -128,8 +131,9 @@ public class OAuthClientService : IOAuthClientService
             .Skip(request.Skip)
             .Take(request.PageSize)
             .ToListAsync(ct);
+        var owners = await _db.OrganizationNamesAsync(clients.Select(client => client.ApplicationSystem.OrganizationId), ct);
         return PagedResult<OAuthClientResponse>.Create(
-            clients.Select(MapToResponse).ToList(),
+            clients.Select(client => MapToResponse(client, owners.Of(client.ApplicationSystem.OrganizationId))).ToList(),
             totalCount,
             request.Page,
             request.PageSize);
@@ -140,7 +144,7 @@ public class OAuthClientService : IOAuthClientService
         var client = await _db.OAuthClients
             .Include(c => c.ApplicationSystem)
             .FirstOrDefaultAsync(c => c.ClientId == clientId, ct);
-        return client is null ? null : MapToResponse(client);
+        return client is null ? null : await ToResponseAsync(client, ct);
     }
 
     public async Task<OperationResult<OAuthClientResponse>> UpdateAsync(string clientId, UpdateOAuthClientRequest request, CancellationToken ct = default)
@@ -180,7 +184,7 @@ public class OAuthClientService : IOAuthClientService
             : "OAUTH_CLIENT_UPDATED", client);
         await _db.SaveChangesAsync(ct);
         _cache.Remove(CorsOriginsCacheKey);
-        return OperationResult<OAuthClientResponse>.Success(MapToResponse(client));
+        return OperationResult<OAuthClientResponse>.Success(await ToResponseAsync(client, ct));
     }
 
     public async Task<OperationResult> DeactivateAsync(string clientId, CancellationToken ct = default)
@@ -220,13 +224,18 @@ public class OAuthClientService : IOAuthClientService
         return OperationResult<RotateClientSecretResponse>.Success(new RotateClientSecretResponse { ClientSecret = plainSecret });
     }
 
-    internal static OAuthClientResponse MapToResponse(OAuthClient client) => new()
+    private async Task<OAuthClientResponse> ToResponseAsync(OAuthClient client, CancellationToken ct) =>
+        MapToResponse(client, (await _db.OrganizationNamesAsync([client.ApplicationSystem.OrganizationId], ct)).Of(client.ApplicationSystem.OrganizationId));
+
+    private static OAuthClientResponse MapToResponse(OAuthClient client, string? organizationName) => new()
     {
         Version = client.Version,
         Id = client.Id,
         ApplicationSystemId = client.ApplicationSystemId,
         ApplicationCode = client.ApplicationSystem.Code,
         ApplicationName = client.ApplicationSystem.Name,
+        OrganizationId = client.ApplicationSystem.OrganizationId,
+        OrganizationName = organizationName,
         ClientId = client.ClientId,
         DisplayName = client.DisplayName,
         ClientType = (int)client.ClientType,

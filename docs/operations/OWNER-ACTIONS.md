@@ -20,6 +20,7 @@ de cambio quién lo hizo y cuándo (UTC); nunca pegues secretos, cadenas de cone
 | OPS-16 | Alta de Paquetenvia (aplicación, cliente OAuth y secreto) | Administrador de AuthCenter con MFA; Azure CLI con acceso al Key Vault de Paquetenvia |
 | OPS-17 | Correo saliente de AuthCenter (hecho el 2026-12-23: Azure Communication Services) | Cuenta del proveedor de correo, DNS de `authcenter.info`, operador de App Service |
 | OPS-18 | Activar la revisión automática con Claude (hecho el 2026-12-22) | Administrador del repositorio con suscripción de Claude |
+| OPS-19 | Autoservicio para empresas: aplicar su migración y, más adelante, encenderlo | Administrador Microsoft Entra de la base, operador de App Service, revisión legal de los términos |
 | UI-07 | Revisión manual con lectores de pantalla | Persona con NVDA/JAWS/VoiceOver |
 
 ## OPS-01 · GitHub Actions no ejecuta
@@ -341,6 +342,60 @@ El workflow funciona cuando está en `main` y el repositorio tiene:
    historial de la terminal. Cada ejecución usa hasta seis sesiones de Opus del límite de esa cuenta.
 - **Comprobación:** en el primer pull request listo después de fusionar el workflow, los jobs
   `review (<área>)` terminan y `claude-review` publica su comentario con los conteos.
+
+## OPS-19 · Autoservicio para empresas externas
+
+El panel `/empresas/` deja que una empresa se registre y administre a su equipo. Viene **apagado**:
+nadie nuevo puede registrarse ni crear empresas, y las que ya existan siguen funcionando.
+
+**Al desplegar el código, con el autoservicio apagado:**
+
+1. Antes de desplegar, mira el tamaño de la tabla de auditoría: `EXEC sp_spaceused 'AuditLogs';`. La
+   migración `AddOrganizations` crea en ella el índice `IX_AuditLogs_OrganizationId_CreatedAt` sin
+   `ONLINE`: mientras se construye, AuthCenter no puede escribir auditoría y las operaciones que la
+   escriben, como iniciar sesión, esperan. Si la tabla es grande, elige una ventana con poco uso.
+2. Aplica `AddOrganizations` como indica OPS-03. La migración también registra la aplicación del panel
+   (`AUTHCENTER_ORGANIZATIONS`) y da a SuperAdmin los permisos de la sección «Empresas».
+3. Despliega **enseguida**. La versión anterior no sabe que esa aplicación es el panel: la trata como
+   una cualquiera, abierta al registro. Después del primer despliegue abre a mano
+   `https://authcenter.info/empresas/`.
+4. Si vuelves a una versión anterior del código, apaga el panel en la base por el mismo motivo:
+
+   ```sql
+   UPDATE ApplicationSystems SET IsActive = 0 WHERE Code = 'AUTHCENTER_ORGANIZATIONS';
+   ```
+
+   Al desplegar otra vez la versión nueva, enciéndelo:
+
+   ```sql
+   UPDATE ApplicationSystems SET IsActive = 1 WHERE Code = 'AUTHCENTER_ORGANIZATIONS';
+   ```
+- **Comprobación:** esa dirección lleva a un inicio de sesión de «AuthCenter para empresas» que no
+  ofrece crear cuenta, y la consola muestra «Empresas» a un SuperAdmin.
+
+**Antes de encenderlo.** No conviene hacerlo antes de la entrega 5 del
+[diseño](../superpowers/specs/2026-12-27-organization-self-service-design.md): hasta entonces una empresa
+puede registrarse, pero no tiene todo lo que necesita para trabajar sola. Antes también hay que cambiar
+el código de `GET /api/admin-metadata`: hoy responde a cualquier cuenta con sesión, así que lo vería la
+gente de las empresas. Da nombres de permisos y códigos de error, ningún dato de clientes, pero debería
+exigir una sesión de la consola.
+
+1. Redacta los términos del servicio y las condiciones de tratamiento de datos, y pide su revisión
+   legal: AuthCenter guardaría datos de usuarios de terceros.
+2. Publícalos en direcciones `https`.
+3. En *Environment variables* del App Service:
+
+   | Variable | Valor |
+   |---|---|
+   | `Organizations__TermsUrl` | dirección `https` de los términos |
+   | `Organizations__DataProcessingUrl` | dirección `https` de las condiciones de tratamiento de datos |
+   | `Organizations__TermsVersion` | versión publicada, por ejemplo `2027-03` (hasta 50 caracteres) |
+   | `Organizations__Enabled` | `true` |
+
+   Si falta alguna de las tres primeras, AuthCenter no arranca. Cuando cambies los textos, cambia
+   también la versión: se guarda cuál aceptó cada empresa.
+- **Comprobación:** `/empresas/` ofrece «Crear cuenta» y el formulario de empresa enlaza los dos
+  documentos. Para apagarlo, pon `Organizations__Enabled` en `false`.
 
 ## UI-07 · Revisión manual con lectores de pantalla
 

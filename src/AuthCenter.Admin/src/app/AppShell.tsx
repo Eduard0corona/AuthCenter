@@ -37,6 +37,7 @@ const navigation: NavigationGroup[] = [
       { label: "Aplicaciones SAML", to: "/saml-apps", icon: "saml", permission: "AUTHCENTER_SAML_APPS_READ" }
     ]
   },
+  { label: "Empresas", items: [{ label: "Empresas", to: "/organizations", icon: "organization", permission: "AUTHCENTER_ORGANIZATIONS_READ" }] },
   {
     label: "Lifecycle",
     items: [

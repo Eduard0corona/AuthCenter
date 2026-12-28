@@ -8,9 +8,11 @@ import type { AccessRequest, PagedResult } from "../../api/types";
 import { useSession } from "../../auth/session";
 import { DebouncedTextField } from "../../components/DebouncedTextField";
 import { DecisionDialog } from "../../components/DecisionDialog";
+import { OwnerLabel, OwnersUnavailable } from "../../components/ExternalApplicationNotice";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
 import { Pagination } from "../../components/Pagination";
+import { useApplicationOwners } from "../../hooks/useApplicationOwners";
 import { buildQuery, formatDate } from "../../utils/format";
 import { governanceMessages, requestSourceLabels, requestStatusLabels } from "./governance";
 
@@ -33,6 +35,7 @@ export default function AccessRequestsPage() {
   const [decision, setDecision] = useState<Decision | null>(null);
   const [feedback, setFeedback] = useState("");
   const applications = useApplicationsCatalog(canReadApplications);
+  const owners = useApplicationOwners();
   const requests = useQuery({
     queryKey: ["access-requests", status, applicationSystemId, search, page, pageSize],
     placeholderData: keepPreviousData,
@@ -59,8 +62,9 @@ export default function AccessRequestsPage() {
   const commitSearch = useCallback((value: string) => update("search", value), [update]);
 
   return <>
-    <PageHeader eyebrow="Gobierno" title="Solicitudes de acceso" description="Solicitudes del portal, registros que requieren aprobación y altas pendientes. Los responsables de cada aplicación las deciden desde su portal; aquí puedes decidir cualquiera, excepto las tuyas." />
+    <PageHeader eyebrow="Gobierno" title="Solicitudes de acceso" description="Solicitudes del portal, registros que requieren aprobación y altas pendientes. Los responsables de cada aplicación las deciden desde su portal; aquí puedes decidir cualquiera, excepto las tuyas y las de aplicaciones de una empresa." />
     {feedback ? <p className="alert alert--success" role="status">{feedback}</p> : null}
+    {canWrite && owners.failed ? <OwnersUnavailable onRetry={owners.retry} /> : null}
     <section className="toolbar" aria-label="Filtros de solicitudes">
       <label className="field"><span>Estado</span><select value={status} onChange={(event) => update("status", event.target.value, false)}>
         <option value="all">Todas</option>
@@ -85,7 +89,7 @@ export default function AccessRequestsPage() {
               {request.status === "Pending" && request.expiresAt ? <span className="cell-detail">Vence {formatDate(request.expiresAt)}</span> : null}
               {request.decidedBy ? <span className="cell-detail">{request.decidedBy.fullName} · {formatDate(request.decidedAt)}</span> : null}
               {request.decisionComment ? <span className="cell-detail">“{request.decisionComment}”</span> : null}</td>
-            <td className="table-action">{canWrite && request.status === "Pending" && request.requester.id !== user.id
+            <td className="table-action"><OwnerLabel owner={owners.ownerOf(request.applicationSystemId)} />{canWrite && request.status === "Pending" && request.requester.id !== user.id && owners.mayChange(request.applicationSystemId)
               ? <div className="button-group">
                 <button className="button button--small" type="button" onClick={() => { decide.reset(); setDecision({ request, approve: true }); }}>Aprobar<span className="sr-only"> la solicitud de {request.requester.fullName}</span></button>
                 <button className="button button--small button--danger-quiet" type="button" onClick={() => { decide.reset(); setDecision({ request, approve: false }); }}>Rechazar<span className="sr-only"> la solicitud de {request.requester.fullName}</span></button>

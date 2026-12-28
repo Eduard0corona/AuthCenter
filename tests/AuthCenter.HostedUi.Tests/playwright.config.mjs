@@ -90,6 +90,11 @@ export default defineConfig({
       ActionLinks__ApplicationBaseUrls__AUTHCENTER: baseURL,
       Passkeys__RelyingPartyId: "localhost",
       Passkeys__AllowedOrigins__0: baseURL,
+      // Off by default everywhere else. Nothing reads the documents; the panel only links to them.
+      Organizations__Enabled: "true",
+      Organizations__TermsVersion: "e2e-1",
+      Organizations__TermsUrl: "https://terms.e2e.test/service",
+      Organizations__DataProcessingUrl: "https://terms.e2e.test/data-processing",
       RateLimiting__Enabled: "false",
       RateLimiting__DistributedEnabled: "false",
       Logging__LogLevel__Default: "Warning",

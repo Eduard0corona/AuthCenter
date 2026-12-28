@@ -1,15 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { fetchAllAsPage } from "../../api/catalog";
+import { fetchAllAsPage, useApplicationsCatalog } from "../../api/catalog";
 import { apiRequest, ApiError } from "../../api/client";
 import { errorMessage } from "../../api/errors";
-import type { ApplicationSummary, DirectoryGroupSummary, FederationProvider, FederationRouteResult, FederationRoutingRule, ProfileAttributeDefinition } from "../../api/types";
+import type { DirectoryGroupSummary, FederationProvider, FederationRouteResult, FederationRoutingRule, ProfileAttributeDefinition } from "../../api/types";
 import { useSession } from "../../auth/session";
+import { ExternalApplicationNotice, OwnersUnavailable } from "../../components/ExternalApplicationNotice";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
 import { ReauthenticationDialog } from "../../components/ReauthenticationDialog";
 import { StatusBadge } from "../../components/StatusBadge";
+import { useApplicationOwners } from "../../hooks/useApplicationOwners";
 import { describeRoutingRule, moveRule, orderChanged, reorderPayload, routingRulePayload, type RoutingRuleFormValues } from "./federation";
 import { RoutingRuleForm } from "./RoutingRuleForm";
 
@@ -20,7 +22,6 @@ type PendingAction =
 
 export default function FederationPage() {
   const { permissions } = useSession();
-  const canWrite = permissions.has("AUTHCENTER_FEDERATION_WRITE");
   const canReadGroups = permissions.has("AUTHCENTER_GROUPS_READ");
   const canReadSchema = permissions.has("AUTHCENTER_PROFILE_SCHEMAS_READ");
   const [params, setParams] = useSearchParams();
@@ -33,9 +34,12 @@ export default function FederationPage() {
   const [draft, setDraft] = useState<{ source: FederationRoutingRule[]; order: FederationRoutingRule[] } | null>(null);
   const [email, setEmail] = useState("");
 
-  const applications = useQuery({ queryKey: ["applications", "federation"], queryFn: ({ signal }) => fetchAllAsPage<ApplicationSummary>("/api/applications", signal) });
-  const applicationId = params.get("applicationId") ?? applications.data?.items.find((application) => application.isActive)?.id ?? "";
-  const application = applications.data?.items.find((item) => item.id === applicationId);
+  const applications = useApplicationsCatalog();
+  const owners = useApplicationOwners();
+  const applicationId = params.get("applicationId") ?? applications.data?.find((application) => application.isActive)?.id ?? "";
+  const application = applications.data?.find((item) => item.id === applicationId);
+  const mayWrite = permissions.has("AUTHCENTER_FEDERATION_WRITE");
+  const canWrite = mayWrite && owners.mayChange(applicationId);
   const providers = useQuery({ queryKey: ["federation-providers", applicationId], enabled: Boolean(applicationId), queryFn: ({ signal }) => apiRequest<FederationProvider[]>(`/api/federation/providers?applicationSystemId=${applicationId}`, { signal }) });
   const rules = useQuery({ queryKey: ["federation-routing-rules", applicationId], enabled: Boolean(applicationId), queryFn: ({ signal }) => apiRequest<FederationRoutingRule[]>(`/api/federation/routing-rules?applicationSystemId=${applicationId}`, { signal }) });
   const groups = useQuery({ queryKey: ["groups", "federation"], enabled: canReadGroups, queryFn: ({ signal }) => fetchAllAsPage<DirectoryGroupSummary>("/api/groups?isActive=true", signal) });
@@ -82,9 +86,11 @@ export default function FederationPage() {
   return <>
     <PageHeader eyebrow="Federación" title="Proveedores y routing" description="Registra IdPs OIDC/SAML por aplicación y define el orden en que se enruta a cada usuario. Toda escritura exige reautenticación." actions={canWrite && applicationId ? <Link className="button" to={`/federation/providers/new?applicationId=${applicationId}`}>Nuevo proveedor</Link> : undefined} />
     <section className="toolbar" aria-label="Selección de aplicación">
-      <label className="field"><span>Aplicación</span><select value={applicationId} onChange={(event) => selectApplication(event.target.value)}><option value="">Selecciona una aplicación</option>{applications.data?.items.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      <label className="field"><span>Aplicación</span><select value={applicationId} onChange={(event) => selectApplication(event.target.value)}><option value="">Selecciona una aplicación</option>{applications.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       <label className="field"><span>Código</span><input value={application?.code ?? ""} readOnly className="mono" /></label>
     </section>
+    <ExternalApplicationNotice owner={owners.ownerOf(applicationId)} />
+    {mayWrite && owners.failed ? <OwnersUnavailable onRetry={owners.retry} /> : null}
     {feedback ? <p className="alert alert--success" role="status">{feedback}</p> : null}
     {conflict ? <p className="alert alert--error" role="alert">Una routing rule cambió desde que la cargaste. Recarga para ver la versión vigente. <button className="button button--small button--secondary" type="button" onClick={() => { saveRule.reset(); reorder.reset(); void rules.refetch(); }}>Recargar</button></p> : actionError ? <p className="alert alert--error" role="alert">{errorMessage(actionError)}</p> : null}
     {!applicationId && applications.data ? <PageState title="Selecciona una aplicación" detail="La federación se configura por aplicación." /> : null}

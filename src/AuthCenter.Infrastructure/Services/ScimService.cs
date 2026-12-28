@@ -118,6 +118,7 @@ public sealed partial class ScimService : IScimService
 
     public async Task<OperationResult<ScimResource>> CreateUserAsync(ProvisioningPrincipal principal, JsonElement payload, CancellationToken ct = default)
     {
+        await EnsureWritableAsync(principal, ct);
         var input = ReadUser(payload);
         if (!input.IsSuccess)
             return Failure<ScimResource>(input.ErrorCode, input.Message);
@@ -220,6 +221,7 @@ public sealed partial class ScimService : IScimService
         ProvisioningPrincipal principal, Guid id, string? ifMatch, string auditAction,
         Func<IReadOnlyList<ScimMapping>, UserChanges, (string Code, string Message)?> collect, CancellationToken ct)
     {
+        await EnsureWritableAsync(principal, ct);
         var appId = principal.ApplicationSystemId;
         var written = await _db.RunRetriableAsync(async () =>
         {
@@ -667,6 +669,13 @@ public sealed partial class ScimService : IScimService
             .OfType<ScimMapping>()
             .ToList();
     }
+
+    /// <summary>
+    /// Whatever the write turns out to be: one that changes only the person or the group saves nothing
+    /// of the application, so the save would not be refused.
+    /// </summary>
+    private async Task EnsureWritableAsync(ProvisioningPrincipal principal, CancellationToken ct) =>
+        ExternalApplicationWriteGuard.EnsureWritable(await _db.ApplicationSystems.FindAsync([principal.ApplicationSystemId], ct));
 
     private async Task<IDbContextTransaction?> BeginAsync(CancellationToken ct) =>
         _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;

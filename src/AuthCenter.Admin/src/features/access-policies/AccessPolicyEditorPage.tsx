@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { fetchAllAsPage } from "../../api/catalog";
+import { applicationOwner, fetchAllAsPage } from "../../api/catalog";
 import { apiRequest } from "../../api/client";
 import { errorMessage } from "../../api/errors";
 import type { AccessPolicyRule, AccessPolicySimulation, AccessPolicyVersion, ApplicationSummary, DirectoryGroupSummary } from "../../api/types";
 import { useSession } from "../../auth/session";
 import { Breadcrumbs } from "../../components/Breadcrumbs";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { ExternalApplicationNotice } from "../../components/ExternalApplicationNotice";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
 import { ReauthenticationDialog } from "../../components/ReauthenticationDialog";
@@ -22,7 +23,6 @@ type RuleEditor = AccessPolicyRule | "new" | null;
 export default function AccessPolicyEditorPage() {
   const { applicationId = "" } = useParams();
   const { permissions } = useSession();
-  const canWrite = permissions.has("AUTHCENTER_ACCESS_POLICIES_WRITE");
   const canReadUsers = permissions.has("AUTHCENTER_USERS_READ");
   const canReadGroups = permissions.has("AUTHCENTER_GROUPS_READ");
   const queryClient = useQueryClient();
@@ -35,6 +35,8 @@ export default function AccessPolicyEditorPage() {
   const [simulationUserLabel, setSimulationUserLabel] = useState("");
 
   const application = useQuery({ queryKey: ["application", applicationId], queryFn: ({ signal }) => apiRequest<ApplicationSummary>(`/api/applications/${applicationId}`, { signal }) });
+  const owner = applicationOwner(application.data);
+  const canWrite = permissions.has("AUTHCENTER_ACCESS_POLICIES_WRITE") && !owner;
   const versions = useQuery({ queryKey: ["access-policy-versions", applicationId], queryFn: ({ signal }) => apiRequest<AccessPolicyVersion[]>(`/api/access-policies/applications/${applicationId}/versions`, { signal }) });
   const draft = versions.data?.find((version) => version.status === "Draft");
   const published = versions.data?.find((version) => version.status === "Published");
@@ -89,6 +91,7 @@ export default function AccessPolicyEditorPage() {
   return <>
     <Breadcrumbs items={[{ label: "Políticas de acceso", to: "/access-policies" }, { label: title }]} />
     <PageHeader eyebrow={application.data?.code ?? "Seguridad"} title={title} description="Edita únicamente drafts, simula decisiones con contexto explícito y publica después de revisar el diff." actions={<Link className="button button--secondary" to="/access-policies">Volver al listado</Link>} />
+    <ExternalApplicationNotice owner={owner} />
     {feedback ? <p className="alert alert--success" role="status">{feedback}</p> : null}
     {operationError ? <p className="alert alert--error" role="alert">{errorMessage(operationError)}</p> : null}
     <section className="settings-panel" aria-labelledby="policy-versions"><div className="settings-panel__heading"><div><h2 id="policy-versions">Historial de versiones</h2><p>Las versiones publicadas y archivadas son inmutables.</p></div>{canWrite && !draft ? <button className="button" type="button" disabled={createDraft.isPending} onClick={() => createDraft.mutate()}>Crear draft</button> : null}</div>
@@ -104,7 +107,7 @@ export default function AccessPolicyEditorPage() {
 
     {selectedVersion ? <section className="settings-panel" aria-labelledby="policy-simulation"><div className="settings-panel__heading"><div><h2 id="policy-simulation">Simulación explicable</h2><p>Evalúa esta versión sin modificar el runtime ni revocar sesiones.</p></div></div><div className="form-grid">{canReadUsers ? <UserPicker label="Usuario" value={simulationInput.userId} selectedLabel={simulationUserLabel} applicationSystemId={applicationId} onChange={(userId, label) => { setSimulationInput((current) => ({ ...current, userId })); setSimulationUserLabel(label); }} /> : <label className="field"><span>Usuario (UUID)</span><input value={simulationInput.userId} onChange={(event) => setSimulationInput((current) => ({ ...current, userId: event.target.value }))} placeholder="User UUID" /></label>}<label className="field"><span>IP</span><input value={simulationInput.ipAddress} onChange={(event) => setSimulationInput((current) => ({ ...current, ipAddress: event.target.value }))} placeholder="203.0.113.10" /></label><label className="field"><span>Fecha y hora UTC</span><input type="datetime-local" value={simulationInput.evaluatedAtUtc} onChange={(event) => setSimulationInput((current) => ({ ...current, evaluatedAtUtc: event.target.value }))} /></label><label className="field"><span>Riesgo</span><select value={simulationInput.riskLevel} onChange={(event) => setSimulationInput((current) => ({ ...current, riskLevel: event.target.value }))}>{["Unknown", "Low", "Medium", "High", "Critical"].map((risk) => <option key={risk}>{risk}</option>)}</select></label><label className="field"><span>Assurance actual</span><select value={simulationInput.assuranceLevel} onChange={(event) => setSimulationInput((current) => ({ ...current, assuranceLevel: event.target.value }))}><option>Password</option><option value="Mfa">MFA</option><option>PhishingResistant</option></select></label></div><div className="form-footer"><button className="button" type="button" disabled={!simulationInput.userId || simulate.isPending} onClick={() => simulate.mutate()}>{simulate.isPending ? "Simulando…" : "Simular decisión"}</button></div>{simulate.error ? <p className="alert alert--error" role="alert">{errorMessage(simulate.error)}</p> : null}{simulate.data ? <div className={`decision-panel ${simulate.data.isAllowed ? "decision-panel--allow" : "decision-panel--deny"}`} role="status"><h3>{simulate.data.isAllowed ? "Acceso permitido" : "Acceso denegado"}{simulate.data.requireMfa ? " · requiere MFA" : ""}</h3><p>{simulate.data.decisionReason}</p><p>Primera coincidencia: <strong>{simulate.data.matchedRuleName ?? "ninguna"}</strong></p><ol>{simulate.data.ruleEvaluations.map((evaluation) => <li key={evaluation.ruleId}><strong>{evaluation.priority}. {evaluation.ruleName}</strong> — {evaluation.matched ? "coincide" : evaluation.reasons.join("; ")}</li>)}</ol></div> : null}</section> : null}
 
-    {isDraft && selectedVersion ? <section className="settings-panel settings-panel--actions" aria-labelledby="policy-publish"><div className="settings-panel__heading"><div><h2 id="policy-publish">Diff y publicación</h2><p>Publicar archiva la versión anterior y revoca las sesiones activas de la aplicación.</p></div></div>{published ? diff.length ? <ul className="diff-list">{diff.map((entry) => <li key={`${entry.priority}-${entry.kind}`}><span className={`tag tag--${entry.kind}`}>{entry.kind === "added" ? "Agregada" : entry.kind === "removed" ? "Eliminada" : "Modificada"}</span><strong>{entry.priority}. {entry.name}</strong></li>)}</ul> : <p className="alert alert--info">El draft no tiene diferencias efectivas respecto a la versión publicada.</p> : <p className="alert alert--info">Esta será la primera versión publicada.</p>}<div className="form-footer"><button className="button" type="button" disabled={!canWrite || publish.isPending} onClick={() => setPublishOpen(true)}>Revisar y publicar v{selectedVersion.versionNumber}</button></div></section> : null}
+    {isDraft && selectedVersion && !owner ? <section className="settings-panel settings-panel--actions" aria-labelledby="policy-publish"><div className="settings-panel__heading"><div><h2 id="policy-publish">Diff y publicación</h2><p>Publicar archiva la versión anterior y revoca las sesiones activas de la aplicación.</p></div></div>{published ? diff.length ? <ul className="diff-list">{diff.map((entry) => <li key={`${entry.priority}-${entry.kind}`}><span className={`tag tag--${entry.kind}`}>{entry.kind === "added" ? "Agregada" : entry.kind === "removed" ? "Eliminada" : "Modificada"}</span><strong>{entry.priority}. {entry.name}</strong></li>)}</ul> : <p className="alert alert--info">El draft no tiene diferencias efectivas respecto a la versión publicada.</p> : <p className="alert alert--info">Esta será la primera versión publicada.</p>}<div className="form-footer"><button className="button" type="button" disabled={!canWrite || publish.isPending} onClick={() => setPublishOpen(true)}>Revisar y publicar v{selectedVersion.versionNumber}</button></div></section> : null}
     <ConfirmDialog open={Boolean(deleteRule)} title={`Eliminar ${deleteRule?.name ?? "regla"}`} detail="La regla se eliminará únicamente del draft actual." confirmLabel="Eliminar regla" dangerous busy={removeRule.isPending} error={removeRule.error} onCancel={() => setDeleteRule(null)} onConfirm={() => { if (deleteRule) removeRule.mutate(deleteRule.id); }} />
     <ReauthenticationDialog open={publishOpen} purpose="admin.access-policy.publish" title={`Publicar política v${selectedVersion?.versionNumber ?? ""}`} detail="La nueva versión será efectiva inmediatamente y todas las sesiones activas de esta aplicación serán revocadas." confirmLabel="Verificar y publicar" dangerous onCancel={() => setPublishOpen(false)} onProof={async (proof) => { await publish.mutateAsync(proof); }} />
   </>;

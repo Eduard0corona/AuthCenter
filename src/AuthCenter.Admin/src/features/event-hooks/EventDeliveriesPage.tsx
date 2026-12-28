@@ -9,9 +9,11 @@ import { useSession } from "../../auth/session";
 import { Breadcrumbs } from "../../components/Breadcrumbs";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DebouncedTextField } from "../../components/DebouncedTextField";
+import { OwnerLabel, OwnersUnavailable } from "../../components/ExternalApplicationNotice";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
 import { Pagination } from "../../components/Pagination";
+import { useApplicationOwners } from "../../hooks/useApplicationOwners";
 import { useModalDialog } from "../../hooks/useModalDialog";
 import { buildQuery, formatDate } from "../../utils/format";
 import { dayBoundary } from "../system-log/entities";
@@ -55,6 +57,11 @@ export default function EventDeliveriesPage() {
     queryKey: ["event-hooks", "catalog"],
     queryFn: ({ signal }) => fetchAllPages<EventHook>("/api/event-hooks", signal)
   });
+  const owners = useApplicationOwners(hooks.data?.some((hook) => hook.applicationSystemId) ?? false);
+  const applicationOf = (delivery: EventDelivery) => hooks.data?.find((hook) => hook.id === delivery.hookId)?.applicationSystemId;
+  // The delivery only names its hook: whose it is takes the hooks and, if it is of an application, the applications.
+  const mayReplay = (delivery: EventDelivery) => canWrite && hooks.data !== undefined && owners.mayChange(applicationOf(delivery));
+  const hooksFailed = hooks.isError && !hooks.data;
   const deliveries = useQuery({
     queryKey: ["event-deliveries", filterQuery, page, pageSize],
     placeholderData: keepPreviousData,
@@ -103,6 +110,7 @@ export default function EventDeliveriesPage() {
         <label className="field"><span>Desde (hora local)</span><input type="date" value={params.get("from") ?? ""} onChange={(event) => update({ from: event.target.value }, false)} /></label>
         <label className="field"><span>Hasta (hora local)</span><input type="date" value={params.get("to") ?? ""} onChange={(event) => update({ to: event.target.value }, false)} /></label>
       </section>
+      {canWrite && (hooksFailed || owners.failed) ? <OwnersUnavailable onRetry={() => { if (hooksFailed) void hooks.refetch(); else owners.retry(); }} /> : null}
       {feedback ? <p className="alert alert--success" role="status">{feedback}</p> : null}
       {replay.error ? <p className="alert alert--error" role="alert">{errorMessage(replay.error)}</p> : null}
       {deliveries.isPending ? <PageState title="Cargando entregas" busy /> : null}
@@ -121,14 +129,14 @@ export default function EventDeliveriesPage() {
                 <td><span className={`tag delivery-status--${state}`}>{STATUS_LABELS[state]}</span><span className="cell-detail">{state === "delivered" ? `Entregada ${formatDate(delivery.deliveredAt)}` : state === "dead-letter" ? `Desde ${formatDate(delivery.deadLetteredAt)}` : `Próximo intento ${formatDate(delivery.nextAttemptAt)}`}</span></td>
                 <td>{delivery.attemptCount}</td>
                 <td>{formatDate(delivery.createdAt ?? null)}</td>
-                <td className="table-action"><div className="button-row button-row--end"><button className="button button--small button--secondary" type="button" onClick={() => setDetailId(delivery.id)}>Detalle<span className="sr-only"> de {delivery.eventType} {delivery.eventId}</span></button>{canWrite && state === "dead-letter" ? <button className="button button--small button--danger-quiet" type="button" onClick={() => setTarget(delivery)}>Reintentar entrega<span className="sr-only"> {delivery.eventId}</span></button> : null}</div></td>
+                <td className="table-action"><div className="button-row button-row--end"><button className="button button--small button--secondary" type="button" onClick={() => setDetailId(delivery.id)}>Detalle<span className="sr-only"> de {delivery.eventType} {delivery.eventId}</span></button>{state === "dead-letter" ? <OwnerLabel owner={owners.ownerOf(applicationOf(delivery))} /> : null}{state === "dead-letter" && mayReplay(delivery) ? <button className="button button--small button--danger-quiet" type="button" onClick={() => setTarget(delivery)}>Reintentar entrega<span className="sr-only"> {delivery.eventId}</span></button> : null}</div></td>
               </tr>;
             })}</tbody>
           </table>
         </div>
         <Pagination page={deliveries.data.page} pageSize={deliveries.data.pageSize} totalCount={deliveries.data.totalCount} totalPages={deliveries.data.totalPages} onPageChange={(value) => update({ page: String(value) }, false)} onPageSizeChange={(value) => update({ pageSize: String(value) }, false)} />
       </> : null}
-      <DeliveryDetailDialog deliveryId={detailId} canReplay={canWrite} onClose={() => setDetailId(null)} onReplay={(delivery) => setTarget(delivery)} />
+      <DeliveryDetailDialog deliveryId={detailId} mayReplay={mayReplay} onClose={() => setDetailId(null)} onReplay={(delivery) => setTarget(delivery)} />
       <ConfirmDialog open={target !== null} title="Reintentar dead letter" detail={target ? `El evento ${target.eventId} del hook ${target.hookName} volverá a la cola con el contador reiniciado.` : ""} confirmLabel="Reintentar" busy={replay.isPending} error={replay.error} onCancel={() => setTarget(null)} onConfirm={() => { if (target) replay.mutate({ delivery: target, idempotencyKey: crypto.randomUUID() }); }} />
     </>
   );
@@ -138,7 +146,7 @@ function deliveryStatus(delivery: EventDelivery): EventDeliveryStatus {
   return delivery.status ?? (delivery.deliveredAt ? "delivered" : delivery.deadLetteredAt ? "dead-letter" : "pending");
 }
 
-function DeliveryDetailDialog({ deliveryId, canReplay, onClose, onReplay }: { deliveryId: string | null; canReplay: boolean; onClose: () => void; onReplay: (delivery: EventDelivery) => void }) {
+function DeliveryDetailDialog({ deliveryId, mayReplay, onClose, onReplay }: { deliveryId: string | null; mayReplay: (delivery: EventDelivery) => boolean; onClose: () => void; onReplay: (delivery: EventDelivery) => void }) {
   const dialog = useModalDialog(deliveryId !== null);
   const detail = useQuery({
     queryKey: ["event-delivery", deliveryId],
@@ -169,7 +177,7 @@ function DeliveryDetailDialog({ deliveryId, canReplay, onClose, onReplay }: { de
         </> : null}
       </div>
       <div className="dialog__actions">
-        {delivery && canReplay && state === "dead-letter" ? <button className="button button--danger-quiet" type="button" onClick={() => onReplay(delivery)}>Reintentar entrega</button> : null}
+        {delivery && state === "dead-letter" && mayReplay(delivery) ? <button className="button button--danger-quiet" type="button" onClick={() => onReplay(delivery)}>Reintentar entrega</button> : null}
         <button className="button" type="button" onClick={onClose}>Cerrar</button>
       </div>
     </dialog>

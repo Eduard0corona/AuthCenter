@@ -51,6 +51,8 @@ public static class AuthCenterSeeder
             logger.LogInformation("Created ApplicationSystem AUTHCENTER");
         }
 
+        await EnsureOrganizationsPanelAsync(db, logger);
+
         var permissionCodes = new[]
         {
             (DomainConstants.Permissions.UsersRead, "Read users"),
@@ -80,6 +82,8 @@ public static class AuthCenterSeeder
             (DomainConstants.Permissions.SamlAppsWrite, "Manage SAML applications"),
             (DomainConstants.Permissions.GovernanceRead, "Read application owners, access requests, access reviews and separation of duties"),
             (DomainConstants.Permissions.GovernanceWrite, "Manage application owners, decide access requests, run access reviews and separation of duties rules"),
+            (DomainConstants.Permissions.OrganizationsRead, "Read organizations"),
+            (DomainConstants.Permissions.OrganizationsWrite, "Suspend, reopen and staff organizations"),
         };
 
         var now2 = DateTime.UtcNow;
@@ -123,6 +127,46 @@ public static class AuthCenterSeeder
             ], logger);
 
         await SeedAdminUserAsync(userManager, db, appSystem, configuration, logger);
+    }
+
+    /// <summary>
+    /// The application people sign in to for managing their organization. Migration AddOrganizations
+    /// creates it the same way where the seeder does not run; an existing one is left as it is.
+    /// </summary>
+    private static async Task EnsureOrganizationsPanelAsync(AuthCenterDbContext db, ILogger logger)
+    {
+        if (await db.ApplicationSystems.AnyAsync(a => a.Code == DomainConstants.SystemCodes.Organizations))
+            return;
+
+        const string name = "AuthCenter para empresas";
+        var now = DateTime.UtcNow;
+        db.ApplicationSystems.Add(new ApplicationSystem
+        {
+            Id = Guid.NewGuid(),
+            Code = DomainConstants.SystemCodes.Organizations,
+            Name = name,
+            Description = "Self-service panel for organizations",
+            IsActive = true,
+            CreatedAt = now,
+            RegistrationSettings = new ApplicationRegistrationSettings
+            {
+                Id = Guid.NewGuid(),
+                RegistrationMode = ApplicationRegistrationMode.Open,
+                AllowGoogleLogin = false,
+                AllowPasswordLogin = true,
+                RequireEmailConfirmation = true,
+                RequireMfa = true,
+                CreatedAt = now
+            },
+            BrandingSettings = new ApplicationBrandingSettings
+            {
+                Id = Guid.NewGuid(),
+                DisplayName = name,
+                CreatedAt = now
+            }
+        });
+        await db.SaveChangesAsync();
+        logger.LogInformation("Created ApplicationSystem {Code}", DomainConstants.SystemCodes.Organizations);
     }
 
     private static async Task EnsureRoleAsync(

@@ -13,6 +13,12 @@ public class ApplicationSystem : IVersionedEntity
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
 
+    /// <summary>The organization that owns the application; null for an internal one.</summary>
+    public Guid? OrganizationId { get; set; }
+
+    /// <summary>Turned off by the organization's suspension or closure, so restoring it turns it back on.</summary>
+    public bool DeactivatedWithOrganization { get; set; }
+
     public ICollection<Permission> Permissions { get; set; } = new List<Permission>();
     public ICollection<UserApplicationAccess> UserApplicationAccesses { get; set; } = new List<UserApplicationAccess>();
     public ApplicationRegistrationSettings? RegistrationSettings { get; set; }

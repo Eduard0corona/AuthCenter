@@ -30,4 +30,11 @@ public interface IRefreshTokenService
     /// <summary>Ends every session of the user, and the application grants, except this session and the grants it authorized.</summary>
     Task RevokeOthersForUserAsync(Guid userId, Guid keepSessionId, CancellationToken ct = default);
     Task RevokeAllForUserAsync(Guid userId, string applicationCode, CancellationToken ct = default);
+
+    /// <summary>
+    /// Ends the client grants of one application, whoever they are of, and tells its clients. The
+    /// browser's AuthCenter session is not touched, even if it was opened from that application. Call
+    /// it in the transaction that turns the application off.
+    /// </summary>
+    Task RevokeApplicationGrantsAsync(Guid applicationSystemId, CancellationToken ct = default);
 }

@@ -21,6 +21,8 @@ public class AuditLogConfiguration : IEntityTypeConfiguration<AuditLog>
 
         builder.HasIndex(a => a.CreatedAt).IsDescending();
         builder.HasIndex(a => a.UserId);
+        // No foreign key: the audit trail outlives what it describes.
+        builder.HasIndex(a => new { a.OrganizationId, a.CreatedAt });
         builder.HasIndex(a => a.Action);
         builder.HasIndex(a => a.TraceId).HasFilter("[TraceId] IS NOT NULL");
     }

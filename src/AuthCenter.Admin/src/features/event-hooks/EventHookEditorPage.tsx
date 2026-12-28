@@ -3,18 +3,20 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { useApplicationsCatalog } from "../../api/catalog";
+import { isAssignable, useApplicationsCatalog } from "../../api/catalog";
 import { ApiError, apiRequest } from "../../api/client";
 import { errorMessage } from "../../api/errors";
 import type { EventHook, EventHookSecret, EventTypeInfo } from "../../api/types";
 import { useSession } from "../../auth/session";
 import { Breadcrumbs } from "../../components/Breadcrumbs";
+import { ExternalApplicationNotice, OwnersUnavailable } from "../../components/ExternalApplicationNotice";
 import { Field } from "../../components/Field";
 import { HistoryLink } from "../../components/HistoryLink";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
 import { ReauthenticationDialog } from "../../components/ReauthenticationDialog";
 import { StatusBadge } from "../../components/StatusBadge";
+import { useApplicationOwners } from "../../hooks/useApplicationOwners";
 import { formatDate } from "../../utils/format";
 import { SecretRevealDialog } from "../oauth-clients/SecretRevealDialog";
 import { createEventHookPayload, eventHookDefaults, eventHookSchema, SIGNATURE_SNIPPET, updateEventHookPayload, type EventHookFormValues } from "./event-hook";
@@ -38,7 +40,6 @@ export default function EventHookEditorRoute({ create = false }: { create?: bool
 
 function EventHookEditorPage({ create }: { create: boolean }) {
   const { permissions } = useSession();
-  const canWrite = permissions.has("AUTHCENTER_EVENT_HOOKS_WRITE");
   const canReadApplications = permissions.has("AUTHCENTER_APPLICATIONS_READ");
   const { hookId = "" } = useParams();
   const navigate = useNavigate();
@@ -59,6 +60,10 @@ function EventHookEditorPage({ create }: { create: boolean }) {
   const applications = useApplicationsCatalog(create && canReadApplications);
   const form = useForm<EventHookFormValues>({ resolver: zodResolver(eventHookSchema), defaultValues: eventHookDefaults() });
   const current = hook.data;
+  const owners = useApplicationOwners(!create);
+  const owner = owners.ownerOf(current?.applicationSystemId);
+  const mayWrite = permissions.has("AUTHCENTER_EVENT_HOOKS_WRITE");
+  const canWrite = mayWrite && owners.mayChange(current?.applicationSystemId);
   const { reset } = form;
   // A reload (after verifying or rotating) refreshes the form without discarding unsaved edits.
   useEffect(() => { if (current) reset(eventHookDefaults(current), { keepDirtyValues: true }); }, [current, reset]);
@@ -90,7 +95,7 @@ function EventHookEditorPage({ create }: { create: boolean }) {
     onSuccess: async (result) => { setRotating(false); setSecret(result); await refresh(); }
   });
 
-  if (!create && hook.isPending) return <PageState title="Cargando Event Hook" busy />;
+  if (!create && (hook.isPending || owners.loading)) return <PageState title="Cargando Event Hook" busy />;
   if (!create && hook.isError) return <PageState title="No pudimos cargar el Event Hook" detail={errorMessage(hook.error, HOOK_ERRORS)} tone="error" action={<Link className="button" to="/event-hooks">Volver</Link>} />;
   const title = create ? "Nuevo Event Hook" : current?.name ?? "Event Hook";
   const conflict = save.error instanceof ApiError && save.error.code === "CONCURRENCY_CONFLICT";
@@ -113,9 +118,12 @@ function EventHookEditorPage({ create }: { create: boolean }) {
     <PageHeader
       eyebrow={create ? "Alta" : current?.applicationName ?? "Toda la plataforma"}
       title={title}
-      description={create ? "Define el endpoint HTTPS y los eventos que recibirá. El secreto de firma se muestra una sola vez." : canWrite ? "Edita el destino y la suscripción, verifica el endpoint y rota el secreto de firma." : "Consulta la configuración del hook. Tu acceso es de sólo lectura."}
+      description={create ? "Define el endpoint HTTPS y los eventos que recibirá. El secreto de firma se muestra una sola vez." : canWrite ? "Edita el destino y la suscripción, verifica el endpoint y rota el secreto de firma." : `Consulta la configuración del hook.${mayWrite ? "" : " Tu acceso es de sólo lectura."}`}
       actions={<>{create ? null : <><HistoryLink entityName="EventHook" entityId={hookId} /><Link className="button button--secondary" to={`/event-hooks/deliveries?hook=${hookId}`}>Ver entregas</Link></>}<Link className="button button--secondary" to="/event-hooks">Volver al listado</Link></>}
     />
+    <ExternalApplicationNotice owner={owner} />
+    {/* Whose the applications are does not matter for a hook of the whole platform. */}
+    {mayWrite && !canWrite && owners.failed ? <OwnersUnavailable onRetry={owners.retry} /> : null}
     {feedback ? <p className="alert alert--success" role="status">{feedback}</p> : null}
     {save.error ? <div className="alert alert--error" role="alert"><p>{errorMessage(save.error, HOOK_ERRORS)}</p>{conflict ? <button className="button button--small button--secondary" type="button" onClick={() => void reloadCurrent()}>Cargar la versión actual</button> : null}</div> : null}
     <form className="settings-form" onSubmit={(event) => void form.handleSubmit((values) => { setFeedback(""); return save.mutateAsync(values); })(event)}>
@@ -125,7 +133,7 @@ function EventHookEditorPage({ create }: { create: boolean }) {
           <div className="form-grid">
             <Field label="Nombre" error={form.formState.errors.name?.message}><input {...form.register("name")} autoComplete="off" placeholder="SIEM corporativo" /></Field>
             <Field label="URL del endpoint" error={form.formState.errors.url?.message} help="HTTPS público. AuthCenter rechaza direcciones privadas y no sigue redirecciones."><input {...form.register("url")} type="url" inputMode="url" autoComplete="off" spellCheck={false} placeholder="https://hooks.example.com/authcenter" /></Field>
-            {create ? <Field label="Alcance" help={canReadApplications ? "Un hook de aplicación recibe sólo los eventos de esa aplicación." : "Necesitas AUTHCENTER_APPLICATIONS_READ para limitar el hook a una aplicación."}><select {...form.register("applicationSystemId")}><option value="">Toda la plataforma</option>{applications.data?.filter((application) => application.isActive).map((application) => <option key={application.id} value={application.id}>{application.name} ({application.code})</option>)}</select></Field>
+            {create ? <Field label="Alcance" help={canReadApplications ? "Un hook de aplicación recibe sólo los eventos de esa aplicación." : "Necesitas AUTHCENTER_APPLICATIONS_READ para limitar el hook a una aplicación."}><select {...form.register("applicationSystemId")}><option value="">Toda la plataforma</option>{applications.data?.filter(isAssignable).map((application) => <option key={application.id} value={application.id}>{application.name} ({application.code})</option>)}</select></Field>
               : <Field label="Alcance" help="El alcance se fija al crear el hook."><input value={current?.applicationName ?? "Toda la plataforma"} readOnly /></Field>}
             {!create ? <label className="checkbox-field"><input type="checkbox" {...form.register("isActive")} /><span>Hook activo: recibe eventos nuevos</span></label> : null}
           </div>

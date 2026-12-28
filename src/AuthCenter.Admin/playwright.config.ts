@@ -14,10 +14,18 @@ export default defineConfig({
     { name: "chromium-tablet", use: { ...devices["Desktop Chrome"], viewport: { width: 768, height: 1024 }, hasTouch: true } },
     { name: "chromium-mobile", use: { ...devices["Pixel 7"] } }
   ],
-  webServer: {
-    command: "npm run dev -- --host 127.0.0.1",
-    url: "http://127.0.0.1:5174/admin-v2/",
-    reuseExistingServer: !process.env.CI,
-    timeout: 120_000
-  }
+  webServer: [
+    {
+      command: "npm run dev -- --host 127.0.0.1",
+      url: "http://127.0.0.1:5174/admin-v2/",
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000
+    },
+    {
+      command: "npm run dev:organizations -- --host 127.0.0.1",
+      url: "http://127.0.0.1:5175/empresas/",
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000
+    }
+  ]
 });

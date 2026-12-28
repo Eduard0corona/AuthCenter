@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AuthCenter.Application.Interfaces;
+using AuthCenter.Application.Models;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Infrastructure.Persistence;
 using Microsoft.AspNetCore.DataProtection;
@@ -40,8 +41,8 @@ public sealed class OutboxEmailService : IEmailService
     public Task SendSecurityNoticeAsync(string toEmail, string toName, string subject, string detail, CancellationToken ct = default) =>
         EnqueueAsync(new EmailPayload("security-notice", toEmail, toName, detail, null, subject), ct);
 
-    public Task SendNotificationAsync(string toEmail, string toName, string subject, string detail, string actionUrl, string actionLabel, CancellationToken ct = default) =>
-        EnqueueAsync(new EmailPayload("notification", toEmail, toName, detail, actionUrl, subject, actionLabel), ct);
+    public Task SendNotificationAsync(string toEmail, string toName, string subject, string detail, string actionUrl, string actionLabel, EmailLanguage language, CancellationToken ct = default) =>
+        EnqueueAsync(new EmailPayload("notification", toEmail, toName, detail, actionUrl, subject, actionLabel, language), ct);
 
     private async Task EnqueueAsync(EmailPayload payload, CancellationToken ct)
     {
@@ -64,5 +65,7 @@ public sealed class OutboxEmailService : IEmailService
         string Secret,
         string? ActionUrl,
         string? ApplicationName,
-        string? ActionLabel = null);
+        string? ActionLabel = null,
+        // Emails queued before it existed have none, and are in English.
+        EmailLanguage Language = EmailLanguage.English);
 }

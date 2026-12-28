@@ -11,7 +11,7 @@ const routes = [
   "/provisioning-tokens", "/provisioning-tokens/new", "/profile-mappings", "/profile-mappings/new", "/group-rules", "/group-rules/new", "/saml-apps", "/saml-apps/new",
   "/federation", "/federation/providers/new", "/roles", "/roles/new", "/permissions", "/permissions/new", "/access-policies",
   "/event-hooks", "/event-hooks/new", "/event-hooks/deliveries", "/system-log",
-  "/access-requests", "/access-reviews", "/access-reviews/new", "/sod-rules", "/sod-rules/new", "/404"
+  "/access-requests", "/access-reviews", "/access-reviews/new", "/sod-rules", "/sod-rules/new", "/organizations", "/404"
 ];
 
 // Endpoints that answer a plain array instead of a page.

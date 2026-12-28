@@ -8,5 +8,5 @@
     "strict": true,
     "noEmit": true
   },
-  "include": ["vite.config.ts", "eslint.config.js", "playwright.config.ts"]
+  "include": ["vite.config.ts", "vite.organizations.config.ts", "eslint.config.js", "playwright.config.ts"]
 }

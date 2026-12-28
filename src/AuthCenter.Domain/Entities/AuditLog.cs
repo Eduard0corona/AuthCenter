@@ -5,6 +5,7 @@ public class AuditLog
     public Guid Id { get; set; }
     public Guid? UserId { get; set; }
     public string? ApplicationCode { get; set; }
+    public Guid? OrganizationId { get; set; }
     public string Action { get; set; } = string.Empty;
     public string? EntityName { get; set; }
     public string? EntityId { get; set; }
