@@ -12,7 +12,7 @@ public sealed class OrganizationSettingsValidatorTests
         var settings = new OrganizationSettings();
 
         Assert.False(settings.Enabled);
-        Assert.Equal(3, settings.MaxPerPerson);
+        Assert.Equal((3, 10, 25), (settings.MaxPerPerson, settings.MaxApplications, settings.MaxPeopleInTesting));
         Assert.True(Validate(settings).Succeeded);
     }
 
@@ -64,6 +64,24 @@ public sealed class OrganizationSettingsValidatorTests
         Assert.Equal(valid, result.Succeeded);
         if (!valid)
             Assert.Contains("Organizations:MaxPerPerson", result.FailureMessage);
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(1000, true)]
+    [InlineData(1001, false)]
+    public void ApplicationsAndPeopleInTesting_StayWithinTheirLimits(int limit, bool valid)
+    {
+        var applications = Validate(new OrganizationSettings { MaxApplications = limit });
+        var people = Validate(new OrganizationSettings { MaxPeopleInTesting = limit });
+
+        Assert.Equal((valid, valid), (applications.Succeeded, people.Succeeded));
+        if (!valid)
+        {
+            Assert.Contains("Organizations:MaxApplications", applications.FailureMessage);
+            Assert.Contains("Organizations:MaxPeopleInTesting", people.FailureMessage);
+        }
     }
 
     private static Microsoft.Extensions.Options.ValidateOptionsResult Validate(OrganizationSettings settings) =>

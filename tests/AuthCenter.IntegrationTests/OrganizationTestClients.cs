@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.Json;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Contracts.Responses.Auth;
@@ -98,6 +99,14 @@ internal static class OrganizationTestClients
         var issued = await scope.ServiceProvider.GetRequiredService<IAuthenticationSessionIssuer>().IssueAsync(user, applicationId, applicationCode, null, null);
         Assert.True(issued.IsSuccess, issued.ErrorCode);
         return issued.Data!;
+    }
+
+    /// <summary>What the panel answers to registering an application: the application and, once, its secret.</summary>
+    public static async Task<(JsonElement Application, string? Secret)> RegisterApplicationAsync(
+        HttpClient panel, Guid organizationId, string? name = null, string type = "Web", string url = "https://app.example.test")
+    {
+        var created = await DataAsync(await panel.PostAsJsonAsync($"/api/organizations/{organizationId}/applications", new { name = name ?? $"App {Guid.NewGuid():N}", type, url }));
+        return (created.GetProperty("application"), created.GetProperty("clientSecret").GetString());
     }
 
     public static async Task<T> InDatabaseAsync<T>(WebApplicationFactory<Program> factory, Func<AuthCenterDbContext, Task<T>> work)

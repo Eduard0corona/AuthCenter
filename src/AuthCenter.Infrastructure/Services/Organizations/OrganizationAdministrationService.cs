@@ -78,7 +78,7 @@ public sealed class OrganizationAdministrationService(
         var applications = await db.ApplicationSystems.AsNoTracking()
             .Where(application => application.OrganizationId == id)
             .OrderBy(application => application.Name).ThenBy(application => application.Id)
-            .Select(application => new OrganizationApplicationDto { Id = application.Id, Code = application.Code, Name = application.Name, IsActive = application.IsActive })
+            .Select(application => new OrganizationDetailApplicationDto { Id = application.Id, Code = application.Code, Name = application.Name, IsActive = application.IsActive })
             .ToListAsync(ct);
         return new OrganizationDetailDto
         {

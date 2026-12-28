@@ -27,13 +27,15 @@ public sealed partial class OrganizationIsolationTests(AuthCenterWebApplicationF
 {
     /// <summary>
     /// A valid request for a resource of an organization: its other route values, its body and the
-    /// proof it needs; and how the resource is stored, to see whether a request changed it.
+    /// proof it needs; and how the resource is stored, to see whether a request changed it. A read that
+    /// shows one resource at a time says in <c>AlsoRead</c> which other one to look at for leaks.
     /// </summary>
     private sealed record NestedResource(
         Func<TestOrganization, Dictionary<string, string>> RouteValues,
         Func<AuthCenterDbContext, TestOrganization, Task<object?>> Describe,
         object? Body = null,
-        string? ProofPurpose = null);
+        string? ProofPurpose = null,
+        Func<TestOrganization, Dictionary<string, string>>? AlsoRead = null);
 
     // Only what the route names is found here. A route that takes the id of another organization's
     // resource in its query or its body needs a test of its own.
@@ -42,14 +44,39 @@ public sealed partial class OrganizationIsolationTests(AuthCenterWebApplicationF
         ["PUT api/organizations/{organizationId:guid}/members/{userId:guid}"] =
             new(ReaderInRoute, DescribeReaderAsync, new { role = "Administrator" }, "organization.member.change"),
         ["DELETE api/organizations/{organizationId:guid}/members/{userId:guid}"] =
-            new(ReaderInRoute, DescribeReaderAsync, ProofPurpose: "organization.member.change")
+            new(ReaderInRoute, DescribeReaderAsync, ProofPurpose: "organization.member.change"),
+        [$"GET {Application}"] = new(ActiveInRoute, DescribeApplicationsAsync, AlsoRead: InactiveInRoute),
+        [$"PUT {Application}"] = new(ActiveInRoute, DescribeApplicationsAsync, new { name = "Renamed", entry = "Open" }),
+        [$"PUT {Application}/connection"] =
+            new(ActiveInRoute, DescribeApplicationsAsync, new { redirectUris = new[] { "https://other.example.test/callback" }, postLogoutRedirectUris = Array.Empty<string>(), allowedOrigins = Array.Empty<string>() }),
+        [$"POST {Application}/activate"] = new(InactiveInRoute, DescribeApplicationsAsync),
+        [$"POST {Application}/rotate-secret"] = new(ActiveInRoute, DescribeApplicationsAsync, ProofPurpose: "organization.application.rotate-secret"),
+        [$"POST {Application}/deactivate"] = new(ActiveInRoute, DescribeApplicationsAsync, ProofPurpose: DeactivatePurpose)
     };
+
+    private const string Application = "api/organizations/{organizationId:guid}/applications/{applicationId:guid}";
+    private const string DeactivatePurpose = "organization.application.deactivate";
 
     private static Dictionary<string, string> ReaderInRoute(TestOrganization organization) => new() { ["userId"] = organization.Reader.Id.ToString() };
 
     private static async Task<object?> DescribeReaderAsync(AuthCenterDbContext db, TestOrganization organization) =>
         await db.OrganizationMembers.AsNoTracking().Where(item => item.OrganizationId == organization.Id && item.UserId == organization.Reader.Id)
             .Select(item => new { item.Id, item.Role, item.CreatedAt, item.Version }).SingleOrDefaultAsync();
+
+    private static Dictionary<string, string> ActiveInRoute(TestOrganization organization) => new() { ["applicationId"] = organization.Active.Id.ToString() };
+    private static Dictionary<string, string> InactiveInRoute(TestOrganization organization) => new() { ["applicationId"] = organization.Inactive.Id.ToString() };
+
+    private static async Task<object?> DescribeApplicationsAsync(AuthCenterDbContext db, TestOrganization organization)
+    {
+        Guid[] ids = [organization.Active.Id, organization.Inactive.Id];
+        return await db.OAuthClients.AsNoTracking().Where(client => ids.Contains(client.ApplicationSystemId)).OrderBy(client => client.Id)
+            .Select(client => new
+            {
+                client.ApplicationSystemId, client.ApplicationSystem.OrganizationId, client.ApplicationSystem.Name, client.ApplicationSystem.IsActive, client.ApplicationSystem.Version,
+                client.ApplicationSystem.RegistrationSettings!.RegistrationMode, client.ClientId, client.HashedClientSecret, client.RedirectUrisJson, client.PostLogoutRedirectUrisJson,
+                client.AllowedCorsOriginsJson, client.BackchannelLogoutUri, ConnectionVersion = client.Version
+            }).ToListAsync();
+    }
 
     /// <summary>What the access attribute answers; none of them may reach someone who is allowed in.</summary>
     private static readonly string[] AccessCodes =
@@ -231,9 +258,9 @@ public sealed partial class OrganizationIsolationTests(AuthCenterWebApplicationF
     }
 
     /// <summary>Asks for the organization, and for the resource of it that the route names.</summary>
-    private static Task<HttpResponseMessage> SendAsync(HttpClient client, OrganizationRoute route, TestOrganization organization, object? body = null)
+    private static Task<HttpResponseMessage> SendAsync(HttpClient client, OrganizationRoute route, TestOrganization organization, object? body = null, Dictionary<string, string>? routeValues = null)
     {
-        var values = route.OtherParameters.Count == 0 ? [] : NestedResourceOf(route).RouteValues(organization);
+        var values = routeValues ?? (route.OtherParameters.Count == 0 ? [] : NestedResourceOf(route).RouteValues(organization));
         Assert.Equal(route.OtherParameters.Order(), values.Keys.Order());
         values[OrganizationAccessAttribute.RouteParameter] = organization.Id.ToString();
         var path = RouteParameter().Replace(route.Pattern, match => values[match.Groups[1].Value]);
@@ -244,7 +271,12 @@ public sealed partial class OrganizationIsolationTests(AuthCenterWebApplicationF
     {
         var response = await SendAsync(client, route, organization);
         await AssertAdmittedAsync(route, who, response);
-        return await response.Content.ReadAsStringAsync();
+        var body = await response.Content.ReadAsStringAsync();
+        if (route.OtherParameters.Count == 0 || NestedResourceOf(route).AlsoRead is not { } other)
+            return body;
+        response = await SendAsync(client, route, organization, routeValues: other(organization));
+        await AssertAdmittedAsync(route, who, response);
+        return body + await response.Content.ReadAsStringAsync();
     }
 
     [GeneratedRegex(@"\{\**(\w+)[^}]*\}")]
@@ -285,7 +317,9 @@ public sealed partial class OrganizationIsolationTests(AuthCenterWebApplicationF
 
     // --- Data ----------------------------------------------------------------------------------
 
-    private sealed record TestOrganization(Guid Id, string Name, OrganizationPerson Administrator, OrganizationPerson Reader)
+    private sealed record TestApplication(Guid Id, string Name, string ClientId, string RedirectUri);
+
+    private sealed record TestOrganization(Guid Id, string Name, OrganizationPerson Administrator, OrganizationPerson Reader, TestApplication Active, TestApplication Inactive)
     {
         /// <summary>
         /// What identifies it and everything in it, wherever it is shown. Its own administrator sees
@@ -295,13 +329,15 @@ public sealed partial class OrganizationIsolationTests(AuthCenterWebApplicationF
         [
             Id.ToString(), Name,
             Administrator.Id.ToString(), Administrator.FullName, Administrator.Email,
-            Reader.Id.ToString(), Reader.FullName, Reader.Email
+            Reader.Id.ToString(), Reader.FullName, Reader.Email,
+            Active.Id.ToString(), Active.Name, Active.ClientId, Active.RedirectUri,
+            Inactive.Id.ToString(), Inactive.Name, Inactive.ClientId, Inactive.RedirectUri
         ];
     }
 
     /// <summary>
     /// An organization with one of each thing an organization has. Whoever adds a kind of resource
-    /// (applications, domains, invitations...) creates one here and adds what identifies it to
+    /// (domains, invitations...) creates one here and adds what identifies it to
     /// <see cref="TestOrganization.Identifiers"/>: that is how the reads are checked for leaks.
     /// </summary>
     private async Task<TestOrganization> CreateOrganizationWithEverythingAsync()
@@ -310,7 +346,19 @@ public sealed partial class OrganizationIsolationTests(AuthCenterWebApplicationF
         var reader = await CreatePersonAsync(factory);
         var id = await CreateOrganizationAsync(factory, administrator, (reader, OrganizationMemberRole.Reader));
         var name = await InDatabaseAsync(factory, db => db.Organizations.Where(item => item.Id == id).Select(item => item.Name).SingleAsync());
-        return new TestOrganization(id, name, administrator, reader);
+        using var panel = await PanelClientAsync(factory, administrator);
+        var active = await RegisterAsync();
+        var inactive = await RegisterAsync();
+        await panel.AddReauthenticationProofAsync(administrator.Password, DeactivatePurpose);
+        await DataAsync(await panel.PostAsync($"/api/organizations/{id}/applications/{inactive.Id}/deactivate", null));
+        return new TestOrganization(id, name, administrator, reader, active, inactive);
+
+        async Task<TestApplication> RegisterAsync()
+        {
+            var (application, _) = await RegisterApplicationAsync(panel, id, url: $"https://{Guid.NewGuid():N}.example.test");
+            return new(application.GetProperty("id").GetGuid(), application.GetProperty("name").GetString()!, application.GetProperty("clientId").GetString()!,
+                application.GetProperty("redirectUris")[0].GetString()!);
+        }
     }
 
     /// <summary>Two organizations with nobody in common.</summary>

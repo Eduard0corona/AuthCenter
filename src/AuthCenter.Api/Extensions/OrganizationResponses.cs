@@ -9,14 +9,18 @@ public static class OrganizationResponses
     public static ObjectResult Failure(string code, string message) =>
         new(ApiResponse.Fail(code, message)) { StatusCode = StatusOf(code) };
 
+    public static ObjectResult ReauthenticationRequired(string purpose) =>
+        Failure("REAUTHENTICATION_REQUIRED", $"A recent single-use reauthentication proof for {purpose} is required.");
+
     private static int StatusOf(string code) => code switch
     {
-        "ORGANIZATION_NOT_FOUND" or "ORGANIZATION_MEMBER_NOT_FOUND" => StatusCodes.Status404NotFound,
+        "ORGANIZATION_NOT_FOUND" or "ORGANIZATION_MEMBER_NOT_FOUND" or "APPLICATION_NOT_FOUND" => StatusCodes.Status404NotFound,
         "ORGANIZATION_SIGN_IN_REQUIRED" or "ORGANIZATION_ROLE_REQUIRED" or "ORGANIZATION_CREATION_BLOCKED" or
             "ORGANIZATIONS_DISABLED" or "EMAIL_NOT_CONFIRMED" or "REAUTHENTICATION_REQUIRED" => StatusCodes.Status403Forbidden,
         "ORGANIZATION_SUSPENDED" or "ORGANIZATION_LIMIT_REACHED" or "TERMS_CHANGED" or
             "LAST_ORGANIZATION_ADMINISTRATOR" or "CONCURRENCY_CONFLICT" or "ORGANIZATION_STATE_INVALID" or
-            "USER_NOT_ELIGIBLE" or "USER_ALREADY_ADMINISTRATOR" or "PANEL_ACCESS_WITHDRAWN" => StatusCodes.Status409Conflict,
+            "USER_NOT_ELIGIBLE" or "USER_ALREADY_ADMINISTRATOR" or "PANEL_ACCESS_WITHDRAWN" or
+            "APPLICATION_LIMIT_REACHED" or "APPLICATION_WITHOUT_SECRET" => StatusCodes.Status409Conflict,
         _ => StatusCodes.Status400BadRequest
     };
 }

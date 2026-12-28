@@ -36,6 +36,7 @@ public static class RateLimitingExtensions
     public const string OAuthAuthorize = "oauth-authorize";
     public const string SamlIdentityProvider = "saml-idp";
     public const string OrganizationCreate = "organization-create";
+    public const string OrganizationApplicationCreate = "organization-application-create";
 
     private static RateLimitRule PerIp(int permits, TimeSpan window) => new(RateLimitDimension.Ip, permits, window);
     private static RateLimitRule PerAccount(int permits, TimeSpan window) => new(RateLimitDimension.Account, permits, window);
@@ -77,6 +78,7 @@ public static class RateLimitingExtensions
             // can sign in from one address.
             [OAuthAuthorize] = [PerIp(300, TimeSpan.FromMinutes(1))],
             [OrganizationCreate] = [PerIp(10, TimeSpan.FromHours(1))],
+            [OrganizationApplicationCreate] = [PerIp(20, TimeSpan.FromHours(1))],
             // Server-side clients call from one address for all their users, so the token endpoints
             // count per client; only requests that name no client fall back to the address.
             [OAuthToken] =
