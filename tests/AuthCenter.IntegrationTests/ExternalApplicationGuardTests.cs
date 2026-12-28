@@ -430,11 +430,11 @@ public sealed class ExternalApplicationGuardTests(AuthCenterWebApplicationFactor
 
         // Neither another group can be given it, nor this one another of its roles.
         Assert.False((await admin.PutAsJsonAsync($"/api/groups/{external.FreeGroup.Id}/access", new { applicationSystemIds = new[] { external.Application.Id }, roleIds = Array.Empty<Guid>() })).IsSuccessStatusCode);
-        Assert.False((await admin.PutAsJsonAsync(path, new
+        await AssertRefusedAsync(await admin.PutAsJsonAsync(path, new
         {
             applicationSystemIds = new[] { external.Application.Id, added.Application.Id },
-            roleIds = new[] { external.AssignedRole.Id, external.InactiveRole.Id, added.AssignedRole.Id }
-        })).IsSuccessStatusCode);
+            roleIds = new[] { external.AssignedRole.Id, external.FreeRole.Id, added.AssignedRole.Id }
+        }));
         // Ending the sessions is undone with the transaction, which this database does not have.
         before.Remove("tokens");
         Assert.Empty(await external.ChangesSinceAsync(before));
