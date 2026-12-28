@@ -370,7 +370,8 @@ test("says how the name has to be when the provider repeated the domain", async 
   await expectAccessible(page);
   api.published.add("tienda.acme.com.mx");
   await checkButton(page, "tienda.acme.com.mx").click();
-  await expect(tienda.getByRole("status")).toContainText("quedó comprobado");
+  // During the check there are two: what it is doing, and that the name was copied.
+  await expect(tienda.getByRole("status").filter({ hasText: "quedó comprobado" })).toBeVisible();
 });
 
 test("the preview is not announced at every key press", async ({ page }) => {

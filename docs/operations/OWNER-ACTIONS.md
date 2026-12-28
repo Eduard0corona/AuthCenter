@@ -20,7 +20,7 @@ de cambio quién lo hizo y cuándo (UTC); nunca pegues secretos, cadenas de cone
 | OPS-16 | Alta de Paquetenvia (aplicación, cliente OAuth y secreto) | Administrador de AuthCenter con MFA; Azure CLI con acceso al Key Vault de Paquetenvia |
 | OPS-17 | Correo saliente de AuthCenter (hecho el 2026-12-23: Azure Communication Services) | Cuenta del proveedor de correo, DNS de `authcenter.info`, operador de App Service |
 | OPS-18 | Activar la revisión automática con Claude (hecho el 2026-12-22) | Administrador del repositorio con suscripción de Claude |
-| OPS-19 | Autoservicio para empresas: aplicar su migración y, más adelante, encenderlo | Administrador Microsoft Entra de la base, operador de App Service, revisión legal de los términos |
+| OPS-19 | Autoservicio para empresas: aplicar sus migraciones y, más adelante, encenderlo | Administrador Microsoft Entra de la base, operador de App Service, revisión legal de los términos |
 | UI-07 | Revisión manual con lectores de pantalla | Persona con NVDA/JAWS/VoiceOver |
 
 ## OPS-01 · GitHub Actions no ejecuta
@@ -355,8 +355,9 @@ siguen funcionando.
    migración `AddOrganizations` crea en ella el índice `IX_AuditLogs_OrganizationId_CreatedAt` sin
    `ONLINE`: mientras se construye, AuthCenter no puede escribir auditoría y las operaciones que la
    escriben, como iniciar sesión, esperan. Si la tabla es grande, elige una ventana con poco uso.
-2. Aplica `AddOrganizations` como indica OPS-03. La migración también registra la aplicación del panel
-   (`AUTHCENTER_ORGANIZATIONS`) y da a SuperAdmin los permisos de la sección «Empresas».
+2. Aplica `AddOrganizations` y `AddOrganizationDomains` **antes** de desplegar, como indica OPS-03. La
+   primera también registra la aplicación del panel (`AUTHCENTER_ORGANIZATIONS`) y da a SuperAdmin los
+   permisos de la sección «Empresas». La segunda sólo crea una tabla vacía y una columna.
 3. Despliega **enseguida**. La versión anterior no sabe que esa aplicación es el panel: la trata como
    una cualquiera, abierta al registro. Después del primer despliegue abre a mano
    `https://authcenter.info/empresas/`.
@@ -379,8 +380,8 @@ siguen funcionando.
 
 **Antes de encenderlo.** No conviene hacerlo antes de la entrega 5 del
 [diseño](../superpowers/specs/2026-12-27-organization-self-service-design.md): hasta entonces una empresa
-puede registrarse y conectar una aplicación de prueba, pero no tiene todo lo que necesita para trabajar
-sola: por ejemplo, todavía no puede invitar a nadie. Antes también hay que cambiar el código de
+puede registrarse, conectar una aplicación y pasarla a producción, pero no tiene todo lo que necesita para
+trabajar sola: por ejemplo, todavía no puede invitar a nadie. Antes también hay que cambiar el código de
 `GET /api/admin-metadata`: hoy responde a cualquier cuenta con sesión, así que lo vería la gente de las
 empresas. Da nombres de permisos y códigos de error, ningún dato de clientes, pero debería exigir una
 sesión de la consola.
@@ -390,9 +391,10 @@ sesión de la consola.
 - `Organizations__MaxPerPerson`: 3 empresas por persona. Quien ya administra tres, sin contar las
   cerradas, no puede crear otra.
 - `Organizations__MaxApplications`: 10 aplicaciones encendidas por empresa. Las que apaga no cuentan.
-- `Organizations__MaxPeopleInTesting`: 25 personas en cada aplicación mientras esté en pruebas. Por ahora
-  todas lo están. Una persona entra, y ocupa plaza, cuando acepta qué datos recibe la empresa. Hasta
-  entonces la empresa no la ve.
+- `Organizations__MaxPeopleInTesting`: 25 personas en cada aplicación mientras esté en pruebas. El
+  límite desaparece cuando la empresa demuestra que el dominio es suyo y la pasa a producción. Una persona
+  entra, y ocupa plaza, cuando acepta qué datos recibe la empresa. Hasta entonces la empresa no la ve.
+- `Organizations__MaxDomains`: 20 dominios por empresa, comprobados o no.
 
 **Para encenderlo:**
 
@@ -406,12 +408,27 @@ sesión de la consola.
    | `Organizations__TermsUrl` | dirección `https` de los términos |
    | `Organizations__DataProcessingUrl` | dirección `https` de las condiciones de tratamiento de datos |
    | `Organizations__TermsVersion` | versión publicada, por ejemplo `2027-03` (hasta 50 caracteres) |
+   | `Organizations__AdministratorEmail` | un correo que alguien lea: avisa de cada aplicación que pasa a producción y de cada empresa que pierde un dominio |
    | `Organizations__Enabled` | `true` |
 
-   Si falta alguna de las tres primeras, AuthCenter no arranca. Cuando cambies los textos, cambia
+   Si falta alguna de las cuatro primeras, AuthCenter no arranca. Cuando cambies los textos, cambia
    también la versión: se guarda cuál aceptó cada empresa.
 - **Comprobación:** `/empresas/` ofrece «Crear cuenta» y el formulario de empresa enlaza los dos
   documentos. Para apagarlo, pon `Organizations__Enabled` en `false`.
+
+**Comprueba que este servidor puede preguntar al DNS.** Lo necesita para saber si un dominio es de una
+empresa, y nadie se lo pide hasta que hay una. Hazlo nada más encenderlo:
+
+1. En `/empresas/`, crea una empresa de prueba, añade un dominio que exista, como `authcenter.info`, y pulsa
+   «Comprobar» sin poner el registro.
+2. «Todavía no vemos el registro» es lo correcto: el DNS contestó. Quita el dominio y cierra la empresa.
+3. «No pudimos buscar el registro: el DNS del dominio no contestó», también al repetirlo, es que el servidor
+   no llega al DNS. Pon `Organizations__DnsServers__0` en `168.63.129.16`, que es el de Azure, y repite.
+
+La causa exacta queda en el registro de la aplicación, en un aviso que empieza por `The DNS server` o por
+`There is no DNS server to ask`. App Service no guarda ese registro si no se le pide: en *Advanced Tools →
+Go*, pon `stdoutLogEnabled="true"` en `site/wwwroot/web.config`, repite la prueba y lee el archivo nuevo de
+`site/wwwroot/logs`. Después vuelve a ponerlo en `false`. Cada cambio reinicia AuthCenter.
 
 ## UI-07 · Revisión manual con lectores de pantalla
 

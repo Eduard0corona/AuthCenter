@@ -11,7 +11,7 @@ import { PageState } from "../../components/PageState";
 import { StatusBadge } from "../../components/StatusBadge";
 import { formatDate } from "../../utils/format";
 import { OrganizationActionDialog } from "./OrganizationActionDialog";
-import { actionTexts, allowedActions, describeOrganizationError, organizationStatus, type OrganizationAction } from "./organizations";
+import { actionTexts, allowedActions, describeOrganizationError, domainState, organizationStatus, type OrganizationAction } from "./organizations";
 import { OrganizationStatusBadge } from "./OrganizationStatusBadge";
 
 /** What a change touches: the organization and, with it, its applications and their clients. */
@@ -67,7 +67,7 @@ export default function OrganizationDetailPage() {
 
   return <>
     <Breadcrumbs items={[{ label: "Empresas", to: "/organizations" }, { label: current.name }]} />
-    <PageHeader eyebrow="Empresa" title={current.name} description="Su estado, su equipo y sus aplicaciones. Lo que hay dentro de ellas sólo lo cambia su equipo." actions={<><HistoryLink entityName="Organization" entityId={current.id} label="Ver historial de su estado" />{back}</>} />
+    <PageHeader eyebrow="Empresa" title={current.name} description="Su estado, su equipo, sus dominios y sus aplicaciones. Los dominios y lo que hay dentro de las aplicaciones sólo los cambia su equipo." actions={<><HistoryLink entityName="Organization" entityId={current.id} label="Ver historial de su estado" />{back}</>} />
     {feedback ? <p className="alert alert--success" role="status" tabIndex={-1} ref={feedbackMessage}>{feedback}</p> : null}
     {outdated ? <div className="alert alert--error save-error" role="alert" tabIndex={-1} ref={outdatedMessage}>
       <p>{current.name} cambió mientras la veías, así que no se hizo el cambio. Carga la versión actual y revísala antes de volver a intentarlo.</p>
@@ -105,13 +105,27 @@ export default function OrganizationDetailPage() {
       {canReadLog ? <div className="button-group"><Link className="button button--secondary" to="/system-log?entity=OrganizationMember">Ver cambios en los equipos de todas las empresas</Link></div> : null}
     </section>
 
+    {current.domains.length > 0 ? <section className="settings-panel settings-panel--actions" aria-labelledby="organization-domains">
+      <div className="settings-panel__heading"><div><h2 id="organization-domains">Dominios</h2><p>Para pasar a producción, las direcciones de una aplicación tienen que estar en dominios comprobados.</p></div></div>
+      <div className="data-table" tabIndex={0} role="region" aria-label="Dominios, desplazamiento horizontal"><table>
+        <caption className="sr-only">Dominios</caption>
+        <thead><tr><th scope="col">Dominio</th><th scope="col">Estado</th><th scope="col">Desde</th></tr></thead>
+        <tbody>{current.domains.map(({ name, state, verifiedAt, lostAt }) => <tr key={name}>
+          <td><strong>{name}</strong></td>
+          <td><span className={`status-badge status-badge--${domainState(state).tone}`}>{domainState(state).label}</span></td>
+          <td>{formatDate(lostAt ?? verifiedAt)}</td>
+        </tr>)}</tbody>
+      </table></div>
+    </section> : null}
+
     {current.applications.length > 0 ? <section className="settings-panel settings-panel--actions" aria-labelledby="organization-applications">
       <div className="settings-panel__heading"><div><h2 id="organization-applications">Sus aplicaciones</h2><p>Las que su equipo registró en AuthCenter.</p></div></div>
       <div className="data-table" tabIndex={0} role="region" aria-label="Aplicaciones, desplazamiento horizontal"><table>
         <caption className="sr-only">Aplicaciones</caption>
-        <thead><tr><th scope="col">Aplicación</th><th scope="col">Estado</th></tr></thead>
+        <thead><tr><th scope="col">Aplicación</th><th scope="col">Etapa</th><th scope="col">Estado</th></tr></thead>
         <tbody>{current.applications.map((application) => <tr key={application.id}>
           <td>{canReadApplications ? <Link to={`/applications/${application.id}`}><strong>{application.name}</strong></Link> : <strong>{application.name}</strong>}<span className="cell-detail mono">{application.code}</span></td>
+          <td>{application.productionAt ? <>En producción<span className="cell-detail">Desde {formatDate(application.productionAt)}</span></> : "En pruebas"}</td>
           <td><StatusBadge active={application.isActive} activeLabel="Activa" inactiveLabel="Inactiva" /></td>
         </tr>)}</tbody>
       </table></div>

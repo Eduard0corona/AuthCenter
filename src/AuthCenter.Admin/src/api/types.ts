@@ -898,5 +898,6 @@ export interface OrganizationDetail extends OrganizationListItem {
   statusChangedAt: string | null;
   acceptedTermsVersion: string;
   members: OrganizationMember[];
-  applications: { id: string; code: string; name: string; isActive: boolean }[];
+  domains: Pick<OrganizationDomain, "name" | "state" | "verifiedAt" | "lostAt">[];
+  applications: (Pick<OrganizationApplication, "id" | "name" | "isActive" | "productionAt"> & { code: string })[];
 }

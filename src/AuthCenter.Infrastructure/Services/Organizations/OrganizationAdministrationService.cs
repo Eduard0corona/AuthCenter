@@ -75,10 +75,14 @@ public sealed class OrganizationAdministrationService(
             .OrderBy(member => member.User.FullName).ThenBy(member => member.UserId)
             .Select(OrganizationMemberships.ToDto(db))
             .ToListAsync(ct);
+        var domains = await db.OrganizationDomains.AsNoTracking()
+            .Where(domain => domain.OrganizationId == id)
+            .OrderBy(domain => domain.Name)
+            .ToListAsync(ct);
         var applications = await db.ApplicationSystems.AsNoTracking()
             .Where(application => application.OrganizationId == id)
             .OrderBy(application => application.Name).ThenBy(application => application.Id)
-            .Select(application => new OrganizationDetailApplicationDto { Id = application.Id, Code = application.Code, Name = application.Name, IsActive = application.IsActive })
+            .Select(application => new OrganizationDetailApplicationDto { Id = application.Id, Code = application.Code, Name = application.Name, IsActive = application.IsActive, ProductionAt = application.ProductionAt.AsUtc() })
             .ToListAsync(ct);
         return new OrganizationDetailDto
         {
@@ -93,6 +97,10 @@ public sealed class OrganizationAdministrationService(
             StatusChangedAt = organization.StatusChangedAt,
             AcceptedTermsVersion = organization.AcceptedTermsVersion,
             Members = members,
+            Domains = domains.Select(domain => new OrganizationDetailDomainDto
+            {
+                Name = domain.Name, State = domain.State.ToString(), VerifiedAt = domain.VerifiedAt.AsUtc(), LostAt = domain.LostAt.AsUtc()
+            }).ToList(),
             Applications = applications
         };
     }

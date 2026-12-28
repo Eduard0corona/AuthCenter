@@ -106,12 +106,45 @@ az webapp config set -g <resource-group> -n <app-name> `
    WHERE Id IN ('<Id de la lista>', '<Id de la lista>')
      AND OrganizationId IN (SELECT Id FROM Organizations WHERE Status = 0);
    ```
+
+   Si el código anterior ya distingue las aplicaciones de las empresas, pero no conoce los dominios (es
+   anterior a `AddOrganizationDomains`), no apagues nada. Trata las que están en producción como si
+   estuvieran en pruebas:
+
+   - Vuelven el aviso a quien entra y el límite de personas. Nadie pierde el acceso, pero en una aplicación
+     que ya llegó al límite no entra nadie nuevo.
+   - Se detiene la revisión semanal de los dominios. Al volver sigue sola, y ese tiempo no cuenta contra
+     ninguna empresa.
+   - Una empresa puede añadir direcciones sin que se compruebe su dominio, y al volver se quedan. Búscalas en
+     el System Log: son los eventos `ORGANIZATION_APPLICATION_CONNECTION_CHANGED` de esos días.
+
+   Al desplegar otra vez la versión nueva, las que estaban en producción lo siguen estando.
 4. Mientras conviven dos versiones, una instancia anterior a las aplicaciones de empresas puede enviar los
    avisos de cierre que hablan de una persona, y no de una sesión, con un `sid` lleno de ceros. Esos
    avisos no cierran nada y no se repiten. AuthCenter ya retiró los permisos de renovar, así que la
    aplicación pierde a la persona cuando intenta renovar o cuando caduca su propia sesión. Esa instancia
    tampoco sabe entregar los avisos que la nueva guarda para las empresas: anota un intento fallido y la
    nueva los entrega en el siguiente.
+
+## Una empresa no puede comprobar su dominio
+
+Si el panel le dice «Este dominio no se puede comprobar ahora», su registro está bien. Una empresa suspendida
+comprobó antes ese dominio, uno que está por encima o uno que está por debajo, y mientras siga suspendida
+nadie más puede. El panel no lo cuenta, y tú tampoco debes: ninguna empresa tiene por qué saber que otra está
+suspendida.
+
+1. Busca cuál es, con el dominio como lo muestra el panel:
+
+   ```sql
+   DECLARE @dominio nvarchar(240) = N'tienda.acme.com';
+   SELECT o.Id, o.Name, o.StatusReason, d.Name AS Dominio
+   FROM OrganizationDomains d JOIN Organizations o ON o.Id = d.OrganizationId
+   WHERE o.Status = 1 AND d.VerifiedAt IS NOT NULL
+     AND (d.Name = @dominio OR @dominio LIKE N'%.' + d.Name OR d.Name LIKE N'%.' + @dominio);
+   ```
+2. Mira si es la misma gente con otra empresa: compara los equipos en la consola, en «Empresas». Si lo es, no
+   hagas nada: el bloqueo es para eso.
+3. Si no lo es, sólo se libera al reactivar la suspendida. Decide con el motivo de la suspensión delante.
 
 ## Key Vault
 
