@@ -886,6 +886,25 @@ test("a new secret whose answer is lost is not taken for the old one", async ({ 
   expect(api.changes).toHaveLength(1);
 });
 
+test("the limit of changes is explained and leaves everything as it was", async ({ page }) => {
+  const api = await open(page, new ApplicationsApi([shop()]), shopPath);
+  await page.route((url) => url.pathname.startsWith(`/api/organizations/${acmeId}/applications/${shopId}`),
+    (route) => route.request().method() === "GET" ? route.fallback() : json(route, refusal("RATE_LIMIT_EXCEEDED"), 429));
+  const limited = "Llegaste al límite de intentos. Vuelve a intentarlo más tarde.";
+
+  await page.getByLabel("Nombre de la aplicación").fill("Tienda nueva");
+  await page.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect(page.getByRole("alert")).toHaveText(limited);
+  await expect(page.getByLabel("Nombre de la aplicación")).toHaveValue("Tienda nueva");
+
+  // Nothing says that the secret may have changed.
+  await page.getByRole("button", { name: "Cambiar el secreto" }).click();
+  await confirmIdentity(page, "Cambiar el secreto de Tienda web", "Cambiar el secreto");
+  await expect(page.getByRole("dialog").getByRole("alert")).toHaveText(limited);
+  await expect(section(page, "Secreto").getByText("puede que el anterior ya no funcione")).toHaveCount(0);
+  expect(api.changes).toHaveLength(0);
+});
+
 test("whoever stopped administering is told why the secret did not change", async ({ page }) => {
   const api = await open(page, new ApplicationsApi([shop()]), shopPath);
   await page.getByRole("button", { name: "Cambiar el secreto" }).click();

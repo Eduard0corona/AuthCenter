@@ -371,6 +371,9 @@ siguen funcionando.
    ```sql
    UPDATE ApplicationSystems SET IsActive = 1 WHERE Code = 'AUTHCENTER_ORGANIZATIONS';
    ```
+
+   Si ya hay aplicaciones de empresas, apágalas también antes, guardando cuáles estaban encendidas:
+   [«Despliegue con migraciones»](RUNBOOKS.md#despliegue-con-migraciones), paso 3.
 - **Comprobación:** esa dirección lleva a un inicio de sesión de «AuthCenter para empresas» que no
   ofrece crear cuenta, y la consola muestra «Empresas» a un SuperAdmin.
 

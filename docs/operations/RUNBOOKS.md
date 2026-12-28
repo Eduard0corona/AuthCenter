@@ -75,6 +75,26 @@ az webapp config set -g <resource-group> -n <app-name> `
    anterior no conoce el panel de empresas, lo trata como una aplicación abierta al registro: apágalo
    con `UPDATE ApplicationSystems SET IsActive = 0 WHERE Code = 'AUTHCENTER_ORGANIZATIONS';` y vuelve a
    ponerlo en `1` al desplegar otra vez (`OWNER-ACTIONS.md`, OPS-19).
+
+   Si el código anterior no distingue las aplicaciones de las empresas, las trata como internas: en las
+   abiertas, registrarse da acceso sin aceptar nada y sin límite de personas, y `/api/auth/login` da tokens.
+   **Antes** de volver a él, guarda la lista de las que están encendidas y apágalas. Nadie podrá entrar en
+   ellas mientras tanto, y sus sesiones dejan de renovarse:
+
+   ```sql
+   SELECT Id, Code, Name, OrganizationId FROM ApplicationSystems
+   WHERE OrganizationId IS NOT NULL AND IsActive = 1; -- guarda el resultado en el incidente
+   UPDATE ApplicationSystems SET IsActive = 0 WHERE OrganizationId IS NOT NULL AND IsActive = 1;
+   ```
+
+   Cuando la versión nueva esté otra vez en todas las instancias, enciende sólo las de esa lista: las demás
+   las había apagado su empresa. Las de una empresa suspendida o cerrada mientras tanto siguen apagadas:
+
+   ```sql
+   UPDATE ApplicationSystems SET IsActive = 1
+   WHERE Id IN ('<Id de la lista>', '<Id de la lista>')
+     AND OrganizationId IN (SELECT Id FROM Organizations WHERE Status = 0);
+   ```
 4. Mientras conviven dos versiones, una instancia anterior a las aplicaciones de empresas puede enviar los
    avisos de cierre que hablan de una persona, y no de una sesión, con un `sid` lleno de ceros. Esos
    avisos no cierran nada y no se repiten. AuthCenter ya retiró los permisos de renovar, así que la

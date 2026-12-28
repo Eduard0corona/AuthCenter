@@ -46,16 +46,19 @@ public sealed class OrganizationApplicationsController(IOrganizationApplicationS
             : OrganizationResponses.Failure(result.ErrorCode, result.Message);
     }
 
+    [EnableRateLimiting(RateLimitingExtensions.OrganizationApplicationChange)]
     [HttpPut("{applicationId:guid}")]
     [OrganizationAccess(OrganizationAccessLevel.Administrator)]
     public async Task<IActionResult> Update(Guid applicationId, [FromBody] UpdateOrganizationApplicationRequest request, CancellationToken ct) =>
         Answer(await applications.UpdateAsync(HttpContext.GetOrganizationAccess(), applicationId, request, ct));
 
+    [EnableRateLimiting(RateLimitingExtensions.OrganizationApplicationChange)]
     [HttpPut("{applicationId:guid}/connection")]
     [OrganizationAccess(OrganizationAccessLevel.Administrator)]
     public async Task<IActionResult> UpdateConnection(Guid applicationId, [FromBody] UpdateApplicationConnectionRequest request, CancellationToken ct) =>
         Answer(await applications.UpdateConnectionAsync(HttpContext.GetOrganizationAccess(), applicationId, request, ct));
 
+    [EnableRateLimiting(RateLimitingExtensions.OrganizationApplicationChange)]
     [HttpPost("{applicationId:guid}/rotate-secret")]
     [OrganizationAccess(OrganizationAccessLevel.Administrator)]
     public async Task<IActionResult> RotateSecret(Guid applicationId, CancellationToken ct)
@@ -66,11 +69,13 @@ public sealed class OrganizationApplicationsController(IOrganizationApplicationS
             : OrganizationResponses.ReauthenticationRequired(RotateSecretPurpose);
     }
 
+    [EnableRateLimiting(RateLimitingExtensions.OrganizationApplicationChange)]
     [HttpPost("{applicationId:guid}/activate")]
     [OrganizationAccess(OrganizationAccessLevel.Administrator)]
     public async Task<IActionResult> Activate(Guid applicationId, CancellationToken ct) =>
         Answer(await applications.SetActiveAsync(HttpContext.GetOrganizationAccess(), applicationId, active: true, ct));
 
+    [EnableRateLimiting(RateLimitingExtensions.OrganizationApplicationChange)]
     [HttpPost("{applicationId:guid}/deactivate")]
     [OrganizationAccess(OrganizationAccessLevel.Administrator)]
     public async Task<IActionResult> Deactivate(Guid applicationId, CancellationToken ct)

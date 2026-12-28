@@ -232,6 +232,29 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
         await AssertRefusedAsync(await CreateAsync(panel, "Tienda"), HttpStatusCode.TooManyRequests, "RATE_LIMIT_EXCEEDED");
     }
 
+    [Fact]
+    public async Task Changes_AreLimitedPerPerson_WhateverTheChange()
+    {
+        using var limited = Factory.WithWebHostBuilder(builder => builder.UseSetting("RateLimiting:Enabled", "true"));
+        using var busy = await PanelClientAsync(limited, await CreatePersonAsync(limited));
+        using var colleague = await PanelClientAsync(limited, await CreatePersonAsync(limited));
+        var application = $"/api/organizations/{Guid.NewGuid()}/applications/{Guid.NewGuid()}";
+        (HttpMethod Method, string Path)[] changes =
+            [(HttpMethod.Put, ""), (HttpMethod.Put, "/connection"), (HttpMethod.Post, "/rotate-secret"), (HttpMethod.Post, "/activate"), (HttpMethod.Post, "/deactivate")];
+
+        for (var attempt = 0; attempt < 60; attempt++)
+            await AssertRefusedAsync(await ChangeAsync(busy, changes[attempt % changes.Length]), HttpStatusCode.NotFound, "ORGANIZATION_NOT_FOUND");
+
+        foreach (var change in changes)
+            await AssertRefusedAsync(await ChangeAsync(busy, change), HttpStatusCode.TooManyRequests, "RATE_LIMIT_EXCEEDED");
+        // Reading goes on, and so does whoever shares their address.
+        await AssertRefusedAsync(await busy.GetAsync(application), HttpStatusCode.NotFound, "ORGANIZATION_NOT_FOUND");
+        await AssertRefusedAsync(await ChangeAsync(colleague, changes[0]), HttpStatusCode.NotFound, "ORGANIZATION_NOT_FOUND");
+
+        Task<HttpResponseMessage> ChangeAsync(HttpClient client, (HttpMethod Method, string Path) change) =>
+            client.SendAsync(new HttpRequestMessage(change.Method, application + change.Path) { Content = JsonContent.Create(new { }) });
+    }
+
     // --- Name and who enters -------------------------------------------------------------------
 
     [Fact]

@@ -14,7 +14,10 @@ public enum RateLimitDimension
     Client,
 
     /// <summary>The caller's IP address, only when the request names no OAuth client.</summary>
-    AnonymousIp
+    AnonymousIp,
+
+    /// <summary>Whoever is signed in. Without a session the rule does not count: the endpoint refuses the request.</summary>
+    Person
 }
 
 public readonly record struct RateLimitRule(RateLimitDimension Dimension, int PermitLimit, TimeSpan Window);
@@ -41,7 +44,7 @@ public sealed class RateLimitRules
                     !int.TryParse(rule["PermitLimit"], out var permits) || permits < 1 ||
                     !int.TryParse(rule["WindowSeconds"], out var seconds) || seconds < 1)
                 {
-                    throw new InvalidOperationException($"RateLimiting:Rules:{policy.Key} needs Dimension (Ip, Account, Client, AnonymousIp), PermitLimit and WindowSeconds.");
+                    throw new InvalidOperationException($"RateLimiting:Rules:{policy.Key} needs Dimension (Ip, Account, Client, AnonymousIp, Person), PermitLimit and WindowSeconds.");
                 }
                 return new RateLimitRule(dimension, permits, TimeSpan.FromSeconds(seconds));
             }).ToList();

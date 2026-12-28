@@ -140,7 +140,8 @@ function SecretSection({ application, rotateSecret }: SecretSectionProps) {
       const value = await rotateSecret(proofToken);
       if (value) showSecret({ applicationId: application.id, value });
     } catch (error) {
-      if (!mayHaveBeenCreated(error)) throw error;
+      // Past the limit of requests nothing was changed.
+      if (!mayHaveBeenCreated(error) || (error instanceof ApiError && error.status === 429)) throw error;
       setUnanswered(true);
     } finally {
       setRotating(false);

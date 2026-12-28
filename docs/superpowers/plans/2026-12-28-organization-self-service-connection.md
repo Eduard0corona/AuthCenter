@@ -396,4 +396,10 @@ dotnet ef migrations has-pending-model-changes --project src/AuthCenter.Infrastr
 ## Para las entregas siguientes
 
 - **3:** `ExternalApplications.IsInTesting` pasa a leer la etapa; el límite, el aviso y las direcciones admitidas dependen de ella.
-- **4:** iniciar sesión hacia una aplicación externa registra `LOGIN_SUCCESS` con su código **antes** de que la persona acepte: la actividad que ve la empresa debe empezar en `APPLICATION_JOINED`. Quitar un acceso retira también los roles y usa la revocación de un solo cliente de la Task 5. Las listas paginadas necesitan su propia comprobación en la prueba de aislamiento.
+- **4:** iniciar sesión hacia una aplicación externa registra `LOGIN_SUCCESS` con su código **antes** de que la persona acepte: la actividad que ve la empresa debe empezar en `APPLICATION_JOINED`. Quitar un acceso retira también los roles y usa la revocación de un solo cliente de la Task 5. Las listas paginadas necesitan su propia comprobación en la prueba de aislamiento. También llevan el código de la aplicación antes de que la persona acepte `USER_REGISTERED`, `LOGIN_FAILED`, `OAUTH_ACCESS_DENIED`, `OAUTH_CONSENT_DENIED`, `REGISTRATION_ATTEMPT_EXISTING_ACCOUNT` y `MAGIC_LINK_NOOP`: la actividad necesita una lista cerrada de eventos por persona. `prompt=none` responde `access_denied` o `consent_required` según si la persona puede entrar: cuando la empresa elija los dominios de correo admitidos, los dos casos deben responder lo mismo. Retirar a una persona toma el bloqueo de personas (`OrganizationLock`). Al salirse de una aplicación sólo con invitación hay que avisar de que hará falta otra invitación para volver.
+- **5, antes de encender el autoservicio:**
+  - `/oauth/logout` y los errores de `/oauth/authorize` envían el navegador, sin ninguna página, a cualquier dirección que registre una empresa: hace falta una página que nombre el destino, para las aplicaciones en pruebas sin un ID token válido.
+  - Un máximo de aplicaciones por empresa que cuente también las apagadas.
+  - Los rangos de direcciones que `IsPublic` todavía acepta: `::ffff:0:0:0/96`, `100::/64`, `2001:20::/28` y `5f00::/16`.
+  - Los nombres con letras que se parecen a otras.
+  - Qué hacer cuando una sesión abierta con contraseña entra en aplicaciones internas que no permiten contraseñas.
