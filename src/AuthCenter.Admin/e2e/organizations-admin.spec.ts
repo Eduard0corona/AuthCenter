@@ -605,21 +605,23 @@ test("nothing external can be changed while it is not known whose it is", async 
 test("who cannot read applications still changes what hangs from the internal ones", async ({ page }) => {
   await openConsole(page, "/", without("AUTHCENTER_APPLICATIONS_READ"));
   const id = "55555555-5555-4555-8555-555555555555";
-  let refused = 0;
-  await page.route((url) => url.pathname === "/api/applications", async (route) => { await json(route, refusal("FORBIDDEN"), 403); refused++; });
+  await page.route((url) => url.pathname === "/api/applications", (route) => json(route, refusal("FORBIDDEN"), 403));
   await page.route("**/api/event-hooks/event-types", (route) => json(route, [{ type: "USER_CREATED", category: "users" }]));
   await page.route(`**/api/event-hooks/${id}`, (route) => json(route, { id, applicationSystemId: applicationId, applicationName: "Tiendit", name: "Interno", url: "https://hooks.example.test", eventTypes: ["USER_CREATED"], isVerified: true, isActive: true, createdAt: "2026-12-20T10:00:00Z", verifiedAt: null, version: 1, previousSecretExpiresAt: null }));
   await page.goto(`/admin-v2/event-hooks/${id}`);
   await expect(page.getByRole("button", { name: "Guardar cambios" })).toBeEnabled();
   await expect(page.getByText(ownersUnknown)).toHaveCount(0);
   for (const path of ["/api/profile-schema", "/api/federation/providers", "/api/federation/routing-rules"]) await page.route((url) => url.pathname === path, (route) => json(route, []));
-  refused = 0;
+  // Only what this page asks for, not the previous one. What StrictMode cancels on mounting does not finish, and may not even leave.
+  let refused = 0;
+  page.on("requestfinished", (request) => {
+    if (new URL(request.url()).pathname === "/api/applications" && request.headers()["referer"]?.includes("/admin-v2/federation")) refused++;
+  });
   await page.goto(`/admin-v2/federation?applicationId=${applicationId}`);
   await expect(page.getByText("Sin routing rules")).toBeVisible();
   await expect(page.getByRole("link", { name: "Nuevo proveedor" })).toBeVisible();
-  // This page asks for the list all the same: twice on mounting (StrictMode), and the notice would come once
-  // the retry is refused too.
-  await expect.poll(() => refused).toBe(3);
+  // This page asks for the list all the same, and the notice would come once the retry is refused too.
+  await expect.poll(() => refused).toBe(2);
   await page.waitForTimeout(300);
   await expect(page.getByText(ownersUnknown)).toHaveCount(0);
 });

@@ -20,7 +20,8 @@ export async function call(request, method, url, { token, data, headers } = {}) 
   return { ok: response.ok(), status: response.status(), body, data: body?.data ?? body };
 }
 
-async function required(request, method, url, options) {
+/** The same for a step that the test needs: a refusal ends it there, saying which. */
+export async function required(request, method, url, options) {
   const result = await call(request, method, url, options);
   if (!result.ok) throw new Error(`${method} ${url} returned ${result.status}: ${JSON.stringify(result.body)}`);
   return result.data;
@@ -252,7 +253,7 @@ export async function signUp(page, { email, password, fullName }) {
   await fillCredentials(page, { email, password });
 }
 
-/** Signs another user in from a second tab of the same browser: the page keeps what it had loaded. */
+/** Signs another user in from a second tab of the same browser: the page, which has to be ready, keeps what it had loaded. */
 export async function signInInSecondTab(page, { email, password }, applicationCode) {
   const csrf = (await page.context().cookies()).find(cookie => cookie.name === "__Host-AuthCenter.Csrf");
   const session = await required(page.request, "POST", "/ui-api/session/login", {
@@ -260,6 +261,15 @@ export async function signInInSecondTab(page, { email, password }, applicationCo
     headers: csrf ? { "X-AuthCenter-CSRF": csrf.value } : {}
   });
   expect(session.user.email).toBe(email);
+}
+
+/**
+ * Signs out from a second tab of the same browser. The page of the first one has to be ready: it reads
+ * the session as it opens, and each reading replaces the CSRF cookie that this one has to match.
+ */
+export async function signOutInSecondTab(page) {
+  const { csrfToken } = await required(page.request, "GET", "/ui-api/session");
+  await required(page.request, "POST", "/ui-api/session/logout", { headers: { "X-AuthCenter-CSRF": csrfToken } });
 }
 
 export async function expectPortal(page, name = "Ana Prueba") {

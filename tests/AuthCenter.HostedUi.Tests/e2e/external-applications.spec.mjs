@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import {
   addVirtualAuthenticator, adminToken, authorizationRequest, authorizeUrl, baseURL, call, changeInConsole, createApplication, createClient, createExternalApplication, createPerson,
-  enterExternalApplication, exchangeForIdToken, expectPortal, fillCredentials, linkIn, logoutUrl, newEmail, newPassword, openInConsole, registerUser, signInWithPassword, statusOf, waitForMail
+  enterExternalApplication, exchangeForIdToken, expectPortal, fillCredentials, linkIn, logoutUrl, newEmail, newPassword, openInConsole, registerUser, required, signInWithPassword, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
 
 // Entering the application of an organization: the hosted login says whose it is and what it would
@@ -221,7 +221,7 @@ test("somebody leaves from the portal and is asked again", async ({ page, playwr
   const own = await createApplication(request, token);
   const client = await createClient(request, token, own.id, { autoConsent: false });
   const person = await createPerson(request, token);
-  await call(request, "POST", `/api/users/${person.id}/applications/${own.id}`, { token });
+  await required(request, "POST", `/api/users/${person.id}/applications/${own.id}`, { token });
   await signInWithPassword(page, person, authorizeUrl(client));
   await page.getByRole("button", { name: "Permitir" }).click();
   await answerOf(page, client);
@@ -382,7 +382,7 @@ test("an internal application that is turned off keeps its messages", async ({ p
   const own = await createApplication(request, token);
   const client = await createClient(request, token, own.id, { autoConsent: false });
   const person = await createPerson(request, token);
-  await call(request, "POST", `/api/users/${person.id}/applications/${own.id}`, { token });
+  await required(request, "POST", `/api/users/${person.id}/applications/${own.id}`, { token });
   // Their session is of another application, so it goes on without this one.
   await signInWithPassword(page, person, authorizeUrl(shop));
   await expect(title(page, shop.name)).toBeVisible();
@@ -391,7 +391,7 @@ test("an internal application that is turned off keeps its messages", async ({ p
   const signingIn = await (await browser.newContext()).newPage();
   await signingIn.goto(authorizeUrl(client));
 
-  await call(request, "PATCH", `/api/applications/${own.id}/deactivate`, { token });
+  await required(request, "PATCH", `/api/applications/${own.id}/deactivate`, { token });
 
   await page.getByRole("button", { name: "Permitir" }).click();
   await expect(statusOf(page)).toHaveText("Esta solicitud de inicio de sesión expiró o se abrió en otro navegador. Vuelve a la aplicación e inténtalo de nuevo.");
@@ -495,8 +495,8 @@ test("an answer that fails is said in Spanish and can be given again", async ({ 
 test("without a session there is only the way back to the application", async ({ page, request }) => {
   const idToken = await enterWithIdToken(page, request, await createPerson(request, token), shop);
   await page.goto(logoutUrl(shop, idToken));
-  const { data } = await call(page.request, "GET", "/ui-api/session");
-  await call(page.request, "POST", "/ui-api/session/logout", { headers: { "X-AuthCenter-CSRF": data.csrfToken } });
+  await expect(page.locator("#logout-description")).toHaveText(ABOUT_THE_REST);
+  await signOutInSecondTab(page);
 
   await page.reload();
 

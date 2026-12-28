@@ -2,8 +2,8 @@ import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import {
-  adminToken, baseURL, call, changeInConsole, createApplication, createOrganization, enrollSecondFactor, fillCredentials, linkIn, newEmail, newPassword,
-  openInConsole, registerUser, signUp, statusOf, waitForMail
+  adminToken, baseURL, changeInConsole, createApplication, createOrganization, enrollSecondFactor, fillCredentials, linkIn, newEmail, newPassword,
+  openInConsole, registerUser, required, signUp, statusOf, waitForMail
 } from "./support.mjs";
 
 // The organizations panel (/empresas) and its section of the console, against the real API: people
@@ -140,8 +140,8 @@ test("an offer to join that can no longer be accepted goes back to the start, an
   await expect(accept).toBeEnabled();
 
   const token = await adminToken(page.request);
-  const found = await call(page.request, "GET", `/api/users?search=${encodeURIComponent(person.email)}`, { token });
-  await call(page.request, "PATCH", `/api/users/${found.data.items[0].id}/deactivate`, { token });
+  const found = await required(page.request, "GET", `/api/users?search=${encodeURIComponent(person.email)}`, { token });
+  await required(page.request, "PATCH", `/api/users/${found.items[0].id}/deactivate`, { token });
   await accept.click();
   await expect(statusOf(page)).toContainText("Tu cuenta está inactiva.");
   await expect(page.getByRole("heading", { name: "Es tu primera vez aquí" })).toBeHidden();
