@@ -546,7 +546,9 @@ ID tokens carry `sid`, the real `auth_time`, `amr` (RFC 8176) and `acr`
 (`urn:authcenter:acr:1fa`, `urn:authcenter:acr:mfa`, `urn:authcenter:acr:phr`); user access tokens
 carry `auth_time`, `amr` and `acr` as well, so an API can require `mfa` in `amr`. `amr` is always a
 JSON array built from the recorded authentication (`["pwd"]`, `["pwd","otp","mfa"]`, `["fed"]`,
-`["pop","mfa"]`), is kept on refresh and token exchange, and no request parameter changes it. Re-authenticating
+`["pop","mfa"]`), is kept on refresh and token exchange, and no request parameter changes it. An
+organization's application never gets `amr`, and gets `acr` and `auth_time` only if it asked with
+`acr_values` and `max_age`. Re-authenticating
 with the same account keeps the session and its `sid`; signing in with another account ends the
 previous account's session.
 

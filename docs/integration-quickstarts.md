@@ -138,6 +138,10 @@ el BFF (`/auth/login?…`), el SDK TypeScript (`createSignInUrl`) y `/oauth/auth
 | `idp=<id del proveedor>` | Envía al usuario directamente al IdP de su organización. |
 | `domain_hint=empresa.com` | Descubre el IdP por dominio. |
 
+La aplicación de una empresa no sabe cómo ni cuándo entró la persona a AuthCenter: sus tokens nunca traen
+`amr`. Traen `acr` sólo si pidió `acr_values`, con la clase pedida que se cumplió, y `auth_time` sólo si
+pidió `max_age`.
+
 ## Logout
 
 - Logout de la aplicación: el BFF revoca su sesión (`POST /auth/logout`).

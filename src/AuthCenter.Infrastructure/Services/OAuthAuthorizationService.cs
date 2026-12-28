@@ -644,6 +644,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
 
         var rawCode = GenerateCode();
         var now = _dateTimeProvider.UtcNow;
+        var authentication = AuthenticationFor(client, session, existing);
         if (recordConsent)
             await UpsertConsentAsync(existing.UserId, client.Id, session.Scopes, now, ct);
         _db.OAuthAuthorizationCodes.Add(new OAuthAuthorizationCode
@@ -661,10 +662,10 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             ExpiresAt = now.AddMinutes(AuthorizationLifetimeMinutes),
             IsUsed = false,
             CreatedAt = now,
-            SessionId = existing.SessionId,
-            AuthenticatedAt = existing.AuthenticatedAt,
-            AuthenticationMethods = string.Join(' ', existing.Methods),
-            AssuranceLevel = (int)existing.Assurance
+            SessionId = authentication.SessionId,
+            AuthenticatedAt = authentication.AuthenticatedAt,
+            AuthenticationMethods = authentication.Methods.Count == 0 ? null : string.Join(' ', authentication.Methods),
+            AssuranceLevel = (int?)authentication.Assurance
         });
         AddAudit("OAUTH_AUTHORIZATION_GRANTED", existing.UserId, client, metadata: new { scopes = session.Scopes, sessionId = existing.SessionId });
         await _db.SaveChangesAsync(ct);
@@ -672,6 +673,20 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
 
         return SuccessResponse(session.RedirectUri, session.State, session.ResponseMode, rawCode);
     }
+
+    /// <summary>
+    /// What the code, and with it every token of its family, says of the sign-in. An organization does not
+    /// see how the person signs in to AuthCenter, nor when they last did: its application gets the class
+    /// of acr_values that was met, in its order of preference, and the time that max_age requires.
+    /// </summary>
+    private static TokenAuthentication AuthenticationFor(OAuthClient client, OAuthAuthorizationSession request, SsoSessionInfo session) =>
+        client.ApplicationSystem.OrganizationId is null
+            ? new TokenAuthentication(session.AuthenticatedAt, session.Methods, session.Assurance, session.SessionId)
+            : new TokenAuthentication(
+                request.MaxAge is null ? null : session.AuthenticatedAt,
+                [],
+                request.AcrValues.Select(AuthenticationContext.AssuranceFor).FirstOrDefault(level => level <= session.Assurance),
+                session.SessionId);
 
     /// <summary>
     /// Remembers that the client received tokens through this session, so ending the session can
@@ -1112,7 +1127,8 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
 
         // The application's published policy still decides after the grant, like a first-party
         // refresh: group membership and time windows are current. The refresh request comes from
-        // the client, so network conditions use the address of the user's sign-in session.
+        // the client, so network conditions use the address of the user's sign-in session. The assurance
+        // decides nothing here: an organization's grant only keeps the one its application may know.
         var sessionAddress = storedToken.SessionId is { } sessionId
             ? await _db.RefreshTokens.AsNoTracking().Where(token => token.Id == sessionId).Select(token => token.IpAddress).FirstOrDefaultAsync(ct)
             : null;
@@ -1419,16 +1435,19 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
 
     private static TokenAuthentication? SubjectAuthentication(ValidatedAccessToken subject)
     {
-        if (!long.TryParse(subject.Principal.FindFirst("auth_time")?.Value, out var authTime))
+        DateTime? authenticatedAt = long.TryParse(subject.Principal.FindFirst("auth_time")?.Value, out var authTime)
+            ? DateTimeOffset.FromUnixTimeSeconds(authTime).UtcDateTime
+            : null;
+        Guid? sessionId = Guid.TryParse(subject.SessionId, out var session) ? session : null;
+        if (authenticatedAt is null && sessionId is null)
             return null;
-        var assurance = AuthenticationContext.AssuranceFor(subject.Principal.FindFirst("acr")?.Value ?? string.Empty) ?? AuthenticationAssuranceLevel.Password;
         // The subject token was signed by AuthCenter and validated, so its amr is the server's own
         // record of the user's authentication and carries over to the delegated token.
         return new TokenAuthentication(
-            DateTimeOffset.FromUnixTimeSeconds(authTime).UtcDateTime,
+            authenticatedAt,
             subject.Principal.FindAll("amr").Select(claim => claim.Value).Distinct(StringComparer.Ordinal).ToArray(),
-            assurance,
-            Guid.TryParse(subject.SessionId, out var sessionId) ? sessionId : null);
+            AuthenticationContext.AssuranceFor(subject.Principal.FindFirst("acr")?.Value ?? string.Empty),
+            sessionId);
     }
 
     public async Task<OperationResult> RevokeTokenAsync(OAuthRevocationRequest request, CancellationToken ct = default)
@@ -1608,15 +1627,9 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
     }
 
     private static TokenAuthentication? ToTokenAuthentication(DateTime? authenticatedAt, string? methods, int? assurance, Guid? sessionId) =>
-        authenticatedAt is { } at
-            ? new TokenAuthentication(
-                at,
-                AuthenticationContext.ParseMethods(methods),
-                assurance is { } level && Enum.IsDefined(typeof(AuthenticationAssuranceLevel), level)
-                    ? (AuthenticationAssuranceLevel)level
-                    : AuthenticationAssuranceLevel.Password,
-                sessionId)
-            : null;
+        authenticatedAt is null && sessionId is null
+            ? null
+            : new TokenAuthentication(authenticatedAt, AuthenticationContext.ParseMethods(methods), (AuthenticationAssuranceLevel?)assurance, sessionId);
 
     private static OAuthAuthorizationSession? DeserializeSession(string? value)
     {

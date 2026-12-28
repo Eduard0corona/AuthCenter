@@ -202,7 +202,8 @@ Client -> GET /oauth/authorize
    access token carries auth_time, amr and acr too (RFC 9068), so an API can require "mfa" itself.
    amr is always a JSON array (`["pwd"]`, `["pwd","otp","mfa"]`, `["fed"]`, `["pop","mfa"]`...)
    taken from the authentication recorded on the session when the code was issued; request
-   parameters (amr, claims, ...) never change it.
+   parameters (amr, claims, ...) never change it. An organization's application is told less: see
+   the applications of an organization below.
 9. `offline_access` creates a rotating refresh-token family with a fixed absolute expiration.
    Reuse of an old member revokes the entire family. Every refresh checks application access and
    the published access policy again (network conditions use the address of the sign-in session),
@@ -251,6 +252,11 @@ POST /oauth/authorize/complete  { interactionId, consent, personId }
    available and names neither it nor the reason, also with `prompt=none`. Anything else gets
    `400 INVALID_CLIENT`, as for a client that does not exist. An application of AuthCenter's own that is
    off answers the 400 to browsers too.
+
+7. Its tokens carry `sid`, but neither how the person signed in to AuthCenter nor when. `amr` is never sent.
+   `acr` only comes if the request had `acr_values`, with the first class of that list that the session
+   meets, even if it meets a higher one. `auth_time` only comes if the request had `max_age`. A refreshed
+   access token says the same as the first one.
 
 ## APIs, token exchange and introspection
 

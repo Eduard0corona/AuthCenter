@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Json;
@@ -41,14 +42,14 @@ internal static class ExternalApplicationSteps
         (await AuthorizeWithVerifierAsync(browser, app, scope, prompt, acr)).Location;
 
     public static async Task<(string Location, string Verifier)> AuthorizeWithVerifierAsync(
-        HttpClient browser, ExternalApp app, string scope = "openid profile email", string? prompt = null, string? acr = null)
+        HttpClient browser, ExternalApp app, string scope = "openid profile email", string? prompt = null, string? acr = null, int? maxAge = null)
     {
         var verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var answer = await browser.GetAsync(QueryHelpers.AddQueryString("/oauth/authorize", new Dictionary<string, string?>
         {
             ["response_type"] = "code", ["client_id"] = app.ClientId, ["redirect_uri"] = RedirectUri, ["scope"] = scope, ["state"] = "state", ["nonce"] = "nonce",
             ["code_challenge"] = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))), ["code_challenge_method"] = "S256",
-            ["prompt"] = prompt, ["acr_values"] = acr
+            ["prompt"] = prompt, ["acr_values"] = acr, ["max_age"] = maxAge?.ToString(CultureInfo.InvariantCulture)
         }));
         Assert.Equal(HttpStatusCode.Redirect, answer.StatusCode);
         return (answer.Headers.Location!.OriginalString, verifier);
