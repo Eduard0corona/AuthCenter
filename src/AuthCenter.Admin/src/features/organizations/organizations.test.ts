@@ -32,10 +32,12 @@ describe("what can be done with an organization", () => {
     expect(organizationStatus("Closed")).toEqual({ label: "Cerrada", tone: "inactive" });
     expect(organizationStatus("Other" as OrganizationStatus)).toEqual({ label: "Other", tone: "inactive" });
 
-    expect(domainState("Pending")).toEqual({ label: "Sin comprobar", tone: "inactive" });
-    expect(domainState("Verified")).toEqual({ label: "Comprobado", tone: "active" });
-    expect(domainState("Lost")).toEqual({ label: "Ya no está comprobado", tone: "warning" });
-    expect(domainState("Other" as OrganizationDomainState)).toEqual({ label: "Other", tone: "inactive" });
+    const stateOf = (state: OrganizationDomainState, losesOn: string | null = null) => domainState({ state, losesOn });
+    expect(stateOf("Pending")).toEqual({ label: "Sin comprobar", tone: "inactive" });
+    expect(stateOf("Verified")).toEqual({ label: "Comprobado", tone: "active" });
+    expect(stateOf("Verified", "2027-01-18T12:00:00Z")).toEqual({ label: "Por revisar", tone: "warning" });
+    expect(stateOf("Lost")).toEqual({ label: "Ya no está comprobado", tone: "warning" });
+    expect(stateOf("Other" as OrganizationDomainState)).toEqual({ label: "Other", tone: "inactive" });
   });
 });
 

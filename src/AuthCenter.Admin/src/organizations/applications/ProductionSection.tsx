@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { OrganizationApplication } from "../../api/types";
-import { domainsToRecover } from "../domains/domains";
+import { unproven } from "../domains/domains";
 import { useDomainList } from "../domains/useDomains";
 import { IdentityDialog } from "../IdentityDialog";
 import { useOrganization } from "../useOrganization";
@@ -93,17 +93,25 @@ export function ProductionSection({ application, unsavedAddresses }: ProductionS
 
 const names = new Intl.ListFormat("es", { type: "conjunction" });
 
-/** Above an application in production that has addresses in a domain that was lost. */
-export function LostDomainNotice({ application }: { application: OrganizationApplication }) {
+/** Above an application in production that has addresses out of the proven domains. */
+export function UnprovenNotice({ application }: { application: OrganizationApplication }) {
   const { organization, canManage } = useOrganization();
   const list = useDomainList();
-  // Without the list, the hosts of its addresses are told instead.
+  // Without the list, nobody can say that a domain was lost.
   if (list.isPending) return null;
-  const lost = domainsToRecover(application.productionProblems, list.data?.domains ?? []);
+  const { lost, uncovered } = unproven(application.productionProblems, list.data?.domains ?? []);
   const [several, them] = lost.length > 1 ? [`Los dominios ${names.format(lost)} dejaron de estar comprobados.`, "esos dominios"] : [`El dominio ${lost[0]} dejó de estar comprobado.`, "ese dominio"];
   return (
     <div className="alert alert--warning save-error panel-closed">
-      <p><strong>{several}</strong> La aplicación sigue igual que antes, pero no puedes añadirle direcciones de {them}.</p>
+      <div className="panel-unproven">
+        {lost.length ? <p><strong>{several}</strong> La aplicación sigue igual que antes, pero no puedes añadirle direcciones de {them}.</p> : null}
+        {uncovered.length ? (
+          <div>
+            <p>{uncovered.length > 1 ? "Estas direcciones no están en un dominio comprobado: quítalas o comprueba sus dominios." : "Esta dirección no está en un dominio comprobado: quítala o comprueba su dominio."}</p>
+            <ul className="panel-missing">{uncovered.map((address) => <li key={address}><code>{address}</code></li>)}</ul>
+          </div>
+        ) : null}
+      </div>
       {canManage ? <Link className="button button--small button--secondary" to={`/${organization.id}/dominios`}>Ir a Dominios</Link> : null}
     </div>
   );

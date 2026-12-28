@@ -865,7 +865,7 @@ export interface OrganizationDomain {
   state: OrganizationDomainState;
   verifiedAt: string | null;
   lostAt: string | null;
-  /** How many reviews in a row did not find the record of a proven domain. */
+  /** How many reviews in a row did not find the record of a proven domain, or were not made while the organization was stopped for long. */
   failedChecks: number;
   nextCheckAt: string | null;
   /** When a proven domain with failed reviews stops being so if nothing changes. */
@@ -898,6 +898,6 @@ export interface OrganizationDetail extends OrganizationListItem {
   statusChangedAt: string | null;
   acceptedTermsVersion: string;
   members: OrganizationMember[];
-  domains: Pick<OrganizationDomain, "name" | "state" | "verifiedAt" | "lostAt">[];
+  domains: Pick<OrganizationDomain, "name" | "state" | "verifiedAt" | "lostAt" | "losesOn">[];
   applications: (Pick<OrganizationApplication, "id" | "name" | "isActive" | "productionAt"> & { code: string })[];
 }

@@ -10,14 +10,14 @@ import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 import { type Copied, Value } from "../Copyable";
 import { LoadError } from "../LoadError";
 import { useMembershipLoss, useOrganization } from "../useOrganization";
-import { deadline, describeDomainError, domainPreview, longDate, providerNames, provenText, readDomain, rightRecordName } from "./domains";
+import { describeDomainError, domainPreview, longDate, missedText, providerNames, provenText, readDomain, rightRecordName } from "./domains";
 import { type DomainChanges, useDomainChanges, useDomainList } from "./useDomains";
 
 /** The address of the public pages. */
 const CONTACT = "hola@eduardocorona.org";
 
-/** Whether its record has to be created or put back. */
-const isMissing = ({ state, failedChecks }: OrganizationDomain) => state !== "Verified" || failedChecks > 0;
+/** Whether its record has to be created or looked at. In a suspended organization no proven domain is being lost. */
+const isMissing = ({ state, losesOn }: OrganizationDomain) => state !== "Verified" || losesOn !== null;
 
 /** The domain that the form brought, which may have been there. */
 interface Arrival { id: string; already: boolean }
@@ -246,9 +246,7 @@ function StateBadge({ domain }: { domain: OrganizationDomain }) {
 function Situation({ domain }: { domain: OrganizationDomain }) {
   if (domain.state === "Lost")
     return <p className="alert alert--warning panel-notice">Dejó de estar comprobado el {longDate(domain.lostAt!)}. Tus aplicaciones siguen funcionando, pero no puedes añadirles direcciones de este dominio.</p>;
-  if (domain.state === "Pending" || !isMissing(domain)) return null;
-  const until = deadline(domain);
-  return <p className="alert alert--warning panel-notice">No encontramos el registro en la última revisión.{until ? ` Vuelve a ponerlo ${until} o dejará de estar comprobado.` : ""}</p>;
+  return domain.losesOn ? <p className="alert alert--warning panel-notice">{missedText(domain.losesOn)}</p> : null;
 }
 
 interface StepsProps {

@@ -484,7 +484,7 @@ test("warns of a domain that is being lost, and of a lost one", async ({ page })
     verified("acme.com", { failedChecks: 1, losesOn: "2027-01-18T12:00:00Z" }), verified("bien.mx"), lost("otra.mx")
   ]));
   const acme = card(page, "acme.com");
-  await expect(acme).toContainText("No encontramos el registro en la última revisión. Vuelve a ponerlo antes del 18 de enero de 2027 o dejará de estar comprobado.");
+  await expect(acme).toContainText("En la última revisión no pudimos ver el registro. Revisa que siga puesto y que el DNS del dominio conteste antes del 18 de enero de 2027, o dejará de estar comprobado.");
   const other = card(page, "otra.mx");
   await expect(other).toContainText("Dejó de estar comprobado el 20 de diciembre de 2026. Tus aplicaciones siguen funcionando, pero no puedes añadirles direcciones de este dominio.");
   // Neither says that all is well.
@@ -503,7 +503,7 @@ test("warns of a domain that is being lost, and of a lost one", async ({ page })
     api.published.add(name);
     await checkButton(page, name).click();
     await expect(checkButton(page, name)).toHaveCount(0);
-    await expect(place).not.toContainText(/última revisión|Dejó de estar/);
+    await expect(place).not.toContainText(/revisión|Dejó de estar/);
   }
   await expect(acme.getByRole("status")).toContainText("acme.com sigue comprobado.");
   await expect(other.getByRole("status")).toContainText("otra.mx vuelve a estar comprobado. Tus aplicaciones no dejaron de funcionar");
@@ -564,16 +564,18 @@ test("a reader sees the domains without controls", async ({ page }) => {
 });
 
 test("a suspended organization cannot change its domains", async ({ page }) => {
-  const api = await open(page, new DomainsApi([domain("acme.com"), verified("otra.mx", { failedChecks: 2 })]));
-  await expect(checkButton(page, "acme.com")).toBeVisible();
+  const api = await open(page, new DomainsApi([domain("acme.com"), verified("otra.mx", { failedChecks: 2, losesOn: "2026-12-20T10:00:00Z" })]));
+  await expect(card(page, "otra.mx")).toContainText("La próxima revisión puede ser hoy mismo. Revisa que el registro siga puesto y que el DNS del dominio conteste, o dejará de estar comprobado.");
   // Suspended while the page was open.
   api.status = "Suspended";
+  api.domains[1]!.losesOn = null;
   await checkButton(page, "acme.com").click();
   await expect(page.getByRole("alert")).toHaveText("No se hizo el cambio: la empresa está suspendida.");
   await expect(page.getByText("Impago")).toBeVisible();
   await expect(page.getByRole("button", { name: /Añadir|Comprobar|Quitar/ })).toHaveCount(0);
-  await expect(card(page, "otra.mx")).toContainText("No encontramos el registro en la última revisión.");
-  await expect(card(page, "otra.mx")).not.toContainText("antes del");
+  // Nobody looks for its record meanwhile: how many times it was missing means nothing once it is active again.
+  await expect(card(page, "otra.mx").locator(".status-badge")).toHaveText("Comprobado");
+  await expect(card(page, "otra.mx")).not.toContainText("revisión");
   await expect(page.locator("main")).not.toContainText("máximo");
   await expectAccessible(page);
   await page.goto(`/empresas/${acmeId}${shopPath}`);
@@ -811,9 +813,33 @@ test("says which domain an application in production lost", async ({ page }) => 
   await expect(heading(page, "Tienda web")).toBeVisible();
   await expect(notice).toHaveCount(0);
 
-  // Without the list of domains, by the host of its addresses.
+  // Without the list of domains nobody can say that one was lost.
   Object.assign(api.domains[0]!, { state: "Lost" });
   await page.route((url) => url.pathname.endsWith("/domains"), (route) => json(route, refusal("INTERNAL_ERROR"), 500));
   await page.reload();
-  await expect(page.getByText("El dominio tienda.acme.com dejó de estar comprobado.")).toBeVisible();
+  await expect(page.getByText("Esta dirección no está en un dominio comprobado: quítala o comprueba su dominio.")).toBeVisible();
+  await expect(notice).toHaveCount(0);
+});
+
+test("names the addresses of an application in production that never were in a proven domain", async ({ page }) => {
+  // An earlier version of AuthCenter, which knew nothing of domains, let them in.
+  const long = `https://${"sucursal-de-regalos-y-papeleria-del-centro.".repeat(4)}ejemplo.mx/entrar`;
+  const api = await open(page, new DomainsApi([lost("acme.com"), domain("nueva.mx")], shop({
+    productionAt: "2026-12-21T10:00:00Z", redirectUris: ["https://tienda.acme.com/entrar", "http://localhost:5000/entrar"], postLogoutRedirectUris: []
+  })), shopPath);
+  const notice = page.locator(".alert--warning");
+  await expect(notice).toContainText("El dominio acme.com dejó de estar comprobado.");
+  await expect(notice).toContainText("Esta dirección no está en un dominio comprobado: quítala o comprueba su dominio.");
+  await expect(notice.getByRole("listitem")).toHaveText(["http://localhost:5000/entrar"]);
+  await expect(notice).not.toContainText("El dominio localhost");
+  await expectAccessible(page);
+
+  api.domains = [domain("nueva.mx")];
+  api.application.redirectUris = ["http://localhost:5000/entrar", "https://nueva.mx/entrar", long];
+  await page.reload();
+  await expect(notice).toContainText("Estas direcciones no están en un dominio comprobado: quítalas o comprueba sus dominios.");
+  await expect(notice.getByRole("listitem")).toHaveText(["http://localhost:5000/entrar", "https://nueva.mx/entrar", long]);
+  await expect(notice).not.toContainText("dejó de estar");
+  await expect(notice.getByRole("link", { name: "Ir a Dominios" })).toBeVisible();
+  await expectAccessible(page);
 });

@@ -5,6 +5,11 @@ export function formatDate(value: string | null): string {
   return new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
+/** Without the time, of what is only known by the day. */
+export function formatDay(value: string): string {
+  return new Intl.DateTimeFormat("es-MX", { dateStyle: "medium" }).format(new Date(value));
+}
+
 export function buildQuery(values: Record<string, string | number | boolean | null | undefined>): string {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(values)) {

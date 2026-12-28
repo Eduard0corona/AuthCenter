@@ -108,19 +108,28 @@ export function longDate(value: string | Date): string {
   return new Intl.DateTimeFormat("es-MX", { dateStyle: "long" }).format(new Date(value));
 }
 
-/** Until when the record can be put back, after «Vuelve a ponerlo»; null when the server gives no day. */
-export function deadline({ losesOn }: OrganizationDomain, now = new Date()): string | null {
-  if (!losesOn) return null;
-  return new Date(losesOn) <= now || longDate(losesOn) === longDate(now) ? "hoy mismo" : `antes del ${longDate(losesOn)}`;
+/**
+ * Of a proven domain that will stop being so on that day. On the last one it does not speak of the last
+ * review: after a long suspension that was long ago, and it may have found the record.
+ */
+export function missedText(losesOn: string, now = new Date()): string {
+  return new Date(losesOn) <= now || longDate(losesOn) === longDate(now)
+    ? "La próxima revisión puede ser hoy mismo. Revisa que el registro siga puesto y que el DNS del dominio conteste, o dejará de estar comprobado."
+    : `En la última revisión no pudimos ver el registro. Revisa que siga puesto y que el DNS del dominio conteste antes del ${longDate(losesOn)}, o dejará de estar comprobado.`;
 }
 
-/** What has to be checked again for these addresses: the closest lost domain that covers each one, or its host when none is known. */
-export function domainsToRecover(problems: ApplicationAddressProblem[], domains: OrganizationDomain[]): string[] {
-  const lost = domains.filter(({ state }) => state === "Lost").map(({ name }) => name).sort((one, other) => other.length - one.length);
-  return [...new Set(problems.map(({ address }) => {
+/** Of these addresses: the closest lost domain that covers each one, which is to be checked again, and those that none covers. */
+export function unproven(problems: ApplicationAddressProblem[], domains: OrganizationDomain[]): { lost: string[]; uncovered: string[] } {
+  const names = domains.filter(({ state }) => state === "Lost").map(({ name }) => name).sort((one, other) => other.length - one.length);
+  const lost = new Set<string>();
+  const uncovered: string[] = [];
+  for (const { address } of problems) {
     const host = hostOf(address);
-    return lost.find((name) => host === name || host.endsWith(`.${name}`)) ?? host;
-  }))];
+    const covering = names.find((name) => host === name || host.endsWith(`.${name}`));
+    if (covering) lost.add(covering);
+    else uncovered.push(address);
+  }
+  return { lost: [...lost], uncovered };
 }
 
 const MESSAGES: Record<string, string> = {

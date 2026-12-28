@@ -9,7 +9,7 @@ import { HistoryLink } from "../../components/HistoryLink";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
 import { StatusBadge } from "../../components/StatusBadge";
-import { formatDate } from "../../utils/format";
+import { formatDate, formatDay } from "../../utils/format";
 import { OrganizationActionDialog } from "./OrganizationActionDialog";
 import { actionTexts, allowedActions, describeOrganizationError, domainState, organizationStatus, type OrganizationAction } from "./organizations";
 import { OrganizationStatusBadge } from "./OrganizationStatusBadge";
@@ -110,10 +110,13 @@ export default function OrganizationDetailPage() {
       <div className="data-table" tabIndex={0} role="region" aria-label="Dominios, desplazamiento horizontal"><table>
         <caption className="sr-only">Dominios</caption>
         <thead><tr><th scope="col">Dominio</th><th scope="col">Estado</th><th scope="col">Desde</th></tr></thead>
-        <tbody>{current.domains.map(({ name, state, verifiedAt, lostAt }) => <tr key={name}>
-          <td><strong className="cell-domain">{name}</strong></td>
-          <td><span className={`status-badge status-badge--${domainState(state).tone}`}>{domainState(state).label}</span></td>
-          <td>{formatDate(lostAt ?? verifiedAt)}</td>
+        <tbody>{current.domains.map((domain) => <tr key={domain.name}>
+          <td><strong className="cell-domain">{domain.name}</strong></td>
+          <td>
+            <span className={`status-badge status-badge--${domainState(domain).tone}`}>{domainState(domain).label}</span>
+            {domain.losesOn ? <span className="cell-detail">Dejará de estar comprobado el {formatDay(domain.losesOn)} si no vemos su registro</span> : null}
+          </td>
+          <td>{formatDate(domain.lostAt ?? domain.verifiedAt)}</td>
         </tr>)}</tbody>
       </table></div>
     </section> : null}

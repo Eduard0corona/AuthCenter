@@ -48,7 +48,8 @@
 .panel-sections .panel-close { display: grid; gap: .9rem 1.25rem; }
 .panel-sections .panel-form-title, .panel-sections .panel-close h2 { font-size: 1.05rem; }
 .alert + .panel-closed { margin-top: 1.25rem; }
-.panel-closed p { flex: 1 1 20rem; }
+.panel-closed p, .panel-unproven { flex: 1 1 20rem; }
+.panel-unproven { display: grid; gap: .75rem; }
 .panel-text { margin: .25rem 0 0; color: var(--slate-600); font-size: .88rem; }
 .panel-technical { color: var(--slate-500); font-weight: 500; }
 .panel-options { display: grid; gap: .6rem; }

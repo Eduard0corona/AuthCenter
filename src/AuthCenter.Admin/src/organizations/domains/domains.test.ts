@@ -1,6 +1,6 @@
 import { ApiError } from "../../api/client";
 import type { ApplicationAddressProblem, OrganizationDomain } from "../../api/types";
-import { deadline, describeDomainError, domainPreview, domainsToRecover, providerNames, provenText, readDomain, rightRecordName } from "./domains";
+import { describeDomainError, domainPreview, missedText, providerNames, provenText, readDomain, rightRecordName, unproven } from "./domains";
 
 function domain(name: string, changes: Partial<OrganizationDomain> = {}): OrganizationDomain {
   return {
@@ -90,40 +90,36 @@ describe("the name that has to be typed at the provider", () => {
   });
 });
 
-describe("the day a domain is lost", () => {
+describe("what is said of a domain that may be lost", () => {
   const now = new Date("2026-12-28T12:00:00Z");
 
-  it("is the one that the server gives, whatever the misses", () => {
-    for (const failedChecks of [1, 2])
-      expect(deadline(domain("acme.com", { state: "Verified", failedChecks, losesOn: "2027-01-04T12:00:00Z" }), now)).toBe("antes del 4 de enero de 2027");
+  it("is until when its record can be seen", () => {
+    expect(missedText("2027-01-04T12:00:00Z", now)).toBe("En la última revisión no pudimos ver el registro. Revisa que siga puesto y que el DNS del dominio conteste antes del 4 de enero de 2027, o dejará de estar comprobado.");
   });
 
-  it("is today when there is no day left", () => {
-    for (const losesOn of ["2026-12-28T12:30:00Z", "2026-12-20T12:00:00Z"]) expect(deadline(domain("acme.com", { losesOn }), now)).toBe("hoy mismo");
-  });
-
-  it("is not told when there is none", () => {
-    expect(deadline(domain("acme.com", { state: "Verified", failedChecks: 1 }), now)).toBeNull();
+  it("is that the next review may lose it, when there is no day left", () => {
+    // Also of an organization that came back from a long suspension: its last review, long ago, may have found it.
+    for (const losesOn of ["2026-12-28T12:30:00Z", "2026-12-20T12:00:00Z"])
+      expect(missedText(losesOn, now)).toBe("La próxima revisión puede ser hoy mismo. Revisa que el registro siga puesto y que el DNS del dominio conteste, o dejará de estar comprobado.");
   });
 });
 
-describe("the domains that an application in production misses", () => {
-  const missing = (...addresses: string[]): ApplicationAddressProblem[] => addresses.map((address) => ({ address, reason: "DomainNotVerified" }));
+describe("what an application in production has out of the proven domains", () => {
+  const problems = (...addresses: string[]): ApplicationAddressProblem[] => addresses.map((address) => ({ address, reason: "DomainNotVerified" }));
 
-  it("are the lost ones that cover its addresses, once each", () => {
+  it("is the lost domains that cover its addresses, once each", () => {
     const domains = [domain("acme.com", { state: "Lost" }), domain("tienda.acme.com", { state: "Lost" }), domain("otra.mx", { state: "Lost" }), domain("me.com", { state: "Lost" })];
-    expect(domainsToRecover(missing("https://tienda.acme.com/a", "https://tienda.acme.com/b", "https://www.acme.com", "https://Acme.com:8443/x"), domains)).toEqual(["tienda.acme.com", "acme.com"]);
+    expect(unproven(problems("https://tienda.acme.com/a", "https://tienda.acme.com/b", "https://www.acme.com", "https://Acme.com:8443/x"), domains)).toEqual({ lost: ["tienda.acme.com", "acme.com"], uncovered: [] });
   });
 
-  it("are never one that was not proven, though it is closer", () => {
-    const domains = [domain("acme.com", { state: "Lost" }), domain("tienda.acme.com")];
-    expect(domainsToRecover(missing("https://tienda.acme.com/a"), domains)).toEqual(["acme.com"]);
-    expect(domainsToRecover(missing("https://tienda.acme.com/a"), [domain("acme.com")])).toEqual(["tienda.acme.com"]);
+  it("is a lost one, though one that was not proven is closer", () => {
+    expect(unproven(problems("https://tienda.acme.com/a"), [domain("acme.com", { state: "Lost" }), domain("tienda.acme.com")])).toEqual({ lost: ["acme.com"], uncovered: [] });
   });
 
-  it("are told by the host of the address when the domain is not known", () => {
-    expect(domainsToRecover(missing("https://tienda.acme.com/a"), [])).toEqual(["tienda.acme.com"]);
-    expect(domainsToRecover(missing("https://falsoacme.com/a"), [domain("acme.com", { state: "Lost" })])).toEqual(["falsoacme.com"]);
+  it("is the addresses themselves when no lost domain covers them", () => {
+    const addresses = ["http://localhost:5000/entrar", "https://falsoacme.com/a", "https://nueva.mx/a"];
+    expect(unproven(problems(...addresses, "https://acme.com/a"), [domain("acme.com", { state: "Lost" }), domain("nueva.mx")])).toEqual({ lost: ["acme.com"], uncovered: addresses });
+    expect(unproven(problems(...addresses), [])).toEqual({ lost: [], uncovered: addresses });
   });
 });
 
