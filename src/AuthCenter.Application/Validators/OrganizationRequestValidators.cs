@@ -95,6 +95,11 @@ public sealed class UpdateApplicationConnectionRequestValidator : AbstractValida
     private static string ListRule(string values) => $"At most {MaxAddresses} {values}, without repeating any nor being too long together.";
 }
 
+public sealed class PromoteApplicationRequestValidator : AbstractValidator<PromoteApplicationRequest>
+{
+    public PromoteApplicationRequestValidator() => RuleFor(request => request.ConnectionVersion).NotNull();
+}
+
 public sealed class AddOrganizationDomainRequestValidator : AbstractValidator<AddOrganizationDomainRequest>
 {
     public AddOrganizationDomainRequestValidator()

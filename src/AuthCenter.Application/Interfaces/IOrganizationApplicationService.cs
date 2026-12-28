@@ -27,4 +27,11 @@ public interface IOrganizationApplicationService
     /// refused beyond the limit of active applications.
     /// </summary>
     Task<OperationResult<OrganizationApplicationDto>> SetActiveAsync(OrganizationAccess access, Guid applicationId, bool active, CancellationToken ct = default);
+
+    /// <summary>
+    /// Moves it from testing to production, for good, if every address uses HTTPS in a verified domain
+    /// of the organization; otherwise APPLICATION_NOT_READY says which do not. One already in
+    /// production stays as it is, whatever its connection.
+    /// </summary>
+    Task<OperationResult<OrganizationApplicationDto>> PromoteAsync(OrganizationAccess access, Guid applicationId, PromoteApplicationRequest request, CancellationToken ct = default);
 }

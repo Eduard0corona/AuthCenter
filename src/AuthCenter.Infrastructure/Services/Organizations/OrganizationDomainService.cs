@@ -106,6 +106,8 @@ public sealed class OrganizationDomainService(
         {
             if (await DomainsOf(access).SingleOrDefaultAsync(domain => domain.Id == domainId, ct) is not { } domain)
                 return Failure(NotFound.Code, NotFound.Message);
+            if (await ApplicationsThatNeedAsync(domain, ct) is { Count: > 0 } applications)
+                return Failure("DOMAIN_IN_USE", $"Applications in production need this domain: {string.Join(", ", applications)}.");
 
             db.OrganizationDomains.Remove(domain);
             Audit("ORGANIZATION_DOMAIN_REMOVED", access, domain, new { domain.Name, from = domain.State.ToString() });
@@ -130,6 +132,29 @@ public sealed class OrganizationDomainService(
         return db.OrganizationDomains.AnyAsync(domain =>
             domain.Organization.Status == OrganizationStatus.Suspended && domain.VerifiedAt != null &&
             (itAndThoseAbove.Contains(domain.Name) || domain.Name.EndsWith(below)), ct);
+    }
+
+    /// <summary>
+    /// The names of the applications in production with an address in this domain and in no other
+    /// verified one. Those that are off count, because they can be turned on; and so does a domain that
+    /// was lost, because it is the one to recover.
+    /// </summary>
+    private async Task<List<string>> ApplicationsThatNeedAsync(OrganizationDomain domain, CancellationToken ct)
+    {
+        // It never let anything into production.
+        if (domain.State == OrganizationDomainState.Pending)
+            return [];
+        var others = (await db.OrganizationDomains.AsNoTracking().Where(item => item.OrganizationId == domain.OrganizationId && item.Id != domain.Id).ToListAsync(ct))
+            .Where(item => item.State == OrganizationDomainState.Verified).Select(item => item.Name).ToList();
+        var clients = await db.OAuthClients.AsNoTracking().Include(client => client.ApplicationSystem).ThenInclude(application => application.BrandingSettings)
+            .Where(client => client.ApplicationSystem.OrganizationId == domain.OrganizationId)
+            .OrderBy(client => client.ApplicationSystem.Name)
+            .ToListAsync(ct);
+        return clients
+            .Where(client => !ExternalApplications.IsInTesting(client.ApplicationSystem) && ProductionRules.Addresses(client, client.ApplicationSystem.BrandingSettings)
+                .Any(address => ProductionRules.DomainOf(address, [domain.Name]) is not null && ProductionRules.DomainOf(address, others) is null))
+            .Select(client => client.ApplicationSystem.Name)
+            .ToList();
     }
 
     private void Audit(string action, OrganizationAccess access, OrganizationDomain domain, object metadata) =>

@@ -6,8 +6,8 @@ namespace AuthCenter.Api.Extensions;
 /// <summary>One status and one body per error code, whether the authorization or the operation refused the request.</summary>
 public static class OrganizationResponses
 {
-    public static ObjectResult Failure(string code, string message) =>
-        new(ApiResponse.Fail(code, message)) { StatusCode = StatusOf(code) };
+    public static ObjectResult Failure(string code, string message, IReadOnlyList<string>? details = null) =>
+        new(ApiResponse.Fail(code, message, details is { Count: > 0 } ? details : null)) { StatusCode = StatusOf(code) };
 
     public static ObjectResult ReauthenticationRequired(string purpose) =>
         Failure("REAUTHENTICATION_REQUIRED", $"A recent single-use reauthentication proof for {purpose} is required.");
@@ -20,7 +20,7 @@ public static class OrganizationResponses
         "ORGANIZATION_SUSPENDED" or "ORGANIZATION_LIMIT_REACHED" or "TERMS_CHANGED" or
             "LAST_ORGANIZATION_ADMINISTRATOR" or "CONCURRENCY_CONFLICT" or "ORGANIZATION_STATE_INVALID" or
             "USER_NOT_ELIGIBLE" or "USER_ALREADY_ADMINISTRATOR" or "PANEL_ACCESS_WITHDRAWN" or
-            "APPLICATION_LIMIT_REACHED" or "APPLICATION_WITHOUT_SECRET" or
+            "APPLICATION_LIMIT_REACHED" or "APPLICATION_WITHOUT_SECRET" or "APPLICATION_NOT_READY" or "APPLICATION_INACTIVE" or "DOMAIN_IN_USE" or
             "DOMAIN_ALREADY_ADDED" or "DOMAIN_LIMIT_REACHED" or "DOMAIN_RECORD_NOT_FOUND" or "DOMAIN_LOOKUP_FAILED" or "DOMAIN_UNAVAILABLE" => StatusCodes.Status409Conflict,
         _ => StatusCodes.Status400BadRequest
     };

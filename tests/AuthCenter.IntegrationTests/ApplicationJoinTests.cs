@@ -27,12 +27,15 @@ namespace AuthCenter.IntegrationTests;
 /// <summary>Two hosts over one database: organization self-service switched on in one and off in the other.</summary>
 public sealed class ApplicationJoinHosts : IDisposable
 {
+    public const string AdministratorEmail = "administrator@authcenter.test";
+
     public static readonly Dictionary<string, string?> SelfService = new()
     {
         ["Organizations:Enabled"] = "true",
         ["Organizations:TermsVersion"] = "2026-12",
         ["Organizations:TermsUrl"] = "https://authcenter.test/terms",
-        ["Organizations:DataProcessingUrl"] = "https://authcenter.test/data-processing"
+        ["Organizations:DataProcessingUrl"] = "https://authcenter.test/data-processing",
+        ["Organizations:AdministratorEmail"] = AdministratorEmail
     };
 
     public const string ClientAddress = "203.0.113.7";
@@ -613,7 +616,7 @@ public sealed class ApplicationJoinTests(ApplicationJoinHosts hosts) : IClassFix
     // --- Configuration and SQL Server ----------------------------------------------------------
 
     [Fact]
-    public void SelfServiceWithoutItsTerms_FailsStartup()
+    public void SelfServiceWithoutItsTermsOrItsAdministrator_FailsStartup()
     {
         using var root = new AuthCenterWebApplicationFactory();
         using var factory = root.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
@@ -622,6 +625,7 @@ public sealed class ApplicationJoinTests(ApplicationJoinHosts hosts) : IClassFix
         var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
 
         Assert.Contains("Organizations:TermsVersion", exception.ToString());
+        Assert.Contains("Organizations:AdministratorEmail", exception.ToString());
     }
 
     [RelationalFact]

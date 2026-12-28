@@ -42,11 +42,28 @@ public sealed class OrganizationApplicationDto : OrganizationApplicationSummaryD
     public int MaxPeopleInTesting { get; init; }
     public DateTime CreatedAt { get; init; }
 
+    /// <summary>When it went to production; null while it is in testing.</summary>
+    public DateTime? ProductionAt { get; init; }
+
+    /// <summary>
+    /// The addresses that production does not admit now: in testing, what is missing to go; in
+    /// production, those whose domain was lost, which keep working.
+    /// </summary>
+    public IReadOnlyList<ApplicationAddressProblemDto> ProductionProblems { get; init; } = [];
+
     /// <summary>Send it back when changing the name or who enters.</summary>
     public long Version { get; init; }
 
     /// <summary>Send it back when changing the connection. A new name and a new secret change it too.</summary>
     public long ConnectionVersion { get; init; }
+}
+
+public sealed class ApplicationAddressProblemDto
+{
+    public string Address { get; init; } = string.Empty;
+
+    /// <summary>NotHttps, or DomainNotVerified: it is in no verified domain of the organization.</summary>
+    public string Reason { get; init; } = string.Empty;
 }
 
 public sealed class CreatedOrganizationApplicationDto

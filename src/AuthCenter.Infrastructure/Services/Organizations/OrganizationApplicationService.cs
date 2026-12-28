@@ -13,6 +13,7 @@ using AuthCenter.Infrastructure.Persistence;
 using AuthCenter.Infrastructure.Settings;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace AuthCenter.Infrastructure.Services.Organizations;
@@ -22,9 +23,11 @@ public sealed class OrganizationApplicationService(
     OrganizationChanges changes,
     IRefreshTokenService refreshTokens,
     IMemoryCache cache,
+    IEmailService email,
     IDateTimeProvider clock,
     IOptions<OrganizationSettings> options,
-    IOptions<OidcSettings> oidc) : IOrganizationApplicationService
+    IOptions<OidcSettings> oidc,
+    ILogger<OrganizationApplicationService> logger) : IOrganizationApplicationService
 {
     private const string CodeCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
     private const string Web = "Web";
@@ -122,10 +125,26 @@ public sealed class OrganizationApplicationService(
                 return OperationResult<OrganizationApplicationDto>.Failure(VersionedUpdates.ConflictCode, "The connection changed after it was loaded.");
 
             // They are compared, character by character, with what browsers send.
-            client.RedirectUrisJson = JsonSerializer.Serialize(request.RedirectUris.Select(WebAddresses.WithAsciiHost));
-            client.PostLogoutRedirectUrisJson = JsonSerializer.Serialize(request.PostLogoutRedirectUris.Select(WebAddresses.WithAsciiHost));
-            client.AllowedCorsOriginsJson = JsonSerializer.Serialize(OAuthClientService.NormalizeOrigins(request.AllowedOrigins.Select(WebAddresses.WithAsciiHost)));
-            client.BackchannelLogoutUri = string.IsNullOrWhiteSpace(request.BackchannelLogoutUri) ? null : WebAddresses.WithAsciiHost(request.BackchannelLogoutUri);
+            var redirectUris = request.RedirectUris.Select(WebAddresses.WithAsciiHost).ToList();
+            var postLogoutRedirectUris = request.PostLogoutRedirectUris.Select(WebAddresses.WithAsciiHost).ToList();
+            var allowedOrigins = OAuthClientService.NormalizeOrigins(request.AllowedOrigins.Select(WebAddresses.WithAsciiHost));
+            var backchannelLogoutUri = string.IsNullOrWhiteSpace(request.BackchannelLogoutUri) ? null : WebAddresses.WithAsciiHost(request.BackchannelLogoutUri);
+            if (!ExternalApplications.IsInTesting(client.ApplicationSystem))
+            {
+                // Only what each list did not have: a domain that was lost cuts nothing that already works.
+                // An address of another list is new here, where it is allowed something else.
+                var added = redirectUris.Except(Values(client.RedirectUrisJson))
+                    .Concat(postLogoutRedirectUris.Except(Values(client.PostLogoutRedirectUrisJson)))
+                    .Concat(allowedOrigins.Except(Values(client.AllowedCorsOriginsJson)));
+                if (backchannelLogoutUri is not null && backchannelLogoutUri != client.BackchannelLogoutUri)
+                    added = added.Append(backchannelLogoutUri);
+                if (ProductionRules.Problems(added, await VerifiedDomainsAsync(access.OrganizationId, ct)) is { Count: > 0 } problems)
+                    return AddressesRefused("ADDRESS_NOT_IN_VERIFIED_DOMAIN", "The application is in production, which does not admit some of the new addresses.", problems);
+            }
+            client.RedirectUrisJson = JsonSerializer.Serialize(redirectUris);
+            client.PostLogoutRedirectUrisJson = JsonSerializer.Serialize(postLogoutRedirectUris);
+            client.AllowedCorsOriginsJson = JsonSerializer.Serialize(allowedOrigins);
+            client.BackchannelLogoutUri = backchannelLogoutUri;
             client.UpdatedAt = clock.UtcNow;
             Audit("ORGANIZATION_APPLICATION_CONNECTION_CHANGED", access, client, new
             {
@@ -172,6 +191,72 @@ public sealed class OrganizationApplicationService(
             return OperationResult<OrganizationApplicationDto>.Success(await ToDtoAsync(client, ct));
         }, ct);
 
+    private sealed record Promotion(DateTime At, string OrganizationName, string ApplicationName, IReadOnlyList<string> Domains);
+
+    public async Task<OperationResult<OrganizationApplicationDto>> PromoteAsync(
+        OrganizationAccess access, Guid applicationId, PromoteApplicationRequest request, CancellationToken ct = default)
+    {
+        Promotion? promotion = null;
+        var result = await ChangeApplicationAsync(access, applicationId, async client =>
+        {
+            var application = client.ApplicationSystem;
+            if (!ExternalApplications.IsInTesting(application))
+            {
+                // Already told, unless it was this request that did it and only the answer of its commit was lost.
+                if (promotion?.At != application.ProductionAt)
+                    promotion = null;
+                return OperationResult<OrganizationApplicationDto>.Success(await ToDtoAsync(client, ct));
+            }
+
+            promotion = null;
+            if (!application.IsActive)
+                return OperationResult<OrganizationApplicationDto>.Failure("APPLICATION_INACTIVE", "The application is off. Activate it first.");
+            if (client.Version != request.ConnectionVersion)
+                return OperationResult<OrganizationApplicationDto>.Failure(VersionedUpdates.ConflictCode, "The connection changed after it was loaded.");
+            var verified = await VerifiedDomainsAsync(access.OrganizationId, ct);
+            if (ProductionRules.Problems(client, application.BrandingSettings, verified) is { Count: > 0 } problems)
+                return AddressesRefused("APPLICATION_NOT_READY", "The application has addresses that production does not admit.", problems);
+
+            var domains = ProductionRules.Addresses(client, application.BrandingSettings)
+                .Select(address => ProductionRules.DomainOf(address, verified)!).Distinct().ToList();
+            var organization = await db.Organizations.Where(item => item.Id == access.OrganizationId).Select(item => item.Name).SingleAsync(ct);
+            promotion = new Promotion(clock.UtcNow, organization, application.Name, domains);
+            application.ProductionAt = promotion.At;
+            application.UpdatedAt = promotion.At;
+            Audit("ORGANIZATION_APPLICATION_PROMOTED", access, client, new { application.Name, domains });
+            await db.SaveChangesAsync(ct);
+            return OperationResult<OrganizationApplicationDto>.Success(await ToDtoAsync(client, ct));
+        }, ct);
+        if (result.IsSuccess && promotion is not null)
+            await NotifyAdministratorAsync(access.OrganizationId, applicationId, promotion);
+        return result;
+    }
+
+    /// <summary>The application is already in production: neither a failed email nor a caller that left undoes it or hides it.</summary>
+    private async Task NotifyAdministratorAsync(Guid organizationId, Guid applicationId, Promotion promotion)
+    {
+        // There may be none while self-service is off.
+        if (string.IsNullOrWhiteSpace(_settings.AdministratorEmail))
+            return;
+        try
+        {
+            await email.SendNotificationAsync(
+                _settings.AdministratorEmail,
+                "administrador de AuthCenter",
+                $"{promotion.ApplicationName} pasó a producción",
+                $"La empresa «{promotion.OrganizationName}» pasó a producción su aplicación «{promotion.ApplicationName}». " +
+                    $"{(promotion.Domains.Count == 1 ? "Dominio comprobado" : "Dominios comprobados")}: {string.Join(", ", promotion.Domains)}.",
+                $"{oidc.Value.NormalizedPublicOrigin}/admin-v2/organizations/{organizationId}",
+                "Ver la empresa",
+                EmailLanguage.Spanish,
+                CancellationToken.None);
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "Could not queue the email about application {ApplicationId}, which went to production.", applicationId);
+        }
+    }
+
     // --- Changes -------------------------------------------------------------------------------
 
     private async Task<OperationResult<T>> ChangeApplicationAsync<T>(
@@ -208,11 +293,19 @@ public sealed class OrganizationApplicationService(
     private OperationResult<T> LimitReached<T>() =>
         OperationResult<T>.Failure("APPLICATION_LIMIT_REACHED", $"An organization can have at most {_settings.MaxApplications} active applications.");
 
+    private static OperationResult<OrganizationApplicationDto> AddressesRefused(string code, string message, IEnumerable<AddressProblem> problems) =>
+        OperationResult<OrganizationApplicationDto>.Failure(code, message,
+            problems.Select(problem => $"'{problem.Address}' must use HTTPS in a verified domain of the organization.").ToList());
+
     // --- Data ----------------------------------------------------------------------------------
 
     /// <summary>The applications of the organization, each through its one client.</summary>
     private IQueryable<OAuthClient> ClientsOf(OrganizationAccess access) =>
         db.OAuthClients.Where(client => client.ApplicationSystem.OrganizationId == access.OrganizationId);
+
+    private async Task<List<string>> VerifiedDomainsAsync(Guid organizationId, CancellationToken ct) =>
+        (await db.OrganizationDomains.AsNoTracking().Where(domain => domain.OrganizationId == organizationId).ToListAsync(ct))
+        .Where(domain => domain.State == OrganizationDomainState.Verified).Select(domain => domain.Name).ToList();
 
     private static Task<OAuthClient?> FindAsync(IQueryable<OAuthClient> clients, Guid applicationId, CancellationToken ct) => clients
         .Include(client => client.ApplicationSystem).ThenInclude(application => application.RegistrationSettings)
@@ -271,6 +364,7 @@ public sealed class OrganizationApplicationService(
     private async Task<OrganizationApplicationDto> ToDtoAsync(OAuthClient client, CancellationToken ct)
     {
         var application = client.ApplicationSystem;
+        var problems = ProductionRules.Problems(client, application.BrandingSettings, await VerifiedDomainsAsync(application.OrganizationId!.Value, ct));
         return new OrganizationApplicationDto
         {
             Id = application.Id,
@@ -289,6 +383,8 @@ public sealed class OrganizationApplicationService(
             BackchannelLogoutUri = client.BackchannelLogoutUri,
             MaxPeopleInTesting = _settings.MaxPeopleInTesting,
             CreatedAt = application.CreatedAt,
+            ProductionAt = application.ProductionAt,
+            ProductionProblems = problems.Select(problem => new ApplicationAddressProblemDto { Address = problem.Address, Reason = problem.Reason }).ToList(),
             Version = application.Version,
             ConnectionVersion = client.Version
         };

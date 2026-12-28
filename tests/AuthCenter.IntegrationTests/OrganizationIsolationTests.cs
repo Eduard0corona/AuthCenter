@@ -65,6 +65,8 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
         [$"POST {Application}/activate"] = new(InactiveInRoute, DescribeApplicationsAsync),
         [$"POST {Application}/rotate-secret"] = new(ActiveInRoute, DescribeApplicationsAsync, ProofPurpose: "organization.application.rotate-secret"),
         [$"POST {Application}/deactivate"] = new(ActiveInRoute, DescribeApplicationsAsync, ProofPurpose: DeactivatePurpose),
+        // The connection of an application that never changed is the version 0.
+        [$"POST {Application}/promote"] = new(ActiveInRoute, DescribeApplicationsAsync, new { connectionVersion = 0 }, "organization.application.promote"),
         [$"POST {Domain}/check"] = new(DomainInRoute, DescribeDomainAsync),
         [$"DELETE {Domain}"] = new(DomainInRoute, DescribeDomainAsync)
     };
@@ -88,7 +90,7 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
         return await db.OAuthClients.AsNoTracking().Where(client => ids.Contains(client.ApplicationSystemId)).OrderBy(client => client.Id)
             .Select(client => new
             {
-                client.ApplicationSystemId, client.ApplicationSystem.OrganizationId, client.ApplicationSystem.Name, client.ApplicationSystem.IsActive, client.ApplicationSystem.Version,
+                client.ApplicationSystemId, client.ApplicationSystem.OrganizationId, client.ApplicationSystem.Name, client.ApplicationSystem.IsActive, client.ApplicationSystem.ProductionAt, client.ApplicationSystem.Version,
                 client.ApplicationSystem.RegistrationSettings!.RegistrationMode, client.ClientId, client.HashedClientSecret, client.RedirectUrisJson, client.PostLogoutRedirectUrisJson,
                 client.AllowedCorsOriginsJson, client.BackchannelLogoutUri, ConnectionVersion = client.Version
             }).ToListAsync();
@@ -344,7 +346,7 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
     private sealed record TestDomain(Guid Id, string Name, string RecordValue);
 
     private sealed record TestOrganization(
-        Guid Id, string Name, OrganizationPerson Administrator, OrganizationPerson Reader, TestApplication Active, TestApplication Inactive, TestDomain Domain)
+        Guid Id, string Name, OrganizationPerson Administrator, OrganizationPerson Reader, TestApplication Active, TestApplication Inactive, TestDomain Domain, TestDomain Proven)
     {
         /// <summary>
         /// What identifies it and everything in it, wherever it is shown. Its own administrator sees
@@ -357,7 +359,8 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
             Reader.Id.ToString(), Reader.FullName, Reader.Email,
             Active.Id.ToString(), Active.Name, Active.ClientId, Active.RedirectUri,
             Inactive.Id.ToString(), Inactive.Name, Inactive.ClientId, Inactive.RedirectUri,
-            Domain.Id.ToString(), Domain.Name, Domain.RecordValue
+            Domain.Id.ToString(), Domain.Name, Domain.RecordValue,
+            Proven.Id.ToString(), Proven.Name, Proven.RecordValue
         ];
     }
 
@@ -377,9 +380,17 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
         var inactive = await RegisterAsync();
         await panel.AddReauthenticationProofAsync(administrator.Password, DeactivatePurpose);
         await DataAsync(await panel.PostAsync($"/api/organizations/{id}/applications/{inactive.Id}/deactivate", null));
-        var domain = await DataAsync(await panel.PostAsJsonAsync($"/api/organizations/{id}/domains", new { name = $"{Guid.NewGuid():N}.example" }));
-        return new TestOrganization(id, name, administrator, reader, active, inactive,
-            new(domain.GetProperty("id").GetGuid(), domain.GetProperty("name").GetString()!, domain.GetProperty("recordValue").GetString()!));
+        var domain = await AddDomainAsync($"{Guid.NewGuid():N}.example");
+        // Where the active application is, which could go to production.
+        var proven = await AddDomainAsync(new Uri(active.RedirectUri).Host);
+        await DataAsync(await panel.PostAsync($"/api/organizations/{id}/domains/{proven.Id}/check", null));
+        return new TestOrganization(id, name, administrator, reader, active, inactive, domain, proven);
+
+        async Task<TestDomain> AddDomainAsync(string name)
+        {
+            var added = await DataAsync(await panel.PostAsJsonAsync($"/api/organizations/{id}/domains", new { name }));
+            return new(added.GetProperty("id").GetGuid(), added.GetProperty("name").GetString()!, added.GetProperty("recordValue").GetString()!);
+        }
 
         async Task<TestApplication> RegisterAsync()
         {

@@ -5,6 +5,7 @@ namespace AuthCenter.UnitTests.Validators;
 public sealed class OrganizationSettingsValidatorTests
 {
     private const string Https = "https://authcenter.example.com/terms";
+    private const string Administrator = "administrator@example.com";
 
     [Fact]
     public void SwitchedOff_ByDefault_NeedsNoTerms()
@@ -18,7 +19,7 @@ public sealed class OrganizationSettingsValidatorTests
 
     [Fact]
     public void SwitchedOn_WithItsTerms_IsValid() =>
-        Assert.True(Validate(new OrganizationSettings { Enabled = true, TermsVersion = "1", TermsUrl = Https, DataProcessingUrl = Https }).Succeeded);
+        Assert.True(Validate(new OrganizationSettings { Enabled = true, TermsVersion = "1", TermsUrl = Https, DataProcessingUrl = Https, AdministratorEmail = Administrator }).Succeeded);
 
     [Theory]
     [InlineData(null, Https, Https, "Organizations:TermsVersion")]
@@ -31,10 +32,32 @@ public sealed class OrganizationSettingsValidatorTests
     [InlineData("1", Https, "javascript:alert(1)", "Organizations:DataProcessingUrl")]
     public void SwitchedOn_WithoutItsTerms_IsRejected(string? version, string? terms, string? dataProcessing, string setting)
     {
-        var result = Validate(new OrganizationSettings { Enabled = true, TermsVersion = version, TermsUrl = terms, DataProcessingUrl = dataProcessing });
+        var result = Validate(new OrganizationSettings { Enabled = true, TermsVersion = version, TermsUrl = terms, DataProcessingUrl = dataProcessing, AdministratorEmail = Administrator });
 
         Assert.True(result.Failed);
         Assert.Contains(setting, result.FailureMessage);
+    }
+
+    /// <summary>Who hears of what the organizations do: self-service does not start without them.</summary>
+    [Theory]
+    [InlineData(null, false, true)]
+    [InlineData("  ", false, true)]
+    [InlineData(null, true, false)]
+    [InlineData("  ", true, false)]
+    [InlineData("administrator", false, false)]
+    [InlineData("administrator", true, false)]
+    [InlineData("Ana <administrator@example.com>", false, false)]
+    [InlineData("administrator@example.com, other@example.com", true, false)]
+    [InlineData(" administrator@example.com", true, false)]
+    [InlineData(Administrator, false, true)]
+    [InlineData(Administrator, true, true)]
+    public void AdministratorEmail_IsAnAddress_AndRequiredWhenSwitchedOn(string? email, bool enabled, bool valid)
+    {
+        var result = Validate(new OrganizationSettings { Enabled = enabled, TermsVersion = "1", TermsUrl = Https, DataProcessingUrl = Https, AdministratorEmail = email });
+
+        Assert.Equal(valid, result.Succeeded);
+        if (!valid)
+            Assert.Contains("Organizations:AdministratorEmail", result.FailureMessage);
     }
 
     /// <summary>Longer than its column, every creation would fail.</summary>
@@ -43,7 +66,7 @@ public sealed class OrganizationSettingsValidatorTests
     [InlineData(false)]
     public void TermsVersion_FitsWhereItIsStored(bool enabled)
     {
-        OrganizationSettings Settings(int length) => new() { Enabled = enabled, TermsVersion = new string('1', length), TermsUrl = Https, DataProcessingUrl = Https };
+        OrganizationSettings Settings(int length) => new() { Enabled = enabled, TermsVersion = new string('1', length), TermsUrl = Https, DataProcessingUrl = Https, AdministratorEmail = Administrator };
 
         Assert.True(Validate(Settings(50)).Succeeded);
         var result = Validate(Settings(51));

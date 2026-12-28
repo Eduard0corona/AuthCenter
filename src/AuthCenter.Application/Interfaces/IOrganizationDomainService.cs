@@ -23,5 +23,7 @@ public interface IOrganizationDomainService
     /// suspended organization holds it, one above it or one below it.
     /// </summary>
     Task<OperationResult<OrganizationDomainDto>> CheckAsync(OrganizationAccess access, Guid domainId, CancellationToken ct = default);
+
+    /// <summary>DOMAIN_IN_USE while an application in production has an address that no other verified domain covers.</summary>
     Task<OperationResult> RemoveAsync(OrganizationAccess access, Guid domainId, CancellationToken ct = default);
 }

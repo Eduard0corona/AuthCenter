@@ -95,6 +95,7 @@ export default defineConfig({
       Organizations__TermsVersion: "e2e-1",
       Organizations__TermsUrl: "https://terms.e2e.test/service",
       Organizations__DataProcessingUrl: "https://terms.e2e.test/data-processing",
+      Organizations__AdministratorEmail: "administrator@e2e.test",
       RateLimiting__Enabled: "false",
       RateLimiting__DistributedEnabled: "false",
       Logging__LogLevel__Default: "Warning",
