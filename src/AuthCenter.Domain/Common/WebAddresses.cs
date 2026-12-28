@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
+using System.Text;
 
 namespace AuthCenter.Domain.Common;
 
@@ -7,12 +8,14 @@ namespace AuthCenter.Domain.Common;
 public static class WebAddresses
 {
     /// <summary>
-    /// Whether it is an absolute address, without surrounding whitespace or control characters, whose
-    /// host browsers can send. .NET accepts others, such as "ñ-.com", and fails when that host is read.
+    /// Whether it is an absolute address, "scheme://...", without surrounding whitespace or control
+    /// characters, whose host browsers can send. .NET accepts others: it fails when the host of "ñ-.com"
+    /// is read, leaves the one of "_ñ.com" in Unicode, and takes "https:\\" for "https://".
     /// </summary>
     public static bool IsWellFormed([NotNullWhen(true)] string? address) =>
         address is not null && address == address.Trim() && !address.Any(char.IsControl) &&
-        Uri.TryCreate(address, UriKind.Absolute, out var uri) && HasReadableHost(uri);
+        Uri.TryCreate(address, UriKind.Absolute, out var uri) && HasReadableHost(uri) &&
+        Ascii.IsValid(uri.IdnHost) && address.StartsWith($"{uri.Scheme}://", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// The address with a Unicode host in ASCII, as browsers send it. The rest, and an address that is
@@ -20,14 +23,13 @@ public static class WebAddresses
     /// </summary>
     public static string WithAsciiHost(string address)
     {
-        var separator = address.IndexOf("://", StringComparison.Ordinal);
-        if (separator < 0 || !IsWellFormed(address) || new Uri(address) is not { HostNameType: UriHostNameType.Dns } uri)
+        if (!IsWellFormed(address) || new Uri(address) is not { HostNameType: UriHostNameType.Dns } uri)
             return address;
-        var start = separator + 3;
+        var start = uri.Scheme.Length + 3;
         var end = address.IndexOfAny([':', '/', '\\', '?', '#'], start);
         if (end < 0)
             end = address.Length;
-        return System.Text.Ascii.IsValid(address.AsSpan(start, end - start)) ? address : $"{address[..start]}{uri.IdnHost}{address[end..]}";
+        return Ascii.IsValid(address.AsSpan(start, end - start)) ? address : $"{address[..start]}{uri.IdnHost}{address[end..]}";
     }
 
     /// <summary>

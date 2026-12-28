@@ -165,6 +165,9 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
     [InlineData("Tienda", "Web", "https://ñ-.com")]
     [InlineData("Tienda", "Browser", "https://xn--ñ.com")]
     [InlineData("Tienda", "Browser", "https://a\u200db.com")]
+    [InlineData("Tienda", "Web", "https://_ñ.example")]
+    [InlineData("Tienda", "Browser", "https://-ñ.example")]
+    [InlineData("Tienda", "Web", @"https:\\acme.example")]
     [InlineData("Tienda", "Web", " https://acme.example")]
     [InlineData("Tienda", "Web", "https://acme.example/\n")]
     [InlineData("Tienda", "Web", "https://acme.example/a\tb")]
@@ -297,6 +300,12 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
             ["an origin no browser sends"] = Connection(origins: ["https://ñ-.com"]),
             ["an origin with a joiner"] = Connection(origins: ["https://a\u200db.com"]),
             ["a notice nobody can receive"] = Connection(notice: "https://ñ-.com/logout"),
+            ["a sign-in address that stays in Unicode"] = Connection(redirects: ["https://_ñ.example/callback"]),
+            ["a sign-out address that stays in Unicode"] = Connection(signOuts: ["https://-ñ.example/"]),
+            ["an origin with a label too long for ASCII"] = Connection(origins: [$"https://ñ{new string('a', 63)}.example"]),
+            ["a notice that stays in Unicode"] = Connection(notice: "https://_ñ.example/logout"),
+            ["with backslashes after the scheme"] = Connection(redirects: [@"https:\\acme.example/callback"]),
+            ["a notice with backslashes after the scheme"] = Connection(notice: @"https:\\peñafiel.example/logout?next=https://acme.example"),
             ["surrounded by spaces"] = Connection(redirects: ["https://acme.example/callback "]),
             ["with a line break"] = Connection(signOuts: ["https://acme.example/\r\n"]),
             ["an origin with a tab"] = Connection(origins: ["\thttps://acme.example"]),
