@@ -876,22 +876,6 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
         Assert.Equal((OrganizationDomainState.Verified, 1), await StateAsync(domain));
     }
 
-    /// <summary>While it was suspended nobody asked, so that is no silence of its DNS.</summary>
-    [RelationalFact]
-    public async Task NoAnswer_AfterALongSuspension_IsNotAMiss()
-    {
-        using var panel = await PanelAsync();
-        var domain = await VerifiedAsync(panel);
-        await SetAsync(domain, item => item.AnsweredAt = item.NextCheckAt = item.VerifiedAt = DateTime.UtcNow.AddDays(-90));
-        await SetStatusAsync(hosts.SqlServer, panel.Organization, OrganizationStatus.Active);
-        hosts.Records.Answer(domain.RecordName, DomainRecordResult.NoAnswer);
-
-        Assert.Equal(1, await RunAsync());
-
-        Assert.Equal((OrganizationDomainState.Verified, 0), await StateAsync(domain));
-        Assert.Equal(_clock.UtcNow + Day, (await DomainAsync(domain)).NextCheckAt);
-    }
-
     /// <summary>
     /// The three weeks of misses that lose a domain pass while nobody asks too. Until the check is so late,
     /// coming back starts again; after that, the first one decides. Here it was due a week after the stop.
@@ -966,24 +950,27 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
         }
     }
 
-    /// <summary>A silence counts from the return, so it does not lose what the first miss would.</summary>
+    /// <summary>While it was stopped nobody asked, so a silence counts from the return: it does not lose what the first miss would.</summary>
     [RelationalFact]
     public async Task NoAnswer_InTheFirstRoundAfterComingBack_LosesNothing()
     {
-        using var panel = await PanelAsync();
-        var domain = await VerifiedAsync(panel);
-        await StoppedAsync(panel, 180 * Day);
-        var back = _clock.UtcNow;
-        hosts.Records.Answer(domain.RecordName, DomainRecordResult.NoAnswer);
+        foreach (var (stopped, misses, state) in new[] { (20 * Day, 0, OrganizationDomainState.Verified), (180 * Day, 2, OrganizationDomainState.Lost) })
+        {
+            using var panel = await PanelAsync();
+            var domain = await VerifiedAsync(panel);
+            await StoppedAsync(panel, stopped);
+            var back = _clock.UtcNow;
+            hosts.Records.Answer(domain.RecordName, DomainRecordResult.NoAnswer);
 
-        Assert.Equal(1, await RunAsync());
+            Assert.Equal(1, await RunAsync());
 
-        Assert.Equal((OrganizationDomainState.Verified, 2), await StateAsync(domain));
-        Assert.Equal(back + Day, (await DomainAsync(domain)).NextCheckAt);
-        await PassAsync(30 * Day - TimeSpan.FromHours(1), domain);
-        Assert.Equal((OrganizationDomainState.Verified, 2), await StateAsync(domain));
-        await PassAsync(TimeSpan.FromHours(1), domain);
-        Assert.Equal((OrganizationDomainState.Lost, 3), await StateAsync(domain));
+            Assert.Equal((OrganizationDomainState.Verified, misses), await StateAsync(domain));
+            Assert.Equal(back + Day, (await DomainAsync(domain)).NextCheckAt);
+            await PassAsync(30 * Day - TimeSpan.FromHours(1), domain);
+            Assert.Equal((OrganizationDomainState.Verified, misses), await StateAsync(domain));
+            await PassAsync(TimeSpan.FromHours(1), domain);
+            Assert.Equal((state, misses + 1), await StateAsync(domain));
+        }
     }
 
     /// <summary>It asked before the organization stopped, and hears the answer after it came back.</summary>
