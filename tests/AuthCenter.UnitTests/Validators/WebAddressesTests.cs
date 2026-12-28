@@ -57,4 +57,13 @@ public sealed class WebAddressesTests
 
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"{watch.Elapsed}");
     }
+
+    [Fact]
+    public void AnAddressLongerThanTheLimit_IsNotPublic()
+    {
+        Uri Address(int length) => new($"https://acme.example/{new string('a', length - 21)}");
+
+        Assert.True(WebAddresses.MayBePublic(Address(4000)));
+        Assert.False(WebAddresses.MayBePublic(Address(4001)));
+    }
 }

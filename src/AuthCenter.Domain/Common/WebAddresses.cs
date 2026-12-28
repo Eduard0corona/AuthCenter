@@ -41,11 +41,12 @@ public static class WebAddresses
 
     /// <summary>
     /// Whether the host may be on the public internet: neither localhost nor an address that
-    /// <see cref="IsPublic"/> refuses. What a name resolves to is only known when connecting.
+    /// <see cref="IsPublic"/> refuses. What a name resolves to is only known when connecting. An address
+    /// longer than <see cref="MaxLength"/> is not read, and is not public.
     /// </summary>
     public static bool MayBePublic(Uri uri)
     {
-        if (uri.IsLoopback || !HasReadableHost(uri))
+        if (uri.OriginalString.Length > MaxLength || uri.IsLoopback || !HasReadableHost(uri))
             return false;
         var host = (uri.HostNameType == UriHostNameType.IPv6 ? uri.Host : uri.IdnHost).TrimEnd('.');
         if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
