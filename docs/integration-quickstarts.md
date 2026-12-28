@@ -64,8 +64,10 @@ passkeys, sesiones, aplicaciones y proveedores vinculados.
 La aplicación de una empresa no se registra aquí: su equipo la da de alta en `/empresas/`, que propone
 esas direcciones, muestra los datos para conectarla y, si es web con servidor, su secreto una sola vez.
 Nace «Sólo con invitación»; para probarla hay que elegir «Cualquiera con cuenta». La gente entra tras
-aceptar qué datos recibe la empresa, y mientras esté en pruebas caben 25 personas. Para una dirección de
-`localhost` no se propone la de aviso de cierre: AuthCenter no puede llegar a ella.
+aceptar qué datos recibe la empresa, y mientras esté en pruebas caben 25 personas. Para quitar ese límite, la empresa demuestra en «Dominios» que el
+dominio de la aplicación es suyo, con un registro TXT en su DNS, y la pasa a producción, donde todas sus
+direcciones tienen que usar `https` y estar en un dominio comprobado. Para una dirección de `localhost` no se
+propone la de aviso de cierre: AuthCenter no puede llegar a ella.
 
 ## BFF .NET
 

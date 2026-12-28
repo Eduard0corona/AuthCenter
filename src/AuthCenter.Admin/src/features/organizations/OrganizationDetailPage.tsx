@@ -111,7 +111,7 @@ export default function OrganizationDetailPage() {
         <caption className="sr-only">Dominios</caption>
         <thead><tr><th scope="col">Dominio</th><th scope="col">Estado</th><th scope="col">Desde</th></tr></thead>
         <tbody>{current.domains.map(({ name, state, verifiedAt, lostAt }) => <tr key={name}>
-          <td><strong>{name}</strong></td>
+          <td><strong className="cell-domain">{name}</strong></td>
           <td><span className={`status-badge status-badge--${domainState(state).tone}`}>{domainState(state).label}</span></td>
           <td>{formatDate(lostAt ?? verifiedAt)}</td>
         </tr>)}</tbody>

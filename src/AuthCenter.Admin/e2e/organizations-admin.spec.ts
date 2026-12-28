@@ -732,6 +732,10 @@ test("shows the domains of an organization and which applications are in product
   await expect(domains.nth(1)).toHaveText(/^acme\.testComprobado20 dic 2026/);
   await expect(domains.nth(2)).toHaveText("nuevo.testSin comprobar—");
   await expect(domains.nth(3)).toHaveText(/^viejo\.testYa no está comprobado24 dic 2026/);
+  // Ordinary names leave the state in view, on a phone too.
+  const table = (await page.getByRole("region", { name: "Dominios, desplazamiento horizontal" }).boundingBox())!;
+  const lost = (await domains.nth(3).getByText("Ya no está comprobado").boundingBox())!;
+  expect(lost.x + lost.width).toBeLessThanOrEqual(table.x + table.width);
   const applications = page.getByRole("table", { name: "Aplicaciones" }).getByRole("row");
   await expect(applications.filter({ hasText: "CRM Acme" })).toContainText("En producciónDesde 21 dic 2026");
   await expect(applications.filter({ hasText: "Tienda Acme" })).toContainText("En pruebas");
@@ -741,6 +745,21 @@ test("shows the domains of an organization and which applications are in product
   await page.goto(`/admin-v2/organizations/${birchId}`);
   await expect(page.getByRole("heading", { level: 1, name: "Birch" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Dominios" })).toHaveCount(0);
+});
+
+test("a very long domain wraps, and leaves its state in view", async ({ page }, testInfo) => {
+  const api = await openConsole(page, "/");
+  const long = `${[63, 63, 54].map((length) => "w".repeat(length)).join(".")}.test`;
+  api.organizations[0]!.domains = [{ name: long, state: "Lost", verifiedAt: "2026-10-01T18:00:00Z", lostAt: "2026-12-24T18:00:00Z" }, { name: "sucursal.acme.com.mx", state: "Verified", verifiedAt: "2026-12-20T18:00:00Z", lostAt: null }];
+  await page.goto(`/admin-v2/organizations/${acmeId}`);
+  const table = page.getByRole("region", { name: "Dominios, desplazamiento horizontal" });
+  const { x, width } = (await table.boundingBox())!;
+  // On a phone the domain alone: the state, which does not wrap, takes half of the screen.
+  const inView = (await table.getByText(testInfo.project.name === "chromium-mobile" ? long : "Ya no está comprobado").boundingBox())!;
+  expect(inView.x + inView.width).toBeLessThanOrEqual(x + width);
+  // An ordinary one is not broken in pieces to make room.
+  expect((await table.getByText("sucursal.acme.com.mx").boundingBox())!.height).toBeLessThan(30);
+  await expectAccessible(page);
 });
 
 test("the reviews and incompatible roles of an external application are read-only", async ({ page }) => {

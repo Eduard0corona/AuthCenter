@@ -220,8 +220,8 @@ git-ignored and its values are for local use only.
 | `Organizations:MaxApplications` | Active applications an organization may have; those it turned off do not count (default 10, from 1 to 1000) |
 | `Organizations:MaxPeopleInTesting` | People who may be in an application while it is in testing, as every application of an organization is until it goes to production (default 25, from 1 to 1000) |
 | `Organizations:MaxDomains` | Domains an organization may have, proven or not (default 20, from 1 to 1000) |
-| `Organizations:AdministratorEmail` | One address, of whoever runs AuthCenter: hears of each application that goes to production and of each domain that an organization loses. Startup fails without it while self-service is on |
-| `Organizations:DnsServers` | DNS servers to ask for the records of the domains, each `ip` or `ip:port`, in this order: the first that says yes or no decides. Empty, those of the system (default) |
+| `Organizations:AdministratorEmail` | One address, of whoever runs AuthCenter: hears of each application that goes to production and of each domain that an organization loses. Startup fails without it while self-service is on, and always if it is not one plain address |
+| `Organizations:DnsServers` | DNS servers to ask for the records of the domains, each `ip` or `ip:port`, in this order: the first that says yes or no decides. Empty, those of the system (default). Startup fails if one is not an IP address, also with self-service off |
 | `Email:DevelopmentPickupDirectory` | Development and tests only: write each email as a JSON file in this directory instead of sending it. Startup fails if it is set in any other environment |
 
 The API fails fast in every environment when `Jwt:RsaPrivateKeyPem` is missing, invalid, or still uses a placeholder. Outside `Development` and `Testing`, it also fails when:

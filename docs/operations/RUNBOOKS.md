@@ -71,60 +71,89 @@ az webapp config set -g <resource-group> -n <app-name> `
    script y vuelve a ejecutar el job `deploy` (*Re-run failed jobs*).
 3. `database-schema: Degraded` significa que la base va por delante del código (tras revertir un
    despliegue): el código anterior funciona si las migraciones nuevas son compatibles hacia atrás,
-   que es la regla para escribirlas. Planea el siguiente despliegue hacia adelante. Si el código
-   anterior no conoce el panel de empresas, lo trata como una aplicación abierta al registro: apágalo
-   con `UPDATE ApplicationSystems SET IsActive = 0 WHERE Code = 'AUTHCENTER_ORGANIZATIONS';` y vuelve a
-   ponerlo en `1` al desplegar otra vez (`OWNER-ACTIONS.md`, OPS-19).
-
-   Si el código anterior no distingue las aplicaciones de las empresas, las trata como internas: en las
-   abiertas, registrarse da acceso sin aceptar nada y sin límite de personas, y `/api/auth/login` da tokens.
-   **Antes** de volver a él, guarda la lista de las que están encendidas y apágalas. Nadie podrá entrar en
-   ellas mientras tanto, y sus sesiones dejan de renovarse:
-
-   ```sql
-   SELECT Id, Code, Name, OrganizationId FROM ApplicationSystems
-   WHERE OrganizationId IS NOT NULL AND IsActive = 1; -- guarda el resultado en el incidente
-   UPDATE ApplicationSystems SET IsActive = 0 WHERE OrganizationId IS NOT NULL AND IsActive = 1;
-   ```
-
-   Mientras corra el código anterior, no reactives ni reabras ninguna empresa: volvería a encender sus
-   aplicaciones.
-
-   Cuando el código anterior esté ya en todas las instancias, retira los avisos pendientes de esas
-   aplicaciones: los toma por correos, no sabe entregarlos y, si son miles, retrasarían a los de verdad.
-
-   ```sql
-   UPDATE OutboxMessages SET ProcessedAt = SYSUTCDATETIME(), LockedUntil = NULL
-   WHERE ProcessedAt IS NULL AND Type LIKE 'backchannel-logout.org.v1:%';
-   ```
-
-   Cuando la versión nueva esté otra vez en todas las instancias, enciende sólo las de esa lista: las demás
-   las había apagado su empresa. Las de una empresa suspendida o cerrada mientras tanto siguen apagadas:
-
-   ```sql
-   UPDATE ApplicationSystems SET IsActive = 1
-   WHERE Id IN ('<Id de la lista>', '<Id de la lista>')
-     AND OrganizationId IN (SELECT Id FROM Organizations WHERE Status = 0);
-   ```
-
-   Si el código anterior ya distingue las aplicaciones de las empresas, pero no conoce los dominios (es
-   anterior a `AddOrganizationDomains`), no apagues nada. Trata las que están en producción como si
-   estuvieran en pruebas:
-
-   - Vuelven el aviso a quien entra y el límite de personas. Nadie pierde el acceso, pero en una aplicación
-     que ya llegó al límite no entra nadie nuevo.
-   - Se detiene la revisión semanal de los dominios. Al volver sigue sola, y ese tiempo no cuenta contra
-     ninguna empresa.
-   - Una empresa puede añadir direcciones sin que se compruebe su dominio, y al volver se quedan. Búscalas en
-     el System Log: son los eventos `ORGANIZATION_APPLICATION_CONNECTION_CHANGED` de esos días.
-
-   Al desplegar otra vez la versión nueva, las que estaban en producción lo siguen estando.
+   que es la regla para escribirlas. Planea el siguiente despliegue hacia adelante. **Antes** de
+   volver a una versión anterior, mira en [«Volver a una versión anterior»](#volver-a-una-versión-anterior)
+   si hay que apagar algo.
 4. Mientras conviven dos versiones, una instancia anterior a las aplicaciones de empresas puede enviar los
    avisos de cierre que hablan de una persona, y no de una sesión, con un `sid` lleno de ceros. Esos
    avisos no cierran nada y no se repiten. AuthCenter ya retiró los permisos de renovar, así que la
    aplicación pierde a la persona cuando intenta renovar o cuando caduca su propia sesión. Esa instancia
    tampoco sabe entregar los avisos que la nueva guarda para las empresas: anota un intento fallido y la
    nueva los entrega en el siguiente.
+
+### Volver a una versión anterior
+
+Lo que hay que apagar en la base depende de cuál es el último de estos pull requests que contiene la versión
+a la que vuelves. Con su commit, que está en el run de `CI/CD` que la desplegó:
+
+```bash
+git log --oneline --merges <commit> | grep -E 'pull request #(91|95|98) '
+```
+
+Si no sale nada, no contiene ninguno.
+
+| Contiene | Panel de empresas | Aplicaciones de las empresas | Por qué |
+|---|---|---|---|
+| Ninguno de los tres | Apágalo | Apágalas | No conoce el panel: cualquiera podría registrarse en él. Trata las aplicaciones como internas |
+| El 91, no el 95 | Déjalo | Apágalas | Trata las aplicaciones como internas |
+| El 95, no el 98 | Déjalo | Déjalas | No conoce los dominios ni el paso a producción |
+| El 98 | Déjalo | Déjalas | Lo conoce todo: no hace falta nada de lo que sigue |
+
+**Si dudas entre dos filas, usa la de arriba**: apagar de más sólo deja a gente sin entrar un rato. Tratar las
+aplicaciones como internas es grave: en las abiertas, registrarse da acceso sin aceptar nada y sin límite de
+personas, y `/api/auth/login` da tokens.
+
+**Si hay que apagar algo:**
+
+1. **Antes** de volver, apaga el panel, sólo en el primer caso:
+
+   ```sql
+   UPDATE ApplicationSystems SET IsActive = 0 WHERE Code = 'AUTHCENTER_ORGANIZATIONS';
+   ```
+2. También **antes**, en los dos primeros casos, guarda la lista de las aplicaciones encendidas y apágalas.
+   Nadie podrá entrar en ellas mientras tanto, y sus sesiones dejan de renovarse:
+
+   ```sql
+   SELECT Id, Code, Name, OrganizationId FROM ApplicationSystems
+   WHERE OrganizationId IS NOT NULL AND IsActive = 1; -- guarda el resultado en el incidente
+   UPDATE ApplicationSystems SET IsActive = 0 WHERE OrganizationId IS NOT NULL AND IsActive = 1;
+   ```
+3. Mientras corra el código anterior, no reactives ni reabras ninguna empresa: volvería a encender sus
+   aplicaciones.
+4. Cuando el código anterior esté ya en todas las instancias, retira los avisos pendientes de esas
+   aplicaciones: los toma por correos, no sabe entregarlos y, si son miles, retrasarían a los de verdad.
+
+   ```sql
+   UPDATE OutboxMessages SET ProcessedAt = SYSUTCDATETIME(), LockedUntil = NULL
+   WHERE ProcessedAt IS NULL AND Type LIKE 'backchannel-logout.org.v1:%';
+   ```
+5. Cuando la versión nueva esté otra vez en todas las instancias, enciende el panel, si lo apagaste, y sólo
+   las aplicaciones de esa lista: las demás las había apagado su empresa. Las de una empresa suspendida o
+   cerrada mientras tanto siguen apagadas:
+
+   ```sql
+   UPDATE ApplicationSystems SET IsActive = 1 WHERE Code = 'AUTHCENTER_ORGANIZATIONS'; -- sólo si lo apagaste
+   UPDATE ApplicationSystems SET IsActive = 1
+   WHERE Id IN ('<Id de la lista>', '<Id de la lista>')
+     AND OrganizationId IN (SELECT Id FROM Organizations WHERE Status = 0);
+   ```
+
+**Si no hay que apagar nada** (contiene el 95, no el 98), esa versión trata las aplicaciones en producción
+como si estuvieran en pruebas, hasta que despliegues otra vez la nueva:
+
+- Vuelven el aviso a quien entra y el límite de personas. Nadie pierde el acceso, pero en una aplicación que
+  ya llegó al límite no entra nadie nuevo.
+- Se detiene la revisión semanal de los dominios. Al volver sigue sola, y ese tiempo no cuenta contra ninguna
+  empresa.
+- Una empresa puede añadir a una aplicación en producción direcciones de un dominio que no comprobó, y al
+  volver se quedan. Al volver, búscalas:
+  1. En el System Log, mira los eventos `ORGANIZATION_APPLICATION_CONNECTION_CHANGED` de esos días. Cada uno
+     guarda la lista entera de direcciones. Sólo importan los de las aplicaciones que la ficha de su empresa,
+     en la consola, da por «En producción».
+  2. Compara cada uno con el evento anterior de la misma aplicación, si lo hay: importan las direcciones
+     nuevas que no estén en un dominio que la ficha dé por «Comprobado».
+  3. La consola no puede cambiarlas. Pide a la empresa que las quite o que compruebe su dominio: su panel se lo
+     avisa en la página de la aplicación.
 
 ## Una empresa no puede comprobar su dominio
 
