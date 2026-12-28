@@ -331,7 +331,9 @@ public class AccountManagementService : IAccountManagementService
             return OperationResult.Failure("LAST_SUPER_ADMIN", "The last effective SuperAdmin cannot be deleted.");
 
         var solelyAdministered = new List<string>();
-        foreach (var membership in memberships.Where(member =>
+        // Somebody the panel was withdrawn from manages nothing any more: they could neither appoint another nor close it.
+        var canOpenPanel = !await OrganizationMemberships.WithdrawnFromPanel(_db).AnyAsync(access => access.UserId == userId, ct);
+        foreach (var membership in memberships.Where(member => canOpenPanel &&
             member.Role == OrganizationMemberRole.Administrator && member.Organization.Status == OrganizationStatus.Active))
         {
             if (!await OrganizationMemberships.HasAnotherActiveAdministratorAsync(_db, membership.OrganizationId, userId, ct))
