@@ -139,10 +139,11 @@ export async function createPerson(request, token, fullName = "Ana Prueba") {
 }
 
 /**
- * A browser application of a new organization, open to everybody unless told otherwise and with its
- * callback at /callback, registered through the API of the panel by an administrator of its own.
+ * A browser application of a new organization, open to everybody unless told otherwise, at this server
+ * unless given another address and with its callback at /callback, registered through the API of the
+ * panel by an administrator of its own.
  */
-export async function createExternalApplication(playwright, token, { name = `Tienda ${randomBytes(4).toString("hex")}`, organization = `Acme ${randomBytes(4).toString("hex")}`, entry = "Open" } = {}) {
+export async function createExternalApplication(playwright, token, { name = `Tienda ${randomBytes(4).toString("hex")}`, organization = `Acme ${randomBytes(4).toString("hex")}`, entry = "Open", url = baseURL } = {}) {
   const panel = await playwright.request.newContext({ baseURL });
   try {
     const { email, password } = await createPerson(panel, token);
@@ -152,14 +153,37 @@ export async function createExternalApplication(playwright, token, { name = `Tie
     const { secretBase32 } = await step("/ui-api/session/mfa/enrollment/start", { enrollmentToken });
     const { csrfToken } = await step("/ui-api/session/mfa/enrollment/complete", { enrollmentToken, totpCode: await totp(secretBase32) });
     const { id } = await step("/api/organizations", { name: organization, acceptedTermsVersion: "e2e-1" }, csrfToken);
-    const { application } = await step(`/api/organizations/${id}/applications`, { name, type: "Browser", url: baseURL }, csrfToken);
+    const { application } = await step(`/api/organizations/${id}/applications`, { name, type: "Browser", url }, csrfToken);
     await required(panel, "PUT", `/api/organizations/${id}/applications/${application.id}`, {
       data: { name, entry, version: application.version }, headers: { "X-AuthCenter-CSRF": csrfToken }
     });
     return {
       id: application.id, name, organization, clientId: application.clientId, redirectUri: application.redirectUris[0],
-      postLogoutRedirectUri: application.postLogoutRedirectUris[0], maxPeople: application.maxPeopleInTesting
+      postLogoutRedirectUri: application.postLogoutRedirectUris[0], maxPeople: application.maxPeopleInTesting,
+      // The session of its administrator, for promote().
+      panel: { organizationId: id, password, csrfToken, storageState: await panel.storageState() }
     };
+  } finally { await panel.dispose(); }
+}
+
+/** Publishes a TXT record in the DNS of the tests, which the server asks about the domains. */
+export async function publishRecord(name, value) {
+  const response = await fetch(`http://127.0.0.1:${process.env.HOSTED_UI_DNS_PORT}/records`, { method: "PUT", body: JSON.stringify({ name, value }) });
+  if (!response.ok) throw new Error(`The record of ${name} was not published: ${response.status}`);
+}
+
+/** The organization of createExternalApplication() proves the domain, which covers the application, and takes the application to production. */
+export async function promote(playwright, { id, panel: { organizationId, password, csrfToken, storageState } }, domain) {
+  const panel = await playwright.request.newContext({ baseURL, storageState });
+  try {
+    const step = (method, url, data, headers) => required(panel, method, url, { data, headers: { "X-AuthCenter-CSRF": csrfToken, ...headers } });
+    const organization = `/api/organizations/${organizationId}`;
+    const added = await step("POST", `${organization}/domains`, { name: domain });
+    await publishRecord(added.recordName, added.recordValue);
+    await step("POST", `${organization}/domains/${added.id}/check`);
+    const { connectionVersion } = await step("GET", `${organization}/applications/${id}`);
+    const { proofToken } = await step("POST", "/api/auth/reauth/password", { password, purpose: "organization.application.promote" });
+    await step("POST", `${organization}/applications/${id}/promote`, { connectionVersion }, { "X-AuthCenter-Reauthentication": proofToken });
   } finally { await panel.dispose(); }
 }
 

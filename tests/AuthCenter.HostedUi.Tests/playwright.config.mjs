@@ -7,8 +7,9 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
 
 // End-to-end tests of the hosted pages (login, portal, emailed links) against the real API,
-// started from the Release build with a throwaway SQL Server database and emails written to a
-// pickup directory. Requires AUTHCENTER_RELATIONAL_TEST_CONNECTION (a server, no database).
+// started from the Release build with a throwaway SQL Server database, emails written to a pickup
+// directory and a DNS where the tests publish records (dns.mjs). Requires
+// AUTHCENTER_RELATIONAL_TEST_CONNECTION (a server, no database).
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 // playwright.sdk.config.mjs gives its own address.
 const baseURL = process.env.HOSTED_UI_BASE_URL ?? `http://localhost:${process.env.HOSTED_UI_PORT ?? 5071}`;
@@ -17,6 +18,7 @@ if (!connection) throw new Error("Set AUTHCENTER_RELATIONAL_TEST_CONNECTION to a
 
 // Generated once by the runner; the workers inherit them through the environment.
 process.env.HOSTED_UI_BASE_URL = baseURL;
+process.env.HOSTED_UI_DNS_PORT ??= "5072";
 process.env.HOSTED_UI_MAIL_DIR ??= mkdtempSync(path.join(tmpdir(), "authcenter-mail-"));
 process.env.HOSTED_UI_DATABASE ??= `AuthCenter_HostedUi_${randomBytes(6).toString("hex")}`;
 process.env.HOSTED_UI_ADMIN_EMAIL ??= "hosted-ui-admin@authcenter.test";
@@ -64,7 +66,11 @@ export default defineConfig({
     launchOptions: executablePath ? { executablePath } : {}
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], launchOptions: executablePath ? { executablePath } : {} } }],
-  webServer: {
+  webServer: [{
+    command: `node "${path.join(root, "tests/AuthCenter.HostedUi.Tests/dns.mjs")}" ${process.env.HOSTED_UI_DNS_PORT}`,
+    url: `http://127.0.0.1:${process.env.HOSTED_UI_DNS_PORT}/records`,
+    reuseExistingServer: false
+  }, {
     command: `dotnet run --project "${path.join(root, "src/AuthCenter.Api/AuthCenter.Api.csproj")}" --configuration Release --no-build --no-launch-profile --urls ${baseURL}`,
     url: `${baseURL}/health/live`,
     timeout: 240_000,
@@ -96,10 +102,11 @@ export default defineConfig({
       Organizations__TermsUrl: "https://terms.e2e.test/service",
       Organizations__DataProcessingUrl: "https://terms.e2e.test/data-processing",
       Organizations__AdministratorEmail: "administrator@e2e.test",
+      Organizations__DnsServers__0: `127.0.0.1:${process.env.HOSTED_UI_DNS_PORT}`,
       RateLimiting__Enabled: "false",
       RateLimiting__DistributedEnabled: "false",
       Logging__LogLevel__Default: "Warning",
       Serilog__MinimumLevel__Default: "Warning"
     }
-  }
+  }]
 });

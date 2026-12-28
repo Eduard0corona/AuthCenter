@@ -356,6 +356,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         EntryEligibility? entry = organizationName is null || await _userAccessService.HasActiveAccessAsync(caller.UserId.Value, client.ApplicationSystemId, ct)
             ? null
             : await _entry.CheckAsync(caller.UserId.Value, client.ApplicationSystemId, ct);
+        var inTesting = ExternalApplications.IsInTesting(client.ApplicationSystem);
 
         var existing = await ResolveSessionAsync(caller, ct);
         return OperationResult<OAuthInteractionResponse>.Success(new OAuthInteractionResponse
@@ -374,7 +375,11 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
                 OrganizationName = organizationName,
                 PersonId = caller.UserId.Value,
                 Email = await _db.Users.Where(user => user.Id == caller.UserId).Select(user => user.Email).SingleOrDefaultAsync(ct),
-                InTesting = ExternalApplications.IsInTesting(client.ApplicationSystem),
+                InTesting = inTesting,
+                VerifiedDomain = inTesting
+                    ? null
+                    : ProductionRules.DomainOf(session.RedirectUri, await OrganizationDomains.VerifiedAsync(_db, client.ApplicationSystem.OrganizationId!.Value, ct)),
+                RedirectHost = new Uri(session.RedirectUri).IdnHost,
                 IsFirstEntry = entry is not null,
                 BlockedCode = ExternalApplicationEntry.BlockedCode(entry)
             },

@@ -32,6 +32,15 @@ public sealed class ExternalInteractionResponse
     /// <summary>AuthCenter has not checked whose the application is.</summary>
     public bool InTesting { get; init; }
 
+    /// <summary>
+    /// The proven domain of the organization that covers the address the person goes back to. Null in
+    /// testing, and in production if that domain was lost.
+    /// </summary>
+    public string? VerifiedDomain { get; init; }
+
+    /// <summary>The host of that address, in ASCII, as browsers show it.</summary>
+    public string RedirectHost { get; init; } = string.Empty;
+
     /// <summary>Accepting gives the person access; they have none yet.</summary>
     public bool IsFirstEntry { get; init; }
 
