@@ -2,6 +2,7 @@ using AuthCenter.Domain.Common;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
+using AuthCenter.Infrastructure.Persistence;
 
 namespace AuthCenter.Infrastructure.Services.Organizations;
 
@@ -10,6 +11,13 @@ public static class ExternalApplications
 {
     /// <summary>The only place that decides it: every application of an organization, for now.</summary>
     public static bool IsInTesting(ApplicationSystem application) => application.OrganizationId is not null;
+
+    /// <summary>
+    /// The access of the people who are in the applications: what the organization reads and the limit
+    /// counts. An account that was deleted leaves its access behind, but not its place.
+    /// </summary>
+    public static IQueryable<UserApplicationAccess> People(AuthCenterDbContext db) =>
+        db.UserApplicationAccesses.Where(access => access.IsActive && access.User.DeletedAt == null);
 
     public static IReadOnlyList<string> GrantTypes(OAuthClientType type) => type == OAuthClientType.Confidential
         ? [DomainConstants.OAuthGrantTypes.AuthorizationCode, DomainConstants.OAuthGrantTypes.RefreshToken]

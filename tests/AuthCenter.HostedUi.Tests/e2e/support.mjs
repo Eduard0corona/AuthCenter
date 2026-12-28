@@ -142,9 +142,9 @@ export async function enterExternalApplication(playwright, person, application) 
     const authorize = await browser.get(authorizeUrl(application), { maxRedirects: 0 });
     const interactionId = new URL(authorize.headers().location, baseURL).searchParams.get("interaction_id");
     const { applicationCode } = await required(browser, "GET", `/oauth/interactions/${interactionId}/context`);
-    const { csrfToken } = await required(browser, "POST", "/ui-api/session/login", { data: { email: person.email, password: person.password, applicationCode } });
+    const { user, csrfToken } = await required(browser, "POST", "/ui-api/session/login", { data: { email: person.email, password: person.password, applicationCode } });
     const { redirectUrl } = await required(browser, "POST", "/oauth/authorize/complete", {
-      data: { interactionId, consent: true }, headers: { "X-AuthCenter-CSRF": csrfToken, "X-AuthCenter-UI": "1" }
+      data: { interactionId, consent: true, personId: user.id }, headers: { "X-AuthCenter-CSRF": csrfToken, "X-AuthCenter-UI": "1" }
     });
     expect(new URL(redirectUrl).searchParams.get("code")).toBeTruthy();
   } finally { await browser.dispose(); }

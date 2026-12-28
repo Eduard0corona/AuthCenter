@@ -51,8 +51,10 @@ let themeCode = "";
 let leaving = false;
 let expiryTimer = 0;
 let stepTimer = 0;
-// A consent decision waiting for the step-up the client's application requires.
-let pendingConsent = null;
+// Whose session this page acts for.
+let signedInId = null;
+// The answer to the consent, and who gave it, while it waits for the step-up the client's application requires.
+let pendingAnswer = null;
 
 // The sign-in continues where the emailed link was requested, when it is opened in the same browser.
 if (magicLinkPage) {
@@ -89,7 +91,7 @@ function showView(view, focus) {
 
 function backToLogin(text, type = "") {
   mfaPendingToken = passwordChangeToken = enrollmentToken = joinToken = "";
-  pendingConsent = null;
+  pendingAnswer = null;
   password.value = "";
   for (const form of [mfaForm, totpForm, passwordChangeForm, forgotForm, registerForm]) form.reset?.();
   showView(loginForm, passwordAllowed && email.value ? password : email);
@@ -99,7 +101,7 @@ function backToLogin(text, type = "") {
 // A dead end: nothing on this page can continue the request.
 function showBlocked(text) {
   showView(null);
-  pendingConsent = null;
+  pendingAnswer = null;
   status(message, text, "error");
   // An authorization request can only be restarted from the application that sent it.
   document.querySelector("#restart").hidden = Boolean(interactionId);
@@ -194,7 +196,7 @@ async function continueSignIn(result) {
   if (result.requiresMfa) return showMfa(result);
   if (result.requiresMfaEnrollment) return startTotpEnrollment(result);
   if (result.requiresPasskeyEnrollment) return showPasskeyEnrollment(result);
-  setCsrf(result.csrfToken, result.user.id);
+  useSession(result);
   await finishLogin();
 }
 
@@ -508,7 +510,7 @@ totpForm.addEventListener("submit", async event => {
       document.querySelector("#totp-code").value = "";
       return showJoin(result);
     }
-    setCsrf(result.csrfToken, result.user.id);
+    useSession(result);
     showBackupCodes(result.backupCodes);
   } catch (error) {
     document.querySelector("#totp-code").value = "";
@@ -602,10 +604,15 @@ async function signInWithPasskey() {
 
 // --- Sessions --------------------------------------------------------------------------
 
+function useSession({ user, csrfToken }) {
+  signedInId = user.id;
+  setCsrf(csrfToken, user.id);
+}
+
 async function currentSession() {
   try {
     const session = await api("/ui-api/session");
-    setCsrf(session.csrfToken, session.user.id);
+    useSession(session);
     return session;
   } catch { return null; /* An anonymous visit is expected. */ }
 }
@@ -737,10 +744,10 @@ async function finishLogin() {
     leaving = true;
     return location.replace(safeLocalPath(returnUrl, location.origin, "/portal"));
   }
-  if (pendingConsent === null) return showConsent();
-  const consent = pendingConsent;
-  pendingConsent = null;
-  return completeConsent(consent);
+  // The step-up may have been a whole sign-in, and of somebody else: they were not asked yet.
+  const answer = pendingAnswer;
+  pendingAnswer = null;
+  return answer?.personId === signedInId ? completeConsent(answer.consent, answer.personId) : showConsent();
 }
 
 // The client's application asked for a stronger sign-in than the current session: verify a
@@ -806,9 +813,13 @@ async function showConsent() {
   document.querySelector("#consent-deny").onclick = () => completeConsent(false);
 }
 
+// Whom the entry page asked: the account whose address it shows.
+let entryPersonId = null;
+
 // What the organization behind the application would get, before it gets anything. Its names are only
 // ever written as text. The title takes the focus: a key still pressed from signing in must not accept.
 function showEntry({ external, scopes }) {
+  entryPersonId = external.personId;
   if (external.blockedCode) return showEntryProblem(external.blockedCode);
   const data = [
     ...(scopes.includes("profile") ? ["Tu nombre"] : []),
@@ -820,6 +831,9 @@ function showEntry({ external, scopes }) {
   document.querySelector("#entry-data").replaceChildren(...data.map(text => {
     const item = document.createElement("li"); item.textContent = text; return item;
   }));
+  const account = document.querySelector("#entry-account");
+  account.textContent = `Entras con tu cuenta ${external.email}.`;
+  account.hidden = scopes.includes("email");
   showEntryPart("#entry-request");
 }
 
@@ -836,6 +850,9 @@ function showEntryProblem(code) {
 function showEntryPart(part) {
   for (const id of ["#entry-request", "#entry-problem"]) document.querySelector(id).hidden = id !== part;
   const title = document.querySelector("#entry-title");
+  // Read with the title, which takes the focus: nothing else announces the refusal.
+  if (part === "#entry-problem") title.setAttribute("aria-describedby", "entry-problem-text");
+  else title.removeAttribute("aria-describedby");
   title.textContent = `Entrar a ${interaction.applicationName}`;
   showView(entryView, title);
   status(message, "");
@@ -845,19 +862,19 @@ for (const [id, consent] of [["#entry-accept", true], ["#entry-decline", false],
   document.querySelector(id).addEventListener("click", async () => {
     const buttons = [...entryView.querySelectorAll("button")];
     for (const button of buttons) button.disabled = true;
-    await completeConsent(consent);
+    await completeConsent(consent, entryPersonId);
     if (!leaving) for (const button of buttons) button.disabled = false;
   });
 }
 
-async function completeConsent(consent) {
+async function completeConsent(consent, personId = signedInId) {
   try {
     const result = samlInteraction
       ? await api(interactionPath("/complete"), { method: "POST" })
       : await api("/oauth/authorize/complete", {
         method: "POST",
         headers: { "X-AuthCenter-UI": "1" },
-        body: JSON.stringify({ interactionId, consent })
+        body: JSON.stringify({ interactionId, consent, personId })
       });
     leaving = true;
     location.assign(result.redirectUrl);
@@ -865,7 +882,7 @@ async function completeConsent(consent) {
     if (entryProblems[error.code]) return showEntryProblem(error.code);
     if (error.code === "CONSENT_REQUIRED") return showConsent();
     if (error.code !== "STEP_UP_REQUIRED") return handleInteractionError(error);
-    pendingConsent = consent;
+    pendingAnswer = { consent, personId };
     await startStepUp();
   }
 }
@@ -914,6 +931,7 @@ async function initialize() {
   document.querySelector("#magic-link").hidden = !magicLinkAllowed;
   document.querySelector("#federation-hint").hidden = !federationAvailable;
   document.querySelector("#register-prompt").hidden = !selfRegistrationAllowed;
+  if (options?.isExternal) document.querySelector("#page-subtitle").textContent = "Usa tu cuenta de AuthCenter. La aplicación nunca verá tu contraseña.";
   document.querySelector("#testing-notice").hidden = options?.inTesting !== true;
   document.querySelector("#passkey").hidden = !window.PublicKeyCredential;
   watchInteractionExpiry();

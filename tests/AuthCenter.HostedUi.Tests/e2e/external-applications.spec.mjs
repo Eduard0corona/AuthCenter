@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import {
-  adminToken, authorizeUrl, baseURL, createApplication, createClient, createExternalApplication, createPerson, enterExternalApplication,
+  addVirtualAuthenticator, adminToken, authorizeUrl, baseURL, createApplication, createClient, createExternalApplication, createPerson, enterExternalApplication,
   expectPortal, linkIn, newEmail, newPassword, registerUser, signInWithPassword, statusOf, waitForMail
 } from "./support.mjs";
 
@@ -57,6 +57,8 @@ test("a person with an account accepts and enters", async ({ page, request }) =>
   await expect(entry(page).getByRole("listitem")).toHaveText(["Tu nombre", `Tu correo, ${person.email}`]);
   await expect(entry(page)).toContainText("No recibe tu contraseña ni sabe qué otras aplicaciones usas.");
   await expect(page.getByText(TESTING)).toBeVisible();
+  // Which account it is, said once.
+  await expect(page.getByText("Entras con tu cuenta")).toBeHidden();
   await expect(page.locator("#consent")).toBeHidden();
   await expectAccessible(page);
   await page.getByRole("button", { name: "Aceptar y entrar" }).click();
@@ -72,6 +74,7 @@ test("a new person signs up from the application and enters", async ({ page }) =
   const password = newPassword();
   await page.goto(authorizeUrl(shop));
   await expect(page.getByText(TESTING)).toBeVisible();
+  await expect(page.locator("#page-subtitle")).toHaveText("Usa tu cuenta de AuthCenter. La aplicación nunca verá tu contraseña.");
   await expectAccessible(page);
 
   await page.getByRole("button", { name: "Crear cuenta" }).click();
@@ -122,6 +125,9 @@ test("a full application explains it and offers the way back", async ({ page, pl
 
   const explained = "Esta aplicación está en pruebas y ya llegó a su límite de personas. Díselo a quien te la compartió.";
   await expect(entry(page)).toContainText(explained);
+  // The title takes the focus and says why with it, so a screen reader does too.
+  await expect(title(page, full.name)).toBeFocused();
+  await expect(title(page, full.name)).toHaveAccessibleDescription(explained);
   await expect(entry(page).getByRole("button")).toHaveText(["Volver a la aplicación"]);
   await expectAccessible(page);
   await page.getByRole("button", { name: "Volver a la aplicación" }).click();
@@ -142,7 +148,7 @@ test("somebody who has not confirmed their email is told what to do", async ({ p
   await page.goto(authorizeUrl(shop));
 
   await expect(title(page, shop.name)).toBeVisible();
-  await expect(entry(page)).toContainText("Confirma tu correo para entrar: abre el enlace del mensaje que te enviamos.");
+  await expect(title(page, shop.name)).toHaveAccessibleDescription("Confirma tu correo para entrar: abre el enlace del mensaje que te enviamos.");
   await expect(entry(page).getByRole("button")).toHaveText(["Volver a la aplicación"]);
   await expectAccessible(page);
 });
@@ -154,7 +160,45 @@ test("the application that wants no data says so", async ({ page, request }) => 
 
   await expect(entry(page)).toContainText(`${shop.organization} no recibirá tu nombre ni tu correo.`);
   await expect(entry(page).getByRole("listitem")).toHaveCount(0);
+  await expect(page.getByText(`Entras con tu cuenta ${person.email}.`)).toBeVisible();
   await expect(page.getByRole("button", { name: "Aceptar y entrar" })).toBeVisible();
+  await expectAccessible(page);
+
+  await page.goto(authorizeUrl(shop).replace("openid+profile+email", "openid+profile"));
+  await expect(entry(page).getByRole("listitem")).toHaveText(["Tu nombre"]);
+  await expect(page.getByText(`Entras con tu cuenta ${person.email}.`)).toBeVisible();
+});
+
+test("what one person accepts is not taken from another who signs in for the step-up", async ({ page, request }) => {
+  const [first, second] = [await createPerson(request, token), await createPerson(request, token)];
+  const withPasskey = () => `${authorizeUrl(shop)}&acr_values=urn%3Aauthcenter%3Aacr%3Aphr`;
+  const answers = [];
+  page.on("request", sent => { if (sent.url().endsWith("/oauth/authorize/complete")) answers.push(sent.postDataJSON()); });
+  await addVirtualAuthenticator(page);
+
+  // Without a passkey the step-up creates one, and the answer of the same person holds.
+  await signInWithPassword(page, first, withPasskey());
+  await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+  await page.getByRole("button", { name: "Crear passkey" }).click();
+  await page.getByRole("button", { name: "Continuar con mi passkey" }).click();
+  expect((await answerOf(page, shop)).get("code")).toBeTruthy();
+
+  // Now they have one, so another request, from a session without it, asks for it on the sign-in form.
+  await page.context().clearCookies();
+  answers.length = 0;
+  await signInWithPassword(page, first, `${withPasskey()}&prompt=consent`);
+  await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+  await expect(statusOf(page)).toContainText("Esta aplicación exige una passkey.");
+  await page.locator("#email").fill(second.email);
+  await page.locator("#password").fill(second.password);
+  await page.getByRole("button", { name: "Continuar", exact: true }).click();
+
+  await expect(entry(page).getByRole("listitem")).toHaveText(["Tu nombre", `Tu correo, ${second.email}`]);
+  // The page did not even send the answer of the first person for the second.
+  expect(answers).toHaveLength(1);
+  expect((await (await page.request.get("/oauth/consents")).json()).data).toEqual([]);
+  await page.goto(`${authorizeUrl(shop)}&prompt=none`);
+  expect((await answerOf(page, shop)).get("error")).toBe("consent_required");
 });
 
 test("what the person never answered is asked, not taken for accepted", async ({ page, request }) => {
@@ -176,6 +220,7 @@ test("the console and an internal application keep their sign-in", async ({ page
   await page.goto("/login?application=AUTHCENTER");
   await expect(page.locator("#login-form")).toBeVisible();
   await expect(page.getByText(TESTING)).toBeHidden();
+  await expect(page.locator("#page-subtitle")).toHaveText("Usa tu cuenta organizacional. Nunca compartiremos tus credenciales con la aplicación.");
 
   const own = await createApplication(request, token);
   const client = await createClient(request, token, own.id, { autoConsent: false });

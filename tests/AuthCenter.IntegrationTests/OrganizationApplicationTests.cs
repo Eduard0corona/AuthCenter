@@ -539,12 +539,15 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
         using var panel = await PanelAsync(reader: reader);
         var (application, secret) = await RegisterApplicationAsync(panel.Client, panel.Organization);
         var id = Id(application);
-        await InDatabaseAsync(Factory, db =>
+        foreach (var active in new[] { true, true, false })
         {
-            foreach (var active in new[] { true, true, false })
-                db.UserApplicationAccesses.Add(new UserApplicationAccess { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), ApplicationSystemId = id, IsActive = active, CreatedAt = DateTime.UtcNow });
-            return db.SaveChangesAsync();
-        });
+            var person = await CreatePersonAsync(Factory);
+            await InDatabaseAsync(Factory, db =>
+            {
+                db.UserApplicationAccesses.Add(new UserApplicationAccess { Id = Guid.NewGuid(), UserId = person.Id, ApplicationSystemId = id, IsActive = active, CreatedAt = DateTime.UtcNow });
+                return db.SaveChangesAsync();
+            });
+        }
         using var readerPanel = await PanelClientAsync(Factory, reader);
 
         var list = await DataAsync(await readerPanel.GetAsync(panel.Route));

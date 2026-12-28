@@ -36,9 +36,10 @@ public sealed class OrganizationApplicationService(
 
     public async Task<OrganizationApplicationListDto> GetAsync(OrganizationAccess access, CancellationToken ct = default)
     {
+        var people = ExternalApplications.People(db);
         var applications = await ClientsOf(access).AsNoTracking()
             .OrderBy(client => client.ApplicationSystem.Name).ThenBy(client => client.ApplicationSystemId)
-            .Select(client => new { client.ApplicationSystem, client.ClientType, People = client.ApplicationSystem.UserApplicationAccesses.Count(item => item.IsActive) })
+            .Select(client => new { client.ApplicationSystem, client.ClientType, People = people.Count(item => item.ApplicationSystemId == client.ApplicationSystemId) })
             .ToListAsync(ct);
         return new OrganizationApplicationListDto
         {
@@ -291,7 +292,7 @@ public sealed class OrganizationApplicationService(
             Type = TypeName(client.ClientType),
             IsActive = application.IsActive,
             InTesting = ExternalApplications.IsInTesting(application),
-            People = await db.UserApplicationAccesses.CountAsync(item => item.ApplicationSystemId == application.Id && item.IsActive, ct),
+            People = await ExternalApplications.People(db).CountAsync(item => item.ApplicationSystemId == application.Id, ct),
             ClientId = client.ClientId,
             Authority = oidc.Value.NormalizedPublicOrigin,
             Scopes = Values(client.AllowedScopesJson),

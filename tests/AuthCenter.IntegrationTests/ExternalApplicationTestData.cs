@@ -100,7 +100,15 @@ internal static class ExternalApplicationTestData
     public static Task FillAsync(ExternalApp app, int people) => InDatabaseAsync(app.Host, db =>
     {
         foreach (var number in Enumerable.Range(0, people + 1))
-            db.UserApplicationAccesses.Add(new UserApplicationAccess { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), ApplicationSystemId = app.Id, IsActive = number < people, CreatedAt = DateTime.UtcNow });
+        {
+            var email = $"inside-{Guid.NewGuid():N}@example.com";
+            var user = new ApplicationUser
+            {
+                Id = Guid.NewGuid(), FullName = "Inside", Email = email, NormalizedEmail = email.ToUpperInvariant(), UserName = email, NormalizedUserName = email.ToUpperInvariant(),
+                SecurityStamp = Guid.NewGuid().ToString("N"), EmailConfirmed = true, IsActive = true, CreatedAt = DateTime.UtcNow
+            };
+            db.UserApplicationAccesses.Add(new UserApplicationAccess { Id = Guid.NewGuid(), User = user, UserId = user.Id, ApplicationSystemId = app.Id, IsActive = number < people, CreatedAt = DateTime.UtcNow });
+        }
         return db.SaveChangesAsync();
     });
 

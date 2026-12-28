@@ -76,6 +76,7 @@ public class ApplicationService : IApplicationService
                 item.Id,
                 item.Code,
                 item.Name,
+                IsExternal = item.OrganizationId != null,
                 IsInTesting = ExternalApplications.IsInTesting(item),
                 AllowPasswordLogin = item.RegistrationSettings == null || item.RegistrationSettings.AllowPasswordLogin,
                 AllowMagicLink = item.RegistrationSettings != null && item.RegistrationSettings.AllowMagicLink,
@@ -94,6 +95,7 @@ public class ApplicationService : IApplicationService
             AllowSelfRegistration = application.RegistrationMode is { } mode &&
                 ApplicationRegistrationSettings.AllowsSelfRegistration(mode, application.AllowPasswordLogin) &&
                 !_organizations.ClosesRegistration(application.Code),
+            IsExternal = application.IsExternal,
             InTesting = application.IsInTesting
         };
     }

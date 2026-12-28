@@ -23,6 +23,9 @@ public sealed class ExternalInteractionResponse
     /// <summary>Who gets the person's data.</summary>
     public string OrganizationName { get; init; } = string.Empty;
 
+    /// <summary>Whom the page asks. Their acceptance has to name them.</summary>
+    public Guid PersonId { get; init; }
+
     /// <summary>The person's address now, which is the one the application would get: their session may remember an older one.</summary>
     public string? Email { get; init; }
 

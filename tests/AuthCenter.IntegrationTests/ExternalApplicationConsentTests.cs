@@ -183,7 +183,7 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
         var page = InteractionId(await AuthorizeAsync(browser, app));
         var otherTab = InteractionId(await AuthorizeAsync(browser, app));
 
-        var responses = await Task.WhenAll(new[] { page, page, page, otherTab }.Select(interaction => CompleteAsync(browser, interaction)));
+        var responses = await Task.WhenAll(new[] { page, page, page, otherTab }.Select(interaction => CompleteAsync(browser, interaction, personId: person.Id)));
 
         var outcomes = await Task.WhenAll(responses.Select(OutcomeAsync));
         Assert.Equal("code", outcomes[3]);
@@ -269,6 +269,46 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
 
         Assert.NotEmpty((await AnswerAsync(await CompleteAsync(browser, interaction)))["code"].ToString());
         Assert.Equal(25, await PeopleAsync(app));
+    }
+
+    /// <summary>Neither the limit nor what the organization reads counts an account that no longer exists.</summary>
+    [RelationalFact]
+    public async Task ADeletedAccount_FreesItsPlace()
+    {
+        var app = await RegisterExternalAsync(hosts.SqlServer);
+        var administrator = await CreatePersonAsync(app.Host);
+        var organization = await OrganizationOfAsync(app, item => item.Id);
+        await InDatabaseAsync(app.Host, db =>
+        {
+            db.OrganizationMembers.Add(new OrganizationMember { Id = Guid.NewGuid(), OrganizationId = organization, UserId = administrator.Id, Role = OrganizationMemberRole.Administrator, CreatedAt = DateTime.UtcNow });
+            return db.SaveChangesAsync();
+        });
+        using var panel = await PanelClientAsync(app.Host, administrator);
+        await FillAsync(app, 25);
+        Assert.Equal((25, 25), await ShownPeopleAsync());
+        var person = await CreatePersonAsync(app.Host);
+        using var browser = await SignedInAsync(person, app);
+        var interaction = InteractionId(await AuthorizeAsync(browser, app));
+        Assert.Equal(LimitReached, await ErrorCodeAsync(await CompleteAsync(browser, interaction)));
+
+        await InDatabaseAsync(app.Host, async db =>
+        {
+            var inside = await db.UserApplicationAccesses.Where(item => item.ApplicationSystemId == app.Id && item.IsActive).Select(item => item.UserId).FirstAsync();
+            var deleted = await db.Users.SingleAsync(item => item.Id == inside);
+            (deleted.IsActive, deleted.DeletedAt) = (false, DateTime.UtcNow);
+            return await db.SaveChangesAsync();
+        });
+
+        Assert.Equal((24, 24), await ShownPeopleAsync());
+        Assert.NotEmpty((await AnswerAsync(await CompleteAsync(browser, interaction)))["code"].ToString());
+        Assert.Equal((25, 25), await ShownPeopleAsync());
+
+        async Task<(int InList, int InDetail)> ShownPeopleAsync()
+        {
+            var list = await DataAsync(await panel.GetAsync($"/api/organizations/{organization}/applications"));
+            var detail = await DataAsync(await panel.GetAsync($"/api/organizations/{organization}/applications/{app.Id}"));
+            return (list.GetProperty("applications").EnumerateArray().Single().GetProperty("people").GetInt32(), detail.GetProperty("people").GetInt32());
+        }
     }
 
     [Fact]
@@ -397,6 +437,40 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
         Assert.NotEmpty((await AnswerAsync(await CompleteAsync(browser, interaction)))["code"].ToString());
     }
 
+    /// <summary>The page asked one person, and another signed in to complete the step-up.</summary>
+    [Fact]
+    public async Task AnAcceptanceOfSomebodyElse_IsNotTaken()
+    {
+        var app = await RegisterExternalAsync(On);
+        var asked = await CreatePersonAsync(On);
+        var person = await CreatePersonAsync(On);
+        using var browser = await SignedInElsewhereAsync(person);
+        var interaction = InteractionId(await AuthorizeAsync(browser, app));
+
+        Assert.Equal("CONSENT_REQUIRED", await ErrorCodeAsync(await CompleteAsync(browser, interaction, personId: asked.Id)));
+        Assert.Equal("CONSENT_REQUIRED", await ErrorCodeAsync(await CompleteAsync(browser, new() { ["interactionId"] = interaction, ["consent"] = true })));
+        await AssertHasNothingAsync(person, app);
+        await AssertHasNothingAsync(asked, app);
+
+        // The question is still there for whoever is signed in, and says who that is.
+        Assert.Equal(person.Id, (await DetailsAsync(browser, interaction)).GetProperty("external").GetProperty("personId").GetGuid());
+        Assert.NotEmpty((await AnswerAsync(await CompleteAsync(browser, interaction, personId: person.Id)))["code"].ToString());
+    }
+
+    [Fact]
+    public async Task AnAcceptanceOfSomebodyElse_GivesNoMoreOfWhoIsIn()
+    {
+        var app = await RegisterExternalAsync(On);
+        var asked = await CreatePersonAsync(On);
+        var member = await CreatePersonAsync(On);
+        await GiveAccessAsync(member, app);
+        using var browser = await SignedInElsewhereAsync(member);
+
+        Assert.Equal("CONSENT_REQUIRED", await ErrorCodeAsync(await CompleteAsync(browser, InteractionId(await AuthorizeAsync(browser, app)), personId: asked.Id)));
+
+        Assert.Empty(await ConsentedScopesAsync(member, app));
+    }
+
     [Fact]
     public async Task ARequestOfAnotherBrowser_CannotBeAccepted()
     {
@@ -516,23 +590,29 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
 
         Assert.True(details.GetProperty("requiresConsent").GetBoolean());
         Assert.Equal(JsonValueKind.Null, details.GetProperty("external").ValueKind);
-        // Not saying it still counts as accepting here.
+        // An explicit null is no answer, as any other value that is not a boolean.
+        using var malformed = await browser.PostAsync("/oauth/authorize/complete", new StringContent($$"""{"interactionId":"{{interaction}}","consent":null}""", Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+        // Not saying it still counts as accepting here, and nobody has to be named.
         Assert.NotEmpty((await AnswerAsync(await CompleteAsync(browser, interaction, consent: null)))["code"].ToString());
         Assert.Equal(["email", "openid", "profile"], await ConsentedScopesAsync(person, app));
+        var again = InteractionId(await AuthorizeAsync(browser, app, prompt: "consent"));
+        Assert.NotEmpty((await AnswerAsync(await CompleteAsync(browser, again, personId: Guid.NewGuid())))["code"].ToString());
     }
 
     [Fact]
-    public async Task TheLogin_IsToldThatTheApplicationIsInTesting()
+    public async Task TheLogin_IsToldWhoseTheApplicationIs()
     {
         var external = await RegisterExternalAsync(On);
         var own = await CreateInternalClientAsync(On);
         using var browser = BrowserOf(On);
 
-        foreach (var (app, inTesting) in new[] { (external, true), (own, false) })
+        foreach (var (app, isExternal) in new[] { (external, true), (own, false) })
         {
             var context = await DataAsync(await browser.GetAsync($"/oauth/interactions/{InteractionId(await AuthorizeAsync(browser, app))}/context"));
             var options = await DataAsync(await browser.GetAsync($"/ui-api/session/login-options?applicationCode={app.Code}"));
-            Assert.Equal((inTesting, inTesting), (context.GetProperty("inTesting").GetBoolean(), options.GetProperty("inTesting").GetBoolean()));
+            foreach (var told in new[] { context, options })
+                Assert.Equal((isExternal, isExternal), (told.GetProperty("isExternal").GetBoolean(), told.GetProperty("inTesting").GetBoolean()));
         }
     }
 
@@ -556,14 +636,15 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
     public async Task SimultaneousEntries_RespectTheLimit()
     {
         var app = await RegisterExternalAsync(hosts.SqlServer);
-        var waiting = new List<(HttpClient Browser, string Interaction)>();
+        var waiting = new List<(HttpClient Browser, string Interaction, Guid PersonId)>();
         for (var number = 0; number < 40; number++)
         {
-            var browser = await SignedInAsync(await CreatePersonAsync(hosts.SqlServer), app);
-            waiting.Add((browser, InteractionId(await AuthorizeAsync(browser, app))));
+            var person = await CreatePersonAsync(hosts.SqlServer);
+            var browser = await SignedInAsync(person, app);
+            waiting.Add((browser, InteractionId(await AuthorizeAsync(browser, app)), person.Id));
         }
 
-        var outcomes = await Task.WhenAll(waiting.Select(async item => await OutcomeAsync(await CompleteAsync(item.Browser, item.Interaction))));
+        var outcomes = await Task.WhenAll(waiting.Select(async item => await OutcomeAsync(await CompleteAsync(item.Browser, item.Interaction, personId: item.PersonId))));
 
         Assert.Equal(25, outcomes.Count(outcome => outcome == "code"));
         Assert.Equal(15, outcomes.Count(outcome => outcome == LimitReached));
@@ -632,12 +713,23 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
     private static async Task<JsonElement> DetailsAsync(HttpClient browser, string interaction) =>
         await DataAsync(await browser.GetAsync($"/oauth/interactions/{interaction}"));
 
-    private static async Task<HttpResponseMessage> CompleteAsync(HttpClient browser, string interaction, bool? consent = true)
+    /// <summary>What the page sends: an acceptance names whom it asked, who is whoever is signed in unless told otherwise.</summary>
+    private static async Task<HttpResponseMessage> CompleteAsync(HttpClient browser, string interaction, bool? consent = true, Guid? personId = null)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/oauth/authorize/complete")
-        {
-            Content = consent is { } said ? JsonContent.Create(new { interactionId = interaction, consent = said }) : JsonContent.Create(new { interactionId = interaction })
-        };
+        if (consent == true && personId is null && await browser.GetAsync($"/oauth/interactions/{interaction}") is { IsSuccessStatusCode: true } asked &&
+            (await DataAsync(asked)).GetProperty("external") is { ValueKind: JsonValueKind.Object } external)
+            personId = external.GetProperty("personId").GetGuid();
+        var body = new Dictionary<string, object> { ["interactionId"] = interaction };
+        if (consent is { } said)
+            body["consent"] = said;
+        if (personId is { } person)
+            body["personId"] = person;
+        return await CompleteAsync(browser, body);
+    }
+
+    private static async Task<HttpResponseMessage> CompleteAsync(HttpClient browser, Dictionary<string, object> body)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/oauth/authorize/complete") { Content = JsonContent.Create(body) };
         request.Headers.Add("X-AuthCenter-UI", "1");
         return await browser.SendAsync(request);
     }

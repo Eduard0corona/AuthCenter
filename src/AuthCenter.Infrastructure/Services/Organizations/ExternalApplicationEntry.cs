@@ -61,7 +61,7 @@ public sealed class ExternalApplicationEntry(
             return EntryEligibility.EmailNotConfirmed;
 
         return ExternalApplications.IsInTesting(application) &&
-            await db.UserApplicationAccesses.CountAsync(access => access.ApplicationSystemId == applicationSystemId && access.IsActive, ct) >= settings.Value.MaxPeopleInTesting
+            await ExternalApplications.People(db).CountAsync(access => access.ApplicationSystemId == applicationSystemId, ct) >= settings.Value.MaxPeopleInTesting
                 ? EntryEligibility.Full
                 : EntryEligibility.Open;
     }

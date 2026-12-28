@@ -304,6 +304,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             FederationAvailable = providers.Count > 0,
             AllowSelfRegistration = settings is not null &&
                 ApplicationRegistrationSettings.AllowsSelfRegistration(settings.RegistrationMode, settings.AllowPasswordLogin),
+            IsExternal = client.ApplicationSystem.OrganizationId is not null,
             InTesting = ExternalApplications.IsInTesting(client.ApplicationSystem),
             IdentityProvider = identityProvider is null ? null : new FederationProviderSummary
             {
@@ -365,6 +366,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             External = organizationName is null ? null : new ExternalInteractionResponse
             {
                 OrganizationName = organizationName,
+                PersonId = caller.UserId.Value,
                 Email = await _db.Users.Where(user => user.Id == caller.UserId).Select(user => user.Email).SingleOrDefaultAsync(ct),
                 InTesting = ExternalApplications.IsInTesting(client.ApplicationSystem),
                 IsFirstEntry = entry is not null,
@@ -413,9 +415,14 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         var decision = await EvaluateTargetAsync(session, client, existing, caller, ct);
         var requiresConsent = await RequiresConsentAsync(session, client, existing.UserId, decision.Entry, ct);
         // To an organization, no is no, even if they had accepted before.
-        var declines = request.Consent == false && (requiresConsent || isExternal);
-        if (isExternal && requiresConsent && request.Consent is null && decision.Outcome != SsoAccessOutcome.Denied)
-            return OperationResult<AuthorizationResponse>.Failure("CONSENT_REQUIRED", "The user must accept or decline first.");
+        var declines = !request.Consent && (requiresConsent || isExternal);
+        // And yes is only of whom the page asked: another account may have signed in since, for the step-up or in another tab.
+        var accepts = request is { IsAnswered: true, Consent: true };
+        if (isExternal && decision.Outcome != SsoAccessOutcome.Denied &&
+            (accepts ? request.PersonId != existing.UserId : requiresConsent && !declines))
+        {
+            return OperationResult<AuthorizationResponse>.Failure("CONSENT_REQUIRED", "The person who is signed in must accept or decline first.");
+        }
         // Declining to give an organization anything takes no second factor.
         if (decision.Outcome == SsoAccessOutcome.StepUp && !(isExternal && declines))
             return OperationResult<AuthorizationResponse>.Failure("STEP_UP_REQUIRED", "This application requires a stronger sign-in.");
@@ -445,7 +452,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         }
 
         return OperationResult<AuthorizationResponse>.Success(
-            await IssueAuthorizationCodeAsync(session, client, existing, recordConsent: isExternal ? request.Consent == true : request.Consent != false && !client.AutoConsent, ct));
+            await IssueAuthorizationCodeAsync(session, client, existing, recordConsent: isExternal ? accepts : request.Consent && !client.AutoConsent, ct));
     }
 
     public async Task<OperationResult<StepUpRequirement>> GetStepUpRequirementAsync(
