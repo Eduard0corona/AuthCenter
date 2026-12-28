@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import {
-  adminToken, baseURL, createApplication, linkIn, newEmail, newPassword, registerUser, signInWithPassword, statusOf, waitForMail
+  adminToken, baseURL, call, createApplication, linkIn, newEmail, newPassword, registerUser, signInWithPassword, statusOf, waitForMail
 } from "./support.mjs";
 import { totp } from "./totp.mjs";
 
@@ -181,6 +181,27 @@ test("an account of another application joins the panel after accepting, and is 
   await expect(page).toHaveURL(url => url.pathname === "/login");
   await fillCredentials(page, person);
   await expect(page.getByRole("heading", { name: "Verificación en dos pasos" })).toBeVisible();
+});
+
+test("an offer to join that can no longer be accepted goes back to the start, and one stopped by the limit can be retried", async ({ page }) => {
+  const person = await registerConfirmed(page, otherApp.code, "Eva Desactivada");
+  await openPanelSignIn(page);
+  await fillCredentials(page, person);
+  const accept = page.getByRole("button", { name: "Continuar", exact: true });
+  await expect(page.getByRole("heading", { name: "Es tu primera vez aquí" })).toBeVisible();
+
+  await page.route("**/ui-api/session/join", route => route.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ success: false, errorCode: "RATE_LIMIT_EXCEEDED" }) }), { times: 1 });
+  await accept.click();
+  await expect(statusOf(page)).toContainText("Demasiados intentos");
+  await expect(accept).toBeEnabled();
+
+  const token = await adminToken(page.request);
+  const found = await call(page.request, "GET", `/api/users?search=${encodeURIComponent(person.email)}`, { token });
+  await call(page.request, "PATCH", `/api/users/${found.data.items[0].id}/deactivate`, { token });
+  await accept.click();
+  await expect(statusOf(page)).toContainText("Tu cuenta está inactiva.");
+  await expect(page.getByRole("heading", { name: "Es tu primera vez aquí" })).toBeHidden();
+  await expect(page.locator("#login-form")).toBeVisible();
 });
 
 test("the administrator suspends an organization, whose panel shows the reason, and reactivates it", async ({ page, browser }) => {

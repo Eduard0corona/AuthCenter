@@ -218,6 +218,8 @@ document.querySelector("#join-continue").addEventListener("click", async event =
     joinToken = "";
     await continueSignIn(result);
   } catch (error) {
+    // The server's answer spent the offer, except when the limit of attempts stopped the request before it.
+    if (error.code && error.status !== 429) return backToLogin(signInMessages[error.code] ?? error.message, "error");
     accept.disabled = false;
     handleSignInError(error);
   }
