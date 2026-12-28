@@ -92,7 +92,7 @@ public sealed class OrganizationStatusChanges(
         }
 
         if (!turnsOff)
-            await OrganizationDomains.StartAgainAsync(db, organization, now, ct);
+            await OrganizationDomains.StartAgainAsync(db, organization.Id, now, ct);
 
         var from = organization.Status;
         organization.Status = change switch

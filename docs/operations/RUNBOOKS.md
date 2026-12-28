@@ -198,14 +198,14 @@ que es cada 15 minutos. Si está, siguen comprobados. Si no está, depende de cu
 
 | Parada | Si no está el registro |
 |---|---|
-| Hasta 21 días | Es el primer fallo, aunque tuviera otros de antes: el dominio se pierde al tercero seguido, a uno por semana |
-| Más de 21 días | El dominio se pierde en esa primera revisión: las tres semanas de fallos ya pasaron sin que nadie preguntara |
+| Hasta 3 semanas | Es el primer fallo, aunque tuviera otros de antes: el dominio se pierde al tercero seguido, a uno por semana |
+| Más de 4 semanas | El dominio se pierde en esa primera revisión: las tres semanas de fallos ya pasaron sin que nadie preguntara |
 
-- El tiempo cuenta desde el último cambio de estado, el «desde» de su ficha. Si una empresa cerrada se
-  suspendió después, cuenta desde la suspensión.
+- Entre 3 y 4 semanas depende del dominio: cuenta desde el día en que tocaba su revisión semanal, y a los 21
+  días de retraso pasa a la segunda fila. Suspender una empresa que ya estaba cerrada no acorta la cuenta.
 - Que el DNS no conteste no es un fallo hasta que lleva 30 días sin contestar, contados desde la vuelta.
 - Los dominios sin comprobar y los que ya se habían perdido se quedan como estaban.
-- Tras más de 21 días, la ficha y el panel dicen «Por revisar» hasta que se encuentre el registro. Antes de
+- En ese segundo caso, la ficha y el panel dicen «Por revisar» hasta que se encuentre el registro. Antes de
   reactivarla, pide a la empresa que mire si sigue puesto. Si pierde el dominio, sus aplicaciones siguen
   funcionando y lo recupera al volver a poner el registro y pulsar «Comprobar».
 

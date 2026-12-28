@@ -44,22 +44,23 @@ internal static class OrganizationDomains
 
     /// <summary>
     /// Has the verified domains of an organization that comes back from being suspended or closed checked in
-    /// the next round. Up to the weeks of misses that lose a domain, those from before are forgiven. After
-    /// more, those weeks have already passed without anybody asking: the first miss loses it.
+    /// the next round. The misses from before are forgiven, unless its check is later than the weeks of
+    /// misses that lose a domain: they have already passed without anybody asking, and the first miss loses
+    /// it. The check stays due since before the stop, whatever changes of status there were in it.
     /// </summary>
-    /// <param name="organization">As it was while it was stopped.</param>
-    public static async Task StartAgainAsync(AuthCenterDbContext db, Organization organization, DateTime now, CancellationToken ct)
+    public static async Task StartAgainAsync(AuthCenterDbContext db, Guid organizationId, DateTime now, CancellationToken ct)
     {
-        var misses = now - organization.StatusChangedAt > MissesToLose * CheckInterval ? MissesToLose - 1 : 0;
         var domains = await db.OrganizationDomains
-            .Where(domain => domain.OrganizationId == organization.Id && domain.VerifiedAt != null && domain.LostAt == null)
+            .Where(domain => domain.OrganizationId == organizationId && domain.VerifiedAt != null && domain.LostAt == null)
             .ToListAsync(ct);
         foreach (var domain in domains)
         {
-            domain.FailedChecks = misses;
+            domain.FailedChecks = now - domain.NextCheckAt > MissesToLose * CheckInterval ? MissesToLose - 1 : 0;
             // As if the check that is due now were on time: a silence before the stop, or in it, is over.
             domain.AnsweredAt = Later(domain.AnsweredAt!.Value, now - CheckInterval);
-            domain.NextCheckAt = now;
+            // One that is already due says since when, in case the organization stops again before it is made.
+            if (domain.NextCheckAt > now)
+                domain.NextCheckAt = now;
         }
     }
 

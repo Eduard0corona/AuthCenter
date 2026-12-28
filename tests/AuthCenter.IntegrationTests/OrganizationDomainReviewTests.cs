@@ -554,7 +554,7 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
     [RelationalFact]
     public async Task LosesOn_SaysTheDay_WhenTheOrganizationComesBack()
     {
-        foreach (var stopped in new[] { TimeSpan.FromHours(1), 21 * Day, 22 * Day, 372 * Day })
+        foreach (var stopped in new[] { TimeSpan.FromHours(1), Week + 21 * Day, Week + 22 * Day, 372 * Day })
         foreach (var late in new[] { TimeSpan.FromMinutes(14), 2 * Day, 10 * Day, 40 * Day })
         foreach (var answer in new[] { DomainRecordResult.Missing, DomainRecordResult.NoAnswer })
         foreach (var interrupted in new[] { false, true })
@@ -564,7 +564,7 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
             await NextAsync(domain, DomainRecordResult.Missing);
             await NextAsync(domain, DomainRecordResult.Missing);
             await StoppedAsync(panel, stopped);
-            var isLong = stopped > 21 * Day;
+            var isLong = stopped > Week + 21 * Day;
 
             // Nothing that is said before the DNS answers could know what it will say: the first check may lose the domain.
             await AssertBeforeAsync();
@@ -893,27 +893,30 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
     }
 
     /// <summary>
-    /// The three weeks of misses that lose a domain pass while nobody asks too. Up to them, coming back
-    /// starts again; after them, the first check decides.
+    /// The three weeks of misses that lose a domain pass while nobody asks too. Until the check is so late,
+    /// coming back starts again; after that, the first one decides. Here it was due a week after the stop.
     /// </summary>
     [RelationalFact]
     public async Task ComingBack_StartsAgain_ByHowLongItWasStopped()
     {
         foreach (var (stop, back) in new[] { (OrganizationStatusChange.Suspension, OrganizationStatusChange.Reactivation), (OrganizationStatusChange.Closure, OrganizationStatusChange.Reopening) })
-        foreach (var (stopped, misses) in new[] { (TimeSpan.FromHours(1), 0), (21 * Day, 0), (21 * Day + TimeSpan.FromTicks(1), 2), (372 * Day, 2) })
+        foreach (var (stopped, misses) in new[] { (TimeSpan.FromHours(1), 0), (Week + 21 * Day, 0), (Week + 21 * Day + TimeSpan.FromTicks(1), 2), (372 * Day, 2) })
         {
             using var panel = await PanelAsync();
             var (missed, found) = (await VerifiedAsync(panel), await VerifiedAsync(panel));
             hosts.Records.Answer(missed.RecordName, DomainRecordResult.Missing);
             await PassAsync(2 * Week, missed, found);
             Assert.Equal(((OrganizationDomainState.Verified, 2), (OrganizationDomainState.Verified, 0)), (await StateAsync(missed), await StateAsync(found)));
+            foreach (var domain in new[] { missed, found })
+                await SetAsync(domain, item => item.NextCheckAt = _clock.UtcNow + Week);
 
             await StoppedAsync(panel, stopped, stop, back);
 
             foreach (var domain in new[] { missed, found })
             {
                 var again = await DomainAsync(domain);
-                Assert.Equal((OrganizationDomainState.Verified, misses, _clock.UtcNow, domain.VerifiedAt), (again.State, again.FailedChecks, again.NextCheckAt!.Value, again.VerifiedAt));
+                Assert.Equal((OrganizationDomainState.Verified, misses, domain.VerifiedAt), (again.State, again.FailedChecks, again.VerifiedAt));
+                Assert.True(again.NextCheckAt <= _clock.UtcNow);
             }
             // Both are asked for in the next round.
             hosts.Records.Answer(found.RecordName, DomainRecordResult.Found);
@@ -923,6 +926,26 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
             Assert.Equal(_clock.UtcNow + Week, (await DomainAsync(found)).NextCheckAt);
             Assert.Equal(misses == 0 ? 0 : 2, (await LossMailsAsync(missed)).Count);
         }
+    }
+
+    /// <summary>Suspending a closed one does not shorten the time in which nobody asked.</summary>
+    [RelationalFact]
+    public async Task ComingBack_CountsTheWholeStop_WhateverTheChangesInIt()
+    {
+        using var panel = await PanelAsync();
+        var domain = await VerifiedAsync(panel);
+        hosts.Records.Answer(domain.RecordName, DomainRecordResult.Missing);
+        await ChangeAsync(panel, OrganizationStatusChange.Closure);
+        _clock.UtcNow += 60 * Day;
+
+        await StoppedAsync(panel, Day);
+        Assert.Equal((OrganizationDomainState.Verified, 2), await StateAsync(domain));
+        // Nor does stopping again before anybody asked.
+        await StoppedAsync(panel, Day);
+
+        Assert.Equal((OrganizationDomainState.Verified, 2), await StateAsync(domain));
+        Assert.Equal(1, await RunAsync());
+        Assert.Equal((OrganizationDomainState.Lost, 3), await StateAsync(domain));
     }
 
     /// <summary>What does not count as proven has nothing to start again.</summary>
@@ -1122,16 +1145,16 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
     private async Task StoppedAsync(
         Panel panel, TimeSpan time, OrganizationStatusChange stop = OrganizationStatusChange.Suspension, OrganizationStatusChange back = OrganizationStatusChange.Reactivation)
     {
-        await ChangeAsync(stop);
+        await ChangeAsync(panel, stop);
         _clock.UtcNow += time;
-        await ChangeAsync(back);
+        await ChangeAsync(panel, back);
+    }
 
-        async Task ChangeAsync(OrganizationStatusChange change)
-        {
-            await using var scope = panel.Factory.Services.CreateAsyncScope();
-            var changes = ActivatorUtilities.CreateInstance<OrganizationStatusChanges>(scope.ServiceProvider, _clock);
-            Assert.True((await changes.ApplyAsync(panel.Organization, change, null, "Test", null, CancellationToken.None)).IsSuccess);
-        }
+    private async Task ChangeAsync(Panel panel, OrganizationStatusChange change)
+    {
+        await using var scope = panel.Factory.Services.CreateAsyncScope();
+        var changes = ActivatorUtilities.CreateInstance<OrganizationStatusChanges>(scope.ServiceProvider, _clock);
+        Assert.True((await changes.ApplyAsync(panel.Organization, change, null, "Test", null, CancellationToken.None)).IsSuccess);
     }
 
     /// <summary>The DNS says nothing about the domain until the test does, or whoever asks gives up.</summary>

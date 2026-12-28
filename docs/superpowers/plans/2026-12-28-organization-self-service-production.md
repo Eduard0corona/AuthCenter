@@ -37,7 +37,7 @@ El diseño no las fija, o las deja a quien construya:
 6. **Hasta 20 dominios por empresa**, configurable.
 7. **El consentimiento enseña un solo dominio:** el que cubre la dirección a la que vuelve la persona.
 8. **El correo del administrador es obligatorio para encender el autoservicio**, porque es quien recibe los avisos.
-9. **Una empresa que vuelve de una suspensión o un cierre** se revisa en la siguiente vuelta. Hasta 21 días parada, empieza sin fallos; con más, las tres semanas ya pasaron sin que nadie preguntara y el primer fallo pierde el dominio. Se aparta de los «tres fallos seguidos» del diseño: si no, una prueba de hace un año valdría tres semanas más.
+9. **Una empresa que vuelve de una suspensión o un cierre** se revisa en la siguiente vuelta. Empieza sin fallos, salvo que la revisión de un dominio lleve más de 21 días de retraso: entonces las tres semanas ya pasaron sin que nadie preguntara y el primer fallo pierde el dominio. Se aparta de los «tres fallos seguidos» del diseño: si no, una prueba de hace un año valdría tres semanas más.
 
 ## Review Focus
 
@@ -224,7 +224,7 @@ Toca a los dominios `Verified` de empresas activas con `NextCheckAt` vencido, ha
 | `Missing` | `FailedChecks` + 1; siguiente en 7 días; al tercero, `LostAt` y avisos |
 | `NoAnswer` | Siguiente en 1 día, sin contar; con más de 30 días desde `AnsweredAt`, como `Missing` |
 
-Al reactivar o reabrir una empresa, en la misma transacción, sus dominios `Verified` quedan con `NextCheckAt` ahora y `FailedChecks` 0, o 2 si estuvo parada más de 21 días (decisión 9). El silencio cuenta desde la vuelta.
+Al reactivar o reabrir una empresa, en la misma transacción, sus dominios `Verified` quedan con `NextCheckAt` ahora y `FailedChecks` 0, o 2 si su revisión llevaba más de 21 días de retraso (decisión 9). El silencio cuenta desde la vuelta.
 
 - [ ] **Step 1: Pruebas que fallan** en `OrganizationDomainReviewTests` (`[RelationalFact]`, reloj de prueba):
   - `ThreeMissesInARow_LoseTheDomain`: a los 7, 14 y 21 días; un `Found` en medio vuelve a empezar.
