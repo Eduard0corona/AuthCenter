@@ -210,19 +210,27 @@ public sealed class AuthCenterClientSdkTests
 
     [Theory]
     // Version 1.1.0 stored the byte 1, without the moment: the session stays ended while that value lasts.
-    [InlineData("\u0001", 0, true)]
-    [InlineData("1767225600", -1, true)]
-    [InlineData("1767225600", 0, true)]
-    [InlineData("1767225600", 1, false)]
-    public async Task BackchannelLogout_EndsTheSessionsIssuedUpToTheNotice(string stored, int issuedSecondsAfter, bool ended)
+    [InlineData("sid:session-1", "\u0001", 0, true)]
+    [InlineData("sid:session-1", "1767225600", -1, true)]
+    [InlineData("sid:session-1", "1767225600", 0, true)]
+    [InlineData("sid:session-1", "1767225600", 1, false)]
+    // A notice without a sid ends the user's sessions in the same way.
+    [InlineData("sub:user-1", "1767225600", -1, true)]
+    [InlineData("sub:user-1", "1767225600", 0, true)]
+    [InlineData("sub:user-1", "1767225600", 1, false)]
+    // A session that does not say when it was issued cannot prove that it is later.
+    [InlineData("sid:session-1", "1767225600", null, true)]
+    [InlineData("sub:user-1", "1767225600", null, true)]
+    [InlineData("sid:another-session", "1767225600", -1, false)]
+    public async Task BackchannelLogout_EndsTheSessionsIssuedUpToTheNotice(string ended, string stored, int? issuedSecondsAfter, bool refused)
     {
         var cache = new MemoryDistributedCache(Options.Create(new Microsoft.Extensions.Caching.Memory.MemoryDistributedCacheOptions()));
-        await cache.SetStringAsync("authcenter:bff:logout:sid:session-1", stored);
+        await cache.SetStringAsync("authcenter:bff:logout:" + ended, stored);
         var logout = new AuthCenterBackchannelLogout(cache, new StaticOptionsMonitor<OpenIdConnectOptions>(new OpenIdConnectOptions()), ValidOptions());
         var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "user-1"), new Claim("sid", "session-1")], "cookie"));
-        var properties = new AuthenticationProperties { IssuedUtc = DateTimeOffset.FromUnixTimeSeconds(1767225600 + issuedSecondsAfter) };
+        var properties = new AuthenticationProperties { IssuedUtc = issuedSecondsAfter is { } seconds ? DateTimeOffset.FromUnixTimeSeconds(1767225600 + seconds) : null };
 
-        Assert.Equal(ended, await logout.IsEndedAsync(principal, properties, CancellationToken.None));
+        Assert.Equal(refused, await logout.IsEndedAsync(principal, properties, CancellationToken.None));
     }
 
     [Fact]
