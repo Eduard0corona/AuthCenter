@@ -1,10 +1,19 @@
 using System.Net;
 using System.Text.Json;
+using AuthCenter.Application.Interfaces;
+using AuthCenter.Application.Models;
 using AuthCenter.Domain.Entities;
+using AuthCenter.Domain.Enums;
+using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services;
 using AuthCenter.Infrastructure.Services.Organizations;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 using static AuthCenter.IntegrationTests.ExternalApplicationSteps;
 using static AuthCenter.IntegrationTests.ExternalApplicationTestData;
 using static AuthCenter.IntegrationTests.OrganizationTestClients;
@@ -39,7 +48,8 @@ public sealed class ExternalApplicationLogoutTests(ApplicationJoinHosts hosts) :
         Assert.True(await IsSignedInAsync(browser));
         Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(app, tokens)));
         Assert.Equal("code_already_used", await TokenErrorAsync(await RedeemAsync(app, Answer(unredeemed)["code"], verifier)));
-        Assert.Equal([SessionOf(tokens)], await NoticesAsync(person, app));
+        // It asked for it, so it already knows.
+        Assert.Empty(await NoticesAsync(person, app));
         var asked = await PendingAsync(browser, logoutId);
         Assert.Equal(await InDatabaseAsync(On, db => db.ApplicationSystems.Where(item => item.Id == app.Id).Select(item => item.Name).SingleAsync()), asked.GetProperty("applicationName").GetString());
         Assert.Equal(await OrganizationOfAsync(app, organization => organization.Name), asked.GetProperty("organizationName").GetString());
@@ -77,8 +87,9 @@ public sealed class ExternalApplicationLogoutTests(ApplicationJoinHosts hosts) :
 
         Assert.False(await IsSignedInAsync(browser));
         Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(other, ofTheOther)));
-        // Each is told once, the application they left first included.
-        foreach (var client in new[] { app, other, own })
+        // The application they left first is not told of what it did itself.
+        Assert.Empty(await NoticesAsync(person, app));
+        foreach (var client in new[] { other, own })
             Assert.Equal([SessionOf(tokens)], await NoticesAsync(person, client));
         Assert.Single(await SignOutRecordsAsync(person));
     }
@@ -101,8 +112,8 @@ public sealed class ExternalApplicationLogoutTests(ApplicationJoinHosts hosts) :
         await ExchangeNextAsync(browser, app);
         await SignOutOfAuthCenterAsync(browser);
         Assert.Single(await NoticesAsync(person, other));
-        // They were in it twice, and each time it was told.
-        Assert.Equal(2, (await NoticesAsync(person, app)).Count);
+        // They were in it twice, and it is told of the time that it did not end itself.
+        Assert.Single(await NoticesAsync(person, app));
     }
 
     [Fact]
@@ -121,7 +132,7 @@ public sealed class ExternalApplicationLogoutTests(ApplicationJoinHosts hosts) :
         Assert.True((await PendingAsync(browser, second)).GetProperty("signedOutOfApplication").GetBoolean());
         Assert.True(await IsSignedInAsync(browser));
         Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(app, tokens)));
-        Assert.Single(await NoticesAsync(person, app));
+        Assert.Empty(await NoticesAsync(person, app));
         Assert.Single(await SignOutRecordsAsync(person));
     }
 
@@ -151,7 +162,7 @@ public sealed class ExternalApplicationLogoutTests(ApplicationJoinHosts hosts) :
         await AnswerAsync(browser, await AskedAsync(browser, app, tokens), Confirm);
 
         Assert.True(await IsSignedInAsync(phone));
-        Assert.Equal([SessionOf(tokens)], await NoticesAsync(person, app));
+        Assert.Empty(await NoticesAsync(person, app));
         using var refreshed = await RefreshAsync(app, onThePhone);
         Assert.Equal(HttpStatusCode.OK, refreshed.StatusCode);
     }
@@ -179,14 +190,17 @@ public sealed class ExternalApplicationLogoutTests(ApplicationJoinHosts hosts) :
         Assert.Equal($"{SignedOut}?state=after", await AnswerAsync(browser, logoutId, answer));
 
         Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(app, refreshed)));
-        Assert.Equal([SessionOf(tokens)], await NoticesAsync(person, app));
+        // Of the session, if it ended. If it goes on, of the person: they may enter again with it.
+        Assert.Equal([answer == Keep ? null : SessionOf(tokens)], await NoticesAsync(person, app));
         Assert.Single(await SignOutRecordsAsync(person));
         Assert.Equal(answer == Keep, await IsSignedInAsync(browser));
     }
 
     /// <summary>The application may be signed in longer than the browser: its tokens are then of the person's earlier session.</summary>
-    [Fact]
-    public async Task IdTokenOfAnEarlierSession_AsksFirst_AndThenEndsThatOneToo()
+    [Theory]
+    [InlineData(Confirm)]
+    [InlineData(Keep)]
+    public async Task IdTokenOfAnEarlierSession_AsksFirst_AndThenEndsThatOneToo(string answer)
     {
         var app = await RegisterExternalAsync(On);
         var person = await CreatePersonAsync(On);
@@ -198,15 +212,18 @@ public sealed class ExternalApplicationLogoutTests(ApplicationJoinHosts hosts) :
         var logoutId = await AskedAsync(today, app, earlier);
 
         Assert.False((await PendingAsync(today, logoutId)).GetProperty("signedOutOfApplication").GetBoolean());
+        var session = SessionOf(current);
         earlier = await JsonAsync(await RefreshAsync(app, earlier));
         current = await JsonAsync(await RefreshAsync(app, current));
 
-        await AnswerAsync(today, logoutId, Keep);
+        await AnswerAsync(today, logoutId, answer);
 
         Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(app, earlier)));
         Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(app, current)));
-        Assert.Equal(2, (await NoticesAsync(person, app)).Distinct().Count());
-        Assert.True(await IsSignedInAsync(today));
+        // One notice for both, unless one of them ended and has its own.
+        Assert.Equal(answer == Keep ? [null] : [null, session], (await NoticesAsync(person, app)).Order());
+        Assert.Equal(2, (await SignOutRecordsAsync(person)).Count);
+        Assert.Equal(answer == Keep, await IsSignedInAsync(today));
         Assert.True(await IsSignedInAsync(yesterday));
     }
 
@@ -227,6 +244,7 @@ public sealed class ExternalApplicationLogoutTests(ApplicationJoinHosts hosts) :
         using var refreshed = await RefreshAsync(app, theirs);
         Assert.Equal(HttpStatusCode.OK, refreshed.StatusCode);
         Assert.Empty(await NoticesAsync(other, app));
+        Assert.Single(await NoticesAsync(person, app));
     }
 
     /// <summary>The organization reads its records: they must not tell it who has an account.</summary>
@@ -243,6 +261,103 @@ public sealed class ExternalApplicationLogoutTests(ApplicationJoinHosts hosts) :
 
         Assert.False(await InDatabaseAsync(On, db => db.AuditLogs.AnyAsync(item => item.UserId == person.Id && item.OrganizationId != null)));
         Assert.Empty(await NoticesAsync(person, app));
+    }
+
+    // --- Without a session in the browser ----------------------------------------------------------
+
+    /// <summary>The browser's session lasts less than the application's: there is nothing to ask, and its tokens still end.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WithoutASession_TheIdTokenEndsWhatItNames(bool returns)
+    {
+        var app = await RegisterExternalAsync(On);
+        var person = await CreatePersonAsync(On);
+        using var before = await SignedInAsync(person, app);
+        using var phone = await SignedInAsync(person, app);
+        var (tokens, onThePhone) = (await EnterAndExchangeAsync(before, app), await ExchangeNextAsync(phone, app));
+        var (unredeemed, verifier) = await AuthorizeWithVerifierAsync(before, app);
+        using var browser = BrowserOf(On);
+
+        Assert.Equal(returns ? $"{SignedOut}?state=after" : "/login?signed_out=1", await LogoutAsync(browser, app, tokens, returns));
+
+        Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(app, tokens)));
+        Assert.Equal("code_already_used", await TokenErrorAsync(await RedeemAsync(app, Answer(unredeemed)["code"], verifier)));
+        Assert.Empty(await NoticesAsync(person, app));
+        Assert.Equal(SessionOf(tokens).ToString(), Assert.Single(await SignOutRecordsAsync(person)).EntityId);
+        // Neither the AuthCenter session nor what the application has from another one.
+        Assert.True(await IsSignedInAsync(before));
+        using var refreshed = await RefreshAsync(app, onThePhone);
+        Assert.Equal(HttpStatusCode.OK, refreshed.StatusCode);
+    }
+
+    /// <summary>What the application has may outlive the record of the session, which is cleaned up with time.</summary>
+    [Fact]
+    public async Task WithoutASession_TheIdTokenOfOneAlreadyCleanedUp_StillEndsTheTokens()
+    {
+        var app = await RegisterExternalAsync(On);
+        var person = await CreatePersonAsync(On);
+        using var before = await SignedInAsync(person, app);
+        var tokens = await EnterAndExchangeAsync(before, app);
+        await InDatabaseAsync(On, async db =>
+        {
+            db.SingleSignOnSessionClients.RemoveRange(await db.SingleSignOnSessionClients.Where(item => item.UserId == person.Id).ToListAsync());
+            db.RefreshTokens.Remove(await db.RefreshTokens.SingleAsync(item => item.Id == SessionOf(tokens)));
+            return await db.SaveChangesAsync();
+        });
+        using var browser = BrowserOf(On);
+
+        Assert.Equal($"{SignedOut}?state=after", await LogoutAsync(browser, app, tokens));
+
+        Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(app, tokens)));
+        Assert.Single(await SignOutRecordsAsync(person));
+    }
+
+    [Fact]
+    public async Task WithoutASession_AnIdTokenThatNamesNothingToEnd_ChangesNothing()
+    {
+        var (app, never) = (await RegisterExternalAsync(On), await RegisterExternalAsync(On));
+        var person = await CreatePersonAsync(On);
+        using var before = await SignedInAsync(person, app);
+        var tokens = await EnterAndExchangeAsync(before, app);
+        using var browser = BrowserOf(On);
+
+        // Which session it was is not known, and the others of the person are not its business.
+        Assert.Equal($"{SignedOut}?state=after", await LogoutAsync(browser, app, await IdTokenAsync(app, null)));
+        // An application that they never entered.
+        Assert.Equal($"{SignedOut}?state=after", await LogoutAsync(browser, never, await IdTokenAsync(never, SessionOf(tokens))));
+
+        Assert.Empty(await SignOutRecordsAsync(person));
+        Assert.Empty(await NoticesAsync(person, app));
+        using var refreshed = await RefreshAsync(app, tokens);
+        Assert.Equal(HttpStatusCode.OK, refreshed.StatusCode);
+
+        async Task<JsonElement> IdTokenAsync(ExternalApp of, Guid? session)
+        {
+            await using var scope = On.Services.CreateAsyncScope();
+            var user = await scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>().Users.SingleAsync(item => item.Id == person.Id);
+            var idToken = scope.ServiceProvider.GetRequiredService<ITokenService>().GenerateIdToken(
+                user, of.ClientId, null, ["openid"], new TokenAuthentication(DateTime.UtcNow, ["pwd"], AuthenticationAssuranceLevel.Password, session));
+            return JsonSerializer.SerializeToElement(new { id_token = idToken });
+        }
+    }
+
+    [Fact]
+    public async Task WithoutASession_AnInternalApplicationKeepsWhatItHas()
+    {
+        var own = await CreateNotifiedInternalAsync();
+        var person = await CreatePersonAsync(On);
+        await GiveAccessAsync(person, own);
+        using var before = await SignedInAsync(person, own);
+        var (location, verifier) = await AuthorizeWithVerifierAsync(before, own);
+        var tokens = await ExchangeAsync(own, Answer(location)["code"], verifier);
+        (location, verifier) = await AuthorizeWithVerifierAsync(before, own);
+        using var browser = BrowserOf(On);
+
+        Assert.Equal($"{SignedOut}?state=after", await LogoutAsync(browser, own, tokens));
+
+        await ExchangeAsync(own, Answer(location)["code"], verifier);
+        Assert.Empty(await NoticesAsync(person, own));
     }
 
     // --- The answer ------------------------------------------------------------------------------
@@ -354,6 +469,56 @@ public sealed class ExternalApplicationLogoutTests(ApplicationJoinHosts hosts) :
         Assert.True(await IsSignedInAsync(browser));
     }
 
+    // --- What the application is told --------------------------------------------------------------
+
+    /// <summary>When AuthCenter's administrator changes somebody's access, only the sessions that were last used for that application end.</summary>
+    [Fact]
+    public async Task AccessTakenAway_IsToldOfThePerson_WhereTheSessionGoesOn()
+    {
+        var (app, own, elsewhere) = (await RegisterExternalAsync(On), await CreateNotifiedInternalAsync(), await CreateInternalAsync(On));
+        var person = await CreatePersonAsync(On);
+        await GiveAccessAsync(person, own);
+        await GiveAccessAsync(person, elsewhere);
+        using var browser = await SignedInAsync(person, elsewhere);
+        using var phone = await SignedInAsync(person, elsewhere);
+        var tokens = await EnterAndExchangeAsync(browser, app);
+        await ExchangeNextAsync(phone, app);
+        await AuthorizeAsync(browser, own);
+
+        await using var scope = On.Services.CreateAsyncScope();
+        foreach (var client in new[] { app, own })
+            await scope.ServiceProvider.GetRequiredService<IRefreshTokenService>().RevokeAllForUserAsync(person.Id, client.Code);
+
+        Assert.True(await IsSignedInAsync(browser));
+        Assert.Equal([null], await NoticesAsync(person, app));
+        // An internal application is told as always.
+        Assert.Equal([SessionOf(tokens)], await NoticesAsync(person, own));
+    }
+
+    [Fact]
+    public async Task ExternalClients_AreRegisteredForNoticesWithoutASession()
+    {
+        var app = await RegisterExternalAsync(On);
+
+        Assert.False(await InDatabaseAsync(On, db => db.OAuthClients.Where(item => item.ClientId == app.ClientId).Select(item => item.BackchannelLogoutSessionRequired).SingleAsync()));
+    }
+
+    /// <summary>Those queued by the version before are delivered by this one.</summary>
+    [Fact]
+    public async Task ANoticeAlreadyQueued_IsStillRead()
+    {
+        await using var scope = On.Services.CreateAsyncScope();
+        var (person, session) = (Guid.NewGuid(), Guid.NewGuid());
+        var protector = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>().CreateProtector(BackchannelLogoutQueue.ProtectionPurpose);
+
+        var notice = scope.ServiceProvider.GetRequiredService<BackchannelLogoutQueue>().Read(new OutboxMessage
+        {
+            Type = BackchannelLogoutQueue.MessageType, ProtectedPayload = protector.Protect($$"""{"ClientId":"shop","UserId":"{{person}}","SessionId":"{{session}}"}""")
+        });
+
+        Assert.Equal(("shop", person, session), (notice.ClientId, notice.UserId, notice.EndedSessionId));
+    }
+
     // --- At the same time ------------------------------------------------------------------------
 
     [RelationalFact]
@@ -368,10 +533,12 @@ public sealed class ExternalApplicationLogoutTests(ApplicationJoinHosts hosts) :
             var tokens = await ExchangeNextAsync(browser, app);
             var (location, verifier) = await AuthorizeWithVerifierAsync(browser, app);
 
-            // A double click on the application's button, while it uses what it has and another tab enters.
+            var asked = await AskedAsync(browser, app);
+
+            // A double click on the application's button and an answer in another tab, while it uses what it has and one more enters.
             var others = new[] { RefreshAsync(app, tokens), RedeemAsync(app, Answer(location)["code"], verifier) };
             var entering = AuthorizeWithVerifierAsync(browser, app);
-            await Task.WhenAll([AskedAsync(browser, app, tokens), AskedAsync(browser, app, tokens), entering, .. others]);
+            await Task.WhenAll([AskedAsync(browser, app, tokens), AskedAsync(browser, app, tokens), AnswerAsync(browser, asked, Keep), entering, .. others]);
 
             Assert.All(await Task.WhenAll(others), response => Assert.True((int)response.StatusCode < 500, $"{response.StatusCode}"));
             var (codes, active, recorded) = await InDatabaseAsync(app.Host, async db => (
@@ -383,9 +550,33 @@ public sealed class ExternalApplicationLogoutTests(ApplicationJoinHosts hosts) :
             Assert.Equal(recorded, codes);
             await AskedAsync(browser, app, tokens);
         }
-        Assert.Equal(await SignOutsAsync(), (await NoticesAsync(person, app)).Count);
+        // Only the answers that came first had something to tell, and the session goes on.
+        Assert.All(await NoticesAsync(person, app), Assert.Null);
+        Assert.True((await NoticesAsync(person, app)).Count <= 8);
+    }
 
-        Task<int> SignOutsAsync() => InDatabaseAsync(app.Host, db => db.AuditLogs.CountAsync(item => item.Action == "APPLICATION_SIGNED_OUT" && item.UserId == person.Id));
+    /// <summary>If AuthCenter's session cannot be ended because one of its tokens changes meanwhile, the application is still signed out.</summary>
+    [RelationalFact]
+    public async Task AnswerThatDoesNotEndTheSession_StillEndsTheApplication()
+    {
+        var rotation = new BeforeSaving();
+        using var host = hosts.SqlServer.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<AuthCenterDbContext>(options => options.AddInterceptors(rotation))));
+        var app = await RegisterExternalAsync(host);
+        var person = await CreatePersonAsync(host);
+        using var browser = await SignedInAsync(person, app);
+        var tokens = await EnterAndExchangeAsync(browser, app);
+        await ExchangeNextAsync(browser, app);
+        var logoutId = await AskedAsync(browser, app);
+        rotation.Next = db => db.ChangeTracker.Entries<RefreshToken>().Any(entry => entry.Entity.OAuthClientId is null && entry.State == EntityState.Modified)
+            ? RefreshAsync(app, tokens) : null;
+
+        Assert.Equal($"{SignedOut}?state=after", await AnswerAsync(browser, logoutId, Confirm));
+
+        Assert.Null(rotation.Next);
+        Assert.True(await IsSignedInAsync(browser));
+        Assert.Equal([null], await NoticesAsync(person, app));
+        Assert.Equal(0, await InDatabaseAsync(host, db => db.RefreshTokens.CountAsync(item => item.UserId == person.Id && item.OAuthClientId == app.ClientId && item.RevokedAt == null)));
     }
 
     // --- Steps -----------------------------------------------------------------------------------
@@ -460,4 +651,20 @@ public sealed class ExternalApplicationLogoutTests(ApplicationJoinHosts hosts) :
     /// <summary>What the organizations read of the person signing out.</summary>
     private Task<List<AuditLog>> SignOutRecordsAsync(OrganizationPerson person) =>
         InDatabaseAsync(On, db => db.AuditLogs.AsNoTracking().Where(item => item.Action == "APPLICATION_SIGNED_OUT" && item.UserId == person.Id).ToListAsync());
+
+    /// <summary>Does something once, right before the changes that it is waiting for are saved.</summary>
+    private sealed class BeforeSaving : SaveChangesInterceptor
+    {
+        public Func<DbContext, Task?>? Next { get; set; }
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (Next?.Invoke(eventData.Context!) is { } work)
+            {
+                Next = null;
+                await work;
+            }
+            return result;
+        }
+    }
 }

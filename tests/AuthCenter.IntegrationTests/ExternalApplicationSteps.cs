@@ -156,13 +156,13 @@ internal static class ExternalApplicationSteps
         return select(await db.Organizations.SingleAsync(item => item.Id == id));
     });
 
-    /// <summary>The sessions of the person that the application was told have ended.</summary>
-    public static async Task<List<Guid>> NoticesAsync(OrganizationPerson person, ExternalApp app)
+    /// <summary>The sessions of the person that the application was told have ended: null when it was told of the person, whatever the session.</summary>
+    public static async Task<List<Guid?>> NoticesAsync(OrganizationPerson person, ExternalApp app)
     {
         await using var scope = app.Host.Services.CreateAsyncScope();
         var messages = await scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>().OutboxMessages.AsNoTracking()
             .Where(message => message.Type == BackchannelLogoutQueue.MessageType).ToListAsync();
         return messages.Select(scope.ServiceProvider.GetRequiredService<BackchannelLogoutQueue>().Read)
-            .Where(notice => notice.UserId == person.Id && notice.ClientId == app.ClientId).Select(notice => notice.SessionId).ToList();
+            .Where(notice => notice.UserId == person.Id && notice.ClientId == app.ClientId).Select(notice => notice.EndedSessionId).ToList();
     }
 }

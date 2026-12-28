@@ -32,7 +32,7 @@ public interface IRefreshTokenService
     Task RevokeAllForUserAsync(Guid userId, string applicationCode, CancellationToken ct = default);
 
     /// <summary>
-    /// Ends the client grants of one application, whoever they are of, and tells its clients. The
+    /// Ends the client grants of an organization's application, whoever they are of, and tells its clients. The
     /// browser's AuthCenter session is not touched, even if it was opened from that application. Call
     /// it in the transaction that turns the application off.
     /// </summary>
@@ -45,8 +45,8 @@ public interface IRefreshTokenService
     Task RevokeApplicationGrantsAsync(Guid applicationSystemId, Guid userId, CancellationToken ct = default);
 
     /// <summary>
-    /// Ends the grants that one client got from one session of the person, without telling it. Call it in
-    /// the transaction that forgets that the client was in the session.
+    /// Ends the grants that one client got from these sessions of the person, without telling it. Call it in
+    /// the transaction that forgets that the client was in them.
     /// </summary>
-    Task RevokeSessionGrantsAsync(Guid userId, Guid sessionId, Guid oauthClientId, CancellationToken ct = default);
+    Task RevokeSessionGrantsAsync(Guid userId, IReadOnlyCollection<Guid> sessionIds, Guid oauthClientId, CancellationToken ct = default);
 }

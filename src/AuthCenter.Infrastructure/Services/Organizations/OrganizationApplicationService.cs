@@ -272,6 +272,8 @@ public sealed class OrganizationApplicationService(
             PostLogoutRedirectUrisJson = JsonSerializer.Serialize(connection.PostLogoutRedirectUris),
             AllowedCorsOriginsJson = JsonSerializer.Serialize(connection.Origins),
             BackchannelLogoutUri = connection.BackchannelLogoutUri,
+            // Whoever leaves only this application keeps their session: the notice is of the person.
+            BackchannelLogoutSessionRequired = false,
             // Relative: AuthCenter's own page, in whatever domain it was reached.
             LoginUrl = "/login",
             AccessTokenLifetimeSeconds = 900,

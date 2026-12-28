@@ -689,8 +689,8 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
         Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(app, tokens)));
         Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(app, onThePhone)));
         Assert.Equal("code_already_used", await TokenErrorAsync(await RedeemAsync(app, Answer(unredeemed)["code"], verifier)));
-        // Each of the person's sessions in it, and nobody else's: only this application is told.
-        Assert.Equal(new[] { SessionOf(tokens), SessionOf(onThePhone) }.Order(), (await NoticesAsync(person, app)).Order());
+        // Only this application is told, once: of the person, whose sessions in AuthCenter go on.
+        Assert.Equal([null], await NoticesAsync(person, app));
         Assert.Empty(await NoticesAsync(person, other));
         var left = await InDatabaseAsync(On, db => db.AuditLogs.SingleAsync(item => item.Action == "APPLICATION_LEFT" && item.UserId == person.Id));
         Assert.Equal(await OrganizationOfAsync(app, organization => organization.Id), left.OrganizationId);

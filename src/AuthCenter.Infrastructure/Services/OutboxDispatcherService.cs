@@ -116,7 +116,7 @@ public sealed class OutboxDispatcherService : BackgroundService
             return;
 
         var logoutToken = services.GetRequiredService<AuthCenter.Application.Interfaces.ITokenService>()
-            .GenerateLogoutToken(client.ClientId, payload.UserId, payload.SessionId);
+            .GenerateLogoutToken(client.ClientId, payload.UserId, payload.EndedSessionId);
         using var request = new HttpRequestMessage(HttpMethod.Post, client.BackchannelLogoutUri)
         {
             Content = new FormUrlEncodedContent([new KeyValuePair<string, string>("logout_token", logoutToken)])

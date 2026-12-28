@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Infrastructure.Persistence;
@@ -8,9 +9,9 @@ using Microsoft.EntityFrameworkCore;
 namespace AuthCenter.Infrastructure.Services;
 
 /// <summary>
-/// Queues OpenID Connect back-channel logout notifications in the outbox, one per client that
-/// received tokens through an ending session. The logout token itself is minted each time a
-/// delivery is attempted, so a retry never sends an expired token.
+/// Queues OpenID Connect back-channel logout notifications in the outbox: one per client that received
+/// tokens through an ending session, or one per person whom an organization's application loses. The
+/// logout token itself is minted each time a delivery is attempted, so a retry never sends an expired token.
 /// </summary>
 public sealed class BackchannelLogoutQueue
 {
@@ -53,15 +54,19 @@ public sealed class BackchannelLogoutQueue
     }
 
     /// <summary>
-    /// Adds, without saving, the same notification for the clients of one application, whoever signed
-    /// in to them or only this person. A session that was signed out already told them; one that only expired did not.
+    /// Adds, without saving, one notification per person for the clients of an organization's application,
+    /// whoever signed in to them, or only this person and the sessions given. It names no session: theirs
+    /// goes on, and a client that was told of it could refuse them when they come back. A session that was
+    /// signed out already told them; one that only expired did not.
     /// </summary>
-    public async Task<int> EnqueueForApplicationAsync(Guid applicationSystemId, Guid? userId, CancellationToken ct)
+    public async Task<int> EnqueueForApplicationAsync(Guid applicationSystemId, Guid? userId, IReadOnlyCollection<Guid>? sessionIds, CancellationToken ct)
     {
-        var targets = await _db.SingleSignOnSessionClients.AsNoTracking()
-            .Where(item => item.OAuthClient.ApplicationSystemId == applicationSystemId &&
-                (userId == null || item.UserId == userId) &&
-                item.OAuthClient.IsActive &&
+        var participations = _db.SingleSignOnSessionClients.AsNoTracking()
+            .Where(item => item.OAuthClient.ApplicationSystemId == applicationSystemId && (userId == null || item.UserId == userId));
+        if (sessionIds is not null)
+            participations = participations.Where(item => sessionIds.Contains(item.SessionId));
+        var people = await participations
+            .Where(item => item.OAuthClient.IsActive &&
                 item.OAuthClient.BackchannelLogoutUri != null &&
                 _db.RefreshTokens.Any(session => session.Id == item.SessionId && (session.RevokedAt == null ||
                     // Replaced is not signed out: the session went on in the other tokens of its family, until
@@ -69,9 +74,10 @@ public sealed class BackchannelLogoutQueue
                     session.ReplacedByTokenHash != null && (
                         _db.RefreshTokens.Any(token => token.TokenFamilyId == (session.TokenFamilyId ?? session.Id) && token.OAuthClientId == null && token.RevokedAt == null) ||
                         !_db.RefreshTokens.Any(token => token.TokenFamilyId == (session.TokenFamilyId ?? session.Id) && token.OAuthClientId == null && token.Id != session.Id)))))
-            .Select(item => new Payload(item.OAuthClient.ClientId, item.UserId, item.SessionId))
+            .Select(item => new { item.OAuthClient.ClientId, item.UserId })
+            .Distinct()
             .ToListAsync(ct);
-        return Add(targets);
+        return Add(people.ConvertAll(person => new Payload(person.ClientId, person.UserId)));
     }
 
     private int Add(List<Payload> targets)
@@ -96,5 +102,11 @@ public sealed class BackchannelLogoutQueue
         JsonSerializer.Deserialize<Payload>(_protector.Unprotect(message.ProtectedPayload))
         ?? throw new InvalidOperationException("Back-channel logout payload is empty.");
 
-    internal sealed record Payload(string ClientId, Guid UserId, Guid SessionId);
+    /// <param name="SessionId">Left empty when every session of the person in the client ends.</param>
+    internal sealed record Payload(string ClientId, Guid UserId, Guid SessionId = default)
+    {
+        /// <summary>The session that the logout token names, if any.</summary>
+        [JsonIgnore]
+        public Guid? EndedSessionId => SessionId == Guid.Empty ? null : SessionId;
+    }
 }
