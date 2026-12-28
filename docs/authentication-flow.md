@@ -258,7 +258,9 @@ Back-channel logout tokens are posted as `logout_token` to the client's `Backcha
 They are JWTs with `typ: logout+jwt`, `iss`, `aud` (client ID), `iat`, `exp` (2 minutes), `jti`,
 `sub`, `sid` and `events: {"http://schemas.openid.net/event/backchannel-logout": {}}`, and never a
 nonce. Clients must validate them like ID tokens, reject replays by `jti` and end every local
-session created from that `sid`. AuthCenter.Client does this at `/auth/backchannel-logout`.
+session created from that `sid` until then. They must accept later sign-ins with the same `sid`: when
+the user's access to one application changes, only that application's clients are notified and the
+single sign-on session goes on. AuthCenter.Client does this at `/auth/backchannel-logout`.
 
 ## Enterprise federation from the hosted login
 
