@@ -8,7 +8,7 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <PackageId>AuthCenter.Client</PackageId>
-    <Version>1.1.0</Version>
+    <Version>1.1.1</Version>
     <Authors>AuthCenter</Authors>
     <Description>Production OAuth/OIDC client, BFF session middleware and ASP.NET Core resource-server integration for AuthCenter.</Description>
     <RepositoryType>git</RepositoryType>

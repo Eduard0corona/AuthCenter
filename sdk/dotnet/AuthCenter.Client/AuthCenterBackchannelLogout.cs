@@ -14,8 +14,10 @@ namespace AuthCenter.Client;
 
 /// <summary>
 /// OpenID Connect Back-Channel Logout 1.0 for the BFF: validates logout tokens from AuthCenter and
-/// records the ended AuthCenter session (sid) or user (sub) in the distributed cache, so every
-/// application instance rejects the matching cookie sessions on their next request.
+/// records when the AuthCenter session (sid) or user (sub) ended in the distributed cache, so every
+/// application instance rejects the cookie sessions issued up to then on their next request. A later
+/// sign-in is accepted, also with the same sid: AuthCenter keeps it when it ends only this
+/// application's grants.
 /// </summary>
 internal sealed class AuthCenterBackchannelLogout
 {
@@ -92,11 +94,14 @@ internal sealed class AuthCenterBackchannelLogout
             AbsoluteExpiration = validatedToken.ValidTo.AddMinutes(5)
         }, cancellationToken);
 
-        var marker = new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = _options.SessionLifetime };
-        if (!string.IsNullOrWhiteSpace(sessionId))
-            await _cache.SetAsync(SessionPrefix + sessionId, [1], marker, cancellationToken);
-        else
-            await _cache.SetStringAsync(SubjectPrefix + subject, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture), marker, cancellationToken);
+        // The moment is the arrival by this application's clock, the one that dates its cookie sessions. A
+        // sign-in made while the notice was on its way ends too, and the next one is accepted.
+        var key = string.IsNullOrWhiteSpace(sessionId) ? SubjectPrefix + subject : SessionPrefix + sessionId;
+        await _cache.SetStringAsync(
+            key,
+            DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture),
+            new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = _options.SessionLifetime },
+            cancellationToken);
         return true;
     }
 
@@ -104,17 +109,24 @@ internal sealed class AuthCenterBackchannelLogout
     public async Task<bool> IsEndedAsync(ClaimsPrincipal principal, AuthenticationProperties properties, CancellationToken cancellationToken)
     {
         var sessionId = principal.FindFirst("sid")?.Value;
-        if (!string.IsNullOrWhiteSpace(sessionId) && await _cache.GetAsync(SessionPrefix + sessionId, cancellationToken) is not null)
+        if (!string.IsNullOrWhiteSpace(sessionId) &&
+            IssuedUpTo(await _cache.GetStringAsync(SessionPrefix + sessionId, cancellationToken), properties))
             return true;
 
         var subject = principal.FindFirst("sub")?.Value ?? principal.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        if (string.IsNullOrWhiteSpace(subject))
-            return false;
-        var endedAt = await _cache.GetStringAsync(SubjectPrefix + subject, cancellationToken);
-        return long.TryParse(endedAt, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) &&
-            properties.IssuedUtc is { } issued &&
-            issued <= DateTimeOffset.FromUnixTimeSeconds(seconds);
+        return !string.IsNullOrWhiteSpace(subject) &&
+            IssuedUpTo(await _cache.GetStringAsync(SubjectPrefix + subject, cancellationToken), properties);
     }
+
+    /// <summary>
+    /// True when the cookie session is not later than the recorded moment. Version 1.1.0 recorded a sid
+    /// without the moment; those values, and a session without a date, count as ended.
+    /// </summary>
+    private static bool IssuedUpTo(string? endedAt, AuthenticationProperties properties) =>
+        endedAt is not null &&
+        (!long.TryParse(endedAt, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) ||
+            properties.IssuedUtc is not { } issued ||
+            issued <= DateTimeOffset.FromUnixTimeSeconds(seconds));
 
     /// <summary>Cookie validation hook: a session AuthCenter ended is signed out here too.</summary>
     public static async Task ValidatePrincipalAsync(CookieValidatePrincipalContext context)

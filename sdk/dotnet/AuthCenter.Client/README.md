@@ -36,7 +36,7 @@ este. Si usas un origen privado, agrega también su `packageSource` con los nomb
 él, NuGet deja de buscarlos ahí. Después, indicando siempre la versión:
 
 ```sh
-dotnet add package AuthCenter.Client --version 1.1.0
+dotnet add package AuthCenter.Client --version 1.1.1
 ```
 
 Versiones, huellas SHA-256 y pasos: <https://authcenter.info/desarrolladores>.
@@ -92,7 +92,7 @@ El SDK publica:
 | POST | `/auth/refresh` | Rota el refresh token; requiere `X-AuthCenter-CSRF` |
 | POST | `/auth/logout` | Cierre local: revoca la familia de refresh y elimina la sesión de la aplicación; requiere CSRF |
 | GET | `/auth/logout?sid=…` | Cierre global: además termina la sesión SSO en AuthCenter y vuelve por `/signout-callback-authcenter`. Usa el `logoutUrl` de `/auth/session` |
-| POST | `/auth/backchannel-logout` | Recibe el logout token de AuthCenter y cierra las sesiones locales de ese `sid` |
+| POST | `/auth/backchannel-logout` | Recibe el logout token de AuthCenter y cierra las sesiones locales de ese `sid` abiertas hasta entonces |
 | GET | `/auth/error` | Error genérico sin datos del proveedor; incluye `error` sólo para códigos OIDC accionables |
 
 Sin sesión, una página protegida lleva a AuthCenter para identificarse. Una llamada bajo `/api`, o que
@@ -107,10 +107,12 @@ Registra en el cliente OAuth de AuthCenter:
 
 Para cerrar sesión en todas partes navega (GET) al `logoutUrl` que entrega `/auth/session`; incluye
 el `sid` de la sesión, por lo que otro sitio no puede forzar el cierre con un enlace. Cuando la
-sesión de AuthCenter termina por cualquier motivo, el logout token back-channel marca ese `sid` en
-`IDistributedCache` y cada instancia rechaza la cookie en la siguiente petición. Con más de una
-instancia registra una caché distribuida compartida (por ejemplo Redis) en lugar de la caché en
-memoria que el SDK agrega por defecto.
+sesión de AuthCenter termina por cualquier motivo, o cambia el acceso del usuario a la aplicación, el
+logout token back-channel anota en `IDistributedCache` el momento del cierre de ese `sid`, y cada
+instancia rechaza en la siguiente petición las cookies emitidas hasta entonces. Si la sesión de
+AuthCenter continúa, el usuario puede volver a entrar con el mismo `sid`. Con más de una instancia
+registra una caché distribuida compartida (por ejemplo Redis) en lugar de la caché en memoria que el
+SDK agrega por defecto, y mantén sincronizados sus relojes.
 
 ### Inicio de sesión único (SSO)
 
