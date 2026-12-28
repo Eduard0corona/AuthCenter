@@ -16,6 +16,12 @@ public sealed class OrganizationSettings
     /// <summary>How many organizations one person may create.</summary>
     public int MaxPerPerson { get; set; } = 3;
 
+    /// <summary>How many active applications one organization may have.</summary>
+    public int MaxApplications { get; set; } = 10;
+
+    /// <summary>How many people may have access to an application while it is in testing.</summary>
+    public int MaxPeopleInTesting { get; set; } = 25;
+
     /// <summary>
     /// Whether nobody new may register in the application, whatever its own settings say: the panel,
     /// while self-service is off.

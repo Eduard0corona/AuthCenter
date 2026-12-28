@@ -92,10 +92,17 @@ public class OAuthController : ControllerBase
         };
 
         var result = await _oAuthService.InitiateAuthorizationAsync(request, caller, ct);
+        // Never back to the application: its organization may be suspended for what it did with people.
+        if (result.Details.Contains(AuthorizationEndpointResult.ApplicationUnavailable) && AcceptsHtml())
+            return Redirect("/login?application_unavailable=1");
         if (!result.IsSuccess)
             return BadRequest(ApiResponse<object>.Fail(result.ErrorCode, result.Message));
         return result.Data!.Response is { } response ? AuthorizationResponseResult.Create(response) : Redirect(result.Data.LoginUrl!);
     }
+
+    /// <summary>Whether a browser asks for a page, and not a program for data.</summary>
+    private bool AcceptsHtml() =>
+        Request.GetTypedHeaders().Accept.Any(type => type.MediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Non-sensitive context for the hosted login (application, login hint, freshness), readable
@@ -210,7 +217,8 @@ public class OAuthController : ControllerBase
 
     /// <summary>
     /// OpenID Connect RP-Initiated Logout (end_session_endpoint). An ID token of the current
-    /// session signs out at once; otherwise the hosted logout page asks the user to confirm.
+    /// session signs out at once; otherwise the hosted logout page asks the user to confirm. For an
+    /// organization's application it signs out only of that one, and the page asks about the rest.
     /// </summary>
     [HttpGet("logout")]
     public async Task<IActionResult> EndSession(CancellationToken ct)
@@ -269,18 +277,35 @@ public class OAuthController : ControllerBase
     public async Task<IActionResult> ConfirmLogout(string logoutId, CancellationToken ct)
     {
         Response.Headers.CacheControl = "no-store";
-        var cookie = string.Equals(User.Identity?.AuthenticationType, AuthenticationSchemes.UiCookie, StringComparison.Ordinal);
-        var result = await _endSession.ConfirmAsync(logoutId, new EndSessionCaller
-        {
-            UserId = cookie ? SessionClaims.UserId(User) : null,
-            SessionId = cookie ? SessionClaims.SessionId(User) : null,
-            BrowserBinding = BrowserBinding.Read(HttpContext)
-        }, ct);
+        var result = await _endSession.ConfirmAsync(logoutId, LogoutPageCaller(), ct);
         if (!result.IsSuccess)
             return BadRequest(ApiResponse<object>.Fail(result.ErrorCode, result.Message));
         if (result.Data!.SessionEnded)
             await SignOutHostedLoginAsync();
         return Ok(ApiResponse<object>.Ok(new { redirectUrl = result.Data.RedirectUrl }));
+    }
+
+    /// <summary>The user signs out of an organization's application and stays signed in to AuthCenter.</summary>
+    [AllowAnonymous]
+    [HttpPost("logout/{logoutId}/keep")]
+    public async Task<IActionResult> KeepSession(string logoutId, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        var result = await _endSession.KeepAsync(logoutId, LogoutPageCaller(), ct);
+        return result.IsSuccess
+            ? Ok(ApiResponse<object>.Ok(new { redirectUrl = result.Data!.RedirectUrl }))
+            : BadRequest(ApiResponse<object>.Fail(result.ErrorCode, result.Message));
+    }
+
+    private EndSessionCaller LogoutPageCaller()
+    {
+        var cookie = string.Equals(User.Identity?.AuthenticationType, AuthenticationSchemes.UiCookie, StringComparison.Ordinal);
+        return new EndSessionCaller
+        {
+            UserId = cookie ? SessionClaims.UserId(User) : null,
+            SessionId = cookie ? SessionClaims.SessionId(User) : null,
+            BrowserBinding = BrowserBinding.Read(HttpContext)
+        };
     }
 
     private async Task SignOutHostedLoginAsync()

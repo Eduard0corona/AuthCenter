@@ -7,8 +7,8 @@ import { PageHeader } from "../components/PageHeader";
 import { PageState } from "../components/PageState";
 import { IdentityDialog } from "./IdentityDialog";
 import { LoadError } from "./LoadError";
-import { isNoLongerMember, isOnlyAdministrator, membersKey, organizationKey, roleLabel } from "./organizations";
-import { useOrganization, useOrganizationChanges } from "./useOrganization";
+import { isOnlyAdministrator, membersKey, organizationKey, roleLabel } from "./organizations";
+import { useMembershipLoss, useOrganization, useOrganizationChanges } from "./useOrganization";
 
 /** A member and what is about to happen to them: another role, or null to remove them. */
 interface PendingChange {
@@ -28,12 +28,11 @@ export function MembersPage() {
     queryKey: membersKey(organization.id),
     queryFn: ({ signal }) => apiRequest<OrganizationMember[]>(`/api/organizations/${organization.id}/members`, { signal })
   });
-  const notMember = isNoLongerMember(members.error);
-  useEffect(() => { if (notMember) depart("notMember"); }, [depart, notMember]);
+  const lost = useMembershipLoss(members.error);
   // The button of the change is usually gone with it, so the focus goes to its result.
   useEffect(() => { if (feedback) feedbackRef.current?.focus(); }, [feedback]);
 
-  if (members.isPending || notMember) return <PageState title="Cargando el equipo" busy />;
+  if (members.isPending || lost) return <PageState title="Cargando el equipo" busy />;
   if (!members.data) return <LoadError title="No pudimos cargar el equipo" error={members.error} onRetry={() => void members.refetch()} />;
 
   const team = members.data;

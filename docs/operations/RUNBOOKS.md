@@ -21,7 +21,10 @@ copies tokens, cadenas de conexión, claves ni cuerpos de autenticación al tick
 
 ## Correo
 
-1. Revisa profundidad/edad del outbox y salud del proveedor; no vuelques cuerpos del mensaje.
+1. Revisa profundidad/edad del outbox y salud del proveedor; no vuelques cuerpos del mensaje. Mira sólo
+   los mensajes con `Type = 'email.v1'`: la tabla guarda también los avisos de cierre, y los de una
+   empresa (`backchannel-logout.org.v1:…`) pueden acumularse sin retrasar el correo si su servidor no
+   responde.
 2. Pausa reintentos si el proveedor rechaza credenciales para evitar lockout.
 3. Rota la credencial en Key Vault, restaura el dispatcher y confirma magic-link/OTP con cuenta de
    prueba sin informar si un correo real existe.
@@ -72,6 +75,43 @@ az webapp config set -g <resource-group> -n <app-name> `
    anterior no conoce el panel de empresas, lo trata como una aplicación abierta al registro: apágalo
    con `UPDATE ApplicationSystems SET IsActive = 0 WHERE Code = 'AUTHCENTER_ORGANIZATIONS';` y vuelve a
    ponerlo en `1` al desplegar otra vez (`OWNER-ACTIONS.md`, OPS-19).
+
+   Si el código anterior no distingue las aplicaciones de las empresas, las trata como internas: en las
+   abiertas, registrarse da acceso sin aceptar nada y sin límite de personas, y `/api/auth/login` da tokens.
+   **Antes** de volver a él, guarda la lista de las que están encendidas y apágalas. Nadie podrá entrar en
+   ellas mientras tanto, y sus sesiones dejan de renovarse:
+
+   ```sql
+   SELECT Id, Code, Name, OrganizationId FROM ApplicationSystems
+   WHERE OrganizationId IS NOT NULL AND IsActive = 1; -- guarda el resultado en el incidente
+   UPDATE ApplicationSystems SET IsActive = 0 WHERE OrganizationId IS NOT NULL AND IsActive = 1;
+   ```
+
+   Mientras corra el código anterior, no reactives ni reabras ninguna empresa: volvería a encender sus
+   aplicaciones.
+
+   Cuando el código anterior esté ya en todas las instancias, retira los avisos pendientes de esas
+   aplicaciones: los toma por correos, no sabe entregarlos y, si son miles, retrasarían a los de verdad.
+
+   ```sql
+   UPDATE OutboxMessages SET ProcessedAt = SYSUTCDATETIME(), LockedUntil = NULL
+   WHERE ProcessedAt IS NULL AND Type LIKE 'backchannel-logout.org.v1:%';
+   ```
+
+   Cuando la versión nueva esté otra vez en todas las instancias, enciende sólo las de esa lista: las demás
+   las había apagado su empresa. Las de una empresa suspendida o cerrada mientras tanto siguen apagadas:
+
+   ```sql
+   UPDATE ApplicationSystems SET IsActive = 1
+   WHERE Id IN ('<Id de la lista>', '<Id de la lista>')
+     AND OrganizationId IN (SELECT Id FROM Organizations WHERE Status = 0);
+   ```
+4. Mientras conviven dos versiones, una instancia anterior a las aplicaciones de empresas puede enviar los
+   avisos de cierre que hablan de una persona, y no de una sesión, con un `sid` lleno de ceros. Esos
+   avisos no cierran nada y no se repiten. AuthCenter ya retiró los permisos de renovar, así que la
+   aplicación pierde a la persona cuando intenta renovar o cuando caduca su propia sesión. Esa instancia
+   tampoco sabe entregar los avisos que la nueva guarda para las empresas: anota un intento fallido y la
+   nueva los entrega en el siguiente.
 
 ## Key Vault
 

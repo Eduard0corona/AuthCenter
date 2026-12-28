@@ -1,0 +1,549 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test } from "@playwright/test";
+import {
+  addVirtualAuthenticator, adminToken, authorizationRequest, authorizeUrl, baseURL, call, changeInConsole, createApplication, createClient, createExternalApplication, createPerson,
+  enterExternalApplication, exchangeForIdToken, expectPortal, fillCredentials, linkIn, logoutUrl, newEmail, newPassword, openInConsole, registerUser, required, signInWithPassword, signOutInSecondTab, statusOf, waitForMail
+} from "./support.mjs";
+
+// Entering the application of an organization: the hosted login says whose it is and what it would
+// get, and nothing happens until the person accepts.
+
+const TESTING = "Aplicación en pruebas. AuthCenter todavía no ha comprobado de quién es.";
+// As long as they may be, and with nowhere to break the line.
+const LONG_NAME = `Reservas y pedidos del restaurante ${"W".repeat(65)}`;
+const LONG_ORGANIZATION = `Comercializadora ${"Ñ".repeat(60)} S.A. de C.V.`;
+
+let token;
+let shop;
+
+test.beforeAll(async ({ playwright }) => {
+  const request = await playwright.request.newContext({ baseURL });
+  token = await adminToken(request);
+  await request.dispose();
+  shop = await createExternalApplication(playwright, token);
+});
+
+test.beforeEach(async ({ page }) => {
+  // The application itself: only what it receives matters here.
+  await page.route(url => ["/callback", "/e2e-callback"].includes(url.pathname), route => route.fulfill({ status: 200, contentType: "text/plain", body: "callback" }));
+});
+
+const entry = page => page.locator("#entry-view");
+const title = (page, name) => page.getByRole("heading", { name: `Entrar a ${name}`, exact: true });
+
+/** axe and nothing out of the page, on a phone and on a desktop. */
+async function expectAccessible(page) {
+  for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+    await page.setViewportSize(viewport);
+    const { violations } = await new AxeBuilder({ page }).options({ rules: { "target-size": { enabled: true } } }).analyze();
+    expect(violations.map(violation => `${viewport.width} · ${violation.id}: ${violation.nodes.map(node => node.target.join(" ")).join(", ")}`)).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `width at ${viewport.width}`).toBeLessThanOrEqual(viewport.width);
+  }
+}
+
+/** What the application received, once the browser is back at it. */
+async function answerOf(page, { redirectUri }) {
+  await page.waitForURL(url => url.pathname === new URL(redirectUri).pathname);
+  return new URL(page.url()).searchParams;
+}
+
+test("a person with an account accepts and enters", async ({ page, request }) => {
+  const person = await createPerson(request, token);
+
+  await signInWithPassword(page, person, authorizeUrl(shop));
+
+  await expect(title(page, shop.name)).toBeFocused();
+  await expect(entry(page)).toContainText(`${shop.organization} recibirá:`);
+  await expect(entry(page).getByRole("listitem")).toHaveText(["Tu nombre", `Tu correo, ${person.email}`]);
+  await expect(entry(page)).toContainText("No recibe tu contraseña ni sabe qué otras aplicaciones usas.");
+  await expect(page.getByText(TESTING)).toBeVisible();
+  // Which account it is, said once.
+  await expect(page.getByText("Entras con tu cuenta")).toBeHidden();
+  await expect(page.locator("#consent")).toBeHidden();
+  await expectAccessible(page);
+  await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+  expect((await answerOf(page, shop)).get("code")).toBeTruthy();
+
+  // The second time there is nothing to ask.
+  await page.goto(authorizeUrl(shop));
+  expect((await answerOf(page, shop)).get("code")).toBeTruthy();
+});
+
+test("a new person signs up from the application and enters", async ({ page }) => {
+  const email = newEmail("customer");
+  const password = newPassword();
+  await page.goto(authorizeUrl(shop));
+  await expect(page.getByText(TESTING)).toBeVisible();
+  await expect(page.locator("#page-subtitle")).toHaveText("Usa tu cuenta de AuthCenter. La aplicación nunca verá tu contraseña.");
+  await expectAccessible(page);
+
+  await page.getByRole("button", { name: "Crear cuenta" }).click();
+  await expect(page.locator("#register-description")).toHaveText(`Con esta cuenta entrarás a ${shop.name}.`);
+  await page.getByLabel("Nombre completo").fill("Eva Clienta");
+  await page.locator("#register-email").fill(email);
+  await page.locator("#register-password").fill(password);
+  await page.locator("#register-confirm").fill(password);
+  await page.getByRole("button", { name: "Crear cuenta", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Revisa tu correo" })).toBeVisible();
+  await page.goto(linkIn(await waitForMail(email, "Email confirmation")));
+  await page.getByRole("button", { name: "Confirmar correo" }).click();
+  await page.getByRole("link", { name: "Continuar e iniciar sesión" }).click();
+  await page.locator("#email").fill(email);
+  await page.locator("#password").fill(password);
+  await page.getByRole("button", { name: "Continuar", exact: true }).click();
+
+  await expect(entry(page).getByRole("listitem")).toHaveText(["Tu nombre", `Tu correo, ${email}`]);
+  await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+  expect((await answerOf(page, shop)).get("code")).toBeTruthy();
+});
+
+test("somebody declines and goes back to the application", async ({ page, request }) => {
+  const person = await createPerson(request, token);
+  await signInWithPassword(page, person, authorizeUrl(shop));
+
+  await page.getByRole("button", { name: "No entrar" }).click();
+  expect((await answerOf(page, shop)).get("error")).toBe("access_denied");
+
+  // They may change their mind.
+  await page.goto(authorizeUrl(shop));
+  await expect(title(page, shop.name)).toBeVisible();
+});
+
+test("a full application explains it and offers the way back", async ({ page, playwright, request }) => {
+  const full = await createExternalApplication(playwright, token, { name: LONG_NAME, organization: LONG_ORGANIZATION });
+  const people = await Promise.all(Array.from({ length: full.maxPeople }, () => createPerson(request, token)));
+  const person = await createPerson(request, token);
+  for (const some of [people.slice(1, 13), people.slice(13)]) await Promise.all(some.map(one => enterExternalApplication(playwright, one, full)));
+
+  // There is one place left when the page opens, and none when they accept.
+  await signInWithPassword(page, person, authorizeUrl(full));
+  await expect(title(page, full.name)).toBeVisible();
+  await expect(entry(page)).toContainText(`${full.organization} recibirá:`);
+  await expectAccessible(page);
+  await enterExternalApplication(playwright, people[0], full);
+  await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+
+  const explained = "Esta aplicación está en pruebas y ya llegó a su límite de personas. Díselo a quien te la compartió.";
+  await expect(entry(page)).toContainText(explained);
+  // The title takes the focus and says why with it, so a screen reader does too.
+  await expect(title(page, full.name)).toBeFocused();
+  await expect(title(page, full.name)).toHaveAccessibleDescription(explained);
+  await expect(entry(page).getByRole("button")).toHaveText(["Volver a la aplicación"]);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: "Volver a la aplicación" }).click();
+  expect((await answerOf(page, full)).get("error")).toBe("access_denied");
+
+  // From now on it is the first thing they are told.
+  await page.goto(authorizeUrl(full));
+  await expect(entry(page)).toContainText(explained);
+  await expect(page.getByRole("button", { name: "Aceptar y entrar" })).toBeHidden();
+});
+
+test("somebody who has not confirmed their email is told what to do", async ({ page, request }) => {
+  const lenient = await createApplication(request, token);
+  const person = await registerUser(request, lenient.code);
+  await signInWithPassword(page, person, `/login?application=${lenient.code}&return_url=/portal`);
+  await expectPortal(page);
+
+  await page.goto(authorizeUrl(shop));
+
+  await expect(title(page, shop.name)).toBeVisible();
+  await expect(title(page, shop.name)).toHaveAccessibleDescription("Confirma tu correo para entrar: abre el enlace del mensaje que te enviamos.");
+  await expect(entry(page).getByRole("button")).toHaveText(["Volver a la aplicación"]);
+  await expectAccessible(page);
+});
+
+test("the application that wants no data says so", async ({ page, request }) => {
+  const person = await createPerson(request, token);
+
+  await signInWithPassword(page, person, authorizeUrl(shop).replace("openid+profile+email", "openid"));
+
+  await expect(entry(page)).toContainText(`${shop.organization} no recibirá tu nombre ni tu correo.`);
+  await expect(entry(page).getByRole("listitem")).toHaveCount(0);
+  await expect(page.getByText(`Entras con tu cuenta ${person.email}.`)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Aceptar y entrar" })).toBeVisible();
+  await expectAccessible(page);
+
+  await page.goto(authorizeUrl(shop).replace("openid+profile+email", "openid+profile"));
+  await expect(entry(page).getByRole("listitem")).toHaveText(["Tu nombre"]);
+  await expect(page.getByText(`Entras con tu cuenta ${person.email}.`)).toBeVisible();
+});
+
+test("what one person accepts is not taken from another who signs in for the step-up", async ({ page, request }) => {
+  const [first, second] = [await createPerson(request, token), await createPerson(request, token)];
+  const withPasskey = () => `${authorizeUrl(shop)}&acr_values=urn%3Aauthcenter%3Aacr%3Aphr`;
+  const answers = [];
+  page.on("request", sent => { if (sent.url().endsWith("/oauth/authorize/complete")) answers.push(sent.postDataJSON()); });
+  await addVirtualAuthenticator(page);
+
+  // Without a passkey the step-up creates one, and the answer of the same person holds.
+  await signInWithPassword(page, first, withPasskey());
+  await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+  await page.getByRole("button", { name: "Crear passkey" }).click();
+  await page.getByRole("button", { name: "Continuar con mi passkey" }).click();
+  expect((await answerOf(page, shop)).get("code")).toBeTruthy();
+
+  // Now they have one, so another request, from a session without it, asks for it on the sign-in form.
+  await page.context().clearCookies();
+  answers.length = 0;
+  await signInWithPassword(page, first, `${withPasskey()}&prompt=consent`);
+  await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+  await expect(statusOf(page)).toContainText("Esta aplicación exige una passkey.");
+  await page.locator("#email").fill(second.email);
+  await page.locator("#password").fill(second.password);
+  await page.getByRole("button", { name: "Continuar", exact: true }).click();
+
+  await expect(entry(page).getByRole("listitem")).toHaveText(["Tu nombre", `Tu correo, ${second.email}`]);
+  // The page did not even send the answer of the first person for the second.
+  expect(answers).toHaveLength(1);
+  expect((await (await page.request.get("/oauth/consents")).json()).data).toEqual([]);
+  await page.goto(`${authorizeUrl(shop)}&prompt=none`);
+  expect((await answerOf(page, shop)).get("error")).toBe("consent_required");
+});
+
+test("what the person never answered is asked, not taken for accepted", async ({ page, request }) => {
+  const person = await createPerson(request, token);
+  // As if there had been nothing to ask when the page looked: the consent was withdrawn right after.
+  await page.route(/\/oauth\/interactions\/[^/]+$/, async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: { ...body, data: { ...body.data, requiresConsent: false } } });
+  }, { times: 1 });
+
+  await signInWithPassword(page, person, authorizeUrl(shop));
+
+  await expect(title(page, shop.name)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Aceptar y entrar" })).toBeEnabled();
+});
+
+test("somebody leaves from the portal and is asked again", async ({ page, playwright, request }) => {
+  const app = await createExternalApplication(playwright, token, { name: LONG_NAME, organization: LONG_ORGANIZATION });
+  const own = await createApplication(request, token);
+  const client = await createClient(request, token, own.id, { autoConsent: false });
+  const person = await createPerson(request, token);
+  await required(request, "POST", `/api/users/${person.id}/applications/${own.id}`, { token });
+  await signInWithPassword(page, person, authorizeUrl(client));
+  await page.getByRole("button", { name: "Permitir" }).click();
+  await answerOf(page, client);
+  await page.goto(authorizeUrl(app));
+  await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+  await answerOf(page, app);
+
+  await page.goto("/portal#consents");
+  const external = page.locator("#consents-list .item", { hasText: app.name });
+  const internal = page.locator("#consents-list .item", { hasText: "Cliente E2E" });
+  await expect(page.locator("#consents .muted").first()).toHaveText("Las aplicaciones a las que diste permiso para usar tu cuenta. Si se lo quitas, dejan de tener tu sesión y te lo volverán a pedir.");
+  await expect(external.locator(".detail")).toContainText(`${app.organization} · Recibe tu nombre y tu correo · desde `);
+  await expect(external.getByRole("button")).toHaveText(["Salir de la aplicación"]);
+  // Which one it leaves, for whoever goes from button to button.
+  await expect(external.getByRole("button")).toHaveAccessibleName(`Salir de la aplicación ${app.name}`);
+  await expect(internal.locator(".detail")).toHaveText(/^Aplicación \w+ · email, openid, profile · desde /);
+  await expect(internal.getByRole("button")).toHaveText(["Revocar"]);
+  await expectAccessible(page);
+
+  // They are told what it means, and may think better of it.
+  const questions = [];
+  page.once("dialog", dialog => { questions.push(dialog.message()); return dialog.dismiss(); });
+  await external.getByRole("button", { name: "Salir de la aplicación" }).click();
+  expect(questions).toEqual([`¿Salir de ${app.name}? ${app.organization} dejará de verte en su lista. Conserva los datos que ya recibió.`]);
+  await expect(external).toBeVisible();
+  await expect(statusOf(page)).toBeEmpty();
+
+  page.once("dialog", dialog => dialog.accept());
+  await external.getByRole("button", { name: "Salir de la aplicación" }).click();
+  await expect(statusOf(page)).toHaveText(`Saliste de ${app.name}.`);
+  await expect(external).toHaveCount(0);
+  await expect(page.locator("#consents-title")).toBeFocused();
+  await expect(page.locator("#applications-list")).not.toContainText(app.name);
+  await expectAccessible(page);
+
+  // An application of AuthCenter's own is revoked as always, without a question, and they stay in it.
+  await internal.getByRole("button", { name: "Revocar" }).click();
+  await expect(statusOf(page)).toHaveText("Consentimiento revocado.");
+  await expect(page.locator("#consents-title")).toBeFocused();
+  await expect(page.locator("#applications-list")).toContainText(own.code);
+
+  // Their session goes on, and the application they left has to ask them again.
+  await page.goto(authorizeUrl(app));
+  await expect(title(page, app.name)).toBeVisible();
+  await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+  expect((await answerOf(page, app)).get("code")).toBeTruthy();
+});
+
+test("the portal says what each application gets, and that one was already left in another tab", async ({ page, playwright, request }) => {
+  const person = await createPerson(request, token);
+  const apps = [];
+  for (const [scope, gets] of [["openid", "No recibe tu nombre ni tu correo"], ["openid+profile", "Recibe tu nombre"], ["openid+email", "Recibe tu correo"]]) {
+    const app = await createExternalApplication(playwright, token);
+    const url = authorizeUrl(app).replace("openid+profile+email", scope);
+    if (apps.length) await page.goto(url);
+    else await signInWithPassword(page, person, url);
+    await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+    await answerOf(page, app);
+    apps.push({ ...app, gets });
+  }
+  const item = (tab, app) => tab.locator("#consents-list .item", { hasText: app.name });
+  const leave = async (tab, app) => {
+    tab.once("dialog", dialog => dialog.accept());
+    await item(tab, app).getByRole("button", { name: "Salir de la aplicación" }).click();
+  };
+
+  await page.goto("/portal#consents");
+  for (const app of apps) await expect(item(page, app).locator(".detail")).toContainText(`${app.organization} · ${app.gets} · desde `);
+  const another = await page.context().newPage();
+  await another.goto("/portal#consents");
+  await leave(another, apps[0]);
+  await expect(statusOf(another)).toHaveText(`Saliste de ${apps[0].name}.`);
+
+  await leave(page, apps[0]);
+  await expect(statusOf(page)).toHaveText("Esa aplicación ya no está en tu lista.");
+  await expect(item(page, apps[0])).toHaveCount(0);
+  await expect(item(page, apps[1])).toBeVisible();
+  await expect(page.locator("#consents-title")).toBeFocused();
+});
+
+// --- An application that is off --------------------------------------------------------------------
+
+const UNAVAILABLE = "Esta aplicación no está disponible ahora. Díselo a quien te la compartió.";
+
+async function suspend(browser, { organization }) {
+  const context = await browser.newContext();
+  await changeInConsole(await openInConsole(await context.newPage(), organization), "Suspender", "Suspender", { reason: "Revisamos una denuncia." });
+  await context.close();
+}
+
+/** The person is told, by nobody in particular, and there is nothing to do here nor in the application. */
+async function expectUnavailable(page) {
+  await expect(statusOf(page)).toHaveText(UNAVAILABLE);
+  await expect(page.locator("[data-view]:visible")).toHaveCount(0);
+  await expect(page.locator("main").getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Volver a iniciar sesión" })).toBeHidden();
+  expect(new URL(page.url()).origin).toBe(baseURL);
+}
+
+test("somebody who goes to an application whose organization is suspended is told, signed in or not", async ({ page, browser, playwright, request }) => {
+  const app = await createExternalApplication(playwright, token);
+  const person = await createPerson(request, token);
+  await enterExternalApplication(playwright, person, app);
+  await suspend(browser, app);
+
+  await page.goto(authorizeUrl(app));
+  await expect(page).toHaveURL("/login?application_unavailable=1");
+  await expectUnavailable(page);
+  await expect(page.locator("body")).not.toContainText(app.name);
+  await expect(page.locator("body")).not.toContainText(app.organization);
+  await expectAccessible(page);
+
+  await signInWithPassword(page, person, authorizeUrl(shop));
+  await expect(title(page, shop.name)).toBeVisible();
+  await page.goto(authorizeUrl(app));
+  await expectUnavailable(page);
+});
+
+test("the pages left open when the application is turned off say so", async ({ page, browser, playwright, request }) => {
+  const app = await createExternalApplication(playwright, token);
+  const person = await createPerson(request, token);
+  await page.clock.install();
+  const accepting = page;
+  await signInWithPassword(accepting, person, authorizeUrl(app));
+  await expect(title(accepting, app.name)).toBeVisible();
+  const declining = await page.context().newPage();
+  await declining.goto(authorizeUrl(app));
+  await expect(title(declining, app.name)).toBeVisible();
+  const visitor = await browser.newContext();
+  const [signingIn, signingUp] = [await visitor.newPage(), await visitor.newPage()];
+  for (const tab of [signingIn, signingUp]) {
+    await tab.goto(authorizeUrl(app));
+    await expect(tab.getByText(TESTING)).toBeVisible();
+  }
+  await signingUp.getByRole("button", { name: "Crear cuenta" }).click();
+
+  await suspend(browser, app);
+
+  await accepting.getByRole("button", { name: "Aceptar y entrar" }).click();
+  await expectUnavailable(accepting);
+  await expectAccessible(accepting);
+  await declining.getByRole("button", { name: "No entrar" }).click();
+  await expectUnavailable(declining);
+  // The request would have expired by now, but going back to try again would not help.
+  await page.context().clock.fastForward("11:00");
+  await expectUnavailable(accepting);
+
+  await fillCredentials(signingIn, person);
+  await expectUnavailable(signingIn);
+  const password = newPassword();
+  for (const [field, value] of [["name", "Eva Clienta"], ["email", newEmail()], ["password", password], ["confirm", password]]) await signingUp.locator(`#register-${field}`).fill(value);
+  await signingUp.getByRole("button", { name: "Crear cuenta", exact: true }).click();
+  await expectUnavailable(signingUp);
+  await visitor.close();
+});
+
+test("an internal application that is turned off keeps its messages", async ({ page, browser, request }) => {
+  const own = await createApplication(request, token);
+  const client = await createClient(request, token, own.id, { autoConsent: false });
+  const person = await createPerson(request, token);
+  await required(request, "POST", `/api/users/${person.id}/applications/${own.id}`, { token });
+  // Their session is of another application, so it goes on without this one.
+  await signInWithPassword(page, person, authorizeUrl(shop));
+  await expect(title(page, shop.name)).toBeVisible();
+  await page.goto(authorizeUrl(client));
+  await expect(page.getByRole("button", { name: "Permitir" })).toBeVisible();
+  const signingIn = await (await browser.newContext()).newPage();
+  await signingIn.goto(authorizeUrl(client));
+
+  await required(request, "PATCH", `/api/applications/${own.id}/deactivate`, { token });
+
+  await page.getByRole("button", { name: "Permitir" }).click();
+  await expect(statusOf(page)).toHaveText("Esta solicitud de inicio de sesión expiró o se abrió en otro navegador. Vuelve a la aplicación e inténtalo de nuevo.");
+  await fillCredentials(signingIn, person);
+  await expect(statusOf(signingIn)).toHaveText("La aplicación no existe o no está activa.");
+  await signingIn.context().close();
+  expect((await page.goto(authorizeUrl(client))).status()).toBe(400);
+});
+
+// --- Signing out -----------------------------------------------------------------------------------
+
+const ABOUT_THE_REST = "¿Quieres cerrar también tu sesión de AuthCenter? Saldrás de las demás aplicaciones en las que entraste con ella.";
+const logoutPage = page => page.locator(".auth-content");
+const isSignedIn = async page => (await call(page.request, "GET", "/ui-api/session")).ok;
+
+/** Signs in, accepts and gives the application its ID token. */
+async function enterWithIdToken(page, request, person, app) {
+  const { url, verifier } = authorizationRequest(app);
+  await signInWithPassword(page, person, url);
+  await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+  return exchangeForIdToken(request, app, (await answerOf(page, app)).get("code"), verifier);
+}
+
+test("somebody signs out of the application and stays in AuthCenter", async ({ page, playwright, request }) => {
+  const app = await createExternalApplication(playwright, token, { name: LONG_NAME, organization: LONG_ORGANIZATION });
+  const idToken = await enterWithIdToken(page, request, await createPerson(request, token), app);
+
+  await page.goto(logoutUrl(app, idToken));
+
+  await expect(page.getByRole("heading", { name: `Saliste de ${app.name}`, exact: true })).toBeVisible();
+  await expect(page).toHaveTitle(`Saliste de ${app.name} · AuthCenter`);
+  await expect(page.locator("#logout-description")).toHaveText(ABOUT_THE_REST);
+  await expect(logoutPage(page).getByRole("button")).toHaveText(["Cerrar también AuthCenter", "Seguir conectado"]);
+  await expect(page.getByRole("link", { name: "Ir a tu cuenta" })).toBeHidden();
+  await expect(statusOf(page)).toBeEmpty();
+  await expectAccessible(page);
+  await page.getByRole("button", { name: "Seguir conectado" }).click();
+  await page.waitForURL(`${app.postLogoutRedirectUri}?state=bye`);
+
+  // The way back asks for nothing.
+  expect(await isSignedIn(page)).toBe(true);
+  await page.goto(authorizeUrl(app));
+  expect((await answerOf(page, app)).get("code")).toBeTruthy();
+});
+
+test("somebody signs out of the application and of AuthCenter, when a link could have sent them", async ({ page, request }) => {
+  await signInWithPassword(page, await createPerson(request, token), authorizeUrl(shop));
+  await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+  await answerOf(page, shop);
+
+  await page.goto(logoutUrl(shop));
+  const asked = page.url();
+  const another = await page.context().newPage();
+  await another.goto(asked);
+
+  // They have not left it yet.
+  await expect(page.getByRole("heading", { name: `Salir de ${shop.name}`, exact: true })).toBeVisible();
+  await expect(page.locator("#logout-description")).toHaveText(ABOUT_THE_REST);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: "Cerrar también AuthCenter" }).click();
+  await page.waitForURL(`${shop.postLogoutRedirectUri}?state=bye`);
+  expect(await isSignedIn(page)).toBe(false);
+
+  // It was answered: neither the other tab nor coming back to the page answers again.
+  await another.getByRole("button", { name: "Seguir conectado" }).click();
+  await expect(statusOf(another)).toHaveText("Esta solicitud de cierre de sesión expiró o ya la respondiste.");
+  await expect(another.getByRole("link", { name: "Ir a tu cuenta" })).toBeFocused();
+  await page.goto(asked);
+  await expect(statusOf(page)).toHaveText("Esta solicitud de cierre de sesión expiró o se abrió en otro navegador.");
+  for (const tab of [another, page]) {
+    // Nothing is asked any more.
+    await expect(logoutPage(tab)).not.toContainText("¿");
+    await expect(logoutPage(tab).getByRole("button")).toHaveCount(0);
+    await expect(tab.getByRole("link", { name: "Ir a tu cuenta" })).toHaveAttribute("href", "/portal");
+    await expectAccessible(tab);
+  }
+});
+
+test("an answer that fails is said in Spanish and can be given again", async ({ page, request }) => {
+  const idToken = await enterWithIdToken(page, request, await createPerson(request, token), shop);
+  await page.goto(logoutUrl(shop, idToken));
+  const answers = /\/oauth\/logout\/[^/]+\/(confirm|keep)$/;
+  await page.route(answers, route => route.fulfill({ status: 500, json: { success: false, errorCode: "INTERNAL_ERROR", message: "An unexpected error occurred." } }));
+
+  for (const name of ["Cerrar también AuthCenter", "Seguir conectado"]) {
+    await page.getByRole("button", { name }).click();
+    await expect(statusOf(page)).toHaveText("No pudimos completar la salida. Inténtalo de nuevo.");
+    await expect(page.getByRole("button", { name })).toBeFocused();
+  }
+  await page.unroute(answers);
+
+  // What is known about the connection is said as everywhere else.
+  await page.route(answers, route => route.abort());
+  await page.getByRole("button", { name: "Seguir conectado" }).click();
+  await expect(statusOf(page)).toHaveText("No pudimos conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.");
+  await page.unroute(answers);
+  await page.getByRole("button", { name: "Seguir conectado" }).click();
+  await page.waitForURL(`${shop.postLogoutRedirectUri}?state=bye`);
+});
+
+test("without a session there is only the way back to the application", async ({ page, request }) => {
+  const idToken = await enterWithIdToken(page, request, await createPerson(request, token), shop);
+  await page.goto(logoutUrl(shop, idToken));
+  await expect(page.locator("#logout-description")).toHaveText(ABOUT_THE_REST);
+  await signOutInSecondTab(page);
+
+  await page.reload();
+
+  await expect(page.getByRole("heading", { name: `Saliste de ${shop.name}`, exact: true })).toBeVisible();
+  await expect(page.locator("#logout-description")).toHaveText("No tienes una sesión activa en AuthCenter.");
+  await expect(logoutPage(page).getByRole("button")).toHaveText(["Continuar"]);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: "Continuar" }).click();
+  await page.waitForURL(`${shop.postLogoutRedirectUri}?state=bye`);
+});
+
+test("an internal application keeps its sign-out page", async ({ page, request }) => {
+  const own = await createApplication(request, token);
+  const client = await createClient(request, token, own.id);
+  const person = await registerUser(request, own.code);
+  await signInWithPassword(page, person, authorizeUrl(client));
+  await answerOf(page, client);
+
+  await page.goto(logoutUrl(client));
+
+  await expect(page.getByRole("heading", { name: "Cerrar sesión", exact: true })).toBeVisible();
+  await expect(page.locator("#logout-description")).toHaveText(`¿Quieres cerrar la sesión de ${person.email} en AuthCenter? La solicitud viene de Cliente E2E.`);
+  await expect(logoutPage(page).getByRole("button")).toHaveText(["Cerrar sesión", "Seguir conectado"]);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: "Seguir conectado" }).click();
+  await expectPortal(page);
+
+  await page.goto(logoutUrl(client));
+  await page.getByRole("button", { name: "Cerrar sesión" }).click();
+  await page.waitForURL(url => url.pathname === "/login");
+  expect(await isSignedIn(page)).toBe(false);
+});
+
+test("the console and an internal application keep their sign-in", async ({ page, request }) => {
+  await page.goto("/login?application=AUTHCENTER");
+  await expect(page.locator("#login-form")).toBeVisible();
+  await expect(page.getByText(TESTING)).toBeHidden();
+  await expect(page.locator("#page-subtitle")).toHaveText("Usa tu cuenta organizacional. Nunca compartiremos tus credenciales con la aplicación.");
+
+  const own = await createApplication(request, token);
+  const client = await createClient(request, token, own.id, { autoConsent: false });
+  await signInWithPassword(page, await registerUser(request, own.code), authorizeUrl(client));
+  await expect(page.getByRole("heading", { name: "Autorizar aplicación" })).toBeVisible();
+  await expect(page.locator("#consent-description")).toHaveText(`Cliente E2E solicita acceso a Aplicación ${own.code}.`);
+  await expect(page.getByText(TESTING)).toBeHidden();
+  await expect(entry(page)).toBeHidden();
+  await expect(statusOf(page)).toBeEmpty();
+  await page.getByRole("button", { name: "Permitir" }).click();
+  expect((await answerOf(page, client)).get("code")).toBeTruthy();
+});

@@ -4,12 +4,16 @@ using AuthCenter.Domain.Entities;
 namespace AuthCenter.Application.Interfaces;
 
 /// <summary>
-/// Lets an existing account into the organizations panel. The person proves who they are, is
-/// offered to join, accepts, and gets access only once the whole sign-in is complete.
+/// Decides whether whoever proved who they are may go on signing in. To the organizations panel an
+/// existing account is offered to join, accepts, and gets access only once the whole sign-in is
+/// complete. To an organization's application it goes on without access, which consent gives.
 /// </summary>
 public interface IApplicationJoinService
 {
-    /// <summary>Admitted: has access, or already accepted. Otherwise a single-use token to offer joining, or null when it is not open to them.</summary>
+    /// <summary>
+    /// Admitted: has access, already accepted, or may be asked to at consent. Otherwise a single-use
+    /// token to offer joining, or null when it is not open to them.
+    /// </summary>
     Task<JoinCheck> CheckAsync(ApplicationUser user, ApplicationSystem application, AuthenticationContext authentication, CancellationToken ct = default);
 
     /// <summary>What an offer is about, to show it to the person who received it. Leaves the offer as it is.</summary>
@@ -21,6 +25,7 @@ public interface IApplicationJoinService
     Task CompleteAsync(Guid userId, Guid applicationSystemId, CancellationToken ct = default);
 }
 
-public sealed record JoinCheck(bool IsAdmitted, string? JoinToken);
+/// <param name="NeedsConfirmedEmail">Not admitted, but only until they confirm their address.</param>
+public sealed record JoinCheck(bool IsAdmitted, string? JoinToken, bool NeedsConfirmedEmail = false);
 public sealed record JoinOffer(Guid UserId, string ApplicationCode, AuthenticationContext Authentication);
 public sealed record JoinSummary(string ApplicationName, string Email);

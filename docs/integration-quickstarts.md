@@ -61,6 +61,12 @@ confirmación y cambio de correo, enlace de acceso) abran las páginas hospedada
 de AuthCenter. El portal de cuenta (`/portal`) permite al usuario gestionar contraseña, MFA,
 passkeys, sesiones, aplicaciones y proveedores vinculados.
 
+La aplicación de una empresa no se registra aquí: su equipo la da de alta en `/empresas/`, que propone
+esas direcciones, muestra los datos para conectarla y, si es web con servidor, su secreto una sola vez.
+Nace «Sólo con invitación»; para probarla hay que elegir «Cualquiera con cuenta». La gente entra tras
+aceptar qué datos recibe la empresa, y mientras esté en pruebas caben 25 personas. Para una dirección de
+`localhost` no se propone la de aviso de cierre: AuthCenter no puede llegar a ella.
+
 ## BFF .NET
 
 ```json
@@ -68,11 +74,20 @@ passkeys, sesiones, aplicaciones y proveedores vinculados.
 ```
 
 ```csharp
+using AuthCenter.Client;
+
+var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddAuthCenterBff(builder.Configuration.GetRequiredSection("AuthCenter")); // ClientSecret desde el secret store
+
 var app = builder.Build();
+app.UseHttpsRedirection();
 app.UseAuthentication();
 app.UseAuthorization();
+
 app.MapAuthCenterBff(); // /auth/login, /auth/session, /auth/refresh, /auth/logout, /auth/backchannel-logout
+app.MapGet("/", (HttpContext context) => $"Hola, {context.User.FindFirst("name")?.Value ?? "visitante"}");
+
+app.Run();
 ```
 
 El navegador sólo recibe una cookie opaca `__Host-`; el access token se agrega a las llamadas
@@ -101,7 +116,8 @@ Ejemplo completo: `samples/dotnet-api`.
 ```ts
 const client = new AuthCenterClient({ authority, clientId: "shop-spa", redirectUri: `${location.origin}/callback`, postLogoutRedirectUri: `${location.origin}/` });
 await client.signInRedirect();                   // en el botón de login
-const { tokens, claims } = await client.handleCallback(); // en /callback: valida state, PKCE e ID token
+const { tokens, claims, returnTo } = await client.handleCallback(); // en /callback: valida state, PKCE e ID token
+history.replaceState(null, "", returnTo ?? "/"); // quita de la dirección el código, que sirve una sola vez
 await client.signOutRedirect({ idTokenHint: tokens.id_token });
 ```
 
@@ -122,14 +138,28 @@ el BFF (`/auth/login?…`), el SDK TypeScript (`createSignInUrl`) y `/oauth/auth
 | `idp=<id del proveedor>` | Envía al usuario directamente al IdP de su organización. |
 | `domain_hint=empresa.com` | Descubre el IdP por dominio. |
 
+La aplicación de una empresa no sabe cómo ni cuándo entró la persona a AuthCenter: sus tokens nunca traen
+`amr`. Traen `acr` sólo si pidió `acr_values`, con la clase pedida que se cumplió, y `auth_time` sólo si
+pidió `max_age`.
+
 ## Logout
 
 - Logout de la aplicación: el BFF revoca su sesión (`POST /auth/logout`).
 - Logout global: `GET /auth/logout?sid=…` (BFF) o `signOutRedirect` (SPA) llaman al
   `end_session_endpoint` con `id_token_hint`; AuthCenter cierra la sesión SSO y vuelve al
   post-logout redirect URI registrado.
+- Aplicación de una empresa: el mismo logout termina sólo lo de esa aplicación en esa sesión (sus refresh
+  tokens y sus códigos sin canjear) y AuthCenter pregunta a la persona si quiere cerrar también su
+  sesión. Con cualquiera de las dos respuestas vuelve al post-logout redirect URI, con su `state`. Sin el
+  `id_token_hint` de la sesión del navegador no cambia nada hasta que responde. Si el navegador ya no
+  tiene sesión en AuthCenter, vuelve directamente y termina lo de la sesión que nombra el
+  `id_token_hint`. El access token ya emitido vale hasta que caduca.
 - Back-channel: cuando el usuario sale desde otra aplicación, AuthCenter envía un `logout_token` a
   la back-channel logout URI y el BFF invalida las sesiones de ese `sid` en todas sus instancias.
+- En una aplicación de una empresa, el `logout_token` puede llegar sin `sid`: la persona salió sólo de
+  esa aplicación y su sesión de AuthCenter sigue. Termina todas las sesiones que esa persona (`sub`)
+  tenga abiertas en la aplicación hasta ese momento, no las que abra después; el BFF ya lo hace así. La
+  aplicación que pide el logout con su `id_token_hint` no recibe aviso.
 
 ## Federación empresarial
 

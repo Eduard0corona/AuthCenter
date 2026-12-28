@@ -1,17 +1,17 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
-import { Link, Navigate, NavLink, Outlet, useParams } from "react-router-dom";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { Link, Navigate, NavLink, Outlet, useLocation, useParams } from "react-router-dom";
 import { apiRequest } from "../api/client";
 import type { Organization } from "../api/types";
 import { PageState } from "../components/PageState";
 import { LoadError } from "./LoadError";
-import { forgetOrganization, isNoLongerMember, isOrganizationId, ORGANIZATION_LIST, organizationKey } from "./organizations";
-import type { Departure, OrganizationContext } from "./useOrganization";
+import { forgetOrganization, isIdentifier, isNoLongerMember, ORGANIZATION_LIST, organizationKey } from "./organizations";
+import type { Departure, NewSecret, OrganizationContext } from "./useOrganization";
 
 /** Around the pages of one organization: reads it, and says so when the person no longer belongs to it. */
 export function OrganizationShell() {
   const { organizationId } = useParams();
-  return isOrganizationId(organizationId) ? <Membership key={organizationId} organizationId={organizationId} /> : <NotAMember />;
+  return isIdentifier(organizationId) ? <Membership key={organizationId} organizationId={organizationId} /> : <NotAMember />;
 }
 
 function Membership({ organizationId }: { organizationId: string }) {
@@ -22,6 +22,8 @@ function Membership({ organizationId }: { organizationId: string }) {
 }
 
 function OpenOrganization({ organizationId, onDepart }: { organizationId: string; onDepart: (why: Departure, name: string) => void }) {
+  const { pathname } = useLocation();
+  const [secret, showSecret] = useState<NewSecret | null>(null);
   const query = useQuery({
     queryKey: organizationKey(organizationId),
     queryFn: ({ signal }) => apiRequest<Organization>(`/api/organizations/${organizationId}`, { signal })
@@ -37,12 +39,13 @@ function OpenOrganization({ organizationId, onDepart }: { organizationId: string
   const context: OrganizationContext = {
     organization,
     canManage: active && organization.role === "Administrator",
-    depart: (why) => onDepart(why, organization.name)
+    depart: (why) => onDepart(why, organization.name),
+    secret, showSecret
   };
   return (
     <>
       <nav className="panel-nav" aria-label="Empresa">
-        <NavLink to={`/${organizationId}`} end>Resumen</NavLink>
+        <NavLink to={`/${organizationId}`} end className={({ isActive }) => isActive || pathname.startsWith(`/${organizationId}/aplicaciones`) ? "active" : ""}>Aplicaciones</NavLink>
         <NavLink to={`/${organizationId}/equipo`}>Equipo</NavLink>
         <Link to={ORGANIZATION_LIST}>Cambiar de empresa</Link>
       </nav>
@@ -52,7 +55,7 @@ function OpenOrganization({ organizationId, onDepart }: { organizationId: string
           {organization.statusReason ? <p>Motivo: <span>{organization.statusReason}</span></p> : null}
         </div>
       )}
-      <Outlet context={context} />
+      <Suspense fallback={<PageState title="Abriendo la página" busy />}><Outlet context={context} /></Suspense>
     </>
   );
 }

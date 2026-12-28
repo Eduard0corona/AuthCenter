@@ -4,8 +4,9 @@ namespace AuthCenter.Api.Extensions;
 
 /// <summary>
 /// Rate-limit policies. Each policy is a set of fixed-window rules, each counted per IP address,
-/// per account (the email in the request body) or per OAuth client, so an attacker cannot avoid
-/// a limit by rotating addresses and a busy server-side client is not throttled as one IP.
+/// per account (the email in the request body), per OAuth client or per signed-in person, so an
+/// attacker cannot avoid a limit by rotating addresses and a busy server-side client is not throttled
+/// as one IP.
 /// </summary>
 public static class RateLimitingExtensions
 {
@@ -36,6 +37,8 @@ public static class RateLimitingExtensions
     public const string OAuthAuthorize = "oauth-authorize";
     public const string SamlIdentityProvider = "saml-idp";
     public const string OrganizationCreate = "organization-create";
+    public const string OrganizationApplicationCreate = "organization-application-create";
+    public const string OrganizationApplicationChange = "organization-application-change";
 
     private static RateLimitRule PerIp(int permits, TimeSpan window) => new(RateLimitDimension.Ip, permits, window);
     private static RateLimitRule PerAccount(int permits, TimeSpan window) => new(RateLimitDimension.Account, permits, window);
@@ -77,6 +80,10 @@ public static class RateLimitingExtensions
             // can sign in from one address.
             [OAuthAuthorize] = [PerIp(300, TimeSpan.FromMinutes(1))],
             [OrganizationCreate] = [PerIp(10, TimeSpan.FromHours(1))],
+            [OrganizationApplicationCreate] = [PerIp(20, TimeSpan.FromHours(1))],
+            // One a minute for a whole hour: more than anybody needs to set up the ten applications of an
+            // organization, and little for a script, whose every change writes the audit and may queue notices.
+            [OrganizationApplicationChange] = [new(RateLimitDimension.Person, 60, TimeSpan.FromHours(1))],
             // Server-side clients call from one address for all their users, so the token endpoints
             // count per client; only requests that name no client fall back to the address.
             [OAuthToken] =

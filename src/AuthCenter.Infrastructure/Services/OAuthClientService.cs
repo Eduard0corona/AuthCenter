@@ -57,12 +57,7 @@ public class OAuthClientService : IOAuthClientService
         string? hashedSecret = null;
 
         if ((OAuthClientType)request.ClientType == OAuthClientType.Confidential)
-        {
-            var secretBytes = new byte[32];
-            RandomNumberGenerator.Fill(secretBytes);
-            plainSecret = Convert.ToBase64String(secretBytes);
-            hashedSecret = HashSecret(plainSecret);
-        }
+            (plainSecret, hashedSecret) = CreateSecret();
 
         var client = new OAuthClient
         {
@@ -213,10 +208,8 @@ public class OAuthClientService : IOAuthClientService
         if (client.ClientType != OAuthClientType.Confidential)
             return OperationResult<RotateClientSecretResponse>.Failure("INVALID_CLIENT_TYPE", "Only Confidential clients have a client secret.");
 
-        var secretBytes = new byte[32];
-        RandomNumberGenerator.Fill(secretBytes);
-        var plainSecret = Convert.ToBase64String(secretBytes);
-        client.HashedClientSecret = HashSecret(plainSecret);
+        var (plainSecret, hashedSecret) = CreateSecret();
+        client.HashedClientSecret = hashedSecret;
         client.UpdatedAt = _dateTimeProvider.UtcNow;
         AddAudit("OAUTH_CLIENT_SECRET_ROTATED", client);
         await _db.SaveChangesAsync(ct);
@@ -255,10 +248,11 @@ public class OAuthClientService : IOAuthClientService
         UpdatedAt = client.UpdatedAt
     };
 
-    private static string HashSecret(string secret)
+    /// <summary>A new client secret: what the client keeps, and the hash that is stored.</summary>
+    internal static (string Plain, string Hashed) CreateSecret()
     {
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(secret));
-        return Convert.ToBase64String(bytes);
+        var secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        return (secret, Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(secret))));
     }
 
     private void AddAudit(string action, OAuthClient client)
@@ -287,6 +281,6 @@ public class OAuthClientService : IOAuthClientService
     }
 
     // Browsers send the Origin header as scheme://host[:port], lower-case and without a slash.
-    private static List<string> NormalizeOrigins(IEnumerable<string> origins) =>
+    internal static List<string> NormalizeOrigins(IEnumerable<string> origins) =>
         origins.Select(origin => new Uri(origin).GetLeftPart(UriPartial.Authority).ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToList();
 }

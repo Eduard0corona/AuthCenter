@@ -24,6 +24,8 @@ public sealed class AdminApiMetadataController(IHostEnvironment environment, ICo
             ["ORGANIZATION_NOT_FOUND"] = "The organization does not exist.", ["ORGANIZATION_STATE_INVALID"] = "The status of the organization does not allow the change.",
             ["USER_NOT_ELIGIBLE"] = "The person has no active account with a confirmed email.", ["USER_ALREADY_ADMINISTRATOR"] = "The person already administers the organization.",
             ["PANEL_ACCESS_WITHDRAWN"] = "The person's access to the organizations panel was withdrawn; restore it before appointing them.",
+            ["APPLICATION_NOT_FOUND"] = "The application does not exist in the organization.", ["APPLICATION_LIMIT_REACHED"] = "The organization has as many active applications as it may.",
+            ["APPLICATION_WITHOUT_SECRET"] = "An application in the browser has no secret to rotate.",
             ["INTERNAL_ERROR"] = "An unexpected server error occurred; provide traceId to support."
         },
         StepUpPurposes = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -32,7 +34,8 @@ public sealed class AdminApiMetadataController(IHostEnvironment environment, ICo
             ["admin.oauth-client.rotate-secret"] = "Rotate an OAuth client secret", ["admin.access-policy.publish"] = "Publish an access policy",
             ["admin.federation.change"] = "Change federation configuration", ["admin.provisioning-token.rotate"] = "Rotate a provisioning token",
             ["admin.provisioning-token.revoke"] = "Revoke a provisioning token", ["admin.event-hook.rotate-secret"] = "Rotate an event hook signing secret",
-            ["admin.organization.change"] = "Suspend, reactivate, reopen or staff an organization"
+            ["admin.organization.change"] = "Suspend, reactivate, reopen or staff an organization",
+            ["organization.application.rotate-secret"] = "Rotate the secret of an organization's application", ["organization.application.deactivate"] = "Deactivate an organization's application"
         },
         OperationPermissions = new Dictionary<string, string>(StringComparer.Ordinal)
         {

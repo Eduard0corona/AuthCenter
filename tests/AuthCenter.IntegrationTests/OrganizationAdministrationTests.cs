@@ -85,6 +85,8 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
         // Signed in to AuthCenter from the application, and through that session to both.
         var session = await OpenSessionAsync(factory, person, application);
         var ended = await GrantAsync(factory, application, person, session.Id);
+        // From another browser too: they are told of once.
+        await GrantAsync(factory, application, person, (await OpenSessionAsync(factory, person, application)).Id);
         var kept = await GrantAsync(factory, stranger, person, session.Id);
         // Whoever already signed out was already told about.
         var signedOut = await OpenSessionAsync(factory, other, application);
@@ -113,7 +115,7 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
         Assert.Equal((false, false), await EndedAsync(factory, kept));
         Assert.Equal(HttpStatusCode.Unauthorized, (await RefreshAsync(factory, application, ended)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await RefreshAsync(factory, stranger, kept)).StatusCode);
-        Assert.Equal([(application.ClientId, person.Id, session.Id)], await LogoutNoticesAsync(factory, application, stranger));
+        Assert.Equal([(application.ClientId, person.Id, null)], await LogoutNoticesAsync(factory, application, stranger));
 
         // The person is still signed in to AuthCenter.
         using var browser = factory.CreateClient();
@@ -194,8 +196,8 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
         await DataAsync(await ChangeAsync(host, console, organization, "suspend"));
 
         Assert.Equal(
-            new[] { (application.ClientId, goesOn.Id, sessions[0].Id), (application.ClientId, unknown.Id, sessions[2].Id) }.OrderBy(notice => notice.Item3),
-            (await LogoutNoticesAsync(factory, application)).OrderBy(notice => notice.SessionId));
+            new[] { (application.ClientId, goesOn.Id, (Guid?)null), (application.ClientId, unknown.Id, null) }.OrderBy(notice => notice.Item2),
+            (await LogoutNoticesAsync(factory, application)).OrderBy(notice => notice.UserId));
     }
 
     // --- Closing and reopening --------------------------------------------------------------------
@@ -224,7 +226,7 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
         Assert.Equal((false, true), await StateAsync(factory, on));
         Assert.Equal((false, false), await StateAsync(factory, off));
         Assert.Equal((true, true), await EndedAsync(factory, grant));
-        Assert.Equal([(on.ClientId, person.Id, session.Id)], await LogoutNoticesAsync(factory, on));
+        Assert.Equal([(on.ClientId, person.Id, null)], await LogoutNoticesAsync(factory, on));
         foreach (var client in new[] { panel, readerPanel })
         {
             Assert.Empty((await DataAsync(await client.GetAsync("/api/organizations"))).GetProperty("organizations").EnumerateArray());
@@ -948,14 +950,15 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
         return (await scope.ServiceProvider.GetRequiredService<IApplicationService>().GetByCodeWithSettingsAsync(application.Code))!.IsActive;
     }
 
-    private static async Task<List<(string ClientId, Guid UserId, Guid SessionId)>> LogoutNoticesAsync(WebApplicationFactory<Program> factory, params TestApplication[] applications)
+    /// <summary>Without a session, the notice is of the person.</summary>
+    private static async Task<List<(string ClientId, Guid UserId, Guid? SessionId)>> LogoutNoticesAsync(WebApplicationFactory<Program> factory, params TestApplication[] applications)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var queue = scope.ServiceProvider.GetRequiredService<BackchannelLogoutQueue>();
         var messages = await scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>().OutboxMessages.AsNoTracking()
-            .Where(message => message.Type == BackchannelLogoutQueue.MessageType).ToListAsync();
+            .Where(message => message.Type.StartsWith(BackchannelLogoutQueue.OrganizationMessageTypePrefix)).ToListAsync();
         return messages.Select(queue.Read).Where(notice => applications.Any(application => application.ClientId == notice.ClientId))
-            .Select(notice => (notice.ClientId, notice.UserId, notice.SessionId)).ToList();
+            .Select(notice => (notice.ClientId, notice.UserId, notice.EndedSessionId)).ToList();
     }
 
     // --- People, emails and audit -----------------------------------------------------------------

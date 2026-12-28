@@ -98,7 +98,8 @@ escritura de su área, y varias operaciones piden reautenticación (step-up).
 - Un `redirect_uri` rechazado: las URIs registradas se comparan exactas (esquema, host, puerto y ruta).
 - Rotar el secreto requiere step-up (`admin.oauth-client.rotate-secret`) y lo muestra una sola vez.
 - Back-channel logout que no llega: revisa la URI registrada del cliente y que responda 2xx; los
-  reintentos y sus errores quedan en los logs de la aplicación (Azure Monitor), no en System Log.
+  reintentos y sus errores quedan en los logs de la aplicación (Azure Monitor), no en System Log. El
+  servidor de una empresa tiene 5 segundos para responder, y sus avisos se abandonan a las 12 horas.
 
 ## 9. Gobierno: revisiones y segregación de funciones
 

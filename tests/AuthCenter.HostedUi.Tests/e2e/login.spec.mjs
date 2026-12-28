@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
   adminToken, authorizeUrl, baseURL, call, createApplication, createClient, expectPortal, linkIn, newPassword,
-  registerUser, signInInSecondTab, signInWithPassword, signOut, statusOf, waitForMail
+  registerUser, required, signInInSecondTab, signInWithPassword, signOut, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
 import { totp } from "./totp.mjs";
 
@@ -86,6 +86,8 @@ test("a forgotten password can be requested after another tab replaced the CSRF 
 
   // The browser keeps its session, but the login of another application still asks to sign in.
   await page.goto(`/login?application=${mfaApp.code}`);
+  // It has read the session, and holds its token.
+  await expect(page.locator("#email")).toHaveValue(user.email);
   await page.getByRole("button", { name: "¿Olvidaste tu contraseña?" }).click();
   // Any other tab that reads the session (the portal, the console) issues a new double-submit cookie.
   const renewed = await page.request.get("/ui-api/session");
@@ -101,7 +103,7 @@ test("a password reset link still works after another user signed in from a seco
   const other = await registerUser(request, openApp.code);
   await signInWithPassword(page, user, `/login?application=${openApp.code}&return_url=/portal`);
   await expectPortal(page);
-  await call(request, "POST", "/api/auth/forgot-password", { data: { email: user.email, applicationCode: openApp.code } });
+  await required(request, "POST", "/api/auth/forgot-password", { data: { email: user.email, applicationCode: openApp.code } });
   await page.goto(linkIn(await waitForMail(user.email, "Password reset")));
   await expect(page.getByRole("heading", { name: "Crea una contraseña nueva" })).toBeVisible();
 
@@ -121,7 +123,10 @@ test("a password reset link still works after another user signed in from a seco
 
 test("a forgotten password can be requested on a page opened before signing in from another tab", async ({ page, request }) => {
   const user = await registerUser(request, openApp.code);
+  // Until it has looked for a session it would find the one of the other tab, and enter with it.
+  const lookedForSession = page.waitForResponse(response => new URL(response.url()).pathname === "/ui-api/session");
   await page.goto(`/login?application=${openApp.code}`);
+  expect((await lookedForSession).status()).toBe(401);
   await page.getByRole("button", { name: "¿Olvidaste tu contraseña?" }).click();
   await signInInSecondTab(page, user, openApp.code);
 
@@ -139,9 +144,7 @@ test("a sign-out page opened without a session does not end one started from a s
   await expect(page.locator("#logout-description")).toContainText(user.email);
 
   // The user signs out elsewhere, and the page is opened again without a session.
-  const session = await call(page.request, "GET", "/ui-api/session");
-  const signedOut = await call(page.request, "POST", "/ui-api/session/logout", { headers: { "X-AuthCenter-CSRF": session.data.csrfToken } });
-  expect(signedOut.ok).toBe(true);
+  await signOutInSecondTab(page);
   await page.reload();
   await expect(page.locator("#logout-description")).toHaveText("No tienes una sesión activa en AuthCenter.");
 

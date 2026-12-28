@@ -8,6 +8,7 @@ using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services.Organizations;
 using AuthCenter.Infrastructure.Settings;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
@@ -30,6 +31,8 @@ public sealed class ApplicationJoinService : IApplicationJoinService
     private readonly IDateTimeProvider _clock;
     private readonly MfaSettings _mfa;
     private readonly OrganizationSettings _organizations;
+    private readonly ExternalApplicationEntry _entry;
+    private readonly SignInChannel _channel;
 
     public ApplicationJoinService(
         IDbContextFactory<AuthCenterDbContext> dbFactory,
@@ -37,7 +40,9 @@ public sealed class ApplicationJoinService : IApplicationJoinService
         IUserAccessService access,
         IDateTimeProvider clock,
         IOptions<MfaSettings> mfa,
-        IOptions<OrganizationSettings> organizations)
+        IOptions<OrganizationSettings> organizations,
+        ExternalApplicationEntry entry,
+        SignInChannel channel)
     {
         _dbFactory = dbFactory;
         _state = state;
@@ -45,10 +50,20 @@ public sealed class ApplicationJoinService : IApplicationJoinService
         _clock = clock;
         _mfa = mfa.Value;
         _organizations = organizations.Value;
+        _entry = entry;
+        _channel = channel;
     }
 
     public async Task<JoinCheck> CheckAsync(ApplicationUser user, ApplicationSystem application, AuthenticationContext authentication, CancellationToken ct = default)
     {
+        if (application.OrganizationId is not null)
+        {
+            // Before anything else, so that the API answers the same to those with access and without it.
+            if (!_channel.IsHostedLogin)
+                return new JoinCheck(false, null);
+            var signIn = await _entry.CheckSignInAsync(user.Id, application.Id, ct);
+            return new JoinCheck(signIn.IsAllowed, null, signIn.NeedsConfirmedEmail);
+        }
         if (await _access.HasActiveAccessAsync(user.Id, application.Id, ct))
             return new JoinCheck(true, null);
         if (application.Code != DomainConstants.SystemCodes.Organizations)

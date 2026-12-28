@@ -76,6 +76,8 @@ public class ApplicationService : IApplicationService
                 item.Id,
                 item.Code,
                 item.Name,
+                IsExternal = item.OrganizationId != null,
+                IsInTesting = ExternalApplications.IsInTesting(item),
                 AllowPasswordLogin = item.RegistrationSettings == null || item.RegistrationSettings.AllowPasswordLogin,
                 AllowMagicLink = item.RegistrationSettings != null && item.RegistrationSettings.AllowMagicLink,
                 RegistrationMode = item.RegistrationSettings == null ? (ApplicationRegistrationMode?)null : item.RegistrationSettings.RegistrationMode
@@ -92,7 +94,9 @@ public class ApplicationService : IApplicationService
             FederationAvailable = await _db.FederationProviders.AnyAsync(provider => provider.ApplicationSystemId == application.Id && provider.IsActive, ct),
             AllowSelfRegistration = application.RegistrationMode is { } mode &&
                 ApplicationRegistrationSettings.AllowsSelfRegistration(mode, application.AllowPasswordLogin) &&
-                !_organizations.ClosesRegistration(application.Code)
+                !_organizations.ClosesRegistration(application.Code),
+            IsExternal = application.IsExternal,
+            InTesting = application.IsInTesting
         };
     }
 
@@ -274,6 +278,7 @@ public class ApplicationService : IApplicationService
         app.UpdatedAt = _dateTimeProvider.UtcNow;
         await _db.SaveChangesAsync(ct);
         _cache.Remove($"app_settings:{app.Code}");
+        _cache.Remove(OAuthClientService.CorsOriginsCacheKey);
         await _audit.LogAsync("APPLICATION_ACTIVATED", applicationCode: app.Code, entityName: nameof(ApplicationSystem), entityId: app.Id.ToString(), metadata: new { result = "Success" }, ct: ct);
         return OperationResult.Success();
     }
@@ -316,6 +321,7 @@ public class ApplicationService : IApplicationService
         app.UpdatedAt = now;
         await _db.SaveChangesAsync(ct);
         _cache.Remove($"app_settings:{app.Code}");
+        _cache.Remove(OAuthClientService.CorsOriginsCacheKey);
         await _audit.LogAsync("APPLICATION_DEACTIVATED", applicationCode: app.Code, entityName: nameof(ApplicationSystem), entityId: app.Id.ToString(), metadata: new { result = "Success", sessionsRevoked = true }, ct: ct);
         return OperationResult.Success();
     }

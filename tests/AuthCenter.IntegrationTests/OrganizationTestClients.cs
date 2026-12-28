@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.Json;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Contracts.Responses.Auth;
@@ -6,6 +7,7 @@ using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -118,9 +120,19 @@ internal static class OrganizationTestClients
             await db.SaveChangesAsync();
         }
         var user = await db.Users.SingleAsync(item => item.Id == person.Id);
+        // As the hosted login does: nothing else signs in to the application of an organization.
+        scope.ServiceProvider.GetRequiredService<SignInChannel>().IsHostedLogin = true;
         var issued = await scope.ServiceProvider.GetRequiredService<IAuthenticationSessionIssuer>().IssueAsync(user, applicationId, applicationCode, null, null);
         Assert.True(issued.IsSuccess, issued.ErrorCode);
         return issued.Data!;
+    }
+
+    /// <summary>What the panel answers to registering an application: the application and, once, its secret.</summary>
+    public static async Task<(JsonElement Application, string? Secret)> RegisterApplicationAsync(
+        HttpClient panel, Guid organizationId, string? name = null, string type = "Web", string url = "https://app.example.test")
+    {
+        var created = await DataAsync(await panel.PostAsJsonAsync($"/api/organizations/{organizationId}/applications", new { name = name ?? $"App {Guid.NewGuid():N}", type, url }));
+        return (created.GetProperty("application"), created.GetProperty("clientSecret").GetString());
     }
 
     public static async Task<T> InDatabaseAsync<T>(WebApplicationFactory<Program> factory, Func<AuthCenterDbContext, Task<T>> work)

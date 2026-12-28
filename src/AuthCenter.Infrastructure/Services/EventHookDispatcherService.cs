@@ -23,7 +23,8 @@ public sealed class EventHookDispatcherService : BackgroundService
         var ids = await db.EventHookDeliveries.AsNoTracking().Where(x => x.DeliveredAt == null && x.DeadLetteredAt == null && x.NextAttemptAt <= now && (x.LockedUntil == null || x.LockedUntil < now)).OrderBy(x => x.NextAttemptAt).Select(x => x.Id).Take(20).ToListAsync(ct);
         foreach (var id in ids)
         {
-            var claimed = await db.EventHookDeliveries.Where(x => x.Id == id && x.DeliveredAt == null && x.DeadLetteredAt == null && (x.LockedUntil == null || x.LockedUntil < now)).ExecuteUpdateAsync(s => s.SetProperty(x => x.LockedUntil, now.AddMinutes(2)), ct); if (claimed != 1) continue;
+            now = DateTime.UtcNow; // Each delivery is locked from its own claim: the ones before it may have taken their whole time.
+            var claimed = await db.EventHookDeliveries.Where(x => x.Id == id && x.DeliveredAt == null && x.DeadLetteredAt == null && x.NextAttemptAt <= now && (x.LockedUntil == null || x.LockedUntil < now)).ExecuteUpdateAsync(s => s.SetProperty(x => x.LockedUntil, now.AddMinutes(2)), ct); if (claimed != 1) continue;
             var delivery = await db.EventHookDeliveries.Include(x => x.EventHook).SingleAsync(x => x.Id == id, ct);
             using var activity = PlatformTelemetry.ActivitySource.StartActivity("event_hook.deliver", ActivityKind.Producer);
             var started = Stopwatch.GetTimestamp();
@@ -37,7 +38,8 @@ public sealed class EventHookDispatcherService : BackgroundService
                 using var request = new HttpRequestMessage(HttpMethod.Post, delivery.EventHook.Url) { Content = new StringContent(delivery.PayloadJson, Encoding.UTF8, "application/json") }; request.Headers.Add("X-AuthCenter-Event-Id", delivery.EventId.ToString()); request.Headers.Add("X-AuthCenter-Idempotency-Key", delivery.EventId.ToString()); request.Headers.Add("X-AuthCenter-Timestamp", timestamp); request.Headers.Add("X-AuthCenter-Signature", signature);
                 using var response = await _clients.CreateClient("EventHooks").SendAsync(request, ct); if (!response.IsSuccessStatusCode) throw new HttpRequestException($"Event hook returned HTTP {(int)response.StatusCode}."); delivery.DeliveredAt = DateTime.UtcNow; delivery.LockedUntil = null; delivery.LastError = null;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            // Only stopping the service cancels a delivery. A timeout is a cancellation too, and a failed attempt.
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 delivery.AttemptCount++; delivery.LockedUntil = null; delivery.LastError = ex.Message.Length <= 2000 ? ex.Message : ex.Message[..2000]; if (delivery.AttemptCount >= 10) { delivery.DeadLetteredAt = DateTime.UtcNow; delivery.LastReplayIdempotencyKey = null; } else delivery.NextAttemptAt = DateTime.UtcNow.AddMinutes(Math.Min(60, Math.Pow(2, Math.Min(delivery.AttemptCount, 5)))); outcome = delivery.DeadLetteredAt.HasValue ? "dead_letter" : "retry"; activity?.SetStatus(ActivityStatusCode.Error, outcome); _logger.LogWarning(ex, "Event hook delivery {DeliveryId} failed on attempt {Attempt}", id, delivery.AttemptCount);
             }

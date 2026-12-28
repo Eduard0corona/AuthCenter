@@ -62,6 +62,7 @@ class PanelApi {
       const target = this.organizations.find((item) => item.id === organizationId);
       const mine = target?.members.find((item) => item.userId === me);
       if (!target || !mine) return json(route, refusal("ORGANIZATION_NOT_FOUND"), 404);
+      if (method === "GET" && area === "applications") return json(route, { applications: [], maxPeopleInTesting: 25, canCreate: mine.role === "Administrator" && target.status === "Active" });
       if (method === "GET") return json(route, area === "members" ? target.members : this.describe(target, mine.role));
       if (mine.role !== "Administrator") return json(route, refusal("ORGANIZATION_ROLE_REQUIRED"), 403);
       if (target.status !== "Active") return json(route, refusal("ORGANIZATION_SUSPENDED"), 409);
@@ -446,7 +447,7 @@ test("whoever stops administering is warned and then sees no control", async ({ 
   await confirmIdentity(page, "Dejar de administrar Acme", "Dejar de administrar");
   await expect(page.getByRole("status")).toHaveText("Ya no administras «Acme». Puedes seguir viéndola.");
   await expect(page.locator("main").getByRole("button")).toHaveCount(0);
-  await page.getByRole("link", { name: "Resumen" }).click();
+  await page.getByRole("link", { name: "Aplicaciones" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Acme" })).toBeVisible();
   await expect(page.locator("main").getByRole("button")).toHaveCount(0);
 });
@@ -531,7 +532,7 @@ test("says it when the person no longer belongs to the organization", async ({ p
   const api = new PanelApi();
   api.organizations = [organization(acmeId, "Acme", team())];
   await openPanel(page, acmeId, api);
-  await expect(page.getByRole("heading", { level: 1, name: "Acme" })).toBeVisible();
+  await expect(page.getByText("Todavía no hay aplicaciones")).toBeVisible();
 
   // Removed with the panel open: the next thing they do says so.
   const removed = api.organizations.pop()!;
@@ -639,7 +640,7 @@ test("signing in to another application in another tab asks for the panel's sign
   const api = new PanelApi();
   api.organizations = [organization(acmeId, "Acme", team())];
   await openPanel(page, acmeId, api);
-  await expect(page.getByRole("heading", { level: 1, name: "Acme" })).toBeVisible();
+  await expect(page.getByText("Todavía no hay aplicaciones")).toBeVisible();
   await page.route((url) => url.pathname.startsWith("/api/organizations"), (route) => json(route, refusal("ORGANIZATION_SIGN_IN_REQUIRED"), 403));
   await page.getByRole("link", { name: "Equipo" }).click();
   await expect(page).toHaveURL(`/login?application=AUTHCENTER_ORGANIZATIONS&return_url=${encodeURIComponent(`/empresas/${acmeId}/equipo`)}`);

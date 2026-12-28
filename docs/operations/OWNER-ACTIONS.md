@@ -345,8 +345,9 @@ El workflow funciona cuando está en `main` y el repositorio tiene:
 
 ## OPS-19 · Autoservicio para empresas externas
 
-El panel `/empresas/` deja que una empresa se registre y administre a su equipo. Viene **apagado**:
-nadie nuevo puede registrarse ni crear empresas, y las que ya existan siguen funcionando.
+El panel `/empresas/` deja que una empresa se registre, administre a su equipo y conecte sus propias
+aplicaciones. Viene **apagado**: nadie nuevo puede registrarse ni crear empresas, y las que ya existan
+siguen funcionando.
 
 **Al desplegar el código, con el autoservicio apagado:**
 
@@ -370,15 +371,30 @@ nadie nuevo puede registrarse ni crear empresas, y las que ya existan siguen fun
    ```sql
    UPDATE ApplicationSystems SET IsActive = 1 WHERE Code = 'AUTHCENTER_ORGANIZATIONS';
    ```
+
+   Si ya hay aplicaciones de empresas, apágalas también antes, guardando cuáles estaban encendidas:
+   [«Despliegue con migraciones»](RUNBOOKS.md#despliegue-con-migraciones), paso 3.
 - **Comprobación:** esa dirección lleva a un inicio de sesión de «AuthCenter para empresas» que no
   ofrece crear cuenta, y la consola muestra «Empresas» a un SuperAdmin.
 
 **Antes de encenderlo.** No conviene hacerlo antes de la entrega 5 del
 [diseño](../superpowers/specs/2026-12-27-organization-self-service-design.md): hasta entonces una empresa
-puede registrarse, pero no tiene todo lo que necesita para trabajar sola. Antes también hay que cambiar
-el código de `GET /api/admin-metadata`: hoy responde a cualquier cuenta con sesión, así que lo vería la
-gente de las empresas. Da nombres de permisos y códigos de error, ningún dato de clientes, pero debería
-exigir una sesión de la consola.
+puede registrarse y conectar una aplicación de prueba, pero no tiene todo lo que necesita para trabajar
+sola: por ejemplo, todavía no puede invitar a nadie. Antes también hay que cambiar el código de
+`GET /api/admin-metadata`: hoy responde a cualquier cuenta con sesión, así que lo vería la gente de las
+empresas. Da nombres de permisos y códigos de error, ningún dato de clientes, pero debería exigir una
+sesión de la consola.
+
+**Límites de cada empresa.** Se cambian en *Environment variables*:
+
+- `Organizations__MaxPerPerson`: 3 empresas por persona. Quien ya administra tres, sin contar las
+  cerradas, no puede crear otra.
+- `Organizations__MaxApplications`: 10 aplicaciones encendidas por empresa. Las que apaga no cuentan.
+- `Organizations__MaxPeopleInTesting`: 25 personas en cada aplicación mientras esté en pruebas. Por ahora
+  todas lo están. Una persona entra, y ocupa plaza, cuando acepta qué datos recibe la empresa. Hasta
+  entonces la empresa no la ve.
+
+**Para encenderlo:**
 
 1. Redacta los términos del servicio y las condiciones de tratamiento de datos, y pide su revisión
    legal: AuthCenter guardaría datos de usuarios de terceros.

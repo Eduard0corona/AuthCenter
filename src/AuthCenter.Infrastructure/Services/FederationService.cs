@@ -241,6 +241,11 @@ public sealed partial class FederationService : IFederationService
     /// </summary>
     private async Task<OperationResult<ApplicationUser>> ResolveFederatedUserAsync(FederationProvider provider, UpstreamIdentity identity, CancellationToken ct)
     {
+        // An organization's application has no provider of its own. If it had one, that provider's word
+        // about an address would open the person's account, and nobody would have been asked.
+        if (provider.ApplicationSystem.OrganizationId is not null)
+            return OperationResult<ApplicationUser>.Failure("ACCESS_DENIED", "You do not have access to this application.");
+
         var providerKey = ProviderKey(provider);
         var existing = await _db.ExternalIdentityProviders.Include(item => item.User)
             .FirstOrDefaultAsync(item => item.Provider == providerKey && item.ProviderUserId == identity.Subject, ct);

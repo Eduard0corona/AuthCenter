@@ -8,7 +8,7 @@ namespace AuthCenter.Infrastructure.Services.Organizations;
 /// until the caller's transaction ends. Whoever needs several takes <see cref="SuperAdminInvariantLock"/>
 /// first, then the person, then the organizations in order of id. Making someone a member of an
 /// organization needs two: theirs before the organization's, in the order that deleting their account
-/// takes them, or each would wait for the other.
+/// takes them, or each would wait for the other. Entering an application, or leaving it, takes only that of its people.
 /// </summary>
 public static class OrganizationLock
 {
@@ -19,7 +19,20 @@ public static class OrganizationLock
     public static Task AcquireForPersonAsync(AuthCenterDbContext db, Guid userId, CancellationToken ct = default) =>
         AcquireAsync(db, $"AuthCenter.OrganizationsOfPerson.{userId:N}", ct);
 
-    private static Task AcquireAsync(AuthCenterDbContext db, string resource, CancellationToken ct) => db.Database.IsRelational()
-        ? db.Database.ExecuteSqlAsync($"DECLARE @result int; EXEC @result = sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 30000; IF @result < 0 THROW 51000, 'Could not acquire the organization lock.', 1;", ct)
+    /// <summary>For what is counted per application: the people who have access to it.</summary>
+    public static Task AcquireForPeopleOfApplicationAsync(AuthCenterDbContext db, Guid applicationSystemId, CancellationToken ct = default) =>
+        AcquireAsync(db, PeopleOfApplication(applicationSystemId), ct);
+
+    /// <summary>
+    /// For what is given to somebody because they are in the application: many at a time, but not while
+    /// anybody enters or leaves.
+    /// </summary>
+    public static Task ShareForPeopleOfApplicationAsync(AuthCenterDbContext db, Guid applicationSystemId, CancellationToken ct = default) =>
+        AcquireAsync(db, PeopleOfApplication(applicationSystemId), ct, "Shared");
+
+    private static string PeopleOfApplication(Guid applicationSystemId) => $"AuthCenter.ApplicationPeople.{applicationSystemId:N}";
+
+    private static Task AcquireAsync(AuthCenterDbContext db, string resource, CancellationToken ct, string mode = "Exclusive") => db.Database.IsRelational()
+        ? db.Database.ExecuteSqlAsync($"DECLARE @result int; EXEC @result = sp_getapplock @Resource = {resource}, @LockMode = {mode}, @LockOwner = 'Transaction', @LockTimeout = 30000; IF @result < 0 THROW 51000, 'Could not acquire the organization lock.', 1;", ct)
         : Task.CompletedTask;
 }

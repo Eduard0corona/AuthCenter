@@ -1,0 +1,58 @@
+namespace AuthCenter.Contracts.Responses.Organizations;
+
+public sealed class OrganizationApplicationListDto
+{
+    public IReadOnlyList<OrganizationApplicationSummaryDto> Applications { get; init; } = [];
+
+    /// <summary>How many people may have access to an application in testing.</summary>
+    public int MaxPeopleInTesting { get; init; }
+
+    /// <summary>Whether the caller may register another one now. An administrator of an active organization may until its limit.</summary>
+    public bool CanCreate { get; init; }
+}
+
+public class OrganizationApplicationSummaryDto
+{
+    public Guid Id { get; init; }
+    public string Name { get; init; } = string.Empty;
+
+    /// <summary>Web or Browser.</summary>
+    public string Type { get; init; } = string.Empty;
+    public bool IsActive { get; init; }
+    public bool InTesting { get; init; }
+
+    /// <summary>How many people have access to it.</summary>
+    public int People { get; init; }
+}
+
+public sealed class OrganizationApplicationDto : OrganizationApplicationSummaryDto
+{
+    public string ClientId { get; init; } = string.Empty;
+
+    /// <summary>The address of AuthCenter that the SDK is configured with; null when AuthCenter has none configured.</summary>
+    public string? Authority { get; init; }
+    public IReadOnlyList<string> Scopes { get; init; } = [];
+
+    /// <summary>Who enters: Open or InviteOnly.</summary>
+    public string Entry { get; init; } = string.Empty;
+    public IReadOnlyList<string> RedirectUris { get; init; } = [];
+    public IReadOnlyList<string> PostLogoutRedirectUris { get; init; } = [];
+    public IReadOnlyList<string> AllowedOrigins { get; init; } = [];
+    public string? BackchannelLogoutUri { get; init; }
+    public int MaxPeopleInTesting { get; init; }
+    public DateTime CreatedAt { get; init; }
+
+    /// <summary>Send it back when changing the name or who enters.</summary>
+    public long Version { get; init; }
+
+    /// <summary>Send it back when changing the connection. A new name and a new secret change it too.</summary>
+    public long ConnectionVersion { get; init; }
+}
+
+public sealed class CreatedOrganizationApplicationDto
+{
+    public OrganizationApplicationDto Application { get; init; } = new();
+
+    /// <summary>Shown only here; null for an application in the browser.</summary>
+    public string? ClientSecret { get; init; }
+}

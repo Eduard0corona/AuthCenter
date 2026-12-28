@@ -19,7 +19,7 @@ public sealed class EndSessionCaller
 
 /// <summary>
 /// The outcome of a logout request: either the session was ended (or there was none) and the
-/// browser goes to <see cref="RedirectUrl"/>, or the user must confirm on the hosted logout page.
+/// browser goes to <see cref="RedirectUrl"/>, or the user must answer on the hosted logout page.
 /// </summary>
 public sealed class EndSessionResult
 {
@@ -28,10 +28,14 @@ public sealed class EndSessionResult
     public string? LogoutId { get; init; }
 }
 
-/// <summary>Non-sensitive details the hosted logout page shows while asking for confirmation.</summary>
+/// <summary>Non-sensitive details the hosted logout page shows while it asks.</summary>
 public sealed class EndSessionContext
 {
     public string? ClientDisplayName { get; init; }
     public string? ApplicationName { get; init; }
+    /// <summary>Whose the application is. Null for AuthCenter's own, which end the whole session.</summary>
+    public string? OrganizationName { get; init; }
+    /// <summary>The organization's application is signed out already, and only the rest is asked about.</summary>
+    public bool SignedOutOfApplication { get; init; }
     public DateTime ExpiresAt { get; init; }
 }

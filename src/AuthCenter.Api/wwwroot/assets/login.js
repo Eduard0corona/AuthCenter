@@ -18,6 +18,7 @@ const passkeyEnrollView = document.querySelector("#enroll-passkey-view");
 const passwordChangeForm = document.querySelector("#password-change-form");
 const joinView = document.querySelector("#join-view");
 const consentView = document.querySelector("#consent");
+const entryView = document.querySelector("#entry-view");
 const registerForm = document.querySelector("#register-form");
 const registerSentView = document.querySelector("#register-sent-view");
 const PENDING_KEY = "authcenter.pendingSignIn";
@@ -50,8 +51,10 @@ let themeCode = "";
 let leaving = false;
 let expiryTimer = 0;
 let stepTimer = 0;
-// A consent decision waiting for the step-up the client's application requires.
-let pendingConsent = null;
+// Whose session this page acts for.
+let signedInId = null;
+// The answer to the consent, and who gave it, while it waits for the step-up the client's application requires.
+let pendingAnswer = null;
 
 // The sign-in continues where the emailed link was requested, when it is opened in the same browser.
 if (magicLinkPage) {
@@ -88,7 +91,7 @@ function showView(view, focus) {
 
 function backToLogin(text, type = "") {
   mfaPendingToken = passwordChangeToken = enrollmentToken = joinToken = "";
-  pendingConsent = null;
+  pendingAnswer = null;
   password.value = "";
   for (const form of [mfaForm, totpForm, passwordChangeForm, forgotForm, registerForm]) form.reset?.();
   showView(loginForm, passwordAllowed && email.value ? password : email);
@@ -98,7 +101,7 @@ function backToLogin(text, type = "") {
 // A dead end: nothing on this page can continue the request.
 function showBlocked(text) {
   showView(null);
-  pendingConsent = null;
+  pendingAnswer = null;
   status(message, text, "error");
   // An authorization request can only be restarted from the application that sent it.
   document.querySelector("#restart").hidden = Boolean(interactionId);
@@ -107,6 +110,14 @@ function showBlocked(text) {
 
 function showUnavailable(text = "Esta solicitud de inicio de sesión expiró o se abrió en otro navegador. Vuelve a la aplicación e inténtalo de nuevo.") {
   showBlocked(text);
+}
+
+// An organization's application that is off. It says neither which one nor why, and offers no way out:
+// signing in would not help, and the application may be off for what it did with people.
+function showApplicationUnavailable() {
+  clearTimeout(expiryTimer);
+  showBlocked("Esta aplicación no está disponible ahora. Díselo a quien te la compartió.");
+  document.querySelector("#restart").hidden = true;
 }
 
 // Each step shows how long its single-use token lasts; an expired step goes back to the start.
@@ -193,7 +204,7 @@ async function continueSignIn(result) {
   if (result.requiresMfa) return showMfa(result);
   if (result.requiresMfaEnrollment) return startTotpEnrollment(result);
   if (result.requiresPasskeyEnrollment) return showPasskeyEnrollment(result);
-  setCsrf(result.csrfToken, result.user.id);
+  useSession(result);
   await finishLogin();
 }
 
@@ -262,6 +273,7 @@ function handleSignInError(error) {
   if (error.status === 429) return status(message, "Demasiados intentos. Espera un momento e inténtalo de nuevo.", "error");
   if (["INVALID_MFA_TOKEN", "TOKEN_ALREADY_USED", "INVALID_ENROLLMENT", "INVALID_FORCED_CHANGE_TOKEN", "INVALID_JOIN_TOKEN"].includes(error.code))
     return backToLogin(signInMessages[error.code], "error");
+  if (["APP_NOT_FOUND", "APP_INACTIVE"].includes(error.code) && interaction?.isExternal) return showApplicationUnavailable();
   status(message, signInMessages[error.code] ?? error.message, "error");
 }
 
@@ -507,7 +519,7 @@ totpForm.addEventListener("submit", async event => {
       document.querySelector("#totp-code").value = "";
       return showJoin(result);
     }
-    setCsrf(result.csrfToken, result.user.id);
+    useSession(result);
     showBackupCodes(result.backupCodes);
   } catch (error) {
     document.querySelector("#totp-code").value = "";
@@ -601,10 +613,15 @@ async function signInWithPasskey() {
 
 // --- Sessions --------------------------------------------------------------------------
 
+function useSession({ user, csrfToken }) {
+  signedInId = user.id;
+  setCsrf(csrfToken, user.id);
+}
+
 async function currentSession() {
   try {
     const session = await api("/ui-api/session");
-    setCsrf(session.csrfToken, session.user.id);
+    useSession(session);
     return session;
   } catch { return null; /* An anonymous visit is expected. */ }
 }
@@ -736,10 +753,10 @@ async function finishLogin() {
     leaving = true;
     return location.replace(safeLocalPath(returnUrl, location.origin, "/portal"));
   }
-  if (pendingConsent === null) return showConsent();
-  const consent = pendingConsent;
-  pendingConsent = null;
-  return completeConsent(consent);
+  // The step-up may have been a whole sign-in, and of somebody else: they were not asked yet.
+  const answer = pendingAnswer;
+  pendingAnswer = null;
+  return answer?.personId === signedInId ? completeConsent(answer.consent, answer.personId) : showConsent();
 }
 
 // The client's application asked for a stronger sign-in than the current session: verify a
@@ -780,6 +797,7 @@ function requireFreshSignIn() {
 
 function handleInteractionError(error) {
   if (error.code === "LOGIN_REQUIRED") return requireFreshSignIn();
+  if (error.code === "INVALID_CLIENT" && interaction?.isExternal) return showApplicationUnavailable();
   if (["INVALID_INTERACTION", "INTERACTION_BINDING_MISMATCH", "INVALID_CLIENT"].includes(error.code)) return showUnavailable();
   status(message, error.message, "error");
 }
@@ -791,7 +809,9 @@ async function showConsent() {
   try { details = await api(`/oauth/interactions/${encodeURIComponent(interactionId)}`); }
   catch (error) { return handleInteractionError(error); }
   if (details.requiresReauthentication) return requireFreshSignIn();
-  if (!details.requiresConsent) return completeConsent(true);
+  // Nobody was asked. An organization's application needs that known, in case there is something to ask by then.
+  if (!details.requiresConsent) return completeConsent(details.external ? undefined : true);
+  if (details.external) return showEntry(details);
   showView(consentView, document.querySelector("#consent-allow"));
   status(message, "");
   document.querySelector("#consent-description").textContent = `${details.clientDisplayName} solicita acceso a ${details.applicationName}.`;
@@ -803,20 +823,76 @@ async function showConsent() {
   document.querySelector("#consent-deny").onclick = () => completeConsent(false);
 }
 
-async function completeConsent(consent) {
+// Whom the entry page asked: the account whose address it shows.
+let entryPersonId = null;
+
+// What the organization behind the application would get, before it gets anything. Its names are only
+// ever written as text. The title takes the focus: a key still pressed from signing in must not accept.
+function showEntry({ external, scopes }) {
+  entryPersonId = external.personId;
+  if (external.blockedCode) return showEntryProblem(external.blockedCode);
+  const data = [
+    ...(scopes.includes("profile") ? ["Tu nombre"] : []),
+    ...(scopes.includes("email") ? [`Tu correo, ${external.email}`] : [])
+  ];
+  document.querySelector("#entry-organization").textContent = data.length
+    ? `${external.organizationName} recibirá:`
+    : `${external.organizationName} no recibirá tu nombre ni tu correo.`;
+  document.querySelector("#entry-data").replaceChildren(...data.map(text => {
+    const item = document.createElement("li"); item.textContent = text; return item;
+  }));
+  const account = document.querySelector("#entry-account");
+  account.textContent = `Entras con tu cuenta ${external.email}.`;
+  account.hidden = scopes.includes("email");
+  showEntryPart("#entry-request");
+}
+
+const entryProblems = {
+  APPLICATION_TEST_LIMIT_REACHED: "Esta aplicación está en pruebas y ya llegó a su límite de personas. Díselo a quien te la compartió.",
+  EMAIL_NOT_CONFIRMED: "Confirma tu correo para entrar: abre el enlace del mensaje que te enviamos."
+};
+
+function showEntryProblem(code) {
+  document.querySelector("#entry-problem-text").textContent = entryProblems[code];
+  showEntryPart("#entry-problem");
+}
+
+function showEntryPart(part) {
+  for (const id of ["#entry-request", "#entry-problem"]) document.querySelector(id).hidden = id !== part;
+  const title = document.querySelector("#entry-title");
+  // Read with the title, which takes the focus: nothing else announces the refusal.
+  if (part === "#entry-problem") title.setAttribute("aria-describedby", "entry-problem-text");
+  else title.removeAttribute("aria-describedby");
+  title.textContent = `Entrar a ${interaction.applicationName}`;
+  showView(entryView, title);
+  status(message, "");
+}
+
+for (const [id, consent] of [["#entry-accept", true], ["#entry-decline", false], ["#entry-return", false]]) {
+  document.querySelector(id).addEventListener("click", async () => {
+    const buttons = [...entryView.querySelectorAll("button")];
+    for (const button of buttons) button.disabled = true;
+    await completeConsent(consent, entryPersonId);
+    if (!leaving) for (const button of buttons) button.disabled = false;
+  });
+}
+
+async function completeConsent(consent, personId = signedInId) {
   try {
     const result = samlInteraction
       ? await api(interactionPath("/complete"), { method: "POST" })
       : await api("/oauth/authorize/complete", {
         method: "POST",
         headers: { "X-AuthCenter-UI": "1" },
-        body: JSON.stringify({ interactionId, consent })
+        body: JSON.stringify({ interactionId, consent, personId })
       });
     leaving = true;
     location.assign(result.redirectUrl);
   } catch (error) {
+    if (entryProblems[error.code]) return showEntryProblem(error.code);
+    if (error.code === "CONSENT_REQUIRED") return showConsent();
     if (error.code !== "STEP_UP_REQUIRED") return handleInteractionError(error);
-    pendingConsent = consent;
+    pendingAnswer = { consent, personId };
     await startStepUp();
   }
 }
@@ -847,6 +923,11 @@ async function loadBranding() {
 // An authorization request names its application: the page signs the user in to that
 // application (its policies, branding and hint) instead of asking the user for a code.
 async function initialize() {
+  if (params.has("application_unavailable")) {
+    showApplicationUnavailable();
+    markReady();
+    return loadBranding();
+  }
   interaction = interactionId ? await loadInteractionContext() : null;
   if (magicLinkPage && interactionId && !interaction) interactionId = null;
   application.value = interaction?.applicationCode || application.value;
@@ -865,6 +946,8 @@ async function initialize() {
   document.querySelector("#magic-link").hidden = !magicLinkAllowed;
   document.querySelector("#federation-hint").hidden = !federationAvailable;
   document.querySelector("#register-prompt").hidden = !selfRegistrationAllowed;
+  if (options?.isExternal) document.querySelector("#page-subtitle").textContent = "Usa tu cuenta de AuthCenter. La aplicación nunca verá tu contraseña.";
+  document.querySelector("#testing-notice").hidden = options?.inTesting !== true;
   document.querySelector("#passkey").hidden = !window.PublicKeyCredential;
   watchInteractionExpiry();
   current = await currentSession();

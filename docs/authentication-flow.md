@@ -183,6 +183,7 @@ Client -> GET /oauth/authorize
    application (its branding, password policy, access policy and MFA).
 4. The consent UI calls authenticated GET /oauth/interactions/{interactionId} to render application
    name and requested scopes, then posts `{ interactionId, consent }` to /oauth/authorize/complete.
+   For an organization's application it posts `{ interactionId, consent, personId }` (see below).
 5. AuthCenter evaluates the client's application for the session: active application access, the
    published access policy (with the browser's address and risk), the application's MFA setting,
    the user's own MFA and the least demanding supported acr_values. A denial goes back to the
@@ -201,7 +202,8 @@ Client -> GET /oauth/authorize
    access token carries auth_time, amr and acr too (RFC 9068), so an API can require "mfa" itself.
    amr is always a JSON array (`["pwd"]`, `["pwd","otp","mfa"]`, `["fed"]`, `["pop","mfa"]`...)
    taken from the authentication recorded on the session when the code was issued; request
-   parameters (amr, claims, ...) never change it.
+   parameters (amr, claims, ...) never change it. An organization's application is told less: see
+   the applications of an organization below.
 9. `offline_access` creates a rotating refresh-token family with a fixed absolute expiration.
    Reuse of an old member revokes the entire family. Every refresh checks application access and
    the published access policy again (network conditions use the address of the sign-in session),
@@ -213,6 +215,48 @@ Client -> GET /oauth/authorize
 The client must compare returned `state`, validate the ID token signature/issuer/audience/expiry,
 and compare `nonce`. Never log authorization codes, client secrets, access tokens, refresh tokens,
 PKCE verifiers or ID tokens.
+
+### The applications of an organization
+
+Signing in towards one of them only proves who the person is. The access is born when they accept:
+
+```
+GET  /oauth/interactions/{interactionId}
+     -> external: { organizationName, personId, email, inTesting, isFirstEntry, blockedCode }
+POST /oauth/authorize/complete  { interactionId, consent, personId }
+     -> access, default role and consent in one transaction, then the code
+```
+
+1. They are entered only from the hosted login. The JSON API (`/api/auth/*`) never gives a session towards
+   them, not even to somebody with access: signing in answers `ACCESS_DENIED`, or `EMAIL_NOT_CONFIRMED`
+   first if the address is not confirmed, and registering `REGISTRATION_CLOSED`. Completing the
+   interaction with a bearer token answers `ACCESS_DENIED`. An account created from the hosted login of
+   an `Open` one starts without access too.
+2. `consent` has to be explicit: left out it means yes for the other applications, and here it is no
+   answer. To accept, `personId` must be the `personId` of the interaction and the person signed in:
+   another account may have signed in since the page asked. Otherwise the answer is `CONSENT_REQUIRED`
+   and the interaction goes on. It is asked again only if the consent does not cover the requested
+   scopes, or with `prompt=consent`.
+3. Until they accept, the organization does not see them and they take no place. Declining goes back to
+   the application as `access_denied`.
+4. Who may enter is checked again when accepting. `APPLICATION_TEST_LIMIT_REACHED` (it is in testing and
+   full) and `EMAIL_NOT_CONFIRMED` keep the interaction, and `blockedCode` tells them beforehand. Signing in
+   with an address that is not confirmed answers `EMAIL_NOT_CONFIRMED` too. Somebody without access in an
+   application that is not `Open`, or whom the organization withdrew, gets `ACCESS_DENIED` when signing
+   in; with a session already open they go back to the application as `access_denied`.
+5. DELETE /oauth/consents/{grantId}, "Salir de la aplicación" in the portal, takes away the access, its
+   roles, the consent and the grants. The AuthCenter session goes on.
+6. While the application is off, or its organization suspended or closed, it has no active client: a
+   refresh is refused, and `/oauth/authorize` never goes back to it. A browser (`Accept` with
+   `text/html`) goes to `/login?application_unavailable=1`, which says that the application is not
+   available and names neither it nor the reason, also with `prompt=none`. Anything else gets
+   `400 INVALID_CLIENT`, as for a client that does not exist. An application of AuthCenter's own that is
+   off answers the 400 to browsers too.
+
+7. Its tokens carry `sid`, but neither how the person signed in to AuthCenter nor when. `amr` is never sent.
+   `acr` only comes if the request had `acr_values`, with the first class of that list that the session
+   meets, even if it meets a higher one. `auth_time` only comes if the request had `max_age`. A refreshed
+   access token says the same as the first one.
 
 ## APIs, token exchange and introspection
 
@@ -262,6 +306,22 @@ Client -> GET /oauth/logout
 4. The browser returns to post_logout_redirect_uri?state=..., or to /login?signed_out=1.
 ```
 
+An organization's application signs out only of itself:
+
+```
+2. With such an ID token, its grants in this session (refresh tokens and unredeemed codes) end at once.
+   Without it nothing ends until the user answers.
+3. The browser always goes to /logout?logout_id=..., which asks about the AuthCenter session:
+   POST /oauth/logout/{logoutId}/confirm   ends it too, as above
+   POST /oauth/logout/{logoutId}/keep      it goes on: coming back asks for no password or consent
+4. Either answer returns to the application, or without post_logout_redirect_uri to /login?signed_out=1
+   (confirm) or /portal (keep).
+```
+
+If the browser has no AuthCenter session there is nothing to ask: the grants of the session that the ID
+token names end and the browser goes straight back. A request takes one answer. Afterwards, or after
+10 minutes, it is `INVALID_LOGOUT_REQUEST`; an answer that could not be carried out can be given again.
+
 Back-channel logout tokens are posted as `logout_token` to the client's `BackchannelLogoutUri`.
 They are JWTs with `typ: logout+jwt`, `iss`, `aud` (client ID), `iat`, `exp` (2 minutes), `jti`,
 `sub`, `sid` and `events: {"http://schemas.openid.net/event/backchannel-logout": {}}`, and never a
@@ -269,6 +329,12 @@ nonce. Clients must validate them like ID tokens, reject replays by `jti` and en
 session created from that `sid` until then. They must accept later sign-ins with the same `sid`: when
 the user's access to one application changes, only that application's clients are notified and the
 single sign-on session goes on. AuthCenter.Client does this at `/auth/backchannel-logout`.
+
+They carry no `sid` when only an organization's application ends and the AuthCenter session goes on: the
+person leaves it from the portal, or answers the page and there was no such ID token, or the application
+is turned off, by its organization or with it. The client then ends every session of that `sub` opened
+until `iat`, and no later one. The application that signs out with its ID token gets no notice: it
+already knows.
 
 ## Enterprise federation from the hosted login
 

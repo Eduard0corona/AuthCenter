@@ -184,6 +184,22 @@ public class TokenServiceTests : IDisposable
     }
 
     [Fact]
+    public void OAuthAccessAndIdTokens_DoNotMakeUpWhatIsNotKnownOfTheAuthentication()
+    {
+        var (user, session) = (TestUser(), Guid.NewGuid());
+        var authentication = new TokenAuthentication(null, [], null, session);
+
+        var accessToken = ReadPayload(_tokenService.GenerateOAuthAccessToken(user, "client", "APP", ["openid"], [], [], 300, authentication));
+        var idToken = ReadPayload(_tokenService.GenerateIdToken(user, "client", "nonce", ["openid"], authentication)!);
+
+        foreach (var payload in new[] { accessToken, idToken })
+        {
+            Assert.DoesNotContain(payload.Keys, claim => claim is "auth_time" or "amr" or "acr");
+            Assert.Equal(session.ToString(), payload["sid"]);
+        }
+    }
+
+    [Fact]
     public void OAuthAccessToken_SinglePasswordMethod_IsStillAnArray_AndNoAuthenticationMeansNoAmr()
     {
         var user = TestUser();

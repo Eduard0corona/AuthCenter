@@ -188,16 +188,18 @@ public class RefreshTokenService : IRefreshTokenService
         // Sessions last used for this application end completely; the user's other sessions only
         // lose this application's grants, so only its clients are told about those.
         var sessions = await ActiveSessionsAsync(userId, ct);
-        var applicationId = await _db.ApplicationSystems.AsNoTracking()
+        var application = await _db.ApplicationSystems.AsNoTracking()
             .Where(application => application.Code == applicationCode)
-            .Select(application => (Guid?)application.Id)
+            .Select(application => new { application.Id, IsExternal = application.OrganizationId != null })
             .FirstOrDefaultAsync(ct);
         var queued = await _backchannel.EnqueueAsync(
             userId, sessions.Where(session => session.ApplicationCode == applicationCode).Select(session => session.Id).ToList(), null, ct);
-        if (applicationId.HasValue)
+        if (application is not null)
         {
-            queued += await _backchannel.EnqueueAsync(
-                userId, sessions.Where(session => session.ApplicationCode != applicationCode).Select(session => session.Id).ToList(), applicationId, ct);
+            var others = sessions.Where(session => session.ApplicationCode != applicationCode).Select(session => session.Id).ToList();
+            queued += application.IsExternal
+                ? await _backchannel.EnqueueForApplicationAsync(application.Id, userId, others, ct)
+                : await _backchannel.EnqueueAsync(userId, others, application.Id, ct);
         }
         if (queued > 0)
             await _db.SaveChangesAsync(ct);
@@ -223,13 +225,42 @@ public class RefreshTokenService : IRefreshTokenService
 
     public async Task RevokeApplicationGrantsAsync(Guid applicationSystemId, CancellationToken ct = default)
     {
-        if (await _backchannel.EnqueueForApplicationAsync(applicationSystemId, ct) > 0)
+        if (await _backchannel.EnqueueForApplicationAsync(applicationSystemId, null, null, ct) > 0)
             await _db.SaveChangesAsync(ct);
 
+        var clientIds = await ClientIdsAsync(applicationSystemId, ct);
+        await EndGrantsAsync(
+            _db.OAuthAuthorizationCodes.Where(code => code.OAuthClient.ApplicationSystemId == applicationSystemId),
+            _db.RefreshTokens.Where(token => token.OAuthClientId != null && clientIds.Contains(token.OAuthClientId)), ct);
+    }
+
+    public async Task RevokeApplicationGrantsAsync(Guid applicationSystemId, Guid userId, CancellationToken ct = default)
+    {
+        await _backchannel.EnqueueForApplicationAsync(applicationSystemId, userId, null, ct);
+        _db.SingleSignOnSessionClients.RemoveRange(await _db.SingleSignOnSessionClients
+            .Where(item => item.UserId == userId && item.OAuthClient.ApplicationSystemId == applicationSystemId).ToListAsync(ct));
+        await _db.SaveChangesAsync(ct);
+
+        var clientIds = await ClientIdsAsync(applicationSystemId, ct);
+        await EndGrantsAsync(
+            _db.OAuthAuthorizationCodes.Where(code => code.UserId == userId && code.OAuthClient.ApplicationSystemId == applicationSystemId),
+            _db.RefreshTokens.Where(token => token.UserId == userId && token.OAuthClientId != null && clientIds.Contains(token.OAuthClientId)), ct);
+    }
+
+    public Task RevokeSessionGrantsAsync(Guid userId, IReadOnlyCollection<Guid> sessionIds, Guid oauthClientId, CancellationToken ct = default) => EndGrantsAsync(
+        _db.OAuthAuthorizationCodes.Where(code => code.UserId == userId && code.SessionId != null && sessionIds.Contains(code.SessionId.Value) && code.OAuthClientId == oauthClientId),
+        _db.RefreshTokens.Where(token => token.UserId == userId && token.SessionId != null && sessionIds.Contains(token.SessionId.Value) &&
+            _db.OAuthClients.Any(client => client.Id == oauthClientId && client.ClientId == token.OAuthClientId)), ct);
+
+    private Task<List<string>> ClientIdsAsync(Guid applicationSystemId, CancellationToken ct) =>
+        _db.OAuthClients.Where(client => client.ApplicationSystemId == applicationSystemId).Select(client => client.ClientId).ToListAsync(ct);
+
+    /// <summary>Ends, of these, the codes that were not redeemed and the refresh tokens that are active.</summary>
+    private async Task EndGrantsAsync(IQueryable<OAuthAuthorizationCode> codes, IQueryable<RefreshToken> tokens, CancellationToken ct)
+    {
         var now = _dateTimeProvider.UtcNow;
-        var clientIds = await _db.OAuthClients.Where(client => client.ApplicationSystemId == applicationSystemId).Select(client => client.ClientId).ToListAsync(ct);
-        var codes = _db.OAuthAuthorizationCodes.Where(code => code.OAuthClient.ApplicationSystemId == applicationSystemId && !code.IsUsed && code.ExpiresAt > now);
-        var tokens = _db.RefreshTokens.Where(token => token.OAuthClientId != null && clientIds.Contains(token.OAuthClientId) && token.RevokedAt == null);
+        codes = codes.Where(code => !code.IsUsed && code.ExpiresAt > now);
+        tokens = tokens.Where(token => token.RevokedAt == null);
         if (_db.Database.IsRelational())
         {
             // The codes first: this waits for whoever is exchanging one, and then sees the token they got.

@@ -7,6 +7,7 @@ interface ConfirmDialogProps {
   title: string;
   detail: string;
   confirmLabel: string;
+  cancelLabel?: string;
   dangerous?: boolean;
   busy?: boolean;
   onConfirm: () => void;
@@ -15,7 +16,7 @@ interface ConfirmDialogProps {
   error?: unknown;
 }
 
-export function ConfirmDialog({ open, title, detail, confirmLabel, dangerous = false, busy = false, onConfirm, onCancel, error }: ConfirmDialogProps) {
+export function ConfirmDialog({ open, title, detail, confirmLabel, cancelLabel = "Cancelar", dangerous = false, busy = false, onConfirm, onCancel, error }: ConfirmDialogProps) {
   const dialogRef = useModalDialog(open);
   const titleId = useId();
   const detailId = useId();
@@ -37,7 +38,7 @@ export function ConfirmDialog({ open, title, detail, confirmLabel, dangerous = f
         {failure ? <p className="alert alert--error" role="alert">{failure}</p> : null}
       </div>
       <div className="dialog__actions">
-        <button className="button button--secondary" type="button" onClick={onCancel} disabled={busy}>Cancelar</button>
+        <button className="button button--secondary" type="button" onClick={onCancel} disabled={busy}>{cancelLabel}</button>
         <button className={`button ${dangerous ? "button--danger" : ""}`} type="button" onClick={() => { setConfirmed(true); onConfirm(); }} disabled={busy}>
           {busy ? "Procesando…" : confirmLabel}
         </button>

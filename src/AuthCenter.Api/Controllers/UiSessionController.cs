@@ -11,6 +11,7 @@ using AuthCenter.Contracts.Requests.Federation;
 using AuthCenter.Contracts.Responses;
 using AuthCenter.Contracts.Responses.Auth;
 using AuthCenter.Domain.Constants;
+using AuthCenter.Infrastructure.Services;
 using AuthCenter.Infrastructure.Settings;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
@@ -49,6 +50,7 @@ public sealed class UiSessionController : ControllerBase
         ITokenService tokens,
         IReauthenticationService reauthentication,
         IApplicationJoinService joins,
+        SignInChannel channel,
         IOptions<MfaSettings> mfa,
         IOptions<SingleSignOnSettings> sso)
     {
@@ -64,6 +66,8 @@ public sealed class UiSessionController : ControllerBase
         _joins = joins;
         _mfa = mfa.Value;
         _sso = sso.Value;
+        // Every sign-in of this controller ends in the browser's cookie: it answers no token.
+        channel.IsHostedLogin = true;
     }
 
     /// <summary>Sign-in methods of an application for a direct (non-OAuth) visit to the hosted login.</summary>

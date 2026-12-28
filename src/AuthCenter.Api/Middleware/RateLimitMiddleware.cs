@@ -3,8 +3,10 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AuthCenter.Api.Authorization;
 using AuthCenter.Api.Extensions;
 using AuthCenter.Api.Services;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.RateLimiting;
 
 namespace AuthCenter.Api.Middleware;
@@ -76,6 +78,8 @@ public sealed class RateLimitMiddleware
             RateLimitDimension.Account => await AccountAsync(),
             RateLimitDimension.Client => await ClientAsync(),
             RateLimitDimension.AnonymousIp => await ClientAsync() is null ? Address() : null,
+            // Read here because this runs before the request is authenticated, which does not repeat the work.
+            RateLimitDimension.Person => (await context.AuthenticateAsync()).Principal is { } principal ? SessionClaims.UserId(principal)?.ToString() : null,
             _ => null
         };
 

@@ -2,15 +2,14 @@ import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import {
-  adminToken, baseURL, call, createApplication, linkIn, newEmail, newPassword, registerUser, signInWithPassword, statusOf, waitForMail
+  adminToken, baseURL, changeInConsole, createApplication, createOrganization, enrollSecondFactor, fillCredentials, linkIn, newEmail, newPassword,
+  openInConsole, registerUser, required, signUp, statusOf, waitForMail
 } from "./support.mjs";
-import { totp } from "./totp.mjs";
 
 // The organizations panel (/empresas) and its section of the console, against the real API: people
 // create an organization on their own, and AuthCenter's administrator suspends and staffs it.
 
 const PANEL = "AUTHCENTER_ORGANIZATIONS";
-const admin = { email: process.env.HOSTED_UI_ADMIN_EMAIL, password: process.env.HOSTED_UI_ADMIN_PASSWORD };
 let otherApp;
 
 test.beforeAll(async ({ playwright }) => {
@@ -53,36 +52,12 @@ async function openPanelSignIn(page) {
   await expect(page).toHaveURL(url => url.pathname === "/login" && url.searchParams.get("application") === PANEL);
 }
 
-async function fillCredentials(page, { email, password }) {
-  await page.locator("#email").fill(email);
-  await page.locator("#password").fill(password);
-  await page.getByRole("button", { name: "Continuar", exact: true }).click();
-}
-
 /** What an account of another application is asked the first time it signs in to the panel. */
 async function acceptToJoin(page, { email }) {
   await expect(page.getByRole("heading", { name: "Es tu primera vez aquí" })).toBeVisible();
   await expect(page.locator("#join-description")).toContainText(email);
   await expectAccessible(page);
   await page.getByRole("button", { name: "Continuar", exact: true }).click();
-}
-
-/** The second factor that the panel requires, for whoever has none yet. */
-async function enrollSecondFactor(page) {
-  await expect(page.getByRole("heading", { name: "Activa la verificación en dos pasos" })).toBeVisible();
-  await page.getByText("¿No puedes escanearlo? Escribe la clave").click();
-  await page.locator("#totp-code").fill(await totp(await page.locator("#totp-secret").textContent()));
-  await page.getByRole("button", { name: "Activar y continuar" }).click();
-  await page.getByLabel("Guardé mis códigos en un lugar seguro").check();
-  await page.getByRole("button", { name: "Continuar", exact: true }).click();
-  await expect(page).toHaveURL(url => url.pathname.startsWith("/empresas/"));
-}
-
-async function createOrganization(page, name) {
-  await page.getByLabel("Nombre de la empresa").fill(name);
-  await page.getByRole("checkbox", { name: /Acepto los términos del servicio/ }).check();
-  await page.getByRole("button", { name: "Crear empresa" }).click();
-  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
 }
 
 /** Somebody signed in to the panel with an organization of their own. */
@@ -94,26 +69,6 @@ async function openOwnOrganization(page, fullName = "Ana Fundadora") {
   const name = newName();
   await createOrganization(page, name);
   return { ...owner, organization: name };
-}
-
-/** The page of the organization in the console, found by its name, in a browser of its own. */
-async function openInConsole(browser, name) {
-  const page = await newBrowserPage(browser);
-  await signInWithPassword(page, admin, "/login?application=AUTHCENTER&return_url=%2Fadmin-v2%2Forganizations");
-  await page.getByLabel("Buscar").fill(name);
-  await page.getByRole("link", { name: `Abrir ${name}` }).click();
-  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
-  return page;
-}
-
-async function changeInConsole(page, action, confirm, { email, reason }) {
-  await page.getByRole("button", { name: action, exact: true }).click();
-  const dialog = page.getByRole("dialog");
-  if (email) await dialog.getByLabel("Correo de la persona").fill(email);
-  await dialog.getByLabel("Motivo").fill(reason);
-  await dialog.getByLabel("Tu contraseña actual").fill(admin.password);
-  await dialog.getByRole("button", { name: confirm, exact: true }).click();
-  await expect(dialog).toBeHidden();
 }
 
 async function confirmInPanel(page, confirm, { password }) {
@@ -130,18 +85,7 @@ test("somebody without an account signs up from the panel, sets up a second fact
   const email = newEmail("founder");
   const password = newPassword();
   await openPanelSignIn(page);
-  await page.getByRole("button", { name: "Crear cuenta" }).click();
-  await page.getByLabel("Nombre completo").fill("Ana Fundadora");
-  await page.locator("#register-email").fill(email);
-  await page.locator("#register-password").fill(password);
-  await page.locator("#register-confirm").fill(password);
-  await page.getByRole("button", { name: "Crear cuenta", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Revisa tu correo" })).toBeVisible();
-
-  await page.goto(linkIn(await waitForMail(email, "Email confirmation")));
-  await page.getByRole("button", { name: "Confirmar correo" }).click();
-  await page.getByRole("link", { name: "Continuar e iniciar sesión" }).click();
-  await fillCredentials(page, { email, password });
+  await signUp(page, { email, password, fullName: "Ana Fundadora" });
   await enrollSecondFactor(page);
 
   await expect(page.getByRole("heading", { level: 1, name: "Crea tu empresa" })).toBeVisible();
@@ -196,8 +140,8 @@ test("an offer to join that can no longer be accepted goes back to the start, an
   await expect(accept).toBeEnabled();
 
   const token = await adminToken(page.request);
-  const found = await call(page.request, "GET", `/api/users?search=${encodeURIComponent(person.email)}`, { token });
-  await call(page.request, "PATCH", `/api/users/${found.data.items[0].id}/deactivate`, { token });
+  const found = await required(page.request, "GET", `/api/users?search=${encodeURIComponent(person.email)}`, { token });
+  await required(page.request, "PATCH", `/api/users/${found.items[0].id}/deactivate`, { token });
   await accept.click();
   await expect(statusOf(page)).toContainText("Tu cuenta está inactiva.");
   await expect(page.getByRole("heading", { name: "Es tu primera vez aquí" })).toBeHidden();
@@ -206,7 +150,7 @@ test("an offer to join that can no longer be accepted goes back to the start, an
 
 test("the administrator suspends an organization, whose panel shows the reason, and reactivates it", async ({ page, browser }) => {
   const owner = await openOwnOrganization(page);
-  const consolePage = await openInConsole(browser, owner.organization);
+  const consolePage = await openInConsole(await newBrowserPage(browser), owner.organization);
   const reason = "Revisamos una denuncia de suplantación.";
 
   await changeInConsole(consolePage, "Suspender", "Suspender", { reason });
@@ -244,7 +188,7 @@ test("a second administrator appointed from the console becomes a reader and is 
   const secondPage = await newBrowserPage(browser);
   const second = await registerConfirmed(secondPage, otherApp.code, "Eva Socia");
 
-  const consolePage = await openInConsole(browser, owner.organization);
+  const consolePage = await openInConsole(await newBrowserPage(browser), owner.organization);
   await changeInConsole(consolePage, "Nombrar administrador", "Nombrar", { email: second.email, reason: "La fundadora pidió ayuda." });
   await expect(consolePage.getByRole("status")).toHaveText(`${second.email} ya administra «${owner.organization}».`);
   await expect(consolePage.getByRole("row", { name: /Eva Socia/ })).toContainText("Administrador");

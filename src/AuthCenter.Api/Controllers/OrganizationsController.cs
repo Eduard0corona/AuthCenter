@@ -56,7 +56,7 @@ public sealed class OrganizationsController(IOrganizationService organizations, 
     {
         var access = HttpContext.GetOrganizationAccess();
         if (!await HasProofAsync(access, MemberChangePurpose, ct))
-            return ReauthenticationRequired(MemberChangePurpose);
+            return OrganizationResponses.ReauthenticationRequired(MemberChangePurpose);
         var result = await organizations.ChangeMemberAsync(access, userId, request, ct);
         return result.IsSuccess ? Ok(ApiResponse<object>.Ok(result.Data!)) : OrganizationResponses.Failure(result.ErrorCode, result.Message);
     }
@@ -67,7 +67,7 @@ public sealed class OrganizationsController(IOrganizationService organizations, 
     {
         var access = HttpContext.GetOrganizationAccess();
         if (!await HasProofAsync(access, MemberChangePurpose, ct))
-            return ReauthenticationRequired(MemberChangePurpose);
+            return OrganizationResponses.ReauthenticationRequired(MemberChangePurpose);
         var result = await organizations.RemoveMemberAsync(access, userId, ct);
         return result.IsSuccess ? Ok(ApiResponse.Ok()) : OrganizationResponses.Failure(result.ErrorCode, result.Message);
     }
@@ -78,7 +78,7 @@ public sealed class OrganizationsController(IOrganizationService organizations, 
     {
         var access = HttpContext.GetOrganizationAccess();
         if (!await HasProofAsync(access, ClosePurpose, ct))
-            return ReauthenticationRequired(ClosePurpose);
+            return OrganizationResponses.ReauthenticationRequired(ClosePurpose);
         var result = await organizations.CloseAsync(access, ct);
         return result.IsSuccess ? Ok(ApiResponse.Ok()) : OrganizationResponses.Failure(result.ErrorCode, result.Message);
     }
@@ -88,7 +88,4 @@ public sealed class OrganizationsController(IOrganizationService organizations, 
 
     private Task<bool> HasProofAsync(OrganizationAccess access, string purpose, CancellationToken ct) =>
         reauthentication.ConsumeProofAsync(access.UserId, purpose, Request.Headers["X-AuthCenter-Reauthentication"].ToString(), ct);
-
-    private static ObjectResult ReauthenticationRequired(string purpose) =>
-        OrganizationResponses.Failure("REAUTHENTICATION_REQUIRED", $"A recent single-use reauthentication proof for {purpose} is required.");
 }

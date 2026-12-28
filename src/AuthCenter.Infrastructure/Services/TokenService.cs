@@ -113,18 +113,7 @@ public class TokenService : ITokenService
 
             // RFC 9068 section 2.2.1: resource servers can require a recent or stronger authentication.
             if (authentication is not null)
-            {
-                claims.Add(new Claim("auth_time", ToUnixTime(authentication.AuthenticatedAt), ClaimValueTypes.Integer64));
-                // amr lets an API require "mfa" itself. It comes from the server-side record of the
-                // authentication (code, refresh-token family or validated subject token), never from
-                // request parameters, and is a JSON array like in the ID token.
-                if (authentication.Methods.Count > 0)
-                    claims.Add(new Claim("amr", JsonSerializer.Serialize(authentication.Methods), JsonClaimValueTypes.JsonArray));
-                claims.Add(new Claim("acr", AuthenticationContext.ContextClass(authentication.Assurance)));
-                // The session lets introspection report the token inactive once the user signs out.
-                if (authentication.SessionId.HasValue)
-                    claims.Add(new Claim(JwtRegisteredClaimNames.Sid, authentication.SessionId.Value.ToString()));
-            }
+                claims.AddRange(AuthenticationClaims(authentication));
         }
 
         // RFC 8693 section 4.1: the party acting on behalf of the subject.
@@ -142,19 +131,13 @@ public class TokenService : ITokenService
         var claims = new List<Claim>
         {
             new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
-            new(JwtRegisteredClaimNames.Iat, ToUnixTime(now), ClaimValueTypes.Integer64),
-            // auth_time is when the user authenticated, which an SSO session can predate by hours.
-            new("auth_time", ToUnixTime(authentication?.AuthenticatedAt ?? now), ClaimValueTypes.Integer64),
+            new(JwtRegisteredClaimNames.Iat, ToUnixTime(now), ClaimValueTypes.Integer64)
         };
 
         if (authentication is not null)
-        {
-            // amr is always a JSON array, even with a single method (OIDC Core section 2).
-            claims.Add(new Claim("amr", JsonSerializer.Serialize(authentication.Methods), JsonClaimValueTypes.JsonArray));
-            claims.Add(new Claim("acr", AuthenticationContext.ContextClass(authentication.Assurance)));
-            if (authentication.SessionId.HasValue)
-                claims.Add(new Claim(JwtRegisteredClaimNames.Sid, authentication.SessionId.Value.ToString()));
-        }
+            claims.AddRange(AuthenticationClaims(authentication));
+        else
+            claims.Add(AuthTime(now));
 
         if (nonce is not null)
             claims.Add(new Claim("nonce", nonce));
@@ -181,6 +164,28 @@ public class TokenService : ITokenService
 
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
+
+    /// <summary>
+    /// What is known of the authentication: from the server-side record of it (code, refresh-token
+    /// family or validated subject token), never from request parameters.
+    /// </summary>
+    private static IEnumerable<Claim> AuthenticationClaims(TokenAuthentication authentication)
+    {
+        // When the user authenticated, which an SSO session can predate by hours.
+        if (authentication.AuthenticatedAt is { } authenticatedAt)
+            yield return AuthTime(authenticatedAt);
+        // amr lets an API require "mfa" itself. It is always a JSON array, even with a single method
+        // (OIDC Core section 2).
+        if (authentication.Methods.Count > 0)
+            yield return new Claim("amr", JsonSerializer.Serialize(authentication.Methods), JsonClaimValueTypes.JsonArray);
+        if (authentication.Assurance is { } assurance)
+            yield return new Claim("acr", AuthenticationContext.ContextClass(assurance));
+        // The session lets introspection report the token inactive once the user signs out.
+        if (authentication.SessionId is { } sessionId)
+            yield return new Claim(JwtRegisteredClaimNames.Sid, sessionId.ToString());
+    }
+
+    private static Claim AuthTime(DateTime authenticatedAt) => new("auth_time", ToUnixTime(authenticatedAt), ClaimValueTypes.Integer64);
 
     public string GetJwks() => _keyRing.Jwks;
 

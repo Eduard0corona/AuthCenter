@@ -148,6 +148,16 @@ export function redirectToLoginOnce(): void {
   window.location.replace(loginUrl(returnUrl));
 }
 
+/** Whether the page is on its way to the sign-in. */
+export function isSigningIn(): boolean {
+  return redirectStarted;
+}
+
+/** The person stayed instead: the next request without a session goes there again. */
+export function retrySignIn(): void {
+  redirectStarted = false;
+}
+
 /** The hosted sign-in of this frontend's application, which comes back to a local address. */
 export function loginUrl(returnUrl: string): string {
   return `/login?application=${applicationCode}&return_url=${encodeURIComponent(returnUrl)}`;

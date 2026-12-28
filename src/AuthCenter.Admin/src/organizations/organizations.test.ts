@@ -1,7 +1,7 @@
 import { ApiError } from "../api/client";
 import type { OrganizationMember } from "../api/types";
 import {
-  creationAttempt, creationBlockedReason, describeError, httpsUrl, isNoLongerMember, isOnlyAdministrator, isOutdated, isOrganizationId,
+  creationAttempt, creationBlockedReason, describeError, httpsUrl, isNoLongerMember, isOnlyAdministrator, isIdentifier, isOutdated,
   mayHaveBeenCreated, needsSignIn, nameError, roleLabel
 } from "./organizations";
 
@@ -67,7 +67,7 @@ describe("what a refusal means", () => {
   it("tells a lost membership from a change made meanwhile", () => {
     expect(isNoLongerMember(new ApiError(404, "ORGANIZATION_NOT_FOUND", ""))).toBe(true);
     expect(isNoLongerMember(new ApiError(404, "REQUEST_FAILED", ""))).toBe(false);
-    for (const code of ["ORGANIZATION_ROLE_REQUIRED", "ORGANIZATION_SUSPENDED", "ORGANIZATION_MEMBER_NOT_FOUND", "CONCURRENCY_CONFLICT", "LAST_ORGANIZATION_ADMINISTRATOR"])
+    for (const code of ["ORGANIZATION_ROLE_REQUIRED", "ORGANIZATION_SUSPENDED", "ORGANIZATION_MEMBER_NOT_FOUND", "CONCURRENCY_CONFLICT", "LAST_ORGANIZATION_ADMINISTRATOR", "APPLICATION_NOT_FOUND", "APPLICATION_LIMIT_REACHED"])
       expect(isOutdated(new ApiError(409, code, ""))).toBe(true);
     expect(isOutdated(new ApiError(401, "INVALID_REAUTHENTICATION", ""))).toBe(false);
     expect(isOutdated(new TypeError("Failed to fetch"))).toBe(false);
@@ -112,7 +112,7 @@ describe("the texts people read", () => {
   });
 });
 
-it("recognizes the identifier of an organization before asking the server for it", () => {
-  expect(isOrganizationId("5f0f5a3c-6a0e-4a53-9a55-0d8f4f4f4f4f")).toBe(true);
-  for (const value of ["acme", "../users", "5f0f5a3c-6a0e-4a53-9a55-0d8f4f4f4f4f/../x", undefined]) expect(isOrganizationId(value)).toBe(false);
+it("recognizes an identifier before asking the server for it", () => {
+  expect(isIdentifier("5f0f5a3c-6a0e-4a53-9a55-0d8f4f4f4f4f")).toBe(true);
+  for (const value of ["acme", "../users", "5f0f5a3c-6a0e-4a53-9a55-0d8f4f4f4f4f/../x", undefined]) expect(isIdentifier(value)).toBe(false);
 });

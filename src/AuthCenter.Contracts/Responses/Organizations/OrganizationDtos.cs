@@ -86,10 +86,10 @@ public sealed class OrganizationDetailDto : OrganizationListItemDto
     public DateTime? StatusChangedAt { get; init; }
     public string AcceptedTermsVersion { get; init; } = string.Empty;
     public IReadOnlyList<OrganizationMemberDto> Members { get; init; } = [];
-    public IReadOnlyList<OrganizationApplicationDto> Applications { get; init; } = [];
+    public IReadOnlyList<OrganizationDetailApplicationDto> Applications { get; init; } = [];
 }
 
-public sealed class OrganizationApplicationDto
+public sealed class OrganizationDetailApplicationDto
 {
     public Guid Id { get; init; }
     public string Code { get; init; } = string.Empty;
