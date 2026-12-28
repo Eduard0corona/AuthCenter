@@ -516,6 +516,30 @@ public sealed class ExternalApplicationLogoutTests(ApplicationJoinHosts hosts) :
         Assert.Empty(await SignOutRecordsAsync(person));
     }
 
+    /// <summary>Nobody is sent back as if AuthCenter had closed when it could not: they are asked, and may answer until it does.</summary>
+    [Fact]
+    public async Task InternalLogout_ThatCannotEndTheSession_Asks()
+    {
+        var saving = new BeforeSaving();
+        using var host = HostWith(On, saving);
+        var (own, app) = (await CreateNotifiedInternalAsync(host), await RegisterExternalAsync(host));
+        var person = await CreatePersonAsync(host);
+        await GiveAccessAsync(person, own);
+        using var browser = await SignedInAsync(person, own);
+        var tokens = await EnterAndExchangeAsync(browser, app);
+        var (location, verifier) = await AuthorizeWithVerifierAsync(browser, own);
+        var ofItsOwn = await ExchangeAsync(own, Answer(location)["code"], verifier);
+        saving.Work = db => EndsASession(db) ? throw new DbUpdateConcurrencyException("A token was renewed.") : Task.CompletedTask;
+
+        var logoutId = await AskedAsync(browser, own, ofItsOwn);
+
+        Assert.True(await IsSignedInAsync(browser));
+        saving.Work = null;
+        Assert.Equal($"{SignedOut}?state=after", await AnswerAsync(browser, logoutId, Confirm));
+        Assert.False(await IsSignedInAsync(browser));
+        Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(app, tokens)));
+    }
+
     [Fact]
     public async Task AnInternalApplication_IsNotAskedAboutTheRest()
     {
@@ -776,10 +800,10 @@ public sealed class ExternalApplicationLogoutTests(ApplicationJoinHosts hosts) :
     }
 
     /// <summary>An application of AuthCenter's own that people come back to, and that is told, as the others.</summary>
-    private async Task<ExternalApp> CreateNotifiedInternalAsync()
+    private async Task<ExternalApp> CreateNotifiedInternalAsync(WebApplicationFactory<Program>? host = null)
     {
-        var app = await CreateInternalClientAsync(On);
-        await InDatabaseAsync(On, async db =>
+        var app = await CreateInternalClientAsync(host ?? On);
+        await InDatabaseAsync(host ?? On, async db =>
         {
             var client = await db.OAuthClients.SingleAsync(item => item.ClientId == app.ClientId);
             (client.PostLogoutRedirectUrisJson, client.BackchannelLogoutUri) = ($"""["{SignedOut}"]""", "https://app.example.test/auth/backchannel-logout");

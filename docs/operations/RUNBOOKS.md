@@ -87,6 +87,9 @@ az webapp config set -g <resource-group> -n <app-name> `
    UPDATE ApplicationSystems SET IsActive = 0 WHERE OrganizationId IS NOT NULL AND IsActive = 1;
    ```
 
+   Mientras corra el código anterior, no reactives ni reabras ninguna empresa: volvería a encender sus
+   aplicaciones.
+
    Cuando el código anterior esté ya en todas las instancias, retira los avisos pendientes de esas
    aplicaciones: los toma por correos, no sabe entregarlos y, si son miles, retrasarían a los de verdad.
 

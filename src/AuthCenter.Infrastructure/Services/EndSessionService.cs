@@ -93,11 +93,13 @@ public sealed class EndSessionService : IEndSessionService
             (hint.SessionId is null || hint.SessionId == caller.SessionId);
         if (hintMatchesSession && organizationId is null)
         {
-            await _sessions.EndSessionAsync(caller.UserId!.Value, caller.SessionId!.Value, "rp_initiated_logout", ct);
-            return OperationResult<EndSessionResult>.Success(new EndSessionResult { RedirectUrl = redirectUrl, SessionEnded = true });
+            var ended = await _sessions.EndSessionAsync(caller.UserId!.Value, caller.SessionId!.Value, "rp_initiated_logout", ct);
+            // Still open: the page asks, and its answer tries again, instead of saying that it closed.
+            if (ended.ErrorCode != VersionedUpdates.ConflictCode)
+                return OperationResult<EndSessionResult>.Success(new EndSessionResult { RedirectUrl = redirectUrl, SessionEnded = true });
         }
 
-        if (hintMatchesSession)
+        if (hintMatchesSession && organizationId is not null)
             await _sessions.EndClientAsync(caller.UserId!.Value, [caller.SessionId!.Value], client!.Id, notify: false, ct);
 
         var logoutId = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
