@@ -1,8 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import {
-  addVirtualAuthenticator, adminToken, authorizationRequest, authorizeUrl, baseURL, call, createApplication, createClient, createExternalApplication, createPerson,
-  enterExternalApplication, exchangeForIdToken, expectPortal, linkIn, logoutUrl, newEmail, newPassword, registerUser, signInWithPassword, statusOf, waitForMail
+  addVirtualAuthenticator, adminToken, authorizationRequest, authorizeUrl, baseURL, call, changeInConsole, createApplication, createClient, createExternalApplication, createPerson,
+  enterExternalApplication, exchangeForIdToken, expectPortal, fillCredentials, linkIn, logoutUrl, newEmail, newPassword, openInConsole, registerUser, signInWithPassword, statusOf, waitForMail
 } from "./support.mjs";
 
 // Entering the application of an organization: the hosted login says whose it is and what it would
@@ -300,6 +300,105 @@ test("the portal says what each application gets, and that one was already left 
   await expect(item(page, apps[0])).toHaveCount(0);
   await expect(item(page, apps[1])).toBeVisible();
   await expect(page.locator("#consents-title")).toBeFocused();
+});
+
+// --- An application that is off --------------------------------------------------------------------
+
+const UNAVAILABLE = "Esta aplicación no está disponible ahora. Díselo a quien te la compartió.";
+
+async function suspend(browser, { organization }) {
+  const context = await browser.newContext();
+  await changeInConsole(await openInConsole(await context.newPage(), organization), "Suspender", "Suspender", { reason: "Revisamos una denuncia." });
+  await context.close();
+}
+
+/** The person is told, by nobody in particular, and there is nothing to do here nor in the application. */
+async function expectUnavailable(page) {
+  await expect(statusOf(page)).toHaveText(UNAVAILABLE);
+  await expect(page.locator("[data-view]:visible")).toHaveCount(0);
+  await expect(page.locator("main").getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Volver a iniciar sesión" })).toBeHidden();
+  expect(new URL(page.url()).origin).toBe(baseURL);
+}
+
+test("somebody who goes to an application whose organization is suspended is told, signed in or not", async ({ page, browser, playwright, request }) => {
+  const app = await createExternalApplication(playwright, token);
+  const person = await createPerson(request, token);
+  await enterExternalApplication(playwright, person, app);
+  await suspend(browser, app);
+
+  await page.goto(authorizeUrl(app));
+  await expect(page).toHaveURL("/login?application_unavailable=1");
+  await expectUnavailable(page);
+  await expect(page.locator("body")).not.toContainText(app.name);
+  await expect(page.locator("body")).not.toContainText(app.organization);
+  await expectAccessible(page);
+
+  await signInWithPassword(page, person, authorizeUrl(shop));
+  await expect(title(page, shop.name)).toBeVisible();
+  await page.goto(authorizeUrl(app));
+  await expectUnavailable(page);
+});
+
+test("the pages left open when the application is turned off say so", async ({ page, browser, playwright, request }) => {
+  const app = await createExternalApplication(playwright, token);
+  const person = await createPerson(request, token);
+  await page.clock.install();
+  const accepting = page;
+  await signInWithPassword(accepting, person, authorizeUrl(app));
+  await expect(title(accepting, app.name)).toBeVisible();
+  const declining = await page.context().newPage();
+  await declining.goto(authorizeUrl(app));
+  await expect(title(declining, app.name)).toBeVisible();
+  const visitor = await browser.newContext();
+  const [signingIn, signingUp] = [await visitor.newPage(), await visitor.newPage()];
+  for (const tab of [signingIn, signingUp]) {
+    await tab.goto(authorizeUrl(app));
+    await expect(tab.getByText(TESTING)).toBeVisible();
+  }
+  await signingUp.getByRole("button", { name: "Crear cuenta" }).click();
+
+  await suspend(browser, app);
+
+  await accepting.getByRole("button", { name: "Aceptar y entrar" }).click();
+  await expectUnavailable(accepting);
+  await expectAccessible(accepting);
+  await declining.getByRole("button", { name: "No entrar" }).click();
+  await expectUnavailable(declining);
+  // The request would have expired by now, but going back to try again would not help.
+  await page.context().clock.fastForward("11:00");
+  await expectUnavailable(accepting);
+
+  await fillCredentials(signingIn, person);
+  await expectUnavailable(signingIn);
+  const password = newPassword();
+  for (const [field, value] of [["name", "Eva Clienta"], ["email", newEmail()], ["password", password], ["confirm", password]]) await signingUp.locator(`#register-${field}`).fill(value);
+  await signingUp.getByRole("button", { name: "Crear cuenta", exact: true }).click();
+  await expectUnavailable(signingUp);
+  await visitor.close();
+});
+
+test("an internal application that is turned off keeps its messages", async ({ page, browser, request }) => {
+  const own = await createApplication(request, token);
+  const client = await createClient(request, token, own.id, { autoConsent: false });
+  const person = await createPerson(request, token);
+  await call(request, "POST", `/api/users/${person.id}/applications/${own.id}`, { token });
+  // Their session is of another application, so it goes on without this one.
+  await signInWithPassword(page, person, authorizeUrl(shop));
+  await expect(title(page, shop.name)).toBeVisible();
+  await page.goto(authorizeUrl(client));
+  await expect(page.getByRole("button", { name: "Permitir" })).toBeVisible();
+  const signingIn = await (await browser.newContext()).newPage();
+  await signingIn.goto(authorizeUrl(client));
+
+  await call(request, "PATCH", `/api/applications/${own.id}/deactivate`, { token });
+
+  await page.getByRole("button", { name: "Permitir" }).click();
+  await expect(statusOf(page)).toHaveText("Esta solicitud de inicio de sesión expiró o se abrió en otro navegador. Vuelve a la aplicación e inténtalo de nuevo.");
+  await fillCredentials(signingIn, person);
+  await expect(statusOf(signingIn)).toHaveText("La aplicación no existe o no está activa.");
+  await signingIn.context().close();
+  expect((await page.goto(authorizeUrl(client))).status()).toBe(400);
 });
 
 // --- Signing out -----------------------------------------------------------------------------------

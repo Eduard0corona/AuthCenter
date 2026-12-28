@@ -26,6 +26,12 @@ public sealed class AuthorizationResponse
 /// <summary>What the authorization endpoint does next: send the browser to the login page or answer the client.</summary>
 public sealed class AuthorizationEndpointResult
 {
+    /// <summary>
+    /// Detail of the refusal of a client whose only fault is that its application, an organization's, is
+    /// off: whoever is at the browser is not at fault either, and can be told on a page.
+    /// </summary>
+    public const string ApplicationUnavailable = "application_unavailable";
+
     public string? LoginUrl { get; init; }
     public AuthorizationResponse? Response { get; init; }
 }

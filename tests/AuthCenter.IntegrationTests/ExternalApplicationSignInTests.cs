@@ -299,6 +299,100 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
         Assert.Equal(expected, await scope.ServiceProvider.GetRequiredService<ExternalApplicationEntry>().CheckAsync(person.Id, app.Id, CancellationToken.None));
     }
 
+    // --- An application that is off ------------------------------------------------------------
+
+    private const string BrowserAccept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+
+    [Theory]
+    [InlineData("application-off")]
+    [InlineData("organization-suspended")]
+    [InlineData("organization-closed")]
+    public async Task UnavailableApplication_IsExplainedToPeople_AndNotToPrograms(string change)
+    {
+        var app = await RegisterAsync();
+        await TurnOffAsync(app, change);
+        using var browser = Browser();
+
+        // Where it says to return to, registered or not, plays no part: the person never goes there.
+        foreach (var redirectUri in new[] { RedirectUri, "https://elsewhere.example.test/" })
+        {
+            AssertUnavailablePage(await AskAsync(browser, app.ClientId, BrowserAccept, redirectUri));
+            AssertUnavailablePage(await AskAsync(browser, app.ClientId, BrowserAccept, redirectUri, prompt: "none"));
+            AssertUnavailablePage(await AskAsync(browser, app.ClientId, BrowserAccept, redirectUri, post: true));
+        }
+        foreach (var accept in new[] { null, "application/json", "*/*" })
+            await AssertUnknownClientAsync(await AskAsync(browser, app.ClientId, accept));
+
+        using var backend = On.CreateClient();
+        backend.DefaultRequestHeaders.Add("Accept", BrowserAccept);
+        var token = await backend.PostAsync("/oauth/token", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["grant_type"] = "authorization_code", ["code"] = "any", ["client_id"] = app.ClientId, ["client_secret"] = app.Secret!
+        }));
+        Assert.Equal(HttpStatusCode.Unauthorized, token.StatusCode);
+        Assert.Equal("application/json", token.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Theory]
+    [InlineData("internal-off")]
+    [InlineData("client-off")]
+    [InlineData("unknown")]
+    public async Task AnyOtherClientThatCannotSignIn_KeepsItsAnswer(string client)
+    {
+        var app = client == "internal-off" ? await CreateInternalClientAsync(On) : await RegisterAsync();
+        await TurnOffAsync(app, "application-off");
+        if (client == "client-off")
+        {
+            await InDatabaseAsync(On, async db =>
+            {
+                (await db.OAuthClients.SingleAsync(item => item.ClientId == app.ClientId)).IsActive = false;
+                return await db.SaveChangesAsync();
+            });
+        }
+        using var browser = Browser();
+
+        await AssertUnknownClientAsync(await AskAsync(browser, client == "unknown" ? $"app-{Guid.NewGuid():N}" : app.ClientId, BrowserAccept));
+    }
+
+    private Task TurnOffAsync(ExternalApp app, string change) => change == "application-off"
+        ? InDatabaseAsync(On, async db =>
+        {
+            (await db.ApplicationSystems.SingleAsync(item => item.Id == app.Id)).IsActive = false;
+            return await db.SaveChangesAsync();
+        })
+        : ExternalApplicationSteps.ChangeStatusAsync(app, change == "organization-closed" ? OrganizationStatusChange.Closure : OrganizationStatusChange.Suspension);
+
+    private static async Task<HttpResponseMessage> AskAsync(
+        HttpClient browser, string clientId, string? accept, string redirectUri = RedirectUri, string? prompt = null, bool post = false)
+    {
+        var parameters = new Dictionary<string, string?>
+        {
+            ["response_type"] = "code", ["client_id"] = clientId, ["redirect_uri"] = redirectUri, ["scope"] = "openid", ["state"] = "state", ["nonce"] = "nonce", ["prompt"] = prompt ?? "login"
+        };
+        using var request = post
+            ? new HttpRequestMessage(HttpMethod.Post, "/oauth/authorize") { Content = new FormUrlEncodedContent(parameters) }
+            : new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString("/oauth/authorize", parameters));
+        if (accept is not null)
+            request.Headers.Add("Accept", accept);
+        return await browser.SendAsync(request);
+    }
+
+    /// <summary>It names neither the application nor whose it is, nor why.</summary>
+    private static void AssertUnavailablePage(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/login?application_unavailable=1", response.Headers.Location?.OriginalString);
+    }
+
+    private static async Task AssertUnknownClientAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("INVALID_CLIENT", body.GetProperty("errorCode").GetString());
+        Assert.Equal("Unknown, inactive, or unlinked OAuth client.", body.GetProperty("message").GetString());
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("details").ValueKind);
+    }
+
     // --- The JSON API --------------------------------------------------------------------------
 
     [Theory]

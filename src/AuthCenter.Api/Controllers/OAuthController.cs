@@ -92,10 +92,17 @@ public class OAuthController : ControllerBase
         };
 
         var result = await _oAuthService.InitiateAuthorizationAsync(request, caller, ct);
+        // Never back to the application: its organization may be suspended for what it did with people.
+        if (result.Details.Contains(AuthorizationEndpointResult.ApplicationUnavailable) && AcceptsHtml())
+            return Redirect("/login?application_unavailable=1");
         if (!result.IsSuccess)
             return BadRequest(ApiResponse<object>.Fail(result.ErrorCode, result.Message));
         return result.Data!.Response is { } response ? AuthorizationResponseResult.Create(response) : Redirect(result.Data.LoginUrl!);
     }
+
+    /// <summary>Whether a browser asks for a page, and not a program for data.</summary>
+    private bool AcceptsHtml() =>
+        Request.GetTypedHeaders().Accept.Any(type => type.MediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Non-sensitive context for the hosted login (application, login hint, freshness), readable

@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import {
-  baseURL, changeInConsole, createOrganization, enrollSecondFactor, fillCredentials, newEmail, newPassword, openInConsole, signUp
+  baseURL, changeInConsole, createOrganization, enrollSecondFactor, fillCredentials, newEmail, newPassword, openInConsole, signUp, statusOf
 } from "../e2e/support.mjs";
 import { totp } from "../e2e/totp.mjs";
 
@@ -149,9 +149,9 @@ test("a company connects its application, somebody enters it, leaves and comes b
     const refused = await renew(customer, csrfToken);
     expect([refused.status(), (await refused.json()).errorCode]).toEqual([401, "REFRESH_REJECTED"]);
     expect((await session(customer)).status()).toBe(401);
-    const answer = await customer.goto(`${SHOP}/auth/login`);
-    expect(answer.status()).toBe(400);
-    expect((await answer.json()).errorCode).toBe("INVALID_CLIENT");
+    await customer.goto(`${SHOP}/auth/login`);
+    await expect(customer).toHaveURL(`${baseURL}/login?application_unavailable=1`);
+    await expect(statusOf(customer)).toHaveText("Esta aplicación no está disponible ahora. Díselo a quien te la compartió.");
     expect((await session(customer)).status()).toBe(401);
   });
 });

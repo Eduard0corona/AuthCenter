@@ -83,7 +83,12 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
 
         var client = await FindActiveClientAsync(request.ClientId, ct);
         if (client is null)
-            return OperationResult<AuthorizationEndpointResult>.Failure("INVALID_CLIENT", "Unknown, inactive, or unlinked OAuth client.");
+        {
+            var isUnavailable = await _db.OAuthClients.AnyAsync(item =>
+                item.ClientId == request.ClientId && item.IsActive && !item.ApplicationSystem.IsActive && item.ApplicationSystem.OrganizationId != null, ct);
+            return OperationResult<AuthorizationEndpointResult>.Failure(
+                "INVALID_CLIENT", "Unknown, inactive, or unlinked OAuth client.", isUnavailable ? [AuthorizationEndpointResult.ApplicationUnavailable] : null);
+        }
 
         var allowedRedirectUris = DeserializeValues(client.RedirectUrisJson);
         if (string.IsNullOrWhiteSpace(request.RedirectUri) ||

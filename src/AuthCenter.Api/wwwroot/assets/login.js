@@ -112,6 +112,14 @@ function showUnavailable(text = "Esta solicitud de inicio de sesión expiró o s
   showBlocked(text);
 }
 
+// An organization's application that is off. It says neither which one nor why, and offers no way out:
+// signing in would not help, and the application may be off for what it did with people.
+function showApplicationUnavailable() {
+  clearTimeout(expiryTimer);
+  showBlocked("Esta aplicación no está disponible ahora. Díselo a quien te la compartió.");
+  document.querySelector("#restart").hidden = true;
+}
+
 // Each step shows how long its single-use token lasts; an expired step goes back to the start.
 function expireStepAfter(seconds) {
   clearTimeout(stepTimer);
@@ -265,6 +273,7 @@ function handleSignInError(error) {
   if (error.status === 429) return status(message, "Demasiados intentos. Espera un momento e inténtalo de nuevo.", "error");
   if (["INVALID_MFA_TOKEN", "TOKEN_ALREADY_USED", "INVALID_ENROLLMENT", "INVALID_FORCED_CHANGE_TOKEN", "INVALID_JOIN_TOKEN"].includes(error.code))
     return backToLogin(signInMessages[error.code], "error");
+  if (["APP_NOT_FOUND", "APP_INACTIVE"].includes(error.code) && interaction?.isExternal) return showApplicationUnavailable();
   status(message, signInMessages[error.code] ?? error.message, "error");
 }
 
@@ -788,6 +797,7 @@ function requireFreshSignIn() {
 
 function handleInteractionError(error) {
   if (error.code === "LOGIN_REQUIRED") return requireFreshSignIn();
+  if (error.code === "INVALID_CLIENT" && interaction?.isExternal) return showApplicationUnavailable();
   if (["INVALID_INTERACTION", "INTERACTION_BINDING_MISMATCH", "INVALID_CLIENT"].includes(error.code)) return showUnavailable();
   status(message, error.message, "error");
 }
@@ -913,6 +923,11 @@ async function loadBranding() {
 // An authorization request names its application: the page signs the user in to that
 // application (its policies, branding and hint) instead of asking the user for a code.
 async function initialize() {
+  if (params.has("application_unavailable")) {
+    showApplicationUnavailable();
+    markReady();
+    return loadBranding();
+  }
   interaction = interactionId ? await loadInteractionContext() : null;
   if (magicLinkPage && interactionId && !interaction) interactionId = null;
   application.value = interaction?.applicationCode || application.value;

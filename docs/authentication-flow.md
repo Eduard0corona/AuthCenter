@@ -243,8 +243,12 @@ POST /oauth/authorize/complete  { interactionId, consent, personId }
    in; with a session already open they go back to the application as `access_denied`.
 5. DELETE /oauth/consents/{grantId}, "Salir de la aplicación" in the portal, takes away the access, its
    roles, the consent and the grants. The AuthCenter session goes on.
-6. While the application is off, or its organization suspended or closed, it has no active client:
-   `/oauth/authorize` answers `400 INVALID_CLIENT` without going back to it, and a refresh is refused.
+6. While the application is off, or its organization suspended or closed, it has no active client: a
+   refresh is refused, and `/oauth/authorize` never goes back to it. A browser (`Accept` with
+   `text/html`) goes to `/login?application_unavailable=1`, which says that the application is not
+   available and names neither it nor the reason, also with `prompt=none`. Anything else gets
+   `400 INVALID_CLIENT`, as for a client that does not exist. An application of AuthCenter's own that is
+   off answers the 400 to browsers too.
 
 ## APIs, token exchange and introspection
 
