@@ -30,12 +30,14 @@ public sealed class OrganizationDomainService(
     public async Task<OrganizationDomainListDto> GetAsync(OrganizationAccess access, CancellationToken ct = default)
     {
         var domains = await DomainsOf(access).AsNoTracking().OrderBy(domain => domain.Name).ToListAsync(ct);
+        var organization = await db.Organizations.AsNoTracking().SingleAsync(item => item.Id == access.OrganizationId, ct);
+        var now = clock.UtcNow;
         return new OrganizationDomainListDto
         {
-            Domains = domains.Select(ToDto).ToList(),
+            Domains = domains.Select(domain => ToDto(domain, OrganizationDomains.LosesOn(domain, organization, now))).ToList(),
             CanAdd = access.Role == OrganizationMemberRole.Administrator
                 && domains.Count < _settings.MaxDomains
-                && await db.Organizations.AnyAsync(organization => organization.Id == access.OrganizationId && organization.Status == OrganizationStatus.Active, ct)
+                && organization.Status == OrganizationStatus.Active
         };
     }
 
@@ -138,7 +140,7 @@ public sealed class OrganizationDomainService(
 
     private static OperationResult<OrganizationDomainDto> Failure(string code, string message) => OperationResult<OrganizationDomainDto>.Failure(code, message);
 
-    private static OrganizationDomainDto ToDto(OrganizationDomain domain) => new()
+    private static OrganizationDomainDto ToDto(OrganizationDomain domain, DateTime? losesOn = null) => new()
     {
         Id = domain.Id,
         Name = domain.Name,
@@ -148,6 +150,7 @@ public sealed class OrganizationDomainService(
         VerifiedAt = domain.VerifiedAt,
         LostAt = domain.LostAt,
         FailedChecks = domain.FailedChecks,
-        NextCheckAt = domain.NextCheckAt
+        NextCheckAt = domain.NextCheckAt,
+        LosesOn = losesOn
     };
 }

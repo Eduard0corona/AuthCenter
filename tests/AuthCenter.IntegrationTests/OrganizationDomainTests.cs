@@ -79,7 +79,7 @@ public sealed class OrganizationDomainTests(OrganizationDomainHosts hosts) : ICl
         var added = await DataAsync(response);
         Assert.Equal((name, $"_authcenter.{name}", "Pending", 0), (Text(added, "name"), Text(added, "recordName"), Text(added, "state"), added.GetProperty("failedChecks").GetInt32()));
         Assert.Matches("^authcenter-domain-verification=[a-z2-7]{32}$", Text(added, "recordValue"));
-        Assert.All(new[] { "verifiedAt", "lostAt", "nextCheckAt" }, date => Assert.Equal(JsonValueKind.Null, added.GetProperty(date).ValueKind));
+        Assert.All(new[] { "verifiedAt", "lostAt", "nextCheckAt", "losesOn" }, date => Assert.Equal(JsonValueKind.Null, added.GetProperty(date).ValueKind));
 
         // The value is of this organization and this domain.
         var elsewhere = await AddedAsync(other, name);
@@ -236,11 +236,11 @@ public sealed class OrganizationDomainTests(OrganizationDomainHosts hosts) : ICl
 
         Assert.Equal(stored, await StoredAsync(panel, added));
         var listed = Assert.Single((await ListAsync(panel)).GetProperty("domains").EnumerateArray());
-        Assert.Equal(("Verified", 2), (Text(listed, "state"), listed.GetProperty("failedChecks").GetInt32()));
+        Assert.Equal(("Verified", 2, before.AddDays(21)), (Text(listed, "state"), listed.GetProperty("failedChecks").GetInt32(), listed.GetProperty("losesOn").GetDateTime()));
 
         // Finding it says that it was not lost, and not that it was proven today.
         hosts.Records.Answer(Text(added, "recordName"), null);
-        await VerifiedAsync(panel, added);
+        Assert.Equal(JsonValueKind.Null, (await VerifiedAsync(panel, added)).GetProperty("losesOn").ValueKind);
         var confirmed = await DomainAsync(panel, added);
         AssertIsNow(confirmed.AnsweredAt);
         Assert.Equal((before, confirmed.AnsweredAt + Week, 0), (confirmed.VerifiedAt, confirmed.NextCheckAt, confirmed.FailedChecks));

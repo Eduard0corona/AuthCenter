@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Reflection;
@@ -17,6 +19,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using static AuthCenter.IntegrationTests.ExternalApplicationSteps;
@@ -40,6 +43,21 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
     private sealed class TestClock : IDateTimeProvider
     {
         public DateTime UtcNow { get; set; } = DateTime.UtcNow;
+    }
+
+    private sealed class ErrorLog : ILogger<OrganizationDomainReview>
+    {
+        private readonly ConcurrentQueue<string> _errors = new();
+
+        public IReadOnlyList<string> Errors => [.. _errors];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Error)
+                _errors.Enqueue(formatter(state, exception));
+        }
     }
 
     /// <summary>An organization, whoever administers it and their session in the panel.</summary>
@@ -160,11 +178,15 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
         Assert.Equal(2, mails.Count);
         Assert.All(mails, mail => Assert.Contains("Ninguna aplicación en producción depende de él: todo sigue funcionando igual.", mail.Secret));
         Assert.All(mails, mail => Assert.DoesNotContain("«Tienda»", mail.Secret));
+        // Its addresses are still in a proven domain, so it takes nothing away either.
+        Assert.All(mails, mail => Assert.DoesNotContain("no sirve para añadir direcciones", mail.Secret));
 
-        // Without the one above, it does.
+        // Without the one above, it does, and one below it covers nothing of it.
+        await VerifiedAsync(panel, $"blog.{above.Name}");
         hosts.Records.Answer(above.RecordName, DomainRecordResult.Missing);
         await PassAsync(3 * Week, above);
-        Assert.All(await LossMailsAsync(above), mail => Assert.Contains("La aplicación «Tienda», que está en producción, usa el dominio. Sigue igual que antes y nadie deja de poder entrar.", mail.Secret));
+        Assert.All(await LossMailsAsync(above), mail => Assert.Contains("La aplicación «Tienda», que está en producción, usa el dominio. Sigue igual que antes y nadie deja de poder entrar. " +
+            "Mientras tanto, el dominio no sirve para añadir direcciones ni para pasar aplicaciones a producción. ", mail.Secret));
     }
 
     /// <summary>Nobody hears twice of the same, and there may be nobody else to tell.</summary>
@@ -226,6 +248,46 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
         Assert.Equal((OrganizationDomainState.Lost, 3), await StateAsync(domain));
         Assert.Single(await AuditAsync(panel), audit => audit.Action == Lost);
         Assert.Equal(2, (await LossMailsAsync(domain)).Count);
+    }
+
+    /// <summary>The domain is not verified any more, so no other round looks at it: only the log can say that nobody heard.</summary>
+    [RelationalFact]
+    public async Task Loss_ThatCouldNotBeTold_IsLogged()
+    {
+        await using var withoutEmail = hosts.SqlServer.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.Replace(ServiceDescriptor.Scoped<IEmailService>(_ => throw new InvalidOperationException("Unavailable.")))));
+        // The answer to the commit is lost, and the database with it.
+        var down = new DownAfterALoss();
+        await using var withoutDatabase = hosts.SqlServer.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<AuthCenterDbContext>(options => options.AddInterceptors(down))));
+        foreach (var host in new[] { withoutEmail, withoutDatabase })
+        {
+            using var panel = await PanelAsync();
+            var domain = await VerifiedAsync(panel);
+            await SetAsync(domain, item => item.FailedChecks = 2);
+            hosts.Records.Answer(domain.RecordName, DomainRecordResult.Missing);
+            _clock.UtcNow = domain.NextCheckAt!.Value;
+            var log = new ErrorLog();
+
+            await RunAsync(Review(host, logger: log));
+
+            Assert.Equal((OrganizationDomainState.Lost, 3), await StateAsync(domain));
+            Assert.Empty(await LossMailsAsync(domain));
+            Assert.Equal($"Organization {panel.Organization} may have lost the domain {domain.Id} without anybody being told.", log.Errors[0]);
+        }
+    }
+
+    /// <summary>From the commit of a loss on, nothing works.</summary>
+    private sealed class DownAfterALoss : DbTransactionInterceptor
+    {
+        private bool _down;
+
+        public override Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
+        {
+            _down = eventData.Context!.ChangeTracker.Entries<OrganizationDomain>().Any(entry => entry.Entity.LostAt is not null);
+            // Not one of the faults after which EF Core tries again.
+            return _down ? throw new InvalidOperationException("The answer to the commit was lost.") : Task.CompletedTask;
+        }
     }
 
     [RelationalFact]
@@ -295,7 +357,67 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
         await PassAsync(TimeSpan.FromHours(2), domain);
 
         Assert.Equal((OrganizationDomainState.Lost, 3), await StateAsync(domain));
-        Assert.Equal(2, (await LossMailsAsync(domain)).Count);
+        // Putting the record back, which may be there, would not help.
+        var mails = await LossMailsAsync(domain);
+        Assert.Equal(2, mails.Count);
+        Assert.All(mails, mail => Assert.DoesNotContain("vuelve a poner el registro", mail.Secret));
+        Assert.EndsWith("El DNS del dominio no contesta. Para recuperarlo, revísalo con quien lo administra y después pulsa «Comprobar» en Dominios.",
+            mails.Single(mail => mail.ToEmail == panel.Administrator.Email).Secret);
+        Assert.EndsWith("El DNS del dominio no contesta. Quien administra la empresa puede recuperarlo si lo revisa con quien lleva ese DNS y después pulsa «Comprobar» en Dominios.",
+            mails.Single(mail => mail.ToEmail == ApplicationJoinHosts.AdministratorEmail).Secret);
+    }
+
+    /// <summary>The time in which AuthCenter asked nobody is no silence of the DNS: it starts again, as after one answer.</summary>
+    [RelationalFact]
+    public async Task NoAnswer_AfterTheReviewWasStopped_StartsTheSilenceAgain()
+    {
+        foreach (var interrupted in new[] { false, true })
+        {
+            using var panel = await PanelAsync();
+            var domain = await VerifiedAsync(panel);
+            await NextAsync(domain, DomainRecordResult.Missing);
+            _clock.UtcNow = (await DomainAsync(domain)).NextCheckAt!.Value + 40 * Day;
+            if (interrupted)
+            {
+                // The first round stops too, and leaves the check for an hour later.
+                var (asked, _) = Hold(domain);
+                using var stopping = new CancellationTokenSource();
+                var reviewing = Review().RunDueAsync(stopping.Token);
+                await asked.WaitAsync(TimeSpan.FromSeconds(30));
+                await stopping.CancelAsync();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reviewing.WaitAsync(TimeSpan.FromSeconds(10)));
+                _clock.UtcNow += TimeSpan.FromHours(1);
+            }
+            hosts.Records.Answer(domain.RecordName, DomainRecordResult.NoAnswer);
+
+            Assert.Equal(1, await RunAsync());
+
+            var silent = await DomainAsync(domain);
+            Assert.Equal((OrganizationDomainState.Verified, 1, _clock.UtcNow + Day), (silent.State, silent.FailedChecks, silent.NextCheckAt!.Value));
+            // The first silence comes a week after an answer.
+            await PassAsync(22 * Day - TimeSpan.FromHours(2), domain);
+            Assert.Equal((OrganizationDomainState.Verified, 1), await StateAsync(domain));
+            await PassAsync(Day + TimeSpan.FromHours(2), domain);
+            Assert.Equal((OrganizationDomainState.Verified, 2), await StateAsync(domain));
+        }
+    }
+
+    [RelationalFact]
+    public async Task NoAnswer_InACheckThatIsLittleLate_StillCounts()
+    {
+        foreach (var (late, misses) in new[] { (3 * Day, 1), (3 * Day + TimeSpan.FromSeconds(1), 0) })
+        {
+            using var panel = await PanelAsync();
+            var domain = await VerifiedAsync(panel);
+            hosts.Records.Answer(domain.RecordName, DomainRecordResult.NoAnswer);
+            await PassAsync(29 * Day, domain);
+            Assert.Equal(30 * Day, (await DomainAsync(domain)).NextCheckAt - domain.AnsweredAt);
+
+            _clock.UtcNow = (await DomainAsync(domain)).NextCheckAt!.Value + late;
+            Assert.Equal(1, await RunAsync());
+
+            Assert.Equal((OrganizationDomainState.Verified, misses), await StateAsync(domain));
+        }
     }
 
     /// <summary>The DNS of AuthCenter is down: everybody waits for tomorrow, five at a time and fifty in each round.</summary>
@@ -322,6 +444,71 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
         Assert.Equal(10, await RunAsync());
         Assert.All(await DomainsAsync(panel), domain => Assert.Equal((OrganizationDomainState.Verified, 0, _clock.UtcNow + Day), (domain.State, domain.FailedChecks, domain.NextCheckAt!.Value)));
         Assert.Empty(await AuditAsync(panel));
+    }
+
+    // --- When it will be lost ------------------------------------------------------------------
+
+    /// <summary>
+    /// What the panel says before each check, during it and after it, against what happens. Each round
+    /// comes some minutes after the check is due, as they do.
+    /// </summary>
+    [RelationalFact]
+    public async Task LosesOn_SaysTheDay()
+    {
+        const DomainRecordResult Missing = DomainRecordResult.Missing, NoAnswer = DomainRecordResult.NoAnswer;
+        // What the DNS says each time; the last, from then on.
+        foreach (var answers in new DomainRecordResult[][] { [Missing], [Missing, NoAnswer], [Missing, Missing, NoAnswer], [NoAnswer], [Missing, NoAnswer, NoAnswer, NoAnswer, Missing] })
+        {
+            using var panel = await PanelAsync();
+            var domain = await VerifiedAsync(panel);
+            var told = new List<DateTime?>();
+            async Task<DateTime?> TellAsync()
+            {
+                var stored = await InDatabaseAsync(hosts.SqlServer, db => db.OrganizationDomains.AsNoTracking().Include(item => item.Organization).SingleAsync(item => item.Id == domain.Id));
+                var losesOn = OrganizationDomains.LosesOn(stored, stored.Organization, _clock.UtcNow);
+                Assert.Equal(stored is { State: OrganizationDomainState.Verified, FailedChecks: > 0 }, losesOn is not null);
+                return losesOn;
+            }
+            for (var check = 0; (await StateAsync(domain)).State == OrganizationDomainState.Verified; check++)
+            {
+                var answer = answers[Math.Min(check, answers.Length - 1)];
+                _clock.UtcNow = (await DomainAsync(domain)).NextCheckAt!.Value.AddMinutes(14);
+                hosts.Records.Answer(domain.RecordName, async _ => { told.Add(await TellAsync()); return answer; });
+                // Nothing that was said before the DNS changed what it says for the last time could know.
+                if (check < answers.Length)
+                    told.Clear();
+                told.Add(await TellAsync());
+                Assert.Equal(1, await RunAsync());
+                if (check < answers.Length)
+                    told.Clear();
+                told.Add(await TellAsync());
+            }
+
+            var lostAt = (await DomainAsync(domain)).LostAt!.Value;
+            var days = told.OfType<DateTime>().ToList();
+            Assert.NotEmpty(days);
+            Assert.All(days, day => Assert.InRange(day, lostAt - Day, lostAt + TimeSpan.FromHours(1)));
+            // It does not go back, except for the hour that a check may take.
+            Assert.All(days.Zip(days.Skip(1)), pair => Assert.True(pair.Second >= pair.First - TimeSpan.FromHours(1), $"{pair.First:O} then {pair.Second:O}"));
+        }
+    }
+
+    [RelationalFact]
+    public async Task LosesOn_WhileNobodyChecks_IsNotInThePast()
+    {
+        using var panel = await PanelAsync();
+        var domain = await VerifiedAsync(panel);
+        var missed = await NextAsync(domain, DomainRecordResult.Missing);
+        var organization = new Organization { Status = OrganizationStatus.Active };
+        Assert.Equal(missed.AnsweredAt + 2 * Week, OrganizationDomains.LosesOn(missed, organization, _clock.UtcNow));
+
+        // The review is stopped: two more are needed from when it starts again.
+        _clock.UtcNow += 5 * Week;
+        Assert.Equal(_clock.UtcNow + Week, OrganizationDomains.LosesOn(missed, organization, _clock.UtcNow));
+
+        // Nothing is lost while the organization is not active.
+        organization.Status = OrganizationStatus.Suspended;
+        Assert.Null(OrganizationDomains.LosesOn(missed, organization, _clock.UtcNow));
     }
 
     // --- Several at the same time --------------------------------------------------------------
@@ -579,13 +766,15 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
         using var panel = await PanelAsync();
         // The first ones, so that everything else is after them. A timeout is a cancellation too.
         var failing = await SeedAsync(panel, 6, _ => throw new TaskCanceledException("Too slow."));
+        var log = new ErrorLog();
         var domain = await VerifiedAsync(panel);
         hosts.Records.Answer(domain.RecordName, DomainRecordResult.Missing);
         _clock.UtcNow = domain.NextCheckAt!.Value;
 
-        Assert.Equal(1, await RunAsync());
+        Assert.Equal(1, await RunAsync(Review(logger: log)));
 
         Assert.Equal((OrganizationDomainState.Verified, 1), await StateAsync(domain));
+        Assert.Equal(failing.Select(item => $"The check of the domain {item.Id} failed.").Order(), log.Errors.Order());
         // Nothing is known of the others, which are looked for again in an hour.
         Assert.All((await DomainsAsync(panel)).Where(item => item.Id != domain.Id),
             item => Assert.Equal((OrganizationDomainState.Verified, 0, _clock.UtcNow.AddHours(1)), (item.State, item.FailedChecks, item.NextCheckAt!.Value)));
@@ -661,8 +850,9 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
 
     // --- Time ----------------------------------------------------------------------------------
 
-    private OrganizationDomainReview Review(WebApplicationFactory<Program>? host = null, IDomainRecords? records = null, string administratorEmail = ApplicationJoinHosts.AdministratorEmail) =>
-        ActivatorUtilities.CreateInstance<OrganizationDomainReview>((host ?? hosts.SqlServer).Services, _clock, records ?? hosts.Records,
+    private OrganizationDomainReview Review(WebApplicationFactory<Program>? host = null, IDomainRecords? records = null, string administratorEmail = ApplicationJoinHosts.AdministratorEmail,
+        ILogger<OrganizationDomainReview>? logger = null) =>
+        ActivatorUtilities.CreateInstance<OrganizationDomainReview>((host ?? hosts.SqlServer).Services, _clock, records ?? hosts.Records, logger ?? NullLogger<OrganizationDomainReview>.Instance,
             Options.Create(new OrganizationSettings { AdministratorEmail = administratorEmail }), Options.Create(new OidcSettings { PublicOrigin = HttpsAuthCenterFactory.Authority }));
 
     private Task<int> RunAsync(OrganizationDomainReview? review = null) => (review ?? Review()).RunDueAsync(CancellationToken.None);

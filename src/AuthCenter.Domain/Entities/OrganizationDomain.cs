@@ -24,7 +24,10 @@ public class OrganizationDomain : IVersionedEntity
     public DateTime? VerifiedAt { get; set; }
     public DateTime? LostAt { get; set; }
 
-    /// <summary>The last time that the DNS answered, whatever it said.</summary>
+    /// <summary>
+    /// The last time that the DNS answered, whatever it said: its silence counts from here. After some
+    /// time in which AuthCenter did not ask, a week before it asked again, as if that check were on time.
+    /// </summary>
     public DateTime? AnsweredAt { get; set; }
 
     /// <summary>When to look for the record again; null while there is nothing to repeat.</summary>

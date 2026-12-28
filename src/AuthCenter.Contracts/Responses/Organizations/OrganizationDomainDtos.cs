@@ -29,4 +29,7 @@ public sealed class OrganizationDomainDto
 
     /// <summary>When AuthCenter looks for the record again on its own; null while the domain is pending.</summary>
     public DateTime? NextCheckAt { get; init; }
+
+    /// <summary>When a verified domain with failed checks stops counting as proven if nothing changes; null if there is nothing to fear.</summary>
+    public DateTime? LosesOn { get; init; }
 }
