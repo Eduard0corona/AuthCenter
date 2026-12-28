@@ -73,7 +73,12 @@ export function useApplicationChanges(applicationId: string, describe = describe
     return secret;
   }
 
-  return { change, rotateSecret, refusal, clearRefusal };
+  return {
+    change, rotateSecret, refusal, clearRefusal,
+    /** The application as it was last read, which the page may not show yet. */
+    latest: () => queryClient.getQueryData<OrganizationApplication>(key),
+    reread: () => queryClient.invalidateQueries({ queryKey: key })
+  };
 }
 
 const same = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other);
@@ -135,6 +140,8 @@ export function useApplicationForm<T extends object>(application: OrganizationAp
 
   return {
     values, edit, save, sending, saved, failure, refusal, setFailure,
+    /** What is written is not what is stored. */
+    unsaved: draft !== null && !isStored(application, request(values)),
     /** Somebody else changed the same while it was being written. */
     outdated: moved && !sending,
     discard: () => { setDraft(null); clearRefusal(); }

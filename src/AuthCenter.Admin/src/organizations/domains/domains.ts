@@ -1,5 +1,5 @@
 import { ApiError } from "../../api/client";
-import type { ApplicationAddressProblem, OrganizationDomain } from "../../api/types";
+import type { ApplicationAddressProblem, OrganizationDomain, OrganizationDomainState } from "../../api/types";
 import { describeError, organizationKey } from "../organizations";
 
 export const domainsKey = (organizationId: string) => [...organizationKey(organizationId), "domains"];
@@ -9,6 +9,41 @@ const MAX_NAME_LENGTH = 240;
 
 /** The rule of the server: two or more labels, the last of which starts with a letter. */
 const DOMAIN = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/**
+ * What goes before the ending of a country in the domains that people buy there, as in acme.com.mx.
+ * Nobody manages those. One that is missing here only makes the panel offer a name too many.
+ */
+const PUBLIC_ENDINGS: Record<string, string> = {
+  ar: "com net org edu gob gov int mil tur coop mutual",
+  bo: "com net org edu gob gov int mil tv web",
+  br: "com net org edu gov mil adv agr app art blog coop dev eco emp eng esp etc far g12 imb ind inf jor jus leg med mus nom not odo ong pro psc psi radio rec srv tec tmp tur tv vet wiki",
+  cl: "co gob gov mil",
+  co: "com net org edu gov mil nom",
+  cr: "ac co ed fi go or sa",
+  cu: "com net org edu gob inf",
+  do: "com net org edu gob gov art mil sld web",
+  ec: "com net org edu gob gov mil fin info k12 med pro",
+  es: "com nom org gob edu",
+  gt: "com net org edu gob ind mil",
+  hn: "com net org edu gob mil",
+  mx: "com net org edu gob",
+  ni: "com net org edu gob ac biz co in info int mil nom web",
+  pa: "com net org edu gob ac abo ing med nom sld",
+  pe: "com net org edu gob mil nom",
+  pr: "com net org edu gov ac biz est info isla name pro prof",
+  pt: "com net org edu gov int nome publ",
+  py: "com net org edu gov mil coop",
+  sv: "com org edu gob red",
+  uk: "co org me ltd plc net ac gov nhs police sch",
+  uy: "com net org edu gub mil",
+  ve: "com net org edu gob gov mil art arts bib co e12 firm info int nom rar rec store tec web"
+};
+
+function isPublicEnding(name: string): boolean {
+  const [before = "", country = "", ...rest] = name.split(".");
+  return !rest.length && Boolean(PUBLIC_ENDINGS[country]?.split(" ").includes(before));
+}
 
 /** The host as browsers send it, of a domain or of a whole address; empty when there is none. */
 function hostOf(typed: string): string {
@@ -22,7 +57,9 @@ function hostOf(typed: string): string {
  */
 export function readDomain(typed: string): { name: string } | { problem: string } {
   if (!typed.trim()) return { problem: "Escribe un dominio, como acme.com." };
-  const name = hostOf(typed).replace(/^www\.(?=.+\.)/, "");
+  const host = hostOf(typed);
+  const below = /^www\.(.+\..+)$/.exec(host)?.[1];
+  const name = below && !isPublicEnding(below) ? below : host;
   if (name.length > MAX_NAME_LENGTH) return { problem: `Es demasiado largo: caben ${MAX_NAME_LENGTH} caracteres.` };
   return DOMAIN.test(name) ? { name } : { problem: "Esto no es un dominio de internet. Escríbelo como acme.com." };
 }
@@ -36,15 +73,34 @@ export function domainPreview(typed: string): string | null {
   return `Se añadirá ${read.name}${host === read.name ? "" : `, que incluye ${host}`}${encoded ? ": así se escribe en internet un nombre con eñes, acentos u otras letras." : "."}`;
 }
 
-/** What some countries put before their own ending, as in acme.com.mx. */
-const BEFORE_COUNTRY = /^(ac|co|com|edu|go|gob|gov|gub|mil|ne|net|nom|or|org)$/;
+/**
+ * One of the names that the record may have at a provider that adds the domain by itself: it depends on
+ * which one is managed there, which may be this one or one above it.
+ */
+export interface ProviderName {
+  managed: string;
+  short: string;
+}
 
-/** The name of the record for the providers that add the domain that they manage by themselves. */
-export function nameAtProvider({ name, recordName }: OrganizationDomain): { short: string; added: string } {
+/** In the order in which it is likely, and the same that the server tries when it does not find the record. */
+export function providerNames({ name, recordName }: OrganizationDomain): ProviderName[] {
   const labels = name.split(".");
-  const managed = labels.length > 2 && labels.at(-1)!.length === 2 && BEFORE_COUNTRY.test(labels.at(-2)!) ? 3 : 2;
-  const added = labels.slice(-managed).join(".");
-  return { short: recordName.slice(0, -added.length - 1), added };
+  return [...new Set([2, 3, labels.length])].filter((count) => count <= labels.length)
+    .map((count) => labels.slice(-count).join("."))
+    .filter((managed) => managed === name || !isPublicEnding(managed))
+    .map((managed) => ({ managed, short: recordName.slice(0, -managed.length - 1) }));
+}
+
+/** The name to type at the provider, when the server found the record with the domain repeated. */
+export function rightRecordName(error: unknown): string | null {
+  return (error instanceof ApiError && error.code === "DOMAIN_RECORD_NAME_REPEATED" && error.details[0]) || null;
+}
+
+/** That its record was found, for what the domain was before. */
+export function provenText(name: string, before: OrganizationDomainState): string {
+  if (before === "Pending") return `${name} quedó comprobado. Ya puedes pasar a producción las aplicaciones que lo usan.`;
+  if (before === "Lost") return `${name} vuelve a estar comprobado. Tus aplicaciones no dejaron de funcionar, y ya puedes añadirles direcciones de este dominio.`;
+  return `Encontramos el registro: ${name} sigue comprobado.`;
 }
 
 /** Only the day: es-MX writes «4 de enero de 2027». */
@@ -58,12 +114,12 @@ export function deadline({ losesOn }: OrganizationDomain, now = new Date()): str
   return new Date(losesOn) <= now || longDate(losesOn) === longDate(now) ? "hoy mismo" : `antes del ${longDate(losesOn)}`;
 }
 
-/** What has to be checked again for these addresses: the closest domain that covers each one, or its host when none does. */
+/** What has to be checked again for these addresses: the closest lost domain that covers each one, or its host when none is known. */
 export function domainsToRecover(problems: ApplicationAddressProblem[], domains: OrganizationDomain[]): string[] {
+  const lost = domains.filter(({ state }) => state === "Lost").map(({ name }) => name).sort((one, other) => other.length - one.length);
   return [...new Set(problems.map(({ address }) => {
     const host = hostOf(address);
-    const covering = domains.map(({ name }) => name).filter((name) => host === name || host.endsWith(`.${name}`));
-    return covering.sort((one, other) => other.length - one.length)[0] ?? host;
+    return lost.find((name) => host === name || host.endsWith(`.${name}`)) ?? host;
   }))];
 }
 
@@ -72,8 +128,9 @@ const MESSAGES: Record<string, string> = {
   DOMAIN_NOT_FOUND: "Ese dominio ya no está en la lista: alguien lo quitó.",
   DOMAIN_ALREADY_ADDED: "Ese dominio ya está en la lista.",
   DOMAIN_LIMIT_REACHED: "No se añadió el dominio: el último sitio se ocupó mientras tanto.",
-  DOMAIN_IN_USE: "No se quitó el dominio: lo necesita al menos una aplicación en producción. Antes, cambia sus direcciones a otro dominio comprobado.",
+  DOMAIN_IN_USE: "No se quitó el dominio: lo necesita al menos una aplicación en producción (también cuentan las desactivadas). Antes, cambia sus direcciones a otro dominio comprobado.",
   DOMAIN_RECORD_NOT_FOUND: "Todavía no vemos el registro. Puede tardar en llegar a internet, a veces unas horas. No cambies el valor y vuelve a comprobarlo más tarde.",
+  DOMAIN_RECORD_NAME_REPEATED: "Encontramos el registro, pero con el dominio repetido en el nombre: tu proveedor lo añade por su cuenta. Edítalo y quita del final el dominio.",
   DOMAIN_LOOKUP_FAILED: "No pudimos buscar el registro: el DNS del dominio no contestó. No cambió nada; vuelve a intentarlo en unos minutos.",
   DOMAIN_UNAVAILABLE: "Este dominio no se puede comprobar ahora. Escríbenos si es tuyo.",
   CONCURRENCY_CONFLICT: "Alguien cambió los dominios mientras tanto. Ya ves la lista actual: revísala antes de volver a intentarlo."

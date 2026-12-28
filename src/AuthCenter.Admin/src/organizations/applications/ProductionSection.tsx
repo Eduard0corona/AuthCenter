@@ -9,14 +9,31 @@ import { describePromotionError } from "./applications";
 import { productionReason } from "./connection";
 import { useApplicationChanges, useGone } from "./useApplications";
 
+interface ProductionSectionProps {
+  application: OrganizationApplication;
+  /** What would go to production are the stored ones. */
+  unsavedAddresses: boolean;
+}
+
+/** What a refusal to go to production speaks of. */
+const situationOf = ({ productionProblems, isActive }: OrganizationApplication) => JSON.stringify([productionProblems, isActive]);
+
 /** What an application in testing is missing to go to production, and going there; then, that it went. */
-export function ProductionSection({ application }: { application: OrganizationApplication }) {
+export function ProductionSection({ application, unsavedAddresses }: ProductionSectionProps) {
   const { organization, canManage } = useOrganization();
-  const { change, refusal } = useApplicationChanges(application.id, describePromotionError);
+  const { change, latest, reread, refusal, clearRefusal } = useApplicationChanges(application.id, describePromotionError);
   const gone = useGone();
   /** The connection that was on screen when it was asked: the page behind the dialog may be read again, and nobody has seen that one. */
   const [asked, setAsked] = useState<number | null>(null);
   const [sent, setSent] = useState(false);
+  const situation = situationOf(application);
+  const [seen, setSeen] = useState(situation);
+  const [refusedIn, setRefusedIn] = useState("");
+  // A refusal goes with its cause. The page may show the situation that caused it a moment after the refusal.
+  if (situation !== seen) {
+    setSeen(situation);
+    if (refusal && situation !== refusedIn) clearRefusal();
+  }
   const result = useRef<HTMLParagraphElement>(null);
   const { inTesting, isActive, productionProblems: problems } = application;
   const promoted = !inTesting && (sent || asked !== null);
@@ -27,8 +44,15 @@ export function ProductionSection({ application }: { application: OrganizationAp
     // There is no way back: not for whoever left while their password was being checked.
     if (gone.current) return;
     setSent(true);
-    await change("/promote", { method: "POST", headers: { "X-AuthCenter-Reauthentication": proofToken }, body: JSON.stringify({ connectionVersion: asked }) });
+    const promotedNow = await change("/promote", { method: "POST", headers: { "X-AuthCenter-Reauthentication": proofToken }, body: JSON.stringify({ connectionVersion: asked }) });
+    if (!promotedNow) setRefusedIn(situationOf(latest() ?? application));
     setAsked(null);
+  }
+
+  function cancel(): void {
+    setAsked(null);
+    // The answer may be what was lost.
+    if (sent) void reread();
   }
 
   if (promoted) return <p className="alert alert--success panel-notice panel-focus" role="status" ref={result} tabIndex={-1}>{application.name} ya está en producción. No hay límite de personas ni aviso a quien entra.</p>;
@@ -50,12 +74,17 @@ export function ProductionSection({ application }: { application: OrganizationAp
         </div>
       ) : <p className="panel-text">Todas sus direcciones usan https y están en un dominio comprobado.{isActive ? "" : " Reactívala antes de pasarla a producción."}</p>}
       {canManage && domainMissing ? <div className="form-footer"><Link className="button button--secondary" to={`/${organization.id}/dominios`}>Ir a Dominios</Link></div> : null}
-      {canManage && isActive && !problems.length ? <div className="form-footer"><button className="button" type="button" onClick={() => setAsked(application.connectionVersion)}>Pasar a producción</button></div> : null}
+      {canManage && isActive && !problems.length ? (
+        <div className="form-footer panel-beside">
+          {unsavedAddresses ? <p className="panel-text" id="production-unsaved">Guarda antes las direcciones.</p> : null}
+          <button className="button" type="button" disabled={unsavedAddresses} aria-describedby={unsavedAddresses ? "production-unsaved" : undefined} onClick={() => setAsked(application.connectionVersion)}>Pasar a producción</button>
+        </div>
+      ) : null}
       {asked !== null ? (
         <IdentityDialog
           purpose="organization.application.promote" title={`Pasar ${application.name} a producción`} confirmLabel="Pasar a producción"
           detail="Cualquiera que pueda entrar entrará sin límite de personas. No se puede volver a pruebas; para trabajar en tu equipo, crea otra aplicación."
-          onCancel={() => setAsked(null)} onProof={promote}
+          onCancel={cancel} onProof={promote}
         />
       ) : null}
     </section>

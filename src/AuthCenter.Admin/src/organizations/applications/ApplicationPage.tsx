@@ -48,6 +48,7 @@ function OpenApplication({ application }: { application: OrganizationApplication
   const { change, rotateSecret, refusal } = useApplicationChanges(application.id);
   const [deactivating, setDeactivating] = useState(false);
   const [activating, setActivating] = useState(false);
+  const [unsavedAddresses, setUnsavedAddresses] = useState(false);
   const [failure, setFailure] = useState("");
   /** What it was turned to here. */
   const [turned, setTurned] = useState<boolean | null>(null);
@@ -100,8 +101,8 @@ function OpenApplication({ application }: { application: OrganizationApplication
       <div className="panel-sections">
         <Instructions application={application} />
         <AccessForm application={application} entryChoice={entryChoice} />
-        <ConnectionForm application={application} />
-        <ProductionSection application={application} />
+        <ConnectionForm application={application} onUnsaved={setUnsavedAddresses} />
+        <ProductionSection application={application} unsavedAddresses={unsavedAddresses} />
         {application.type === "Web" && canManage ? <SecretSection application={application} rotateSecret={rotateSecret} /> : null}
         {canManage && application.isActive ? (
           <section className="settings-panel panel-close" aria-labelledby="deactivate-title">

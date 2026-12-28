@@ -1,4 +1,4 @@
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { ApplicationType, OrganizationApplication } from "../../api/types";
 import { Field } from "../../components/Field";
@@ -27,10 +27,18 @@ const FIELDS: Record<keyof AddressTexts, AddressField> = {
 
 const CONNECTION: ApplicationPart<AddressTexts> = { read: addressTexts, request: connectionRequest };
 
-export function ConnectionForm({ application }: { application: OrganizationApplication }) {
+interface ConnectionFormProps {
+  application: OrganizationApplication;
+  /** Hears whether something written is not saved yet. */
+  onUnsaved: (unsaved: boolean) => void;
+}
+
+export function ConnectionForm({ application, onUnsaved }: ConnectionFormProps) {
   const { organization, canManage } = useOrganization();
   const { inTesting } = application;
   const form = useApplicationForm(application, CONNECTION);
+  const { unsaved } = form;
+  useEffect(() => onUnsaved(unsaved), [onUnsaved, unsaved]);
   const controls = useRef<Partial<Record<keyof AddressTexts, HTMLTextAreaElement | HTMLInputElement | null>>>({});
   const [problems, setProblems] = useState<AddressProblems>({});
   const stored = addressTexts(application);

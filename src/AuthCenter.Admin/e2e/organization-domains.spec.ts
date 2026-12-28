@@ -51,6 +51,8 @@ class DomainsApi {
   maxDomains = 20;
   /** The names whose record is on the internet. */
   readonly published = new Set<string>();
+  /** Those published with the domain repeated, and the name that they need. */
+  readonly repeated = new Map<string, string>();
   readonly purposes: string[] = [];
   readonly changes: { method: string; path: string; body: unknown; proof: string | undefined }[] = [];
   readonly reads: string[] = [];
@@ -100,6 +102,8 @@ class DomainsApi {
     const target = this.domains.find((item) => item.id === id);
     if (!target) return json(route, refusal("DOMAIN_NOT_FOUND"), 404);
     if (action === "check") {
+      const right = this.repeated.get(target.name);
+      if (right && !this.published.has(target.name)) return json(route, refusal("DOMAIN_RECORD_NAME_REPEATED", [right]), 409);
       if (!this.published.has(target.name)) return json(route, refusal("DOMAIN_RECORD_NOT_FOUND"), 409);
       Object.assign(target, { state: "Verified", verifiedAt: "2026-12-28T10:00:00Z", lostAt: null, failedChecks: 0, nextCheckAt: "2027-01-04T10:00:00Z", losesOn: null });
       return json(route, target);
@@ -115,6 +119,10 @@ class DomainsApi {
     if (!id) return json(route, { applications: [this.describe()], maxPeopleInTesting: 25, canCreate: true });
     if (id !== application.id) return json(route, refusal("APPLICATION_NOT_FOUND"), 404);
     if (request.method() === "GET") return json(route, this.describe());
+    if (action === "activate") {
+      application.isActive = true;
+      return json(route, this.describe());
+    }
     if (action === "promote") {
       if (request.headers()["x-authcenter-reauthentication"] !== "single-use-proof") return json(route, refusal("REAUTHENTICATION_REQUIRED"), 403);
       if (application.productionAt) return json(route, this.describe());
@@ -225,6 +233,7 @@ test("adds a domain from a pasted address and gives its record to copy", async (
   // What will be sent is seen before sending it.
   await name.fill("https://www.Acme.com/contacto?a=b");
   await expect(page.locator(".field-error")).toHaveCount(0);
+  await expect(page.locator(".panel-domain-preview")).toHaveText("Se añadirá acme.com, que incluye www.acme.com.");
   await expect(page.getByRole("status")).toHaveText("Se añadirá acme.com, que incluye www.acme.com.");
   await expectAccessible(page);
   await add.dblclick();
@@ -236,11 +245,15 @@ test("adds a domain from a pasted address and gives its record to copy", async (
   await expect(acme).toContainText("Sin comprobar");
   await expect(acme).toContainText("donde compraste o administras el dominio");
   await expect(acme).toContainText("TXT");
-  await expect(acme).toContainText("escribe sólo _authcenter.");
+  // Both names weigh the same, and which one is seen before saving it.
+  await expect(acme).toContainText("Mira los registros que ya tienes: si se llaman «@» o «www», sin tu dominio detrás, usa el corto; si lo llevan detrás, usa el completo.");
   await expect(acme.getByText("_authcenter.acme.com", { exact: true })).toBeVisible();
-  await acme.getByRole("button", { name: "Copiar Nombre" }).click();
+  await expect(acme.getByText("_authcenter", { exact: true })).toBeVisible();
+  await acme.getByRole("button", { name: "Copiar Nombre corto" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("_authcenter");
+  await acme.getByRole("button", { name: "Copiar Nombre completo" }).click();
   await expect(acme.getByRole("status")).toHaveText("Copiado");
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("_authcenter.acme.com");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("_authcenter.acme.com");
   await acme.getByRole("button", { name: "Copiar Valor" }).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("authcenter-domain-verification=example-of-acme.com");
   await expectAccessible(page);
@@ -262,12 +275,12 @@ test("the form of another domain can be left", async ({ page }) => {
   await page.getByRole("button", { name: "Cancelar" }).click();
   await expect(button).toBeFocused();
 
-  // For a subdomain, only what goes before the domain of the provider.
+  // For a subdomain, the short name depends on what is managed at the provider: each one is there.
   await button.click();
   await page.getByRole("textbox", { name: "Dominio" }).fill("tienda.otra.com.mx");
   await page.keyboard.press("Enter");
-  await expect(card(page, "tienda.otra.com.mx")).toContainText("Muchos proveedores añaden «otra.com.mx»");
-  await expect(card(page, "tienda.otra.com.mx")).toContainText("escribe sólo _authcenter.tienda.");
+  await expect(card(page, "tienda.otra.com.mx").locator(".panel-names dt")).toHaveText([/si ahí administras otra\.com\.mx /, /si ahí administras tienda\.otra\.com\.mx /, /^Nombre completo/]);
+  await expect(card(page, "tienda.otra.com.mx").locator(".panel-names code")).toHaveText(["_authcenter.tienda", "_authcenter", "_authcenter.tienda.otra.com.mx"]);
   await expect(page.getByRole("textbox")).toHaveCount(0);
   expect(api.domains).toHaveLength(2);
 });
@@ -305,10 +318,15 @@ test("checks a domain until its record is seen", async ({ page }) => {
   const api = await open(page, new DomainsApi([domain("acme.com")]));
   const acme = card(page, "acme.com");
   await checkButton(page, "acme.com").click();
-  await expect(acme.getByRole("alert")).toHaveText(NOT_FOUND);
+  await expect(acme.getByRole("alert")).toContainText(NOT_FOUND);
+  await expect(acme.getByRole("alert")).toContainText("Si ya pasaron unas horas, revisa que el nombre y el valor sean exactamente estos.");
   await expect(acme).toContainText("Sin comprobar");
   await expect(checkButton(page, "acme.com")).toBeFocused();
   await expectAccessible(page);
+  await acme.getByText("Cómo comprobarlo").click();
+  await acme.getByRole("button", { name: "Ver el nombre y el valor" }).click();
+  await expect(acme.getByText("Cómo comprobarlo")).toBeFocused();
+  await expect(acme.getByText("_authcenter.acme.com", { exact: true })).toBeVisible();
 
   // It may take seconds: it says so, and more clicks do nothing.
   api.published.add("acme.com");
@@ -318,7 +336,6 @@ test("checks a domain until its record is seen", async ({ page }) => {
   await comeBack(page);
   await page.getByRole("button", { name: /^Comprobar/ }).dblclick();
   await expect(acme.getByRole("status")).toHaveText("Buscando el registro en internet. Puede tardar unos segundos.");
-  await expect(acme.getByRole("alert")).toHaveCount(0);
   const checking = acme.getByRole("button", { name: "Comprobando… acme.com" });
   await expect(checking).toBeDisabled();
   await expect(checking).toBeFocused();
@@ -328,6 +345,7 @@ test("checks a domain until its record is seen", async ({ page }) => {
   await expect(acme.getByText("Comprobado", { exact: true })).toBeVisible();
   await expect(acme.getByRole("status")).toContainText("Deja puesto el registro");
   await expect(acme.getByRole("status")).toBeFocused();
+  await expect(acme.getByRole("alert")).toHaveCount(0);
   await expect(checkButton(page, "acme.com")).toHaveCount(0);
   await expect(acme).not.toContainText("_authcenter");
   expect(api.changes.filter(({ path }) => path.endsWith("/check"))).toHaveLength(2);
@@ -337,6 +355,46 @@ test("checks a domain until its record is seen", async ({ page }) => {
   await acme.getByRole("link", { name: "Ver las aplicaciones" }).click();
   await page.getByRole("link", { name: /Tienda web/ }).click();
   await expect(section(page, "Pasar a producción").getByRole("button", { name: "Pasar a producción" })).toBeVisible();
+});
+
+test("says how the name has to be when the provider repeated the domain", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: "http://127.0.0.1:5175" });
+  const api = await open(page, new DomainsApi([domain("tienda.acme.com.mx")]));
+  api.repeated.set("tienda.acme.com.mx", "_authcenter.tienda");
+  await checkButton(page, "tienda.acme.com.mx").click();
+  const tienda = card(page, "tienda.acme.com.mx");
+  await expect(tienda.getByRole("alert")).toContainText("Encontramos el registro, pero con el dominio repetido en el nombre: tu proveedor lo añade por su cuenta. Edítalo y quita del final el dominio.");
+  await expect(tienda.getByRole("alert")).not.toContainText("Todavía no vemos");
+  await tienda.getByRole("button", { name: "Copiar Nombre", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("_authcenter.tienda");
+  await expectAccessible(page);
+  api.published.add("tienda.acme.com.mx");
+  await checkButton(page, "tienda.acme.com.mx").click();
+  await expect(tienda.getByRole("status")).toContainText("quedó comprobado");
+});
+
+test("the preview is not announced at every key press", async ({ page }) => {
+  await open(page, new DomainsApi());
+  await expect(page.getByRole("textbox", { name: "Dominio" })).toBeVisible();
+  await page.evaluate(() => {
+    const said: string[] = [];
+    Object.assign(window, { said });
+    new MutationObserver(() => said.push(document.querySelector("form [role=status]")!.textContent)).observe(document.querySelector("form [role=status]")!, { childList: true, characterData: true, subtree: true });
+  });
+  await page.getByRole("textbox", { name: "Dominio" }).pressSequentially("https://www.acme.com/contacto", { delay: 20 });
+  await expect(page.locator(".panel-domain-preview")).toHaveText("Se añadirá acme.com, que incluye www.acme.com.");
+  await expect(page.getByRole("status")).toHaveText("Se añadirá acme.com, que incluye www.acme.com.");
+  expect(await page.evaluate(() => (window as unknown as { said: string[] }).said)).toHaveLength(1);
+});
+
+test("the keyboard goes through the page as it is seen", async ({ page }) => {
+  await open(page, new DomainsApi([verified("acme.com")]));
+  await expect(heading(page, "Dominios")).toBeVisible();
+  const boxes = await Promise.all((await page.getByRole("navigation", { name: "Empresa" }).getByRole("link").all()).map(async (link) => (await link.boundingBox())!));
+  for (const [index, box] of boxes.entries()) {
+    const before = boxes[index - 1];
+    if (before) expect(box.y > before.y + 5 || (Math.abs(box.y - before.y) <= 5 && box.x > before.x)).toBe(true);
+  }
 });
 
 test("does not take the focus of whoever went on with something else during a check", async ({ page }) => {
@@ -388,7 +446,7 @@ test("removes a domain, except the one that an application in production needs",
   await removeButton(page, "acme.com").click();
   await dialog.getByRole("button", { name: "Quitar" }).click();
   await expect(dialog).toBeHidden();
-  await expect(card(page, "acme.com").getByRole("alert")).toContainText("lo necesita al menos una aplicación en producción");
+  await expect(card(page, "acme.com").getByRole("alert")).toContainText("lo necesita al menos una aplicación en producción (también cuentan las desactivadas)");
   await expect(card(page, "acme.com")).not.toContainText("Tienda web");
   await expectAccessible(page);
 
@@ -408,7 +466,7 @@ test("removes a domain, except the one that an application in production needs",
 test("shows what another administrator did meanwhile", async ({ page }) => {
   const api = await open(page, new DomainsApi([domain("acme.com"), domain("otra.mx")]));
   await checkButton(page, "acme.com").click();
-  await expect(card(page, "acme.com").getByRole("alert")).toHaveText(NOT_FOUND);
+  await expect(card(page, "acme.com").getByRole("alert")).toContainText(NOT_FOUND);
   api.domains = [{ ...api.domains[0]!, state: "Verified", verifiedAt: "2026-12-28T10:00:00Z" }];
   await checkButton(page, "otra.mx").click();
   await expect(page.getByRole("alert")).toHaveText("Ese dominio ya no está en la lista: alguien lo quitó.");
@@ -427,7 +485,10 @@ test("warns of a domain that is being lost, and of a lost one", async ({ page })
   const acme = card(page, "acme.com");
   await expect(acme).toContainText("No encontramos el registro en la última revisión. Vuelve a ponerlo antes del 18 de enero de 2027 o dejará de estar comprobado.");
   const other = card(page, "otra.mx");
-  await expect(other).toContainText("Dejó de estar comprobado el 20 de diciembre de 2026. Tus aplicaciones siguen funcionando, pero no puedes añadirles direcciones.");
+  await expect(other).toContainText("Dejó de estar comprobado el 20 de diciembre de 2026. Tus aplicaciones siguen funcionando, pero no puedes añadirles direcciones de este dominio.");
+  // Neither says that all is well.
+  await expect(acme.locator(".status-badge")).toHaveText("Por revisar");
+  await expect(other.locator(".status-badge")).toHaveText("Ya no está comprobado");
   await expect(checkButton(page, "bien.mx")).toHaveCount(0);
   await expect(removeButton(page, "bien.mx")).toBeVisible();
   for (const [place, name] of [[acme, "acme.com"], [other, "otra.mx"]] as const) {
@@ -443,6 +504,8 @@ test("warns of a domain that is being lost, and of a lost one", async ({ page })
     await expect(checkButton(page, name)).toHaveCount(0);
     await expect(place).not.toContainText(/última revisión|Dejó de estar/);
   }
+  await expect(acme.getByRole("status")).toContainText("acme.com sigue comprobado.");
+  await expect(other.getByRole("status")).toContainText("otra.mx vuelve a estar comprobado. Tus aplicaciones no dejaron de funcionar");
 });
 
 test("twenty domains fit, and there is no room for another one", async ({ page }) => {
@@ -455,6 +518,9 @@ test("twenty domains fit, and there is no room for another one", async ({ page }
   await page.getByRole("button", { name: "Añadir dominio" }).click();
   await expect(card(page, "sucursal-100.mx").getByRole("heading", { level: 2 })).toBeInViewport();
   await expect(page.getByText("_authcenter.sucursal-100.mx", { exact: true })).toBeVisible();
+  await expect(page.locator("details[open]")).toHaveCount(1);
+  // The one that comes next stands out among so many.
+  await expect(page.locator(".panel-beside .button:not(.button--secondary)")).toHaveText("Comprobar sucursal-100.mx");
   const full = page.getByText("La empresa ya tiene el máximo de dominios (20). Para añadir otro, quita antes uno que no uses.");
   await expect(full).toBeVisible();
   await expect(page.getByRole("button", { name: "Añadir dominio" })).toHaveCount(0);
@@ -540,7 +606,7 @@ test("a name of 240 characters fits everywhere", async ({ page }) => {
   expect(long).toHaveLength(240);
   const api = await open(page, new DomainsApi([], shop({ redirectUris: [`https://${long}/signin-authcenter`], postLogoutRedirectUris: [] })));
   await page.getByRole("textbox", { name: "Dominio" }).fill(`https://${long}/`);
-  await expect(page.getByRole("status")).toContainText(long);
+  await expect(page.locator(".panel-domain-preview")).toContainText(long);
   await expectAccessible(page);
   await page.getByRole("button", { name: "Añadir dominio" }).click();
   await expect(card(page, long).getByText(`_authcenter.${long}`, { exact: true })).toBeVisible();
@@ -600,7 +666,7 @@ test("says what an application is missing, and takes it to production without a 
   expect(api.changes.at(-1)).toMatchObject({ method: "POST", path: `/api/organizations/${acmeId}/applications/${shopId}/promote`, body: { connectionVersion: 10 }, proof: "single-use-proof" });
 
   // Nothing on the page speaks of trying it any more.
-  await expect(page.locator("main")).not.toContainText(/en pruebas|25 personas|dotnet run|añade también las de localhost|mientras trabajas/);
+  await expect(page.locator("main")).not.toContainText(/en pruebas|25 personas|dotnet run|user-secrets|[Ee]n tu equipo, con|añade también las de localhost|mientras trabajas/);
   await expect(section(page, "Direcciones")).toContainText("En producción sólo valen las que empiezan por https:// y están en un dominio comprobado");
   await expectAccessible(page);
   await page.goto(`/empresas/${acmeId}`);
@@ -635,15 +701,55 @@ test("does not promote what changed while the question was open", async ({ page 
   await expect(production.getByRole("listitem")).toHaveCount(2);
   await expect(ask).toHaveCount(0);
 
-  // It was turned off meanwhile.
+  // The refusal goes with its cause.
   Object.assign(api.domains[0]!, { state: "Verified", lostAt: null });
-  await page.reload();
+  await page.clock.fastForward(60_000);
+  await comeBack(page);
+  await expect(ask).toBeVisible();
+  await expect(production.getByRole("alert")).toHaveCount(0);
+
+  // It was turned off meanwhile.
   await ask.click();
   api.application.isActive = false;
   await confirmIdentity(page, "Pasar Tienda web a producción", "Pasar a producción");
   await expect(production.getByRole("alert")).toContainText("la aplicación está desactivada");
   await expect(production).toContainText("Reactívala antes de pasarla a producción.");
   await expect(ask).toHaveCount(0);
+  await page.getByRole("button", { name: "Reactivar" }).click();
+  await expect(ask).toBeVisible();
+  await expect(production.getByRole("alert")).toHaveCount(0);
+});
+
+test("does not go to production with addresses that are not saved", async ({ page }) => {
+  await open(page, new DomainsApi([verified("acme.com")]), shopPath);
+  const ask = section(page, "Pasar a producción").getByRole("button", { name: "Pasar a producción" });
+  await expect(ask).toBeEnabled();
+  const returns = page.getByLabel("Direcciones de regreso");
+  // A blank line is not a change.
+  await returns.fill("https://tienda.acme.com/signin-authcenter\n");
+  await expect(ask).toBeEnabled();
+  await returns.fill("https://tienda.acme.com/otra");
+  await expect(ask).toBeDisabled();
+  await expect(ask).toHaveAccessibleDescription("Guarda antes las direcciones.");
+  await expect(section(page, "Pasar a producción")).toContainText("Guarda antes las direcciones.");
+  await expectAccessible(page);
+  await page.getByRole("button", { name: "Guardar direcciones" }).click();
+  await expect(ask).toBeEnabled();
+  await expect(section(page, "Pasar a producción")).not.toContainText("Guarda antes");
+});
+
+test("whoever cancels after a lost answer sees how the application is", async ({ page }) => {
+  const api = await open(page, new DomainsApi([verified("acme.com")]), shopPath);
+  await page.route((url) => url.pathname.endsWith("/promote"), async (route) => {
+    api.application.productionAt = "2026-12-28T10:00:00Z";
+    return route.abort("connectionreset");
+  });
+  await section(page, "Pasar a producción").getByRole("button", { name: "Pasar a producción" }).click();
+  await confirmIdentity(page, "Pasar Tienda web a producción", "Pasar a producción");
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("No pudimos conectar");
+  await page.getByRole("dialog").getByRole("button", { name: "Cancelar" }).click();
+  await expect(page.getByText("Tienda web ya está en producción.")).toBeFocused();
+  await expect(page.locator(".page-description")).toHaveText("Web con servidor · En producción");
 });
 
 test("a promotion whose answer was lost is asked for again without harm", async ({ page }) => {
@@ -699,7 +805,7 @@ test("says which domain an application in production lost", async ({ page }) => 
   api.published.add("acme.com");
   await page.getByRole("link", { name: "Ir a Dominios" }).click();
   await checkButton(page, "acme.com").click();
-  await expect(card(page, "acme.com").getByRole("status")).toContainText("quedó comprobado");
+  await expect(card(page, "acme.com").getByRole("status")).toContainText("vuelve a estar comprobado");
   await page.goBack();
   await expect(heading(page, "Tienda web")).toBeVisible();
   await expect(notice).toHaveCount(0);

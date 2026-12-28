@@ -1,6 +1,6 @@
 import { ApiError } from "../../api/client";
 import type { ApplicationAddressProblem, OrganizationDomain } from "../../api/types";
-import { deadline, describeDomainError, domainPreview, domainsToRecover, nameAtProvider, readDomain } from "./domains";
+import { deadline, describeDomainError, domainPreview, domainsToRecover, providerNames, provenText, readDomain, rightRecordName } from "./domains";
 
 function domain(name: string, changes: Partial<OrganizationDomain> = {}): OrganizationDomain {
   return {
@@ -26,7 +26,7 @@ describe("the domain of what is written", () => {
   });
 
   it("keeps the www that is the domain itself", () => {
-    expect(nameOf("www.com")).toBe("www.com");
+    for (const name of ["www.com", "www.co.uk", "www.com.mx"]) expect(nameOf(name)).toBe(name);
     expect(nameOf("wwwacme.com")).toBe("wwwacme.com");
   });
 
@@ -51,12 +51,42 @@ describe("the domain of what is written", () => {
 });
 
 describe("the name of the record", () => {
-  it("goes without the domain where the provider adds it", () => {
-    const names: [string, string, string][] = [
-      ["acme.com", "_authcenter", "acme.com"], ["tienda.acme.com", "_authcenter.tienda", "acme.com"], ["a.b.acme.com", "_authcenter.a.b", "acme.com"],
-      ["acme.com.mx", "_authcenter", "acme.com.mx"], ["tienda.acme.com.mx", "_authcenter.tienda", "acme.com.mx"], ["com.mx", "_authcenter", "com.mx"]
-    ];
-    for (const [name, short, added] of names) expect(nameAtProvider(domain(name)), name).toEqual({ short, added });
+  const names = (name: string) => providerNames(domain(name)).map(({ managed, short }) => `${managed}: ${short}`);
+
+  it("goes without the domain that the provider adds, whichever may be managed there", () => {
+    expect(names("acme.com")).toEqual(["acme.com: _authcenter"]);
+    expect(names("tienda.acme.com")).toEqual(["acme.com: _authcenter.tienda", "tienda.acme.com: _authcenter"]);
+    expect(names("a.b.acme.com")).toEqual(["acme.com: _authcenter.a.b", "b.acme.com: _authcenter.a", "a.b.acme.com: _authcenter"]);
+  });
+
+  it("does not offer what no company manages", () => {
+    for (const name of ["acme.com.mx", "acme.art.br", "acme.me.uk", "acme.ltd.uk", "acme.web.ve", "acme.com.es", "acme.co.cr", "acme.com.ar", "acme.gub.uy", "acme.com.do"]) expect(names(name)).toEqual([`${name}: _authcenter`]);
+    expect(names("tienda.acme.com.mx")).toEqual(["acme.com.mx: _authcenter.tienda", "tienda.acme.com.mx: _authcenter"]);
+    // An ending of another country is a domain like any other.
+    expect(names("tienda.web.mx")).toEqual(["web.mx: _authcenter.tienda", "tienda.web.mx: _authcenter"]);
+  });
+
+  it("is right for whoever manages it, also with an ending that is not known", () => {
+    expect(names("acme.k12.tr")).toEqual(["k12.tr: _authcenter.acme", "acme.k12.tr: _authcenter"]);
+    for (const name of ["acme.k12.tr", "a.b.c.acme.com.mx"])
+      for (const { managed, short } of providerNames(domain(name))) expect(`${short}.${managed}`).toBe(`_authcenter.${name}`);
+  });
+});
+
+describe("what is said of a domain that was found", () => {
+  it("depends on what it was", () => {
+    expect(provenText("acme.com", "Pending")).toBe("acme.com quedó comprobado. Ya puedes pasar a producción las aplicaciones que lo usan.");
+    expect(provenText("acme.com", "Lost")).toBe("acme.com vuelve a estar comprobado. Tus aplicaciones no dejaron de funcionar, y ya puedes añadirles direcciones de este dominio.");
+    expect(provenText("acme.com", "Verified")).toBe("Encontramos el registro: acme.com sigue comprobado.");
+  });
+});
+
+describe("the name that has to be typed at the provider", () => {
+  it("is the one that the server gives, and only of a repeated one", () => {
+    expect(rightRecordName(new ApiError(409, "DOMAIN_RECORD_NAME_REPEATED", "", ["_authcenter.tienda"]))).toBe("_authcenter.tienda");
+    expect(rightRecordName(new ApiError(409, "DOMAIN_RECORD_NAME_REPEATED", ""))).toBeNull();
+    expect(rightRecordName(new ApiError(409, "DOMAIN_RECORD_NOT_FOUND", "", ["x"]))).toBeNull();
+    expect(rightRecordName(new TypeError("Failed to fetch"))).toBeNull();
   });
 });
 
@@ -85,6 +115,12 @@ describe("the domains that an application in production misses", () => {
     expect(domainsToRecover(missing("https://tienda.acme.com/a", "https://tienda.acme.com/b", "https://www.acme.com", "https://Acme.com:8443/x"), domains)).toEqual(["tienda.acme.com", "acme.com"]);
   });
 
+  it("are never one that was not proven, though it is closer", () => {
+    const domains = [domain("acme.com", { state: "Lost" }), domain("tienda.acme.com")];
+    expect(domainsToRecover(missing("https://tienda.acme.com/a"), domains)).toEqual(["acme.com"]);
+    expect(domainsToRecover(missing("https://tienda.acme.com/a"), [domain("acme.com")])).toEqual(["tienda.acme.com"]);
+  });
+
   it("are told by the host of the address when the domain is not known", () => {
     expect(domainsToRecover(missing("https://tienda.acme.com/a"), [])).toEqual(["tienda.acme.com"]);
     expect(domainsToRecover(missing("https://falsoacme.com/a"), [domain("acme.com", { state: "Lost" })])).toEqual(["falsoacme.com"]);
@@ -92,10 +128,11 @@ describe("the domains that an application in production misses", () => {
 });
 
 it("explains the refusals of a domain in its own words", () => {
-  for (const code of ["DOMAIN_NOT_FOUND", "DOMAIN_ALREADY_ADDED", "DOMAIN_LIMIT_REACHED", "DOMAIN_IN_USE", "DOMAIN_RECORD_NOT_FOUND", "DOMAIN_LOOKUP_FAILED", "DOMAIN_UNAVAILABLE", "VALIDATION_FAILED", "CONCURRENCY_CONFLICT"]) {
+  for (const code of ["DOMAIN_NOT_FOUND", "DOMAIN_ALREADY_ADDED", "DOMAIN_LIMIT_REACHED", "DOMAIN_IN_USE", "DOMAIN_RECORD_NOT_FOUND", "DOMAIN_RECORD_NAME_REPEATED", "DOMAIN_LOOKUP_FAILED", "DOMAIN_UNAVAILABLE", "VALIDATION_FAILED", "CONCURRENCY_CONFLICT"]) {
     const text = describeDomainError(new ApiError(409, code, "An English message about Tienda.", [], "trace-9"));
     expect(text).toMatch(/domini|registro/);
     expect(text).not.toMatch(/English|Tienda|trace-9|No pudimos completar/);
   }
+  expect(describeDomainError(new ApiError(409, "DOMAIN_IN_USE", ""))).toContain("también cuentan las desactivadas");
   expect(describeDomainError(new TypeError("Failed to fetch"))).toContain("conexión");
 });

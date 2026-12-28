@@ -26,8 +26,12 @@ export function Instructions({ application }: { application: OrganizationApplica
           <Step title="Instala el paquete">Es para ASP.NET Core. Sigue los dos primeros pasos de <Developers part="dotnet" />.</Step>
           <Step title="Configúralo"><Code label="appsettings.json" text={dotnetSettings(application, authority)} {...copyable} /></Step>
           <Step title="Guarda el secreto aparte">
-            <p>Nunca en el código. En tu equipo, con estos comandos y tu secreto en lugar de <code>&lt;tu-secreto&gt;</code>; en producción, en el almacén de secretos de tu servidor.</p>
-            <Code label="Comandos del secreto" text={'dotnet user-secrets init\ndotnet user-secrets set "AuthCenter:ClientSecret" "<tu-secreto>"'} {...copyable} />
+            {application.inTesting ? (
+              <>
+                <p>Nunca en el código. En tu equipo, con estos comandos y tu secreto en lugar de <code>&lt;tu-secreto&gt;</code>; en producción, en el almacén de secretos de tu servidor.</p>
+                <Code label="Comandos del secreto" text={'dotnet user-secrets init\ndotnet user-secrets set "AuthCenter:ClientSecret" "<tu-secreto>"'} {...copyable} />
+              </>
+            ) : <p>Nunca en el código, sino en el almacén de secretos de tu servidor, con el nombre <code>AuthCenter:ClientSecret</code>, o <code>AuthCenter__ClientSecret</code> si es una variable de entorno.</p>}
           </Step>
           <Step title="Conéctalo">
             <Code label="Program.cs" text={DOTNET_PROGRAM} {...copyable} />

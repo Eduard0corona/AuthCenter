@@ -1,15 +1,16 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../../api/client";
-import type { OrganizationDomain } from "../../api/types";
+import type { OrganizationDomain, OrganizationDomainState } from "../../api/types";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Field } from "../../components/Field";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
+import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 import { type Copied, Value } from "../Copyable";
 import { LoadError } from "../LoadError";
 import { useMembershipLoss, useOrganization } from "../useOrganization";
-import { deadline, describeDomainError, domainPreview, longDate, nameAtProvider, readDomain } from "./domains";
+import { deadline, describeDomainError, domainPreview, longDate, providerNames, provenText, readDomain, rightRecordName } from "./domains";
 import { type DomainChanges, useDomainChanges, useDomainList } from "./useDomains";
 
 /** The address of the public pages. */
@@ -93,6 +94,8 @@ function DomainForm({ changes, onAdded, onCancel }: DomainFormProps) {
   const [failure, setFailure] = useState("");
   const [sending, setSending] = useState(false);
   const opened = Boolean(onCancel);
+  const preview = domainPreview(typed);
+  const settled = useDebouncedValue(preview, 1000);
   useEffect(() => { if (opened) input.current?.focus(); }, [opened]);
 
   function explain(text: string): void {
@@ -124,7 +127,9 @@ function DomainForm({ changes, onAdded, onCancel }: DomainFormProps) {
         <Field label="Dominio" error={problem || undefined} help={problem ? undefined : "Uno tuyo, como acme.com: sirve para todos sus subdominios. No vale el que te presta una plataforma, como azurewebsites.net."}>
           <input ref={input} value={typed} inputMode="url" autoCapitalize="none" autoComplete="off" spellCheck={false} readOnly={sending} aria-invalid={Boolean(problem)} onChange={(event) => { setTyped(event.target.value); setProblem(""); }} />
         </Field>
-        <p className="panel-domain-preview" role="status">{domainPreview(typed)}</p>
+        {preview ? <p className="panel-domain-preview" aria-hidden="true">{preview}</p> : null}
+        {/* Not at every key press. */}
+        <p className="sr-only" role="status">{settled}</p>
       </div>
       {failure ? <p className="alert alert--error panel-notice" role="alert">{failure}</p> : null}
       <div className="form-footer">
@@ -154,11 +159,13 @@ function DomainCard({ domain, changes, alone, arrival, onRemoving, onRemoved }: 
   const [startsOpen] = useState(alone);
   const [checking, setChecking] = useState(false);
   const [removing, setRemoving] = useState<"asked" | "sent" | null>(null);
-  const [outcome, setOutcome] = useState<"found" | { checking: boolean; error: unknown } | null>(null);
+  const [outcome, setOutcome] = useState<{ foundFrom: OrganizationDomainState } | { checking: boolean; error: unknown; at: number } | null>(null);
   const missing = isMissing(domain);
-  const found = outcome === "found" && !missing;
+  const found = outcome && "foundFrom" in outcome && !missing ? outcome.foundFrom : null;
   // What a check said goes with what it was about: somebody else may have proven the domain since.
-  const failed = outcome && outcome !== "found" && (missing || !outcome.checking) ? outcome.error : null;
+  const failed = outcome && "error" in outcome && (missing || !outcome.checking) ? outcome : null;
+  // Among several that wait for their record, those that need somebody now.
+  const prominent = alone || arrival !== null || domain.state !== "Pending";
   const whom = <span className="sr-only"> {domain.name}</span>;
 
   useEffect(() => {
@@ -169,14 +176,20 @@ function DomainCard({ domain, changes, alone, arrival, onRemoving, onRemoved }: 
   // The button is gone. Whoever went on with something else keeps their place.
   useEffect(() => { if (found && document.activeElement === document.body) success.current?.focus(); }, [found]);
 
+  function showSteps(): void {
+    if (!steps.current) return;
+    steps.current.open = true;
+    steps.current.querySelector("summary")?.focus();
+  }
+
   async function check(): Promise<void> {
     if (checking) return;
+    // What the last one said stays meanwhile: without it, the page would move under a second click.
     setChecking(true);
-    setOutcome(null);
     try {
-      if (await changes.check(domain)) setOutcome("found");
+      setOutcome(await changes.check(domain) ? { foundFrom: domain.state } : null);
     } catch (error) {
-      setOutcome({ checking: true, error });
+      setOutcome({ checking: true, error, at: Date.now() });
     } finally {
       setChecking(false);
     }
@@ -189,7 +202,7 @@ function DomainCard({ domain, changes, alone, arrival, onRemoving, onRemoved }: 
     try {
       if (await changes.remove(domain)) onRemoved();
     } catch (error) {
-      setOutcome({ checking: false, error });
+      setOutcome({ checking: false, error, at: Date.now() });
     } finally {
       setRemoving(null);
     }
@@ -205,15 +218,15 @@ function DomainCard({ domain, changes, alone, arrival, onRemoving, onRemoved }: 
       {missing ? <Steps domain={domain} canCheck={canManage} startsOpen={startsOpen} details={steps} /> : null}
       {canManage && missing ? (
         // What it says goes beside it or below: it does not move under a second click. Not disabled, which would lose the focus during the seconds that it takes.
-        <div className="form-footer panel-domain__check">
+        <div className="form-footer panel-beside">
           {checking ? <p className="panel-text" role="status">Buscando el registro en internet. Puede tardar unos segundos.</p> : null}
-          <button className="button" type="button" aria-disabled={checking} onClick={() => void check()}>{checking ? "Comprobando…" : "Comprobar"}{whom}</button>
+          <button className={`button ${prominent ? "" : "button--secondary"}`} type="button" aria-disabled={checking} onClick={() => void check()}>{checking ? "Comprobando…" : "Comprobar"}{whom}</button>
         </div>
       ) : null}
-      {failed ? <p className="alert alert--error panel-notice" role="alert">{describeDomainError(failed)}<Contact error={failed} domain={domain} /></p> : null}
+      {failed ? <Failure key={failed.at} error={failed.error} domain={domain} onShowSteps={showSteps} /> : null}
       {found ? (
         <p className="alert alert--success panel-notice panel-focus" role="status" ref={success} tabIndex={-1}>
-          {domain.name} quedó comprobado. Ya puedes pasar a producción las aplicaciones que lo usan: <Link to={`/${organization.id}`}>Ver las aplicaciones</Link>. Deja puesto el registro: AuthCenter lo busca cada semana.
+          {provenText(domain.name, found)} Deja puesto el registro: AuthCenter lo busca cada semana.{found === "Pending" ? <> <Link to={`/${organization.id}`}>Ver las aplicaciones</Link></> : null}
         </p>
       ) : arrival?.already && !outcome && !checking ? <p className="panel-text" role="status">Ya estaba en la lista.</p> : null}
       <ConfirmDialog
@@ -227,12 +240,12 @@ function DomainCard({ domain, changes, alone, arrival, onRemoving, onRemoved }: 
 function StateBadge({ domain }: { domain: OrganizationDomain }) {
   if (domain.state === "Pending") return <span className="status-badge status-badge--inactive">Sin comprobar</span>;
   if (domain.state === "Lost") return <span className="status-badge status-badge--warning">Ya no está comprobado</span>;
-  return <span className={`status-badge status-badge--${isMissing(domain) ? "warning" : "active"}`}>Comprobado</span>;
+  return isMissing(domain) ? <span className="status-badge status-badge--warning">Por revisar</span> : <span className="status-badge status-badge--active">Comprobado</span>;
 }
 
 function Situation({ domain }: { domain: OrganizationDomain }) {
   if (domain.state === "Lost")
-    return <p className="alert alert--warning panel-notice">Dejó de estar comprobado el {longDate(domain.lostAt!)}. Tus aplicaciones siguen funcionando, pero no puedes añadirles direcciones.</p>;
+    return <p className="alert alert--warning panel-notice">Dejó de estar comprobado el {longDate(domain.lostAt!)}. Tus aplicaciones siguen funcionando, pero no puedes añadirles direcciones de este dominio.</p>;
   if (domain.state === "Pending" || !isMissing(domain)) return null;
   const until = deadline(domain);
   return <p className="alert alert--warning panel-notice">No encontramos el registro en la última revisión.{until ? ` Vuelve a ponerlo ${until} o dejará de estar comprobado.` : ""}</p>;
@@ -248,7 +261,8 @@ interface StepsProps {
 /** For whoever has never touched a DNS, at any provider. */
 function Steps({ domain, canCheck, startsOpen, details }: StepsProps) {
   const [copied, setCopied] = useState<Copied>(null);
-  const { short, added } = nameAtProvider(domain);
+  const names = providerNames(domain);
+  const copyable = { copied, onCopied: setCopied };
   return (
     <details className="panel-guide" open={startsOpen} ref={details}>
       <summary>{domain.state === "Pending" ? "Cómo comprobarlo" : "Cómo volver a poner el registro"}</summary>
@@ -257,12 +271,15 @@ function Steps({ domain, canCheck, startsOpen, details }: StepsProps) {
         <li><h3>Abre la configuración del dominio</h3><p>Entra donde compraste o administras el dominio y busca «DNS», «Zona DNS» o «Registros».</p></li>
         <li>
           <h3>Crea un registro con estos datos</h3>
-          <dl className="panel-values">
-            <div><dt>Tipo <small className="panel-technical">Type</small></dt><dd><code>TXT</code></dd></div>
-            <Value label="Nombre" technicalName="Name, Host" text={domain.recordName} copied={copied} onCopied={setCopied} />
-            <Value label="Valor" technicalName="Value, Content" text={domain.recordValue} copied={copied} onCopied={setCopied} />
-          </dl>
-          <p className="alert alert--info panel-notice">Muchos proveedores añaden «{added}» al final del nombre por su cuenta. Si el tuyo lo hace, escribe sólo <code>{short}</code>. Lo sabrás si al guardarlo ves el dominio dos veces.</p>
+          <dl className="panel-values"><div><dt>Tipo <small className="panel-technical">Type</small></dt><dd><code>TXT</code></dd></div></dl>
+          <div className="panel-names">
+            <p><strong>El nombre se escribe de una de estas formas, según tu proveedor.</strong> Mira los registros que ya tienes: si se llaman «@» o «www», sin tu dominio detrás, usa el corto; si lo llevan detrás, usa el completo. Si dudas, usa el completo: al comprobarlo te diremos si hay que acortarlo.</p>
+            <dl className="panel-values">
+              {names.map(({ managed, short }) => <Value key={managed} label={names.length > 1 ? `Nombre corto, si ahí administras ${managed}` : "Nombre corto"} technicalName="Name, Host" text={short} {...copyable} />)}
+              <Value label="Nombre completo" technicalName="Name, Host" text={domain.recordName} {...copyable} />
+            </dl>
+          </div>
+          <dl className="panel-values"><Value label="Valor" technicalName="Value, Content" text={domain.recordValue} {...copyable} /></dl>
           <p>Si te piden algo más, como el TTL, deja lo que viene puesto.</p>
         </li>
         <li>
@@ -274,8 +291,28 @@ function Steps({ domain, canCheck, startsOpen, details }: StepsProps) {
   );
 }
 
-/** The server does not say why it is unavailable, so there is nothing else that they can do. */
-function Contact({ error, domain }: { error: unknown; domain: OrganizationDomain }) {
-  if (!(error instanceof ApiError) || error.code !== "DOMAIN_UNAVAILABLE") return null;
-  return <> <a href={`mailto:${CONTACT}?subject=${encodeURIComponent(`Comprobar el dominio ${domain.name}`)}`}>{CONTACT}</a></>;
+/** What went wrong with it, and what can be done about it. */
+function Failure({ error, domain, onShowSteps }: { error: unknown; domain: OrganizationDomain; onShowSteps: () => void }) {
+  const [copied, setCopied] = useState<Copied>(null);
+  const code = error instanceof ApiError ? error.code : null;
+  const right = rightRecordName(error);
+  return (
+    <div className="alert alert--error panel-notice panel-failure">
+      <div role="alert">
+        <p>
+          {describeDomainError(error)}
+          {code === "DOMAIN_UNAVAILABLE" ? <> <a href={`mailto:${CONTACT}?subject=${encodeURIComponent(`Comprobar el dominio ${domain.name}`)}`}>{CONTACT}</a></> : null}
+        </p>
+        {code === "DOMAIN_RECORD_NOT_FOUND" ? <p>Si ya pasaron unas horas, revisa que el nombre y el valor sean exactamente estos.</p> : null}
+        {right ? <p>El nombre tiene que quedar así:</p> : null}
+      </div>
+      {code === "DOMAIN_RECORD_NOT_FOUND" ? <button className="button button--small button--secondary" type="button" onClick={onShowSteps}>Ver el nombre y el valor</button> : null}
+      {right ? (
+        <>
+          <dl className="panel-values"><Value label="Nombre" technicalName="Name, Host" text={right} copied={copied} onCopied={setCopied} /></dl>
+          <p>Si ya lo cambiaste, espera: el cambio puede tardar unas horas en verse.</p>
+        </>
+      ) : null}
+    </div>
+  );
 }
