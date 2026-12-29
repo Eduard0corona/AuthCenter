@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
+using AuthCenter.Api.Telemetry;
 using Azure.Core.Pipeline;
 using Azure.Monitor.OpenTelemetry.Exporter;
 using Microsoft.AspNetCore.Hosting;
@@ -73,7 +74,7 @@ public sealed class LogExportTests
             logger.LogWarning("Rejected {RefreshToken}, {Subject} and {RequestBody}", "opaque-refresh", "1098765", "whole-body");
             logger.LogWarning("Header {Header}", "Authorization: Basic QmFzaWM6cHc=");
             logger.LogWarning("Answer {Answer}", """{"client_secret":"s3cr3t-json","error":"invalid_client"}""");
-            logger.LogWarning("Key {Pem}", "-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----");
+            logger.LogWarning("Key {Detail}", "-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----");
 #pragma warning disable CA2254 // The mistake this must survive: the value is part of the template.
             logger.LogWarning($"Interpolated {jwt} of ana@example.com");
 #pragma warning restore CA2254
@@ -100,6 +101,22 @@ public sealed class LogExportTests
         Assert.Contains("https://app.example.com/magic-link", exported);
         Assert.Contains("invalid_client", exported);
     }
+
+    // One case for each rule, written so that no other rule changes it.
+    [Theory]
+    [InlineData("Bad key -----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY----- here", "Bad key [key] here")]
+    [InlineData("Bad key -----BEGIN PRIVATE KEY-----\nQUJD", "Bad key [key]")]
+    [InlineData("Got eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhIn0.c2ln here", "Got [token] here")]
+    [InlineData("Sent Bearer abc.def/123= here", "Sent Bearer [redacted] here")]
+    [InlineData("GET https://app.example.com/people?name=ana failed", "GET https://app.example.com/people?[redacted] failed")]
+    [InlineData("GET /callback?code=abc&page=2 failed", "GET /callback?code=[redacted]&page=2 failed")]
+    [InlineData("User Id=app;Password=\"two words\";Encrypt=true", "User Id=app;Password=[redacted];Encrypt=true")]
+    [InlineData("{\"client_secret\":\"abc\",\"error\":\"x\"}", "{\"client_secret\":[redacted],\"error\":\"x\"}")]
+    [InlineData("The duplicate key value is (Ana, 5).", "The duplicate key value is ([redacted]).")]
+    [InlineData("Truncated value: 'Ana P'.", "Truncated value: '[redacted]'.")]
+    [InlineData("Mailbox <ana.p+x@mail.example.com> full", "Mailbox <[email]> full")]
+    public void EachRedactionRule_RemovesOnlyTheValue(string text, string expected) =>
+        Assert.Equal(expected, LogRedaction.Clean(text));
 
     [Fact]
     public void UsefulValues_AreExportedAsTheyAre()
