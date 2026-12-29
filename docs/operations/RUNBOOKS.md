@@ -5,9 +5,10 @@ copies tokens, cadenas de conexión, claves ni cuerpos de autenticación al tick
 
 ## Registro de la aplicación
 
-Los avisos y errores (`Warning` o más) llegan a Azure Monitor en unos minutos y se guardan 30 días. Muchos
-fallos sólo se ven ahí: correos que no se pudieron encolar, el outbox, los event hooks, el mantenimiento de
-gobierno o un DNS que no contesta. En el portal: Application Insights de AuthCenter → *Logs*.
+Los avisos y errores (`Warning` o más) llegan a Azure Monitor en unos minutos y se guardan 30 días o más,
+según la retención del área de trabajo. Muchos fallos sólo se ven ahí: correos que no se pudieron encolar, el
+outbox, los event hooks, el mantenimiento de gobierno o un DNS que no contesta. En el portal: Application
+Insights de AuthCenter → *Logs* («Registros»). El App Service tiene otra pantalla igual: si dice que no encuentra `traces`, estás en ésa.
 
 ```kusto
 traces
