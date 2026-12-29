@@ -104,9 +104,9 @@ function finish(text, type, nextPath = null, nextLabel = "Continuar e iniciar se
 
 // Whoever changed the password because the page of an invitation asked for it goes back there.
 function pendingInvitationPath() {
-  const token = readPendingSignIn()?.invitation;
-  if (!token) return null;
-  keepInvitation(token);
+  const invitation = readPendingSignIn()?.invitation;
+  if (invitation?.email?.toLowerCase() !== emailAddress.toLowerCase()) return null;
+  keepInvitation(invitation.token);
   return INVITATION_PATH;
 }
 
@@ -114,7 +114,8 @@ function pendingInvitationPath() {
 // there (the hosted login saved it), within the minutes that request lasts.
 function pendingSignInPath() {
   const pending = readPendingSignIn();
-  if (!pending) return null;
+  // Nobody confirms an address on the way to an invitation: its link already did.
+  if (!pending || pending.invitation) return null;
   if (pending.interactionId)
     return `/login?${pending.saml ? "saml_interaction" : "interaction_id"}=${encodeURIComponent(pending.interactionId)}`;
   if (!pending.returnUrl) return null;

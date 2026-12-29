@@ -5,7 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { chromium, expect, test } from "@playwright/test";
 import {
-  addVirtualAuthenticator, adminToken, baseURL, call, createApplication, createExternalApplication, createPerson, enrollSecondFactor, expectAccessible, expectInOrder,
+  addVirtualAuthenticator, adminToken, baseURL, call, createApplication, createExternalApplication, createPerson, enrollSecondFactor, expectAccessible, expectInOrder, expectPortal,
   invite, linkIn, logoutUrl, LONG_NAME, LONG_ORGANIZATION, newEmail, newPassword, openPanel, promote, registerUser, required, signInInSecondTab, signInWithPassword,
   signOut, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
@@ -162,6 +162,35 @@ test("whoever signs out leaves nothing of the invitation to the next person", as
   await page.waitForURL(url => url.pathname !== "/logout");
   await page.goto("/invitacion");
   await expect(heading(page)).toHaveText("Enlace incompleto");
+
+  // Nor whoever closes every session, or deletes the account.
+  const confirm = async () => {
+    await page.locator("#reauth-password").fill(person.password);
+    await button(page, "Confirmar").click();
+  };
+  for (const leave of [
+    async () => {
+      await page.goto("/portal#sessions");
+      await page.locator("#revoke-all-sessions").click();
+      await confirm();
+    },
+    async () => {
+      await page.goto("/portal#account");
+      await page.locator("#delete-password").fill(person.password);
+      await page.locator("#delete-confirm").check();
+      await page.locator("#delete-form").getByRole("button").last().click();
+    }
+  ]) {
+    await page.goto(link);
+    await signIn(page, person.password);
+    await expect(accept(page)).toBeVisible();
+    await save(60_000);
+    await leave();
+    await page.waitForURL(url => url.pathname === "/login");
+    expect(await saved()).toBeNull();
+    await page.goto("/invitacion");
+    await expect(heading(page)).toHaveText("Enlace incompleto");
+  }
 
   // Nor what nobody came back for.
   await save(-1);
@@ -374,7 +403,19 @@ test("whoever is signed in with another account changes it here", async ({ page,
   await button(page, "Cambiar de cuenta").click();
   await expectInvited(page);
   await expectAccessible(page);
+  // Whoever clicks twice, on what moves under the second click, does nothing else.
+  const release = await hold(page, "describe");
+  const passkeys = [];
+  page.on("request", sent => { if (sent.url().includes("/passkey/")) passkeys.push(sent.url()); });
   await button(page, "Volver").click();
+  await expect(statusOf(page)).toHaveText("Abriendo tu invitación…");
+  for (const name of ["Usar una passkey", "Continuar"]) {
+    await expect(button(page, name)).toHaveAttribute("aria-disabled", "true");
+    await button(page, name).click({ force: true });
+  }
+  await expect(statusOf(page)).toHaveText("Abriendo tu invitación…");
+  expect(passkeys).toEqual([]);
+  release();
   await expect(step(page)).toContainText(`y ahora usas ${other.email}.`);
   await button(page, "Cambiar de cuenta").click();
   // They have not lost the session that they had, in case they think better of it.
@@ -519,7 +560,7 @@ test("an account without a password is told how to get in", async ({ page, reque
   await describing(page, { hasPassword: false });
   await page.goto(await inviteToShop(person.email));
   await expectInvited(page);
-  await expect(page.locator("#page-subtitle")).toHaveText(`Inicia sesión con ${person.email} para verla. Tu cuenta no tiene contraseña: usa una passkey, o inicia sesión donde siempre lo haces y vuelve a abrir esta invitación.`);
+  await expect(page.locator("#page-subtitle")).toHaveText(`Inicia sesión con ${person.email} para verla. Tu cuenta no tiene contraseña: usa una passkey, o inicia sesión donde siempre lo haces y vuelve a abrir esta invitación. Si te enviaron un correo para activar tu cuenta, ábrelo primero.`);
   await expect(page.locator("#login-form").getByRole("button").filter({ visible: true })).toHaveText(["Usar una passkey"]);
   await expect(page.locator("#password")).toBeHidden();
   await expectAccessible(page);
@@ -560,6 +601,78 @@ test("a sign-in that comes back through the login page goes on to the invitation
 
   await expectInvited(page, TEAM);
   await expect(accept(page)).toBeVisible();
+});
+
+/** A link that somebody asked for elsewhere, to sign in to the application. */
+async function signInLink(request, { email }, applicationCode) {
+  await required(request, "POST", "/api/auth/magic-link/request", { data: { email, applicationCode } });
+  return linkIn(await waitForMail(email, "Magic link"));
+}
+
+test("the emailed link of another sign-in is not taken by an unfinished invitation", async ({ page, request }) => {
+  const mail = await createApplication(request, token, { magicLink: true });
+  const [person, other, third] = [await createPerson(request, token), await registerUser(request, mail.code, { fullName: "Otra Persona" }), await createPerson(request, token)];
+  await page.goto(await inviteToTeam(person.email));
+  await button(page, "Envíame un enlace de acceso").click();
+  await expect(statusOf(page)).toContainText("te enviamos un enlace");
+  const own = linkIn(await waitForMail(person.email, "Magic link"));
+
+  const open = async link => {
+    const tab = await page.context().newPage();
+    await tab.goto(link);
+    return tab;
+  };
+  // Of another application, and of another person in the same one.
+  const portal = await open(await signInLink(request, other, mail.code));
+  await expectPortal(portal, other.fullName);
+  const joining = await open(await signInLink(request, third, "AUTHCENTER_ORGANIZATIONS"));
+  await expect(joining.locator("#join-description")).toContainText(third.email);
+  // Nor does the page where another one chooses a password send them there.
+  await required(request, "POST", "/api/auth/forgot-password", { data: { email: other.email, applicationCode: mail.code } });
+  const reset = await open(linkIn(await waitForMail(other.email, "Password reset")));
+  const password = newPassword();
+  await reset.locator("#new-password").fill(password);
+  await reset.locator("#confirm-password").fill(password);
+  await button(reset, "Guardar contraseña").click();
+  await expect(statusOf(reset)).toContainText("Tu contraseña se cambió.");
+  await expect(reset.locator("#next-link")).toHaveText("Iniciar sesión");
+
+  // Its own one still goes on to it.
+  const invited = await open(own);
+  await expect(invited.locator("#join-description")).toContainText(person.email);
+  await invited.locator("#join-view").getByRole("button", { name: "Cancelar" }).click();
+  await expect(heading(invited)).toHaveText(`${shop.organization} te invita a ${TEAM}`);
+  await expect(invited.locator("#password")).toBeFocused();
+
+  // The same once the invitation is canceled.
+  await page.goto("/invitacion");
+  await button(page, "Envíame un enlace de acceso").click();
+  await expect(statusOf(page)).toContainText("te enviamos un enlace");
+  await cancel(person.email);
+  await page.context().clearCookies();
+  await expectPortal(await open(await signInLink(request, other, mail.code)), other.fullName);
+});
+
+test("the emailed link is used even if the invitation cannot be read", async ({ page, request }) => {
+  const person = await createPerson(request, token);
+  await page.goto(await inviteToTeam(person.email));
+  const refusals = [
+    tab => refusing(tab, "describe", 429, "RATE_LIMITED", { times: 1 }),
+    tab => tab.route("**/ui-api/session/login-options?*", route => route.fulfill({ status: 503, json: {} }), { times: 1 })
+  ];
+  for (const refuse of refusals) {
+    await button(page, "Envíame un enlace de acceso").click();
+    await expect(statusOf(page)).toContainText("te enviamos un enlace");
+    const tab = await page.context().newPage();
+    await refuse(tab);
+    await tab.goto(linkIn(await waitForMail(person.email, "Magic link")));
+    await expect(tab.locator("#join-description")).toContainText(person.email);
+    // And going back from there reads it again.
+    await tab.locator("#join-view").getByRole("button", { name: "Cancelar" }).click();
+    await expectInvited(tab, TEAM);
+    await expect(tab.locator("#email")).toHaveValue(person.email);
+    await page.reload();
+  }
 });
 
 // --- Whose the application is ------------------------------------------------------------------------

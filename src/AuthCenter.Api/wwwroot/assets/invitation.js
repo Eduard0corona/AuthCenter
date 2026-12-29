@@ -48,8 +48,12 @@ export function createInvitation(page) {
   const heading = document.querySelector("#page-title");
   const subtitle = document.querySelector("#page-subtitle");
   const view = document.querySelector("#invitation-view");
+  const content = document.querySelector(".auth-content");
+  const backRow = document.querySelector("#invitation-back");
   let offer = null;
   let session = null;
+  // The state of the account that has to sign in, while that is what the page asks for.
+  let asked = null;
   let isChangingAccount = false;
   let isRecoverySent = false;
   let isBusy = false;
@@ -82,6 +86,7 @@ export function createInvitation(page) {
       view.append(row);
     }
     page.showView(view, focusHeading("invitation-text"));
+    backRow.hidden = true;
     status(message, "");
   }
 
@@ -92,22 +97,31 @@ export function createInvitation(page) {
     return node;
   }
 
-  /** While it runs no other of the step does, and it says what is going on. It is not disabled: that would lose the focus. */
+  // While one of the buttons of the step runs, nothing else on the page does, which moves under the second
+  // click of whoever clicks twice. They are not disabled: that would lose the focus.
+  for (const type of ["click", "submit"]) {
+    content.addEventListener(type, event => {
+      if (!isBusy) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }, true);
+  }
+
+  /** It says what is going on while it runs. */
   function button(label, run, { className = "", progress = "" } = {}) {
     const node = document.createElement("button");
     node.type = "button";
     node.className = className;
     node.textContent = label;
     node.addEventListener("click", async () => {
-      if (isBusy) return;
-      const buttons = [...node.parentElement.querySelectorAll("button")];
+      const others = [...content.querySelectorAll("button, a[href]")];
       isBusy = true;
-      for (const item of buttons) item.setAttribute("aria-disabled", "true");
+      for (const item of others) item.setAttribute("aria-disabled", "true");
       status(message, progress);
       try { await run(); }
       finally {
         isBusy = false;
-        for (const item of buttons) item.removeAttribute("aria-disabled");
+        for (const item of others) item.removeAttribute("aria-disabled");
       }
     });
     return node;
@@ -135,6 +149,7 @@ export function createInvitation(page) {
    * and then it answers what they have to sign in to: the state of the account.
    */
   async function open(text = "", type = "") {
+    asked = null;
     if (!keptInvitation()) {
       await page.useApplication();
       show(["Enlace incompleto"], [paragraph("A este enlace le falta una parte. Abre la invitación con el botón del correo que recibiste.")]);
@@ -154,11 +169,8 @@ export function createInvitation(page) {
     else if (session && !isChangingAccount) showAnotherAccount();
     // Without them the page would offer ways of signing in that may not be those of the application.
     else if (!isRead) showFailure({});
-    else {
-      showAccount(text, type);
-      return offer.account;
-    }
-    return null;
+    else showAccount(text, type);
+    return asked;
   }
 
   /** Before asking for an email that the server would not send, and would not say so. */
@@ -188,10 +200,11 @@ export function createInvitation(page) {
 
   // --- Who they are ----------------------------------------------------------------------
 
-  const back = button("Volver", () => {
+  // Of the page and not of the form: it goes with whatever there is to do to change of account.
+  backRow.append(button("Volver", () => {
     isChangingAccount = false;
     return open();
-  }, { className: "secondary", ...OPENING });
+  }, { className: "secondary", ...OPENING }));
 
   function showAnotherAccount() {
     show(whoInvites(), [
@@ -205,10 +218,15 @@ export function createInvitation(page) {
   }
 
   function showAccount(text = "", type = "") {
-    const ways = isChangingAccount && session ? [back] : [];
-    if (offer.account === "NeedsRecovery") return showRecovery(ways);
+    asked = offer.account;
+    showWhatTheyNeed(text, type);
+    backRow.hidden = !(isChangingAccount && session);
+  }
+
+  function showWhatTheyNeed(text, type) {
+    if (offer.account === "NeedsRecovery") return showRecovery();
     if (offer.account === "NeedsAdministrator") {
-      return show(whoInvites(), [paragraph("Ya tienes una cuenta con este correo, pero no podemos confirmarla aquí. Pide ayuda a quien administra tu cuenta de AuthCenter.")], ways);
+      return show(whoInvites(), [paragraph("Ya tienes una cuenta con este correo, pero no podemos confirmarla aquí. Pide ayuda a quien administra tu cuenta de AuthCenter.")]);
     }
     for (const id of ["#email", "#register-email", "#forgot-email"]) {
       const address = document.querySelector(id);
@@ -219,8 +237,6 @@ export function createInvitation(page) {
       showSignIn();
       page.showView(page.loginForm, focusHeading("page-subtitle"));
     } else showRegistration();
-    back.remove();
-    (offer.account === "Ready" ? page.loginForm : page.registerForm).append(...ways);
     status(message, text, type);
   }
 
@@ -232,7 +248,7 @@ export function createInvitation(page) {
         ? "Tu cuenta no tiene contraseña: pulsa «Continuar» y te enviaremos un enlace."
         : canContinue
           ? "Tu cuenta no tiene contraseña: pulsa «Continuar» para entrar con tu organización, o usa una passkey."
-          : "Tu cuenta no tiene contraseña: usa una passkey, o inicia sesión donde siempre lo haces y vuelve a abrir esta invitación.";
+          : "Tu cuenta no tiene contraseña: usa una passkey, o inicia sesión donde siempre lo haces y vuelve a abrir esta invitación. Si te enviaron un correo para activar tu cuenta, ábrelo primero.";
     setHeading(whoInvites(), ["Inicia sesión con ", isolated(offer.email), ` para verla. ${how}`]);
   }
 
@@ -279,10 +295,11 @@ export function createInvitation(page) {
     page.registerForm.reset();
     if (!view.hidden) return;
     [offer.account, offer.hasPassword] = ["Ready", offer.asksPassword];
+    asked = offer.account;
     showSignIn();
   }
 
-  function showRecovery(ways) {
+  function showRecovery() {
     const send = button(isRecoverySent ? "Enviar otro correo" : "Enviarme un correo para elegirla", async () => {
       try {
         await api("/api/auth/forgot-password", { method: "POST", anyUser: true, body: JSON.stringify({ email: offer.email, applicationCode: offer.applicationCode }) });
@@ -303,7 +320,7 @@ export function createInvitation(page) {
     show(whoInvites(), [
       paragraph("Ya tienes una cuenta con este correo, pero falta confirmarlo. Elige una contraseña nueva y vuelve a abrir esta invitación."),
       paragraph("Después, revisa en tu portal que las passkeys y las cuentas vinculadas sean tuyas.")
-    ], [...(isRecoverySent ? [again] : []), send, ...ways]);
+    ], [...(isRecoverySent ? [again] : []), send]);
   }
 
   // --- Accepting it ----------------------------------------------------------------------
@@ -364,6 +381,8 @@ export function createInvitation(page) {
     register,
     registered,
     isStillOpen,
+    asksToSignIn: () => asked === "Ready",
+    email: () => offer.email,
     /** From another page, with a sign-in that is about to end: perhaps not of whoever is signed in now. */
     comeBack() {
       isChangingAccount = true;

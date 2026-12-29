@@ -1,5 +1,5 @@
 import {
-  api, copyText, createPasskey, downloadText, formatDate, getPasskey, groupSecret, passkeyErrorMessage,
+  api, copyText, createPasskey, downloadText, forgetSignIns, formatDate, getPasskey, groupSecret, passkeyErrorMessage,
   passwordProblem, requireSessionState, serializeCredential, signOut, status
 } from "./shared.js";
 import { qrSvg } from "./qr.js";
@@ -480,6 +480,7 @@ document.querySelector("#revoke-all-sessions").addEventListener("click", async (
   if (!proof) return;
   try {
     await api("/api/auth/sessions", { method: "DELETE", headers: { "X-AuthCenter-Reauthentication": proof } });
+    forgetSignIns();
     location.replace("/login");
   } catch (error) { status(message, errorText(error), "error"); }
 });
@@ -517,6 +518,7 @@ document.querySelector("#delete-form").addEventListener("submit", async event =>
   if (profile.hasLocalPassword && !password) return status(message, "Escribe tu contraseña para eliminar la cuenta.", "error");
   try {
     await api("/api/auth/account", { method: "DELETE", body: JSON.stringify({ password: password || null, confirmDeletion: true }) });
+    forgetSignIns();
     location.replace("/login");
   } catch (error) { status(message, errorText(error), "error"); }
 });

@@ -31,6 +31,7 @@ const invitationPage = location.pathname.replace(/\/$/, "") === INVITATION_PATH;
 const federationResult = params.get("federation_result");
 const federationError = params.get("federation_error");
 const magicToken = magicLinkPage ? params.get("token") : null;
+const magicEmail = magicLinkPage ? params.get("email") : null;
 // An invitation lives for days. Replacing only the address would leave its link among the visits that
 // the browser lists, for whoever comes next: going to the page without it takes its place there too.
 if (invitationPage && params.has("token") && keepInvitation(params.get("token"))) {
@@ -63,18 +64,30 @@ let signedInId = null;
 // The answer to the consent, and who gave it, while it waits for the step-up the client's application requires.
 let pendingAnswer = null;
 
-// The sign-in continues where the emailed link was requested, when it is opened in the same browser.
+// The sign-in continues where the emailed link was requested, when it is opened in the same browser. A
+// link of something else, perhaps of somebody else, is on its own: what was saved goes on waiting for its.
+let isPendingOfAnother = false;
 {
   // Read whatever the page is, so that one that expired does not stay.
   const pending = readPendingSignIn();
-  if (magicLinkPage && pending) {
+  isPendingOfAnother = magicLinkPage && pending !== null && !isOfLink(pending);
+  if (magicLinkPage && pending && !isPendingOfAnother) {
     interactionId = pending.interactionId || null;
     samlInteraction = pending.saml === true && Boolean(interactionId);
     returnUrl = pending.returnUrl || null;
     if (pending.application) application.value = pending.application;
-    if (pending.invitation) keepInvitation(pending.invitation);
+    if (pending.invitation) keepInvitation(pending.invitation.token);
   }
 }
+
+function isOfLink(pending) {
+  const isSame = (one, other) => Boolean(one && other) && one.toLowerCase() === other.toLowerCase();
+  const linked = params.get("application");
+  if (pending.invitation) return isSame(pending.application, linked) && isSame(pending.invitation.email, magicEmail);
+  // A link names its application, except when its code does not fit in an address.
+  return !linked || isSame(pending.application, linked);
+}
+
 // Whatever took the sign-in of an invitation to another page, it goes on in the invitation's.
 const hasInvitation = invitationPage || (!interactionId && returnUrl === INVITATION_PATH && Boolean(keptInvitation()));
 if (hasInvitation) {
@@ -110,6 +123,8 @@ function backToLogin(text, type = "") {
   pendingAnswer = null;
   password.value = "";
   for (const form of [mfaForm, totpForm, passwordChangeForm, forgotForm, registerForm]) form.reset?.();
+  // The invitation may have something else to show than a sign-in, or not have been read yet.
+  if (invitation && !invitation.asksToSignIn()) return void invitation.open(text, type);
   showView(loginForm, passwordAllowed && email.value ? password : email);
   status(message, text, type);
 }
@@ -350,10 +365,10 @@ async function redeemMagicLink(token) {
   status(message, "Verificando tu enlace de acceso…");
   try {
     const result = await api("/ui-api/session/magic-link", { method: "POST", anyUser: true, body: JSON.stringify({ token }) });
-    clearPendingSignIn();
+    endPendingSignIn();
     await continueSignIn(result);
   } catch (error) {
-    clearPendingSignIn();
+    endPendingSignIn();
     if (refusedWithInvitation(error)) return;
     if (["INVALID_MAGIC_LINK_TOKEN", "TOKEN_ALREADY_USED", "APP_NOT_FOUND"].includes(error.code))
       return backToLogin(error.code === "TOKEN_ALREADY_USED" ? "Este enlace de acceso ya se usó. Pide uno nuevo." : signInMessages.INVALID_MAGIC_LINK_TOKEN, "error");
@@ -369,8 +384,12 @@ function saveSignIn() {
     application: application.value,
     returnUrl: interactionId ? null : returnUrl,
     // The tab that the link opens does not have it.
-    invitation: invitation ? keptInvitation() : null
+    invitation: invitation ? { token: keptInvitation(), email: invitation.email() } : null
   });
+}
+
+function endPendingSignIn() {
+  if (!isPendingOfAnother) clearPendingSignIn();
 }
 
 // --- Creating an account ------------------------------------------------------------------
@@ -781,7 +800,7 @@ function showFederationError(code, fallback) {
 
 async function finishLogin() {
   clearTimeout(stepTimer);
-  clearPendingSignIn();
+  endPendingSignIn();
   if (invitation) return invitation.signedIn();
   if (!interactionId) {
     leaving = true;
@@ -1012,10 +1031,12 @@ async function initialize() {
     const comesBack = magicLinkPage || Boolean(federationResult || federationError);
     const account = comesBack ? await invitation.comeBack() : await invitation.open();
     markReady();
-    // Otherwise the page already says what there is instead of a sign-in.
-    if (!comesBack || account !== "Ready") return;
+    // What they bring works once: it is used whatever became of the invitation, or could be read of it.
     if (magicLinkPage) return redeemMagicLink(magicToken);
-    return federationResult ? completeFederation(federationResult) : showFederationError(federationError);
+    if (federationResult) return completeFederation(federationResult);
+    // Otherwise the page already says what there is instead of a sign-in.
+    if (federationError && account === "Ready") showFederationError(federationError);
+    return;
   }
   if (params.has("application_unavailable")) {
     showApplicationUnavailable();

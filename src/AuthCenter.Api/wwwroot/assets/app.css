@@ -150,6 +150,8 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--brand-strong); o
 #entry-title:focus, #page-title:focus { outline: none; }
 /* These steps have the notice of their own, after the title. */
 .auth-content:has(#entry-view:not([hidden]), #invitation-view:not([hidden])) #testing-notice { display: none; }
+/* Not in the steps between, which have their own way back. */
+.auth-content:not(:has(#login-form:not([hidden]), #register-form:not([hidden]), #invitation-view:not([hidden]))) #invitation-back { display: none; }
 .received { display: grid; gap: .35rem; margin: .5rem 0 0; padding-left: 1.25rem; font-weight: 600; }
 .received:empty { display: none; }
 .auth-footer { display: grid; justify-items: center; gap: .6rem; width: 100%; max-width: 25.5rem; padding-top: 1.25rem; border-top: 1px solid var(--border); color: var(--muted); font-size: .82rem; }
