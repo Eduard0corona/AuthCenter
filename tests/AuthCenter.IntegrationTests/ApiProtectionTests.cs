@@ -343,10 +343,17 @@ public sealed class ApiProtectionTests : IClassFixture<HttpsAuthCenterFactory>
     {
         using var factory = new AuthCenterWebApplicationFactory();
         factory.UseKestrel(0);
-        using var client = factory.CreateClient();
-        using var body = new StringContent($$"""{"email":"{{new string('a', 3 * 1024 * 1024)}}"}""", Encoding.UTF8, "application/json");
+        using var started = factory.CreateClient();
+        // It asks before sending: the refusal closes the connection, and a body still on its way would break it.
+        using var handler = new SocketsHttpHandler { Expect100ContinueTimeout = TimeSpan.FromSeconds(30) };
+        using var client = new HttpClient(handler) { BaseAddress = started.BaseAddress };
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/forgot-password")
+        {
+            Content = new StringContent($$"""{"email":"{{new string('a', 3 * 1024 * 1024)}}"}""", Encoding.UTF8, "application/json")
+        };
+        request.Headers.ExpectContinue = true;
 
-        var response = await client.PostAsync("/api/auth/forgot-password", body);
+        var response = await client.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
         Assert.Equal("REQUEST_REJECTED", await ErrorCodeAsync(response));
