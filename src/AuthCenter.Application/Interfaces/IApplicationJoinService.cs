@@ -33,5 +33,6 @@ public interface IApplicationJoinService
 
 /// <param name="NeedsConfirmedEmail">Not admitted, but only until they confirm their address.</param>
 public sealed record JoinCheck(bool IsAdmitted, string? JoinToken, bool NeedsConfirmedEmail = false);
-public sealed record JoinOffer(Guid UserId, string ApplicationCode, AuthenticationContext Authentication);
+/// <param name="CredentialMark">Which credentials the account had when the offer was made.</param>
+public sealed record JoinOffer(Guid UserId, string ApplicationCode, AuthenticationContext Authentication, string? CredentialMark = null);
 public sealed record JoinSummary(string ApplicationName, string Email);

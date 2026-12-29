@@ -14,7 +14,7 @@ public interface IAuthService
     /// Creates the account of an invited address, confirmed because the link reached it, or gives back to
     /// its owner one that nobody confirmed; and signs in towards what the invitation is for, with
     /// everything that it demands. It does not accept the invitation. An account that is already
-    /// confirmed answers <c>ACCOUNT_EXISTS</c>.
+    /// confirmed answers <c>ACCOUNT_EXISTS</c>, and one to which somebody gave something, <c>ACCOUNT_NEEDS_RECOVERY</c>.
     /// </summary>
     Task<OperationResult<AuthResponse>> RegisterInvitedAsync(RegisterInvitedRequest request, string? ipAddress, string? userAgent, CancellationToken ct = default);
 

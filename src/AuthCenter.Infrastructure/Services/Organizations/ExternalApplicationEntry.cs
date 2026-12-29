@@ -46,14 +46,19 @@ public sealed class ExternalApplicationEntry(
     }
 
     /// <summary>Whether somebody without access could enter by accepting. NotOpen for internal applications.</summary>
-    public async Task<EntryEligibility> CheckAsync(Guid userId, Guid applicationSystemId, CancellationToken ct)
+    public async Task<EntryEligibility> CheckAsync(Guid userId, Guid applicationSystemId, CancellationToken ct) =>
+        await CheckAsync(userId, applicationSystemId, await InvitationsTo(applicationSystemId, userId, clock.UtcNow).AnyAsync(ct), ct);
+
+    /// <summary>Those to the application that this person may accept now. Only whoever proved the address is told that it is invited.</summary>
+    private IQueryable<OrganizationInvitation> InvitationsTo(Guid applicationSystemId, Guid userId, DateTime now) =>
+        OrganizationInvitations.PendingFor(db, userId, now).Where(invitation => invitation.ApplicationSystemId == applicationSystemId);
+
+    private async Task<EntryEligibility> CheckAsync(Guid userId, Guid applicationSystemId, bool isInvited, CancellationToken ct)
     {
         var application = await db.ApplicationSystems.AsNoTracking().Include(item => item.RegistrationSettings)
             .SingleOrDefaultAsync(item => item.Id == applicationSystemId, ct);
         if (application is not { OrganizationId: not null, IsActive: true, RegistrationSettings: { } registration })
             return EntryEligibility.NotOpen;
-        // Only whoever proved the address is told that it is invited.
-        var isInvited = await OrganizationInvitations.PendingFor(db, userId, clock.UtcNow).AnyAsync(invitation => invitation.ApplicationSystemId == applicationSystemId, ct);
         if (!isInvited && registration.RegistrationMode != ApplicationRegistrationMode.Open)
             return EntryEligibility.NotOpen;
 
@@ -113,8 +118,8 @@ public sealed class ExternalApplicationEntry(
             OrganizationInvitation? invitation;
             do
             {
-                invitation = await OrganizationInvitations.PendingFor(db, userId, now).AsNoTracking()
-                    .Where(item => item.ApplicationSystemId == applicationId && (invitationId == null || item.Id == invitationId))
+                invitation = await InvitationsTo(applicationId, userId, now).AsNoTracking()
+                    .Where(item => invitationId == null || item.Id == invitationId)
                     .OrderByDescending(item => item.CreatedAt).FirstOrDefaultAsync(ct);
                 if (invitationId is not null && invitation is null)
                 {
@@ -123,18 +128,22 @@ public sealed class ExternalApplicationEntry(
                         ? OperationResult.Success()
                         : InvitationAcceptance.NotAvailable();
                 }
-                if (!wasIn && Refusal(await CheckAsync(userId, applicationId, ct)) is { } refusal)
+                // With this same one: another that arrives meanwhile would let them in and stay pending.
+                if (!wasIn && Refusal(await CheckAsync(userId, applicationId, isInvited: invitation is not null, ct)) is { } refusal)
                     return refusal;
             }
             // It was canceled or sent again since it was read: without it, they may not be allowed in.
             while (invitation is not null && !await OrganizationInvitations.TryAcceptAsync(db, invitation.Id, userId, now, ct));
 
             var access = await db.UserApplicationAccesses.SingleOrDefaultAsync(item => item.UserId == userId && item.ApplicationSystemId == applicationId, ct);
-            var held = await db.UserRoles.Where(item => item.UserId == userId && db.Roles.Any(role => role.Id == item.RoleId && role.ApplicationSystemId == applicationId)).ToListAsync(ct);
+            var held = await db.UserRoles
+                .Where(item => item.UserId == userId && db.Roles.Any(role => role.Id == item.RoleId && role.ApplicationSystemId == applicationId))
+                .ToListAsync(ct);
             var roleId = await RoleToGiveAsync(applicationId, invitation?.RoleId, orDefault: !wasIn, ct);
             if (access is null)
             {
-                db.UserApplicationAccesses.Add(access = new UserApplicationAccess { Id = Guid.NewGuid(), UserId = userId, ApplicationSystemId = applicationId, IsActive = true, CreatedAt = now });
+                access = new UserApplicationAccess { Id = Guid.NewGuid(), UserId = userId, ApplicationSystemId = applicationId, IsActive = true, CreatedAt = now };
+                db.UserApplicationAccesses.Add(access);
             }
             else if (!wasIn)
             {
@@ -212,7 +221,9 @@ public sealed class ExternalApplicationEntry(
     private async Task<Guid?> RoleToGiveAsync(Guid applicationId, Guid? invitedRoleId, bool orDefault, CancellationToken ct)
     {
         var defaultRoleId = orDefault
-            ? await db.ApplicationRegistrationSettings.Where(registration => registration.ApplicationSystemId == applicationId).Select(registration => registration.DefaultRoleId).SingleOrDefaultAsync(ct)
+            ? await db.ApplicationRegistrationSettings
+                .Where(registration => registration.ApplicationSystemId == applicationId)
+                .Select(registration => registration.DefaultRoleId).SingleOrDefaultAsync(ct)
             : null;
         var given = await db.Roles
             .Where(role => (role.Id == invitedRoleId || role.Id == defaultRoleId) && role.ApplicationSystemId == applicationId && role.IsActive && !role.IsSystemRole)

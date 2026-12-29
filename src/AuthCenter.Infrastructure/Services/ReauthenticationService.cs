@@ -16,8 +16,8 @@ namespace AuthCenter.Infrastructure.Services;
 
 public sealed class ReauthenticationService : IReauthenticationService
 {
-    private const string CeremonyPurpose = "passkey_step_up";
-    private const string ProofPurpose = "reauthentication_proof";
+    internal const string CeremonyPurpose = "passkey_step_up";
+    internal const string ProofPurpose = "reauthentication_proof";
     private static readonly HashSet<string> AllowedPurposes = new(StringComparer.Ordinal)
     {
         "account.change-email", "account.change-password", "account.delete", "account.link-provider",

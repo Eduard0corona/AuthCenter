@@ -1,5 +1,6 @@
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Domain.Entities;
+using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -12,33 +13,64 @@ namespace AuthCenter.Infrastructure.Services;
 /// </summary>
 internal static class UnconfirmedAccount
 {
+    /// <summary>What a request leaves for the next one in the name of a person: sign-ins under way and proofs of who they are.</summary>
+    private static readonly string[] PurposesWithAPerson =
+    [
+        AuthService.EnrollmentPurpose, ApplicationJoinService.OfferPurpose, FederationService.ResultPurpose,
+        ReauthenticationService.CeremonyPurpose, ReauthenticationService.ProofPurpose
+    ];
+
+    /// <summary>
+    /// Whether somebody gave the account anything beyond what registering gives to anybody. Then it is not
+    /// taken back, because that skips its second factor: its owner recovers the password, which does not.
+    /// </summary>
+    public static Task<bool> WasGivenSomethingAsync(AuthCenterDbContext db, Guid userId, CancellationToken ct) => db.Users.AnyAsync(user => user.Id == userId &&
+        (user.GroupMemberships.Any() ||
+        db.OrganizationMembers.Any(member => member.UserId == userId) ||
+        db.ApplicationOwners.Any(owner => owner.UserId == userId) ||
+        // Where not everybody enters, somebody let them in.
+        user.ApplicationAccesses.Any(access => access.IsActive && access.ApplicationSystem.RegistrationSettings!.RegistrationMode != ApplicationRegistrationMode.Open) ||
+        db.UserRoles.Any(held => held.UserId == userId && !db.ApplicationRegistrationSettings.Any(registration => registration.DefaultRoleId == held.RoleId))), ct);
+
     /// <summary>
     /// Keeps everybody else from changing the account until the transaction of the caller ends. False if it
     /// is no longer unconfirmed, or active.
     /// </summary>
-    public static async Task<bool> TryHoldAsync(AuthCenterDbContext db, Guid userId, DateTime now, CancellationToken ct) => !db.Database.IsRelational() ||
-        await db.Users.Where(user => user.Id == userId && !user.EmailConfirmed && user.IsActive).ExecuteUpdateAsync(setters => setters.SetProperty(user => user.UpdatedAt, now), ct) == 1;
+    public static async Task<bool> TryHoldAsync(AuthCenterDbContext db, Guid userId, DateTime now, CancellationToken ct) =>
+        !db.Database.IsRelational() ||
+        await db.Users
+            .Where(user => user.Id == userId && !user.EmailConfirmed && user.IsActive)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.UpdatedAt, now), ct) == 1;
 
     /// <summary>
-    /// Makes it its owner's, with this name and only this password, or none. Everything that signs in or
-    /// was signed in goes away, and what a stranger decided for the person. What others gave to the address
-    /// stays: accesses, roles, groups and memberships, which are of whoever has it.
+    /// Ends the sessions and the refresh tokens of every client, which are told, and the codes not yet
+    /// redeemed. Whoever renews one holds its row and then needs that of the account, so this goes before
+    /// holding the account; and again after, for what they wrote meanwhile.
     /// </summary>
-    /// <param name="passwordHash">Null for an account without password.</param>
+    public static async Task EndGrantsAsync(AuthCenterDbContext db, IRefreshTokenService refreshTokens, Guid userId, CancellationToken ct)
+    {
+        await refreshTokens.RevokeAllForUserAsync(userId, ct);
+        await DeleteAsync(db, db.OAuthAuthorizationCodes.Where(code => code.UserId == userId && !code.IsUsed), ct);
+    }
+
+    /// <summary>
+    /// Makes it its owner's, with this name and only this password. Everything that signs in or was signed
+    /// in goes away, and what a stranger decided for the person. The caller holds the account.
+    /// </summary>
     public static async Task TakeBackAsync(
-        AuthCenterDbContext db, UserManager<ApplicationUser> users, IRefreshTokenService refreshTokens, ApplicationUser user, string fullName, string? passwordHash, DateTime now, CancellationToken ct)
+        AuthCenterDbContext db, UserManager<ApplicationUser> users, IRefreshTokenService refreshTokens,
+        ApplicationUser user, string fullName, string password, DateTime now, CancellationToken ct)
     {
         user.FullName = fullName;
         user.EmailConfirmed = true;
-        (user.PasswordHash, user.HasLocalPassword, user.MustChangePassword, user.IsExternalUser) = (passwordHash, passwordHash is not null, false, false);
+        user.PasswordHash = users.PasswordHasher.HashPassword(user, password);
+        (user.HasLocalPassword, user.MustChangePassword, user.IsExternalUser) = (true, false, false);
         (user.AccessFailedCount, user.LockoutEnd) = (0, null);
         (user.PictureUrl, user.PhoneNumber, user.PhoneNumberConfirmed) = (null, null, false);
         user.UpdatedAt = now;
         user.Version++;
 
-        // Sessions and the refresh tokens of every client, which are told; and the codes not yet redeemed.
-        await refreshTokens.RevokeAllForUserAsync(user.Id, ct);
-        await DeleteAsync(db, db.OAuthAuthorizationCodes.Where(code => code.UserId == user.Id && !code.IsUsed), ct);
+        await EndGrantsAsync(db, refreshTokens, user.Id, ct);
         await DeleteAsync(db, db.UserPasskeys.Where(passkey => passkey.UserId == user.Id), ct);
         await DeleteAsync(db, db.UserMfaCredentials.Where(factor => factor.UserId == user.Id), ct);
         await DeleteAsync(db, db.UserTrustedDevices.Where(device => device.UserId == user.Id), ct);
@@ -46,11 +78,13 @@ internal static class UnconfirmedAccount
         await DeleteAsync(db, db.OAuthConsentGrants.Where(consent => consent.UserId == user.Id), ct);
         // Or the owner would be the one who signs in from an unknown place.
         await DeleteAsync(db, db.AuthenticationObservations.Where(observation => observation.UserId == user.Id), ct);
-        // Sign-ins left halfway, which end in a session or a new factor. Some write the id without hyphens.
+        // Some write the id without hyphens.
         var (id, compactId) = (user.Id.ToString("D"), user.Id.ToString("N"));
-        await DeleteAsync(db, db.TransientStates.Where(state => state.Value != null && (state.Value.Contains(id) || state.Value.Contains(compactId))), ct);
+        await DeleteAsync(db, db.TransientStates.Where(state => PurposesWithAPerson.Contains(state.Purpose) &&
+            state.Value != null && (state.Value.Contains(id) || state.Value.Contains(compactId))), ct);
 
-        // It saves all of it, and with the stamp the links to reset the password or change the address end.
+        // It saves all of it. With the stamp end the links to reset the password or change the address, and
+        // the sign-ins under way (see CredentialMark).
         var updated = await users.UpdateSecurityStampAsync(user);
         if (!updated.Succeeded)
             throw new InvalidOperationException($"The account could not be taken back: {string.Join(", ", updated.Errors.Select(error => error.Code))}.");

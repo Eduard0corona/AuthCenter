@@ -57,8 +57,9 @@ public static class RateLimitingExtensions
             // SAML requests arrive as browser navigations from service providers: generous, but bounded per address.
             [SamlIdentityProvider] = [PerIp(60, TimeSpan.FromMinutes(1))],
             [Register] = [PerIp(3, TimeSpan.FromMinutes(1)), PerAccount(3, TimeSpan.FromHours(1))],
-            // Those of Register, whose account is not in the request. Each on its own, because one person does the three in a minute.
-            [InvitationDescribe] = [PerIp(3, TimeSpan.FromMinutes(1))],
+            // It changes nothing, and a whole office can open its invitations from one address.
+            [InvitationDescribe] = [PerIp(30, TimeSpan.FromMinutes(1))],
+            // Those of Register, whose account is not in the request. Each on its own, because one person does both in a minute.
             [InvitationRegister] = [PerIp(3, TimeSpan.FromMinutes(1))],
             [InvitationAccept] = [PerIp(3, TimeSpan.FromMinutes(1))],
             [Refresh] = [PerIp(10, TimeSpan.FromMinutes(1))],

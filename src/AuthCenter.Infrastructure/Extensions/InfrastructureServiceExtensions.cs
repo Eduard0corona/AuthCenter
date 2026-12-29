@@ -170,6 +170,7 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<IPermissionService, PermissionService>();
         services.AddScoped<IUserAccessService, UserAccessService>();
         services.AddScoped<IAuthService, AuthService>();
+        services.AddScoped<InvitedAccounts>();
         services.AddScoped<SmtpEmailService>();
         services.AddScoped<IEmailService, OutboxEmailService>();
         services.AddHostedService<OutboxDispatcherService>();

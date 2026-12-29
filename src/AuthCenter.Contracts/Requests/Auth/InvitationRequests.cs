@@ -12,6 +12,6 @@ public sealed class RegisterInvitedRequest
     public string Token { get; init; } = string.Empty;
     public string FullName { get; init; } = string.Empty;
 
-    /// <summary>Only if the application uses passwords; otherwise it is ignored.</summary>
+    /// <summary>When the offer says that it asks for one; otherwise it is ignored.</summary>
     public string? Password { get; init; }
 }

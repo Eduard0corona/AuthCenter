@@ -23,7 +23,7 @@ namespace AuthCenter.Infrastructure.Services;
 /// </summary>
 public sealed class ApplicationJoinService : IApplicationJoinService
 {
-    private const string OfferPurpose = "application_join";
+    internal const string OfferPurpose = "application_join";
     private const string AcceptedPurpose = "application_join_accepted";
     private readonly IDbContextFactory<AuthCenterDbContext> _dbFactory;
     private readonly ITransientStateStore _state;
@@ -81,7 +81,7 @@ public sealed class ApplicationJoinService : IApplicationJoinService
             return new JoinCheck(true, null);
 
         var token = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
-        await _state.SetAsync(OfferPurpose, token, JsonSerializer.Serialize(new PendingOffer(user.Id, application.Id, application.Code, authentication)), Expiry(), ct);
+        await _state.SetAsync(OfferPurpose, token, JsonSerializer.Serialize(new PendingOffer(user.Id, application.Id, application.Code, authentication, CredentialMark.Of(user))), Expiry(), ct);
         return new JoinCheck(false, token);
     }
 
@@ -100,7 +100,7 @@ public sealed class ApplicationJoinService : IApplicationJoinService
         if (!LooksLikeToken(joinToken) || Parse(await _state.TakeAsync(OfferPurpose, joinToken, ct)) is not { } offer)
             return null;
         await _state.SetAsync(AcceptedPurpose, AcceptedKey(offer.UserId, offer.ApplicationSystemId), "accepted", Expiry(), ct);
-        return new JoinOffer(offer.UserId, offer.ApplicationCode, offer.Authentication);
+        return new JoinOffer(offer.UserId, offer.ApplicationCode, offer.Authentication, offer.CredentialMark);
     }
 
     public async Task AcceptInvitedAsync(Guid userId, ApplicationSystem application, CancellationToken ct = default)
@@ -194,5 +194,5 @@ public sealed class ApplicationJoinService : IApplicationJoinService
 
     private static PendingOffer? Parse(string? json) => json is null ? null : JsonSerializer.Deserialize<PendingOffer>(json);
 
-    private sealed record PendingOffer(Guid UserId, Guid ApplicationSystemId, string ApplicationCode, AuthenticationContext Authentication);
+    private sealed record PendingOffer(Guid UserId, Guid ApplicationSystemId, string ApplicationCode, AuthenticationContext Authentication, string? CredentialMark = null);
 }

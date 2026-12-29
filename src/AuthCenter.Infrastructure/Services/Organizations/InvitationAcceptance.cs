@@ -14,6 +14,19 @@ using Microsoft.Extensions.Options;
 
 namespace AuthCenter.Infrastructure.Services.Organizations;
 
+/// <summary>What there is behind the invited address, for whoever has the link.</summary>
+internal enum InvitedAccountState
+{
+    None,
+
+    /// <summary>Nobody proved that the address is theirs. Registering gives the account to whoever has the link.</summary>
+    Unconfirmed,
+
+    /// <summary>Nor this one, but somebody gave it something: only recovering its password opens it.</summary>
+    NeedsRecovery,
+    Ready
+}
+
 /// <summary>
 /// What the link of an invitation offers, and accepting it. The token proves who may ask: whoever holds
 /// it received the email. To anybody else there is one answer, whatever became of the invitation.
@@ -33,7 +46,7 @@ public sealed class InvitationAcceptance(
 
     /// <param name="Application">The one to sign in to: that of the invitation, or the panel.</param>
     /// <param name="Account">The one with the invited address, if there is any.</param>
-    internal sealed record Offer(OrganizationInvitation Invitation, ApplicationSystem Application, ApplicationUser? Account)
+    internal sealed record Offer(OrganizationInvitation Invitation, ApplicationSystem Application, ApplicationUser? Account, InvitedAccountState State)
     {
         public bool IsToTeam => Invitation.ApplicationSystemId is null;
     }
@@ -45,14 +58,15 @@ public sealed class InvitationAcceptance(
             return NotAvailable<InvitationOfferDto>();
         if (invitation.AcceptedAt is not null)
         {
-            return signedInUserId is { } userId && await IsAcceptedByAsync(invitation, userId, ct)
-                ? OperationResult<InvitationOfferDto>.Success(await ToDtoAsync(
-                    new Offer(invitation, (await ApplicationOfAsync(invitation, ct))!, await db.Users.AsNoTracking().SingleAsync(user => user.Id == userId, ct)), ct))
-                : NotAvailable<InvitationOfferDto>();
+            if (signedInUserId is not { } userId || !await IsAcceptedByAsync(invitation, userId, ct))
+                return NotAvailable<InvitationOfferDto>();
+            var person = await db.Users.AsNoTracking().SingleAsync(user => user.Id == userId, ct);
+            var accepted = new Offer(invitation, (await ApplicationOfAsync(invitation, ct))!, person, InvitedAccountState.Ready);
+            return OperationResult<InvitationOfferDto>.Success(await ToDtoAsync(accepted, signedInUserId, ct));
         }
         var offered = await OfferAsync(invitation, ct);
         return offered.IsSuccess
-            ? OperationResult<InvitationOfferDto>.Success(await ToDtoAsync(offered.Data!, ct))
+            ? OperationResult<InvitationOfferDto>.Success(await ToDtoAsync(offered.Data!, signedInUserId, ct))
             : OperationResult<InvitationOfferDto>.Failure(offered.ErrorCode, offered.Message);
     }
 
@@ -69,8 +83,10 @@ public sealed class InvitationAcceptance(
             var offered = await OfferAsync(invitation, ct);
             if (!offered.IsSuccess)
                 return OperationResult<AcceptedInvitationDto>.Failure(offered.ErrorCode, offered.Message);
-            if (offered.Data!.Account is not { EmailConfirmed: true } account || account.Id != userId)
+            if (offered.Data!.Account is not { } account || account.Id != userId)
                 return OperationResult<AcceptedInvitationDto>.Failure("INVITATION_FOR_ANOTHER_ACCOUNT", "This invitation is for another email address.");
+            if (!account.EmailConfirmed)
+                await ConfirmAddressAsync(userId, invitation, ct);
 
             var accepted = invitation.ApplicationSystemId is { } invitedTo
                 ? await entry.AcceptAsync(userId, await ClientAsync(invitedTo, ct), invitation.Id, ct)
@@ -90,6 +106,43 @@ public sealed class InvitationAcceptance(
     /// <summary>The pending invitation of the token and the account it is for, for whoever is about to register. The caller changes nothing if this fails.</summary>
     internal async Task<OperationResult<Offer>> FindOfferAsync(string token, CancellationToken ct) =>
         await FindAsync(token, ct) is { AcceptedAt: null } invitation ? await OfferAsync(invitation, ct) : NotAvailable<Offer>();
+
+    /// <summary>
+    /// The session proves the account and the link its address, so they lose nothing of what they had. It
+    /// is true whatever becomes of the invitation, which is accepted afterwards.
+    /// </summary>
+    private Task<bool> ConfirmAddressAsync(Guid userId, OrganizationInvitation invitation, CancellationToken ct) => db.RunRetriableAsync(async () =>
+    {
+        await using var transaction = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+        var unconfirmed = db.Users.Where(user => user.Id == userId && user.IsActive && !user.EmailConfirmed && user.NormalizedEmail == invitation.NormalizedEmail);
+        // With another concurrency stamp, or whoever read the account before would write the old value back.
+        var stamp = Guid.NewGuid().ToString();
+        if (db.Database.IsRelational())
+        {
+            if (await unconfirmed.ExecuteUpdateAsync(setters => setters
+                .SetProperty(user => user.EmailConfirmed, true).SetProperty(user => user.ConcurrencyStamp, stamp), ct) == 0)
+                return false;
+        }
+        else
+        {
+            if (await unconfirmed.SingleOrDefaultAsync(ct) is not { } account)
+                return false;
+            (account.EmailConfirmed, account.ConcurrencyStamp) = (true, stamp);
+        }
+        db.AuditLogs.Add(new AuditLog
+        {
+            Id = Guid.NewGuid(),
+            Action = "EMAIL_CONFIRMED",
+            UserId = userId,
+            EntityName = nameof(OrganizationInvitation),
+            EntityId = invitation.Id.ToString(),
+            CreatedAt = clock.UtcNow
+        });
+        await db.SaveChangesAsync(ct);
+        if (transaction is not null)
+            await transaction.CommitAsync(ct);
+        return true;
+    });
 
     private Task<OperationResult> JoinTeamAsync(Guid userId, OrganizationInvitation invitation, CancellationToken ct) => db.RunRetriableAsync(async () =>
     {
@@ -116,7 +169,8 @@ public sealed class InvitationAcceptance(
         var role = invitation.MemberRole!.Value;
         if (member is null)
         {
-            db.OrganizationMembers.Add(member = new OrganizationMember { Id = Guid.NewGuid(), OrganizationId = invitation.OrganizationId, UserId = userId, Role = role, CreatedAt = now });
+            member = new OrganizationMember { Id = Guid.NewGuid(), OrganizationId = invitation.OrganizationId, UserId = userId, Role = role, CreatedAt = now };
+            db.OrganizationMembers.Add(member);
             db.AddAudit("ORGANIZATION_MEMBER_JOINED", invitation.OrganizationId, userId, nameof(OrganizationMember), member.Id,
                 new { userId, role = role.ToString(), invitationId = invitation.Id }, now);
         }
@@ -156,15 +210,28 @@ public sealed class InvitationAcceptance(
         var isOpenToThem = account is not { IsActive: false } && (invitation.ApplicationSystemId is null
             ? await PanelForAsync(account?.Id, ct) is not null
             : EmailDomains.IsAllowed(invitation.Email!, application.RegistrationSettings?.AllowedEmailDomains));
-        return isOpenToThem ? OperationResult<Offer>.Success(new Offer(invitation, application, account)) : NotAvailable<Offer>();
+        if (!isOpenToThem)
+            return NotAvailable<Offer>();
+        var state = account switch
+        {
+            null => InvitedAccountState.None,
+            { EmailConfirmed: true } => InvitedAccountState.Ready,
+            _ => await UnconfirmedAccount.WasGivenSomethingAsync(db, account.Id, ct) ? InvitedAccountState.NeedsRecovery : InvitedAccountState.Unconfirmed
+        };
+        return OperationResult<Offer>.Success(new Offer(invitation, application, account, state));
     }
 
     /// <summary>The application to sign in to, unless it is off or the organization is not active.</summary>
-    private Task<ApplicationSystem?> ApplicationOfAsync(OrganizationInvitation invitation, CancellationToken ct) => invitation.Organization.Status != OrganizationStatus.Active
-        ? Task.FromResult<ApplicationSystem?>(null)
-        : db.ApplicationSystems.AsNoTracking().Include(item => item.RegistrationSettings)
-            .Where(item => item.IsActive && item.RegistrationSettings != null)
-            .SingleOrDefaultAsync(item => invitation.ApplicationSystemId == null ? item.Code == DomainConstants.SystemCodes.Organizations : item.Id == invitation.ApplicationSystemId, ct);
+    private async Task<ApplicationSystem?> ApplicationOfAsync(OrganizationInvitation invitation, CancellationToken ct)
+    {
+        if (invitation.Organization.Status != OrganizationStatus.Active)
+            return null;
+        var active = db.ApplicationSystems.AsNoTracking().Include(item => item.RegistrationSettings)
+            .Where(item => item.IsActive && item.RegistrationSettings != null);
+        return invitation.ApplicationSystemId is { } applicationId
+            ? await active.SingleOrDefaultAsync(item => item.Id == applicationId, ct)
+            : await active.SingleOrDefaultAsync(item => item.Code == DomainConstants.SystemCodes.Organizations, ct);
+    }
 
     /// <summary>
     /// The panel, if this person (or, without one, somebody new) has it or could join it with this
@@ -192,21 +259,19 @@ public sealed class InvitationAcceptance(
     private Task<OAuthClient> ClientAsync(Guid applicationId, CancellationToken ct) =>
         db.OAuthClients.AsNoTracking().Include(client => client.ApplicationSystem).SingleAsync(client => client.ApplicationSystemId == applicationId, ct);
 
-    private async Task<InvitationOfferDto> ToDtoAsync(Offer offer, CancellationToken ct)
+    private async Task<InvitationOfferDto> ToDtoAsync(Offer offer, Guid? signedInUserId, CancellationToken ct) => new()
     {
-        var account = offer.Account switch { null => "None", { EmailConfirmed: false } => "Unconfirmed", _ => "Ready" };
-        return new InvitationOfferDto
-        {
-            OrganizationName = offer.Invitation.Organization.Name,
-            ApplicationName = offer.IsToTeam ? null : offer.Application.Name,
-            ApplicationCode = offer.Application.Code,
-            MemberRole = offer.Invitation.MemberRole?.ToString(),
-            Email = offer.Invitation.Email ?? offer.Account?.Email ?? string.Empty,
-            Scopes = offer.IsToTeam ? [] : ExternalApplications.Scopes((await ClientAsync(offer.Application.Id, ct)).ClientType),
-            InTesting = ExternalApplications.IsInTesting(offer.Application),
-            Account = account,
-            AsksPassword = account != "Ready" && offer.Application.RegistrationSettings!.AllowPasswordLogin,
-            IsAccepted = offer.Invitation.AcceptedAt is not null
-        };
-    }
+        OrganizationName = offer.Invitation.Organization.Name,
+        ApplicationName = offer.IsToTeam ? null : offer.Application.Name,
+        ApplicationCode = offer.Application.Code,
+        MemberRole = offer.Invitation.MemberRole?.ToString(),
+        Email = offer.Invitation.Email ?? offer.Account?.Email ?? string.Empty,
+        Scopes = offer.IsToTeam ? [] : ExternalApplications.Scopes((await ClientAsync(offer.Application.Id, ct)).ClientType),
+        InTesting = ExternalApplications.IsInTesting(offer.Application),
+        Account = offer.State.ToString(),
+        AsksPassword = offer.State == InvitedAccountState.Unconfirmed ||
+            (offer.State == InvitedAccountState.None && offer.Application.RegistrationSettings!.AllowPasswordLogin),
+        IsSignedIn = signedInUserId is not null && offer.Account?.Id == signedInUserId,
+        IsAccepted = offer.Invitation.AcceptedAt is not null
+    };
 }

@@ -328,9 +328,8 @@ public sealed class UiSessionController : ControllerBase
         var result = await _auth.RegisterInvitedAsync(request, IpAddress(), Request.Headers.UserAgent.ToString(), ct);
         return result.ErrorCode switch
         {
-            "INVITATION_NOT_AVAILABLE" or "INVITATION_EXPIRED" or "ACCOUNT_EXISTS" => OrganizationResponses.Failure(result.ErrorCode, result.Message),
-            "USER_CREATION_FAILED" => BadRequest(ApiResponse<object>.Fail("WEAK_PASSWORD", result.Message, result.Details)),
-            "EMAIL_NOT_SUPPORTED" => BadRequest(ApiResponse<object>.Fail(result.ErrorCode, result.Message)),
+            "INVITATION_NOT_AVAILABLE" or "INVITATION_EXPIRED" or "ACCOUNT_EXISTS" or "ACCOUNT_NEEDS_RECOVERY" or "WEAK_PASSWORD" =>
+                OrganizationResponses.Failure(result.ErrorCode, result.Message, result.Details),
             _ => await CompleteInteractiveStepAsync(result)
         };
     }

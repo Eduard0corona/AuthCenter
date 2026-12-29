@@ -19,11 +19,20 @@ public sealed class InvitationOfferDto
     public IReadOnlyList<string> Scopes { get; init; } = [];
     public bool InTesting { get; init; }
 
-    /// <summary><c>None</c>, <c>Unconfirmed</c> (nobody proved that the address is theirs) or <c>Ready</c>.</summary>
+    /// <summary>
+    /// What the address has: <c>None</c> or <c>Unconfirmed</c> (nobody proved that it is theirs), and they
+    /// register; <c>NeedsRecovery</c>, and they reset its password; or <c>Ready</c>, and they sign in.
+    /// </summary>
     public string Account { get; init; } = string.Empty;
 
     /// <summary>Whether registering takes a password.</summary>
     public bool AsksPassword { get; init; }
+
+    /// <summary>
+    /// Whoever is signed in has the account of the address, so they can accept, whatever
+    /// <see cref="Account"/> says: accepting also confirms it.
+    /// </summary>
+    public bool IsSignedIn { get; init; }
 
     /// <summary>The person who is signed in accepted it already.</summary>
     public bool IsAccepted { get; init; }

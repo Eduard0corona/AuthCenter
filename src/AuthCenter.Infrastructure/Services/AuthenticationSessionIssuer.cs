@@ -18,6 +18,7 @@ public sealed class AuthenticationSessionIssuer : IAuthenticationSessionIssuer
     private readonly AuthCenterDbContext _db;
     private readonly ExternalApplicationEntry _entry;
     private readonly SignInChannel _channel;
+    private readonly IAuditService _audit;
 
     public AuthenticationSessionIssuer(
         IRoleService roles,
@@ -26,7 +27,8 @@ public sealed class AuthenticationSessionIssuer : IAuthenticationSessionIssuer
         IApplicationJoinService joins,
         AuthCenterDbContext db,
         ExternalApplicationEntry entry,
-        SignInChannel channel)
+        SignInChannel channel,
+        IAuditService audit)
     {
         _roles = roles;
         _tokens = tokens;
@@ -35,6 +37,7 @@ public sealed class AuthenticationSessionIssuer : IAuthenticationSessionIssuer
         _db = db;
         _entry = entry;
         _channel = channel;
+        _audit = audit;
     }
 
     public async Task<OperationResult<AuthResponse>> IssueAsync(
@@ -67,6 +70,8 @@ public sealed class AuthenticationSessionIssuer : IAuthenticationSessionIssuer
         var (rawRefresh, refreshHash) = _tokens.GenerateRefreshToken();
         var refreshToken = await _refreshTokens.CreateAsync(
             user.Id, applicationCode, refreshHash, ipAddress, userAgent, authentication ?? AuthenticationContext.Password, ct);
+        if (!await StillHasTheCredentialsAsync(user, refreshToken, applicationCode, ipAddress, userAgent, ct))
+            return OperationResult<AuthResponse>.Failure("INVALID_CREDENTIALS", "Invalid email or password.");
         var accessToken = _tokens.GenerateAccessToken(user, roles, permissions, applications, refreshToken.Id);
 
         return OperationResult<AuthResponse>.Success(new AuthResponse
@@ -86,6 +91,29 @@ public sealed class AuthenticationSessionIssuer : IAuthenticationSessionIssuer
                 Permissions = permissions.ToList()
             }
         });
+    }
+
+    /// <summary>
+    /// Whether the credential that this sign-in proved was still good when its session was written; if not,
+    /// ends the session. <paramref name="user"/> has the stamp of when it was proved. Whoever changes the
+    /// credentials ends the sessions that they find, and one written behind them finds the new stamp here.
+    /// </summary>
+    private async Task<bool> StillHasTheCredentialsAsync(ApplicationUser user, RefreshToken session, string applicationCode, string? ipAddress, string? userAgent, CancellationToken ct)
+    {
+        var stored = await _db.Users.AsNoTracking().Where(item => item.Id == user.Id).Select(item => item.SecurityStamp).SingleOrDefaultAsync(ct);
+        if (stored == user.SecurityStamp)
+            return true;
+        try
+        {
+            await _refreshTokens.RevokeAsync(session, null, ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // It was ended already.
+            _db.Entry(session).State = EntityState.Detached;
+        }
+        await _audit.LogAsync("LOGIN_FAILED", user.Id, applicationCode, null, null, ipAddress, userAgent, new { reason = "CredentialsChanged" }, ct);
+        return false;
     }
 
     private static OperationResult<AuthResponse> AccessDenied() =>
