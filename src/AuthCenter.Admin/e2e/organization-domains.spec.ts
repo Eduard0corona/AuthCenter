@@ -132,6 +132,7 @@ class DomainsApi {
       const problems = this.problems(this.addresses());
       if (problems.length) return json(route, refusal("APPLICATION_NOT_READY", problems.map(detailOf)), 409);
       application.productionAt = "2026-12-28T10:00:00Z";
+      application.version += 1;
       return json(route, this.describe());
     }
     const { version, ...values } = request.postDataJSON() as Partial<MockApplication>;
@@ -207,6 +208,7 @@ const heading = (page: Page, name: string) => page.getByRole("heading", { level:
 const checkButton = (page: Page, name: string) => page.getByRole("button", { name: `Comprobar ${name}`, exact: true });
 const removeButton = (page: Page, name: string) => page.getByRole("button", { name: `Quitar ${name}`, exact: true });
 
+const CHANGED = "No pasó a producción: alguien cambió la aplicación mientras tanto, aquí, en «Acceso» o en «Apariencia». Debajo ves cómo pasaría ahora: revísalo y vuelve a intentarlo.";
 const NOT_FOUND = "Todavía no vemos el registro. Puede tardar en llegar a internet, a veces unas horas. No cambies el valor y vuelve a comprobarlo más tarde.";
 const PROMISE = "Cualquiera que pueda entrar entrará sin límite de personas. No se puede volver a pruebas; para trabajar en tu equipo, crea otra aplicación.";
 
@@ -658,6 +660,12 @@ test("says what an application is missing, and takes it to production without a 
   await production.getByRole("button", { name: "Pasar a producción" }).click();
   const dialog = page.getByRole("dialog", { name: "Pasar Tienda web a producción" });
   await expect(dialog).toContainText(PROMISE);
+  // What nobody can take back is read before the password.
+  const going = dialog.getByRole("group", { name: "Así pasará a producción" });
+  await expect(going).toBeFocused();
+  await expect(going).toBeInViewport();
+  await expect(going.locator("dl > div")).toHaveText(["Quién entraCualquiera con cuenta", "Con qué entranContraseña", "NombreTienda web", "Colores#2563EB en los botones y #F8FAFC en el fondo", "LogoNinguno", "Página de ayudaNinguna", "Página de privacidadNinguna", "Página de términosNinguna"]);
+  await expect(going.getByRole("link")).toHaveText(["Cambiar el acceso", "Cambiar la apariencia"]);
   await expectAccessible(page);
   await dialog.getByRole("button", { name: "Cancelar" }).click();
   await expect(production.getByRole("button", { name: "Pasar a producción" })).toBeFocused();
@@ -693,7 +701,7 @@ test("does not promote what changed while the question was open", async ({ page 
   await comeBack(page);
   await expect.poll(() => api.reads.length).toBeGreaterThan(reads);
   await confirmIdentity(page, "Pasar Tienda web a producción", "Pasar a producción");
-  await expect(production.getByRole("alert")).toHaveText("No pasó a producción: alguien cambió la aplicación mientras tanto. Revisa cómo quedó y vuelve a intentarlo.");
+  await expect(production.getByRole("alert")).toHaveText(CHANGED);
   await expect(production.getByRole("alert")).toBeFocused();
   expect(api.application.productionAt).toBeNull();
   await expect(page.getByLabel("Direcciones de regreso")).toHaveValue(suffix);
@@ -701,16 +709,26 @@ test("does not promote what changed while the question was open", async ({ page 
 
   // How it looks is also what was seen.
   await ask.click();
-  Object.assign(api.application, { logoUrl: "https://tienda.acme.com/logo.png", version: 5 });
+  Object.assign(api.application, { logoUrl: "https://tienda.acme.com/logo.png", entry: "InviteOnly", version: 5 });
   const seen = api.reads.length;
   await page.clock.fastForward(60_000);
   await comeBack(page);
   await expect.poll(() => api.reads.length).toBeGreaterThan(seen);
   await expect(production).toContainText("y se ve su logo.");
+  // What is on screen is still what was asked for, and it is what is sent.
+  const going = page.getByRole("dialog").getByRole("group", { name: "Así pasará a producción" });
+  await expect(going).toContainText("LogoNinguno");
+  await expect(going).toContainText("Cualquiera con cuenta");
   await confirmIdentity(page, "Pasar Tienda web a producción", "Pasar a producción");
   await expect(production.getByRole("alert")).toContainText("alguien cambió la aplicación mientras tanto");
   expect(api.application.productionAt).toBeNull();
   await expect(production).toContainText("En producción no hay límite ni aviso, y se ve su logo.");
+  // Now it is all in sight, before asking for anything.
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const now = production.getByRole("group", { name: "Así pasará a producción" });
+  await expect(now).toContainText("https://tienda.acme.com/logo.png");
+  await expect(now).toContainText("Sólo con invitación");
+  await expectAccessible(page);
   Object.assign(api.application, { logoUrl: null });
 
   // The domain was lost meanwhile.

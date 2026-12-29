@@ -161,6 +161,12 @@
 .panel-access textarea { font-size: .88rem; }
 .panel-access .field-error { overflow-wrap: anywhere; white-space: pre-line; }
 .panel-line { display: block; }
+.panel-going { display: grid; gap: .6rem; }
+.panel-going > p { margin: 0; font-weight: 600; }
+.panel-going .panel-values { gap: .4rem; }
+.panel-going .panel-values div { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: .1rem .75rem; }
+.panel-going .panel-values dt { margin: 0; }
+.panel-swatch { display: inline-block; width: .9em; height: .9em; margin-right: .3em; border: 1px solid var(--slate-400); border-radius: .2rem; vertical-align: -.1em; }
 .panel-consequences p { margin: 0 0 .35rem; font-weight: 600; }
 .panel-consequences ul { display: grid; gap: .3rem; margin: 0; padding-left: 1.2rem; }
 .panel-appearance { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 19rem); align-items: start; gap: 1.5rem; }
@@ -185,7 +191,12 @@
 .panel-preview__title { font-size: 1.15rem; font-weight: 700; }
 .panel-preview__label { margin-top: .35rem; font-weight: 600; }
 .panel-preview__input { height: 2.1rem; border: 1px solid #8490a3; border-radius: .5rem; background: var(--white); }
-.panel-preview__button { margin-top: .5rem; padding: .6rem; border-radius: .5rem; color: var(--white); background: var(--preview-primary); font-weight: 600; text-align: center; }
+.panel-preview__button, .panel-preview__passkey { margin-top: .5rem; padding: .6rem; border-radius: .5rem; font-weight: 600; text-align: center; }
+.panel-preview__button { color: var(--white); background: var(--preview-primary); }
+.panel-preview figcaption small { display: block; color: var(--slate-600); font-weight: 400; line-height: 1.45; }
+.panel-preview__passkey { border: 1px solid #8490a3; color: #0b1324; background: var(--white); }
+.panel-preview__row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3rem 1rem; }
+.panel-preview__register { text-align: center; }
 .panel-preview__link { color: var(--preview-strong); font-weight: 600; text-decoration: underline; }
 .panel-preview__links { display: flex; flex-wrap: wrap; justify-content: center; gap: .3rem 1rem; padding-top: .6rem; color: #52607a; text-decoration: underline; }
 

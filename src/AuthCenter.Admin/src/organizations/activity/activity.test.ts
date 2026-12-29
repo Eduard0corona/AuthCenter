@@ -16,7 +16,10 @@ const said = (kind: string, changes: Partial<ActivityEvent> = {}) => activityTex
 it("has a sentence for every kind of the server's table, and no other", () => {
   const kinds = [...table.matchAll(/\] = new\("(\w+)"/g)].map(([, kind]) => kind!);
   expect(kinds.length).toBeGreaterThan(25);
-  expect([...KINDS].sort()).toEqual([...new Set([...kinds, "InvitationAccepted"])].sort());
+  // Those that an event has only in some cases, apart from the table.
+  const special = [...table.matchAll(/internal const string \w+ = "(\w+)"/g)].map(([, kind]) => kind!);
+  expect(special).toContain("InvitationAccepted");
+  expect([...KINDS].sort()).toEqual([...new Set([...kinds, ...special])].sort());
   for (const kind of KINDS)
     for (const who of [{ actor: null, person: luis }, { person: luis }, { actor: gone, person: gone }, { actor: null, person: gone }, { actor: authCenter, person: luis }, { actor: null, person: null, applicationName: null }])
       // Those that are of a role or a domain always name it.
@@ -52,6 +55,8 @@ it("tells what the team did", () => {
 it("tells what people did, also of whoever is not there any more", () => {
   expect(said("PersonEntered", { actor: null, person: luis })).toBe("Luis Pérez entró en Tienda web.");
   expect(said("PersonEntered", { actor: null, person: gone })).toBe("Persona que ya no está entró en Tienda web.");
+  // Whoever left and has a name is somebody who came back.
+  expect(said("PersonLeft", { actor: null, person: luis })).toBe("Luis Pérez dejó Tienda web.");
   expect(said("PersonRemoved", { person: gone })).toBe("Ana Ruiz quitó a una persona que ya no está de Tienda web.");
   // An application may be called anything, a role too.
   expect(said("RoleCreated", { detail: "Reader" })).toBe("Ana Ruiz creó el rol Reader en Tienda web.");

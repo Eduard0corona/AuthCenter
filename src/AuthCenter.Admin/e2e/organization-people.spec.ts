@@ -391,7 +391,7 @@ test("each refusal of an invitation is explained where it can be corrected", asy
   await expect(wrong(page)).toHaveText("Esta persona ya está dentro: la verás en la lista.");
   for (const [code, status, text] of [
     ["VALIDATION_FAILED", 400, "AuthCenter no acepta este correo. Revisa que esté bien escrito."],
-    ["EMAIL_DOMAIN_NOT_ALLOWED", 400, "La aplicación sólo admite correos de algunos dominios, y el de este no está entre ellos."],
+    ["EMAIL_DOMAIN_NOT_ALLOWED", 400, "La aplicación sólo admite correos de algunos dominios, y el de este no está entre ellos. Los cambias en «Correos que se admiten», en «Acceso»."],
     ["INVITATION_RECIPIENT_LIMIT", 409, "Esta dirección ya recibió hoy todas las invitaciones que puede recibir en un día. Vuelve a intentarlo mañana."]
   ] as const) {
     api.refusals.push([code, status]);
@@ -895,7 +895,7 @@ test("creates and deletes a role, except one that is in use", async ({ page }) =
   for (const inUse of ["Cajero", "Cliente"]) {
     await roles.getByRole("button", { name: `Borrar ${inUse}` }).click();
     await page.getByRole("dialog", { name: `Borrar el rol ${inUse}` }).getByRole("button", { name: "Borrar" }).click();
-    await expect(row(page, "Roles", inUse).getByRole("alert")).toHaveText("No se borró: alguien lo tiene, es el habitual o lo da una invitación pendiente. Quítaselo antes a esas personas y cancela esas invitaciones.");
+    await expect(row(page, "Roles", inUse).getByRole("alert")).toHaveText("No se borró: alguien lo tiene, es el habitual o lo da una invitación pendiente. Antes, quítaselo a esas personas, elige otro habitual en «Acceso» y cancela esas invitaciones.");
   }
   await expectAccessible(page);
   await roles.getByRole("button", { name: "Borrar Jefa de caja" }).click();

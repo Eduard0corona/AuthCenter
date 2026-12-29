@@ -47,7 +47,7 @@ const MESSAGES: Record<string, string> = {
   APPLICATION_INACTIVE: "La aplicación está desactivada. Reactívala antes.",
   ROLE_NOT_FOUND: "No se guardó: alguien borró ese rol mientras tanto. Elige otro.",
   APPLICATION_LIMIT_REACHED: "No se hizo el cambio: la empresa ya tiene el máximo de aplicaciones activas. Desactiva antes otra.",
-  CONCURRENCY_CONFLICT: "Alguien cambió la aplicación mientras tanto. Revisa cómo quedó y vuelve a guardar.",
+  CONCURRENCY_CONFLICT: "No se guardó: alguien cambió la aplicación mientras tanto. Revisa cómo quedó y vuelve a guardar.",
   IDEMPOTENCY_KEY_IN_PROGRESS: "La aplicación todavía se está creando. Espera un momento y vuelve a intentarlo."
 };
 
@@ -59,7 +59,7 @@ export function describeApplicationError(error: unknown): string {
 const PROMOTION_MESSAGES: Record<string, string> = {
   APPLICATION_INACTIVE: "No pasó a producción: la aplicación está desactivada. Reactívala antes.",
   APPLICATION_NOT_READY: "No pasó a producción: alguna de sus direcciones ya no vale. Aquí ves cuáles.",
-  CONCURRENCY_CONFLICT: "No pasó a producción: alguien cambió la aplicación mientras tanto. Revisa cómo quedó y vuelve a intentarlo."
+  CONCURRENCY_CONFLICT: "No pasó a producción: alguien cambió la aplicación mientras tanto, aquí, en «Acceso» o en «Apariencia». Debajo ves cómo pasaría ahora: revísalo y vuelve a intentarlo."
 };
 
 export function describePromotionError(error: unknown): string {

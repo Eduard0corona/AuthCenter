@@ -35,6 +35,7 @@ class AccessApi {
   settings: Settings = signInSettings("Tienda web", "InviteOnly");
   people = 3;
   productionAt: string | null = null;
+  isActive = true;
   redirectUris = ["https://tienda.acme.com/signin-authcenter"];
   version = 4;
   connectionVersion = 9;
@@ -84,8 +85,9 @@ class AccessApi {
       if (values.defaultRoleId && !this.roles.some(({ id }) => id === values.defaultRoleId)) return json(route, refusal("ROLE_NOT_FOUND"), 404);
       this.settings.access = values as Settings["access"];
     } else {
+      // The name is also in the connection.
+      if (this.settings.appearance.name !== values.name) this.connectionVersion += 1;
       this.settings.appearance = values as Settings["appearance"];
-      this.connectionVersion += 1;
     }
     this.version += 1;
     return json(route, this.describe());
@@ -103,7 +105,7 @@ class AccessApi {
 
   describe() {
     return {
-      id: shopId, type: "Web", isActive: true, clientId: "app-example", authority: "https://authcenter.example", scopes: ["openid", "email"], redirectUris: this.redirectUris,
+      id: shopId, type: "Web", isActive: this.isActive, clientId: "app-example", authority: "https://authcenter.example", scopes: ["openid", "email"], redirectUris: this.redirectUris,
       postLogoutRedirectUris: [], allowedOrigins: [], backchannelLogoutUri: null, ...this.settings, name: this.settings.appearance.name, inTesting: !this.productionAt, productionAt: this.productionAt,
       people: this.people, maxPeopleInTesting: 25, createdAt: "2026-12-20T18:00:00Z", productionProblems: [], version: this.version, connectionVersion: this.connectionVersion
     };
@@ -124,9 +126,16 @@ async function expectAccessible(page: Page) {
 
 /** Somebody else, or another tab, changes the application behind the page. */
 function meanwhile(api: AccessApi, change: (settings: Settings) => void) {
+  const { name } = api.settings.appearance;
   change(api.settings);
   api.version += 1;
-  api.connectionVersion += 1;
+  if (api.settings.appearance.name !== name) api.connectionVersion += 1;
+}
+
+/** It advances the version of the application, and not that of its connection. */
+function goToProduction(api: AccessApi) {
+  api.productionAt = "2026-12-29T18:00:00Z";
+  api.version += 1;
 }
 
 const accessForm = (page: Page) => page.getByRole("form", { name: "Acceso" });
@@ -154,12 +163,12 @@ test("says what each choice does to people before saving it", async ({ page }) =
   await form.getByRole("checkbox", { name: "Enlace por correo" }).check();
   await form.getByRole("checkbox", { name: /^Contraseña/ }).uncheck();
   await form.getByRole("checkbox", { name: "Pedirlo a todos" }).check();
-  await form.getByLabel("Rol de quien entra").selectOption("Cajero");
+  await form.getByLabel("Rol habitual").selectOption("Cajero");
   await expect(consequences(page)).toHaveText([
     "Podrá entrar cualquiera que ya tenga una cuenta de AuthCenter.",
     "Nadie escribirá su contraseña: para entrar, cada persona recibirá un enlace en su correo.",
     "Quien no tenga cuenta en AuthCenter sólo podrá entrar si le invitas.",
-    "Quien no tenga un segundo factor lo preparará la próxima vez que entre, con una app de códigos en su teléfono.",
+    "Quien no tenga un segundo factor lo preparará la próxima vez que entre, con una app de códigos en su teléfono. Quien entre con una passkey ya lo cumple.",
     "Quien entre por primera vez desde ahora recibirá el rol Cajero, si su invitación no le da otro. Quien ya está dentro sigue con los suyos."
   ]);
   await expectAccessible(page);
@@ -199,7 +208,7 @@ test("the last way in is not turned off, and it says why", async ({ page }) => {
 test("whoever has no password is told what to do when the link is turned off", async ({ page }) => {
   await open(page, accessPath, { settings: { ...signInSettings("Tienda web", "InviteOnly"), access: { ...signInSettings("", "InviteOnly").access, allowEmailLink: true } } });
   await accessForm(page).getByRole("checkbox", { name: "Enlace por correo" }).uncheck();
-  await expect(consequences(page)).toHaveText(["Quien no tenga contraseña tendrá que crearla con «¿Olvidaste tu contraseña?», en la página de entrada, o usar su passkey."]);
+  await expect(consequences(page)).toHaveText(["Quien no tenga contraseña tendrá que crearla con «¿Olvidaste tu contraseña?», en la página de entrada, si su cuenta lo permite, o usar su passkey."]);
 });
 
 test("takes the domains as people write them", async ({ page }) => {
@@ -215,7 +224,7 @@ test("takes the domains as people write them", async ({ page }) => {
 
   await domains.fill("@Acme.com, peñafiel.example");
   await expect(wrong(page)).toHaveCount(0);
-  await expect(consequences(page)).toContainText(["con un correo de acme.com o peñafiel.example. Las invitaciones pendientes a otros correos dejan de servir. Quien ya está dentro sigue."]);
+  await expect(consequences(page)).toContainText(["Sólo podrás invitar a gente con un correo de acme.com o peñafiel.example. Las invitaciones pendientes a otros correos dejan de servir. Quien ya está dentro sigue."]);
   await saveAccess(page).click();
   await expect(accessForm(page).getByRole("status")).toHaveText("Guardado.");
   expect(api.changes[0]!.body.emailDomains).toEqual(["acme.com", new URL("https://peñafiel.example").host]);
@@ -233,7 +242,7 @@ test("takes the domains as people write them", async ({ page }) => {
 
 test("a role that was deleted meanwhile is not given", async ({ page }) => {
   const api = await open(page, accessPath);
-  const role = page.getByLabel("Rol de quien entra");
+  const role = page.getByLabel("Rol habitual");
   await role.selectOption("Gerente");
   api.roles.pop();
   await saveAccess(page).click();
@@ -299,6 +308,61 @@ test("the appearance is saved over a change of the access, and a lost answer is 
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+test("what goes to production meanwhile is not saved without being looked at", async ({ page }) => {
+  const api = await open(page, accessPath);
+  const form = accessForm(page);
+  await form.getByRole("radio", { name: "Cualquiera con cuenta" }).check();
+  await expect(form).toContainText("Hasta 25 personas mientras esté en pruebas.");
+  goToProduction(api);
+  await saveAccess(page).click();
+  await expect(form.getByRole("alert")).toContainText("No se guardó: alguien cambió la aplicación mientras tanto.");
+  await expect(form).toContainText("Mientras escribías, la aplicación pasó a producción: ya no hay límite de personas ni aviso de que es una prueba.");
+  await expect(form).not.toContainText("Hasta 25 personas");
+  expect(api.changes).toHaveLength(1);
+  expect(api.settings.access.entry).toBe("InviteOnly");
+  await expectAccessible(page);
+  // Having seen it, it is what they want.
+  await expect(form.getByRole("radio", { name: "Cualquiera con cuenta" })).toBeChecked();
+  await saveAccess(page).click();
+  await expect(form.getByRole("status")).toHaveText("Guardado.");
+  await expect(form).not.toContainText("Mientras escribías");
+  expect(api.settings.access.entry).toBe("Open");
+
+  // The same in the other form, and when it is turned off.
+  await tab(page, "Apariencia").click();
+  await page.getByLabel("Nombre de la aplicación").fill("Tienda de Acme");
+  api.isActive = false;
+  api.version += 1;
+  await saveAppearance(page).click();
+  await expect(appearanceForm(page).getByRole("alert")).toContainText("No se guardó");
+  await expect(appearanceForm(page)).toContainText("Mientras escribías, alguien desactivó la aplicación");
+  expect(api.changes).toHaveLength(3);
+});
+
+test("the addresses are not saved again by themselves in an application that is in production now", async ({ page }) => {
+  const api = await open(page, shopPath);
+  await page.getByLabel("Direcciones de salida").fill("https://tienda.acme.com/adios");
+  goToProduction(api);
+  meanwhile(api, ({ appearance }) => { appearance.name = "Tienda de Acme"; });
+  await page.getByRole("button", { name: "Guardar direcciones" }).click();
+  await expect(page.getByRole("region", { name: "Direcciones" }).getByRole("alert")).toContainText("No se guardó");
+  await expect(page.getByRole("region", { name: "Direcciones" })).toContainText("la aplicación pasó a producción");
+  expect(api.changes).toHaveLength(1);
+});
+
+test("says who enters with the domains that are already there", async ({ page }) => {
+  const settings = signInSettings("Tienda web", "InviteOnly");
+  settings.access.emailDomains = ["acme.com"];
+  await open(page, accessPath, { settings });
+  const form = accessForm(page);
+  await form.getByRole("radio", { name: "Cualquiera con cuenta" }).check();
+  await expect(consequences(page)).toHaveText(["Podrá entrar cualquiera con un correo de acme.com: quien no tenga cuenta de AuthCenter la creará al entrar."]);
+  await expect(form.locator("label").filter({ hasText: "Cualquiera con cuenta" })).toContainText("Con un correo de los que se admiten");
+  // One that can be taken for another shows how it is written on the internet.
+  await page.getByLabel("Correos que se admiten").fill("асме.com");
+  await expect(form).toContainText(`«асме.com» mezcla letras de varios alfabetos. En internet es ${new URL("https://асме.com").host}.`);
+});
+
 // --- Appearance -----------------------------------------------------------------------------
 
 test("shows the sign-in with what is chosen, and what cannot be read", async ({ page }) => {
@@ -308,6 +372,13 @@ test("shows the sign-in with what is chosen, and what cannot be read", async ({ 
   const preview = page.locator(".panel-preview__page");
   await expect(form).toContainText("El logo se verá cuando la aplicación pase a producción.");
   await expect(preview).toContainText("Tienda web");
+  // Plainly: what people see now is not that.
+  await expect(page.locator(".panel-preview")).toContainText("Así se verá en producción");
+  await expect(page.locator(".panel-preview")).toContainText("Mientras esté en pruebas, sale el escudo en lugar del logo y un aviso de que es una prueba.");
+  await expect(preview).toContainText("Usar una passkey");
+  await expect(preview).toContainText("¿Olvidaste tu contraseña?");
+  await expect(preview).not.toContainText("Envíame un enlace de acceso");
+  await expect(preview).not.toContainText("Crear cuenta");
   await expectAccessible(page);
 
   await buttons.fill("#FACC15");
@@ -344,6 +415,7 @@ test("shows the sign-in with what is chosen, and what cannot be read", async ({ 
 test("tells in its field what the server refuses", async ({ page }) => {
   const api = await open(page, appearancePath, { productionAt: "2026-12-21T18:00:00Z" });
   await expect(appearanceForm(page)).not.toContainText("cuando la aplicación pase a producción");
+  await expect(page.locator(".panel-preview")).toContainText("Así se ve al entrar");
   await page.getByLabel("Dirección del logo").fill("https://ñandú.mx/logo.png");
   await page.getByLabel("Página de términos").fill("https://acme.com/terminos");
   await page.route((url) => url.pathname.endsWith("/appearance"), (route) => json(route, refusal("ADDRESS_NOT_IN_VERIFIED_DOMAIN", [`'https://${new URL("https://ñandú.mx").host}/logo.png' must use HTTPS in a verified domain of the organization.`]), 400), { times: 1 });
@@ -446,6 +518,69 @@ test("asks before leaving what was written in any of the tabs", async ({ page })
   await tab(page, "Conexión").click();
   await expect(returns).toBeVisible();
   expect(api.changes).toHaveLength(1);
+});
+
+test("signing out asks before the session ends", async ({ page }) => {
+  let logouts = 0;
+  await open(page, accessPath);
+  await page.route("**/ui-api/session/logout", (route) => { logouts += 1; return json(route, undefined); });
+  await page.route((url) => url.pathname === "/login", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Login</title>" }));
+  const browserQuestions: string[] = [];
+  page.on("dialog", (question) => { browserQuestions.push(question.type()); void question.accept(); });
+  const signOut = page.getByRole("button", { name: "Cerrar sesión" });
+  const question = page.getByRole("dialog", { name: "¿Salir sin guardar?" });
+  const mfa = accessForm(page).getByRole("checkbox", { name: "Pedirlo a todos" });
+  await mfa.check();
+  await signOut.click();
+  await expect(question).toBeVisible();
+  await question.getByRole("button", { name: "Seguir aquí" }).click();
+  await expect(signOut).toBeFocused();
+  expect(logouts).toBe(0);
+  await saveAccess(page).click();
+  await expect(page.getByText("Guardado.")).toBeVisible();
+  await mfa.uncheck();
+  await signOut.click();
+  await question.getByRole("button", { name: "Salir sin guardar" }).click();
+  await expect(page).toHaveURL(/\/login/);
+  expect(logouts).toBe(1);
+  expect(browserQuestions).toEqual([]);
+});
+
+test("what was being written when the session ended is there after signing in again", async ({ page }) => {
+  const api = await open(page, accessPath);
+  await page.route((url) => url.pathname === "/login", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Login</title>" }));
+  const domains = page.getByLabel("Correos que se admiten");
+  await domains.fill("acme.com\npeñafiel.example\n");
+  let ended = true;
+  await page.route((url) => url.pathname.endsWith("/access"), (route) => ended ? json(route, refusal("UNAUTHORIZED"), 401) : route.fallback());
+  await saveAccess(page).click();
+  await expect(page).toHaveURL(/\/login/);
+  ended = false;
+  await page.goto(`/empresas/${acmeId}${accessPath}`);
+  await expect(accessForm(page)).toContainText("Tu sesión terminó antes de guardar. Esto es lo que habías escrito: revísalo y guarda.");
+  await expect(domains).toHaveValue("acme.com\npeñafiel.example\n");
+  await expectAccessible(page);
+  await saveAccess(page).click();
+  await expect(accessForm(page).getByRole("status")).toHaveText("Guardado.");
+  await expect(accessForm(page)).not.toContainText("Tu sesión terminó");
+  expect(api.settings.access.emailDomains).toHaveLength(2);
+  // Once.
+  await page.reload();
+  await expect(domains).toHaveValue("acme.com\npeñafiel.example");
+  await expect(accessForm(page)).not.toContainText("Tu sesión terminó");
+});
+
+test("what somebody else was writing is not shown to whoever signs in after them", async ({ page }) => {
+  await open(page, accessPath);
+  await page.route((url) => url.pathname === "/login", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Login</title>" }));
+  await page.getByLabel("Correos que se admiten").fill("secreto.example");
+  await page.route((url) => url.pathname.endsWith("/access"), (route) => json(route, refusal("UNAUTHORIZED"), 401));
+  await saveAccess(page).click();
+  await expect(page).toHaveURL(/\/login/);
+  await page.route("**/ui-api/session", (route) => json(route, { user: { id: otherId, name: "Eva", email: "eva@acme.test", applications: ["AUTHCENTER_ORGANIZATIONS"], roles: [], permissions: [] }, csrfToken: "e2e-csrf" }));
+  await page.goto(`/empresas/${acmeId}${accessPath}`);
+  await expect(page.getByLabel("Correos que se admiten")).toHaveValue("");
+  await expect(accessForm(page)).not.toContainText("Tu sesión terminó");
 });
 
 test("whoever leaves right after a change is asked too", async ({ page }) => {
@@ -567,7 +702,8 @@ test("a reader and a suspended organization see everything and change nothing", 
     await tab(page, "Apariencia").click();
     const appearance = page.getByRole("region", { name: "Apariencia" });
     await expect(appearance).toContainText("https://acme.com/terminos");
-    await expect(page.locator(".panel-preview__page")).toBeVisible();
+    // As the page has them with both ways in and open to anybody.
+    for (const text of ["¿Olvidaste tu contraseña?", "Envíame un enlace de acceso", "Crear cuenta"]) await expect(page.locator(".panel-preview__page")).toContainText(text);
     await expect(page.locator("main").locator("input, textarea, select")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Guardar/ })).toHaveCount(0);
     await expectAccessible(page);

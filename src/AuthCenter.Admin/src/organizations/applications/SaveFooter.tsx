@@ -13,11 +13,12 @@ interface SaveFooterProps {
 
 /** How saving a part of the application went, next to its button. */
 export function SaveFooter({ form, what, label, savedNote, onDiscard }: SaveFooterProps) {
-  const { sending, saved, failure, refusal, outdated, discard } = form;
+  const { sending, saved, failure, refusal, outdated, notices, discard } = form;
   const result = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (saved) result.current?.focus(); }, [saved]);
   return (
     <>
+      {notices.map((text) => <p className="alert alert--warning panel-notice" key={text}>{text}</p>)}
       {outdated ? (
         <div className="alert alert--error save-error" role="alert">
           <p>Alguien cambió {what} mientras escribías. Para no borrar su cambio, carga lo actual y vuelve a hacer el tuyo.</p>

@@ -68,7 +68,7 @@ export const resentText = ({ email }: OrganizationInvitation) => `No se canceló
 
 const ADDRESS_MESSAGES: Record<string, string> = {
   VALIDATION_FAILED: "AuthCenter no acepta este correo. Revisa que esté bien escrito.",
-  EMAIL_DOMAIN_NOT_ALLOWED: "La aplicación sólo admite correos de algunos dominios, y el de este no está entre ellos.",
+  EMAIL_DOMAIN_NOT_ALLOWED: "La aplicación sólo admite correos de algunos dominios, y el de este no está entre ellos. Los cambias en «Correos que se admiten», en «Acceso».",
   ALREADY_IN_APPLICATION: "Esta persona ya está dentro: la verás en la lista.",
   ALREADY_A_MEMBER: "Esta persona ya está en el equipo.",
   INVITATION_RECIPIENT_LIMIT: "Esta dirección ya recibió hoy todas las invitaciones que puede recibir en un día. Vuelve a intentarlo mañana."

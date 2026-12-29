@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
-import { apiRequest, ApiError } from "../../api/client";
+import { apiRequest, ApiError, isSigningIn } from "../../api/client";
 import type { OrganizationApplication, OrganizationApplicationList } from "../../api/types";
 import { organizationKey } from "../organizations";
+import { useSession } from "../../auth/session";
 import { type OrganizationContext, useOrganization, useOrganizationChanges } from "../useOrganization";
 import { applicationKey, applicationsKey, applicationsUrl, describeApplicationError, isStored } from "./applications";
 
@@ -126,6 +127,35 @@ export interface ApplicationPart<T> {
   request: (values: T) => object;
 }
 
+/** What is being written, over what there was when it began. */
+interface Draft<T> {
+  base: T;
+  values: T;
+  inTesting: boolean;
+  isActive: boolean;
+}
+
+const KEPT = "authcenter.unsaved";
+
+/** What was being written in this tab when the session ended, if it is of the same person and form. */
+function readKept<T>(owner: string): T | null {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(KEPT) ?? "null") as { owner: string; draft: T } | null;
+    return kept?.owner === owner ? kept.draft : null;
+  } catch { return null; /* Storage may be disabled. */ }
+}
+
+function forgetKept(): void {
+  try { sessionStorage.removeItem(KEPT); } catch { /* Nothing was kept. */ }
+}
+
+/** What an application became while somebody was writing, and changes what saving it does. */
+function stateNotice(before: Draft<unknown>, now: OrganizationApplication): string | null {
+  if (before.inTesting && !now.inTesting) return "Mientras escribías, la aplicación pasó a producción: ya no hay límite de personas ni aviso de que es una prueba. Revisa lo que cambiaste antes de guardarlo.";
+  if (before.isActive !== now.isActive) return `Mientras escribías, alguien ${now.isActive ? "reactivó la aplicación: lo que guardes vale desde ese momento" : "desactivó la aplicación: nadie puede entrar en ella hasta que la reactives"}.`;
+  return null;
+}
+
 /**
  * What a form is changing of the application. What is being written is not lost when the application
  * is read again, but it is not saved over what somebody else changed there either. Both are compared
@@ -133,17 +163,22 @@ export interface ApplicationPart<T> {
  */
 export function useApplicationForm<T extends object>({ action, stored, version, read, request }: ApplicationPart<T>) {
   const { application, onUnsaved } = useOpenApplication();
+  const { user } = useSession();
   const { change, refusal, clearRefusal } = useApplicationChanges(application.id);
   const current = read(application);
-  const [draft, setDraft] = useState<{ base: T; values: T } | null>(null);
+  const owner = `${user.id}${application.id}${action}`;
+  const [kept] = useState(() => readKept<Draft<T>>(owner));
+  const [draft, setDraft] = useState<Draft<T> | null>(kept);
   const [sending, setSending] = useState(false);
   const [saved, setSaved] = useState(false);
   const [failure, setFailure] = useState("");
+  // Once, and never for anybody else.
+  useEffect(forgetKept, []);
   const moved = draft !== null && !isStored(stored(application), request(draft.base));
   // Nothing is being changed: it is as it was, or was until it changed elsewhere.
   if (draft && (same(draft.values, current) || (moved && same(request(draft.values), request(draft.base))))) setDraft(null);
   // A save without an answer had arrived. It stays as it is written, over what is stored now: the person may be in the middle of a line.
-  else if (moved && isStored(stored(application), request(draft.values))) setDraft({ base: current, values: draft.values });
+  else if (moved && isStored(stored(application), request(draft.values))) setDraft({ ...draft, base: current });
 
   const values = draft?.values ?? current;
   const unsaved = draft !== null && !isStored(stored(application), request(values));
@@ -152,9 +187,18 @@ export function useApplicationForm<T extends object>({ action, stored, version, 
     onUnsaved(unsaved);
     return () => onUnsaved(false);
   }, [onUnsaved, unsaved]);
+  useEffect(() => {
+    if (!unsaved) return;
+    function keep(): void {
+      // Nobody asks before the sign-in: it is all that can be done with an expired session.
+      if (isSigningIn()) try { sessionStorage.setItem(KEPT, JSON.stringify({ owner, draft })); } catch { /* It is lost, as without this. */ }
+    }
+    window.addEventListener("pagehide", keep);
+    return () => window.removeEventListener("pagehide", keep);
+  }, [draft, owner, unsaved]);
 
   function edit(changes: Partial<T>): void {
-    setDraft({ base: draft?.base ?? current, values: { ...values, ...changes } });
+    setDraft({ inTesting: application.inTesting, isActive: application.isActive, base: current, ...draft, values: { ...values, ...changes } });
     setSaved(false);
     setFailure("");
     clearRefusal();
@@ -170,10 +214,11 @@ export function useApplicationForm<T extends object>({ action, stored, version, 
     try {
       const now = await change(action, over(application), {
         isMade: (latest) => isStored(stored(latest), sent),
-        again: (latest) => isStored(stored(latest), base) ? over(latest) : null
+        // Not over what makes the same change do something else: that has to be seen before.
+        again: (latest) => latest.inTesting === application.inTesting && latest.isActive === application.isActive && isStored(stored(latest), base) ? over(latest) : null
       });
       if (now) {
-        setDraft({ base: current, values: read(now) });
+        setDraft({ inTesting: now.inTesting, isActive: now.isActive, base: current, values: read(now) });
         setSaved(true);
       }
     } catch (error) {
@@ -187,10 +232,12 @@ export function useApplicationForm<T extends object>({ action, stored, version, 
 
   return {
     values, edit, save, sending, saved, failure, refusal, setFailure,
+    /** What to know before saving what is written. */
+    notices: draft && unsaved ? [kept && !saved ? "Tu sesión terminó antes de guardar. Esto es lo que habías escrito: revísalo y guarda." : null, stateNotice(draft, application)].filter((text) => text !== null) : [],
     /** Somebody else changed the same while it was being written. */
     outdated: moved && !sending,
     discard: () => { setDraft(null); clearRefusal(); }
   };
 }
 
-export type ApplicationFormState = Pick<ReturnType<typeof useApplicationForm>, "sending" | "saved" | "failure" | "refusal" | "outdated" | "discard">;
+export type ApplicationFormState = Pick<ReturnType<typeof useApplicationForm>, "sending" | "saved" | "failure" | "refusal" | "outdated" | "notices" | "discard">;

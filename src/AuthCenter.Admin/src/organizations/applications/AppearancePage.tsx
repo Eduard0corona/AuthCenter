@@ -38,7 +38,7 @@ export default function AppearancePage() {
   const logoState = loaded?.logo === logo ? loaded.state : "loading";
   const [primary, background] = [readColor(values.primaryColor) ?? application.appearance.primaryColor, readColor(values.backgroundColor) ?? application.appearance.backgroundColor];
   const preview = (
-    <SignInPreview primary={primary} background={background} values={values} logo={logo} logoState={logoState} onLogo={(state) => setLoaded({ logo, state })} allowPassword={access.allowPassword} />
+    <SignInPreview primary={primary} background={background} values={values} logo={logo} logoState={logoState} onLogo={(state) => setLoaded({ logo, state })} access={access} inTesting={inTesting} />
   );
 
   if (!canManage)

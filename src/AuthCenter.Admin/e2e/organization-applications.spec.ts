@@ -755,7 +755,7 @@ test("does not overwrite what another administrator changed", async ({ page }) =
   Object.assign(api.applications[0]!, { redirectUris: ["https://tienda.acme.com/otra"], connectionVersion: 11 });
   await page.getByRole("button", { name: "Guardar direcciones" }).click();
   await expect(returns).toHaveValue("https://tienda.acme.com/otra");
-  await expect(connection.getByRole("alert")).toContainText("Alguien cambió la aplicación mientras tanto");
+  await expect(connection.getByRole("alert")).toContainText("alguien cambió la aplicación mientras tanto");
   await returns.fill("tienda");
   Object.assign(api.applications[0]!, { redirectUris: ["https://tienda.acme.com/suya"], postLogoutRedirectUris: [], connectionVersion: 12 });
   await returns.fill("https://tienda.acme.com/mia");

@@ -8,6 +8,7 @@ import { useOrganization } from "../useOrganization";
 import { addressPlace } from "./appearance";
 import { describePromotionError } from "./applications";
 import { productionReason } from "./connection";
+import { ProductionSummary } from "./ProductionSummary";
 import { useApplicationChanges, useGone, useOpenApplication } from "./useApplications";
 
 /** What a refusal to go to production speaks of. */
@@ -19,8 +20,9 @@ export function ProductionSection() {
   const { organization, canManage, application, unsaved } = useOpenApplication();
   const { change, latest, reread, refusal, clearRefusal } = useApplicationChanges(application.id, describePromotionError);
   const gone = useGone();
-  /** What it was when it was asked: the page behind the dialog may be read again, and nobody has seen that one. */
-  const [asked, setAsked] = useState<{ connectionVersion: number; version: number } | null>(null);
+  /** As it is shown with the question: the page behind the dialog may be read again, and nobody has seen that one. */
+  const [asked, setAsked] = useState<OrganizationApplication | null>(null);
+  const summary = useRef<HTMLDivElement>(null);
   const [sent, setSent] = useState(false);
   const situation = situationOf(application);
   const [seen, setSeen] = useState(situation);
@@ -36,11 +38,11 @@ export function ProductionSection() {
   // The button is gone, or may be.
   useEffect(() => { if (promoted || refusal) result.current?.focus(); }, [promoted, refusal]);
 
-  async function promote(proofToken: string): Promise<void> {
+  async function promote({ connectionVersion, version }: OrganizationApplication, proofToken: string): Promise<void> {
     // There is no way back: not for whoever left while their password was being checked.
     if (gone.current) return;
     setSent(true);
-    const promotedNow = await change("/promote", { method: "POST", headers: { "X-AuthCenter-Reauthentication": proofToken }, body: JSON.stringify(asked) });
+    const promotedNow = await change("/promote", { method: "POST", headers: { "X-AuthCenter-Reauthentication": proofToken }, body: JSON.stringify({ connectionVersion, version }) });
     if (!promotedNow) setRefusedIn(situationOf(latest() ?? application));
     setAsked(null);
   }
@@ -61,6 +63,7 @@ export function ProductionSection() {
         <p className="panel-text">En pruebas entran hasta {application.maxPeopleInTesting} personas y se avisa a quien entra de que es una prueba. En producción no hay límite ni aviso{application.appearance.logoUrl ? ", y se ve su logo" : ""}.</p>
       </div>
       {refusal ? <p className="alert alert--error panel-notice panel-focus" role="alert" ref={result} tabIndex={-1}>{refusal}</p> : null}
+      {refusal ? <ProductionSummary application={application} /> : null}
       {problems.length ? (
         <div>
           <p className="panel-text">Antes hay que arreglar estas direcciones:</p>
@@ -78,15 +81,15 @@ export function ProductionSection() {
       {canManage && isActive && !problems.length ? (
         <div className="form-footer panel-beside">
           {unsaved ? <p className="panel-text" id="production-unsaved">Guarda antes las direcciones.</p> : null}
-          <button className="button" type="button" disabled={unsaved} aria-describedby={unsaved ? "production-unsaved" : undefined} onClick={() => setAsked({ connectionVersion: application.connectionVersion, version: application.version })}>Pasar a producción</button>
+          <button className="button" type="button" disabled={unsaved} aria-describedby={unsaved ? "production-unsaved" : undefined} onClick={() => setAsked(application)}>Pasar a producción</button>
         </div>
       ) : null}
       {asked !== null ? (
         <IdentityDialog
-          purpose="organization.application.promote" title={`Pasar ${application.name} a producción`} confirmLabel="Pasar a producción"
+          purpose="organization.application.promote" title={`Pasar ${asked.name} a producción`} confirmLabel="Pasar a producción"
           detail="Cualquiera que pueda entrar entrará sin límite de personas. No se puede volver a pruebas; para trabajar en tu equipo, crea otra aplicación."
-          onCancel={cancel} onProof={promote}
-        />
+          initialFocus={summary} onCancel={cancel} onProof={(proofToken) => promote(asked, proofToken)}
+        ><ProductionSummary application={asked} focusRef={summary} /></IdentityDialog>
       ) : null}
     </section>
   );

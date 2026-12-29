@@ -11,3 +11,24 @@ export function guardHistory(next: Guard): () => void {
   guards.push(next);
   return () => { guards.splice(guards.indexOf(next), 1); };
 }
+
+/** Asks whether to leave, and does it if the answer is yes. */
+type Question = (leave: () => void) => void;
+
+/** Those of the page that would lose something: only the last one asks. */
+const questions: Question[] = [];
+
+/** Returns how to stop. */
+export function addQuestion(question: Question): () => void {
+  questions.push(question);
+  return () => { questions.splice(questions.indexOf(question), 1); };
+}
+
+export const isAsking = (question: Question) => questions.at(-1) === question;
+
+/** For what is not a link nor a step, such as signing out: at once, or after asking. */
+export function leaveWith(leave: () => void): void {
+  const question = questions.at(-1);
+  if (question) question(leave);
+  else leave();
+}

@@ -34,7 +34,7 @@ const MESSAGES: Record<string, string> = {
   PERSON_NOT_FOUND: "Esa persona ya no está en la aplicación.",
   ROLE_EXISTS: "La aplicación ya tiene un rol con ese nombre: está en la lista.",
   ROLE_LIMIT_REACHED: "La aplicación ya tiene el máximo de roles. Borra antes uno que nadie use.",
-  ROLE_IN_USE: "No se borró: alguien lo tiene, es el habitual o lo da una invitación pendiente. Quítaselo antes a esas personas y cancela esas invitaciones."
+  ROLE_IN_USE: "No se borró: alguien lo tiene, es el habitual o lo da una invitación pendiente. Antes, quítaselo a esas personas, elige otro habitual en «Acceso» y cancela esas invitaciones."
 };
 
 /** The panel's words for a failure, with those of the people, their roles and their invitations. */

@@ -66,7 +66,7 @@ const SENTENCES: Record<string, (words: Words) => string> = {
 
   PersonJoined: (words) => `${words.who} se unió ${place(words)}${withRole(words)}`,
   InvitationAccepted: (words) => `${words.who} aceptó una invitación ${place(words)}${withRole(words)}`,
-  PersonLeft: ({ who, app }) => `${who} dejó ${app}: ya no está entre sus personas`,
+  PersonLeft: ({ who, app }) => `${who} dejó ${app}`,
   PersonEntered: ({ who, app }) => `${who} entró en ${app}`,
   // Whoever it was may have mistyped, or be somebody else: nobody knows.
   SignInFailed: ({ whom, app }) => `No se completó un inicio de sesión en ${app} con la cuenta de ${whom}`

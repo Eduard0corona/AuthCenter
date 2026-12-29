@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Icon } from "../../components/Icon";
+import type { ApplicationAccess } from "../../api/types";
 import type { AppearanceValues } from "./appearance";
 
 export type LogoState = "loading" | "shown" | "failed" | "huge";
@@ -16,11 +17,13 @@ interface SignInPreviewProps {
   logo: string;
   logoState: LogoState;
   onLogo: (state: LogoState) => void;
-  allowPassword: boolean;
+  access: ApplicationAccess;
+  /** What people see now is not this yet. */
+  inTesting: boolean;
 }
 
 /** How the hosted page looks with what is written (login.html and app.css): only to look at, everything in it is in the form. */
-export function SignInPreview({ primary, background, values, logo, logoState, onLogo, allowPassword }: SignInPreviewProps) {
+export function SignInPreview({ primary, background, values, logo, logoState, onLogo, access: { entry, allowPassword, allowEmailLink }, inTesting }: SignInPreviewProps) {
   const page = useRef<HTMLDivElement>(null);
   // The policy of the panel's page admits no styles written in the document.
   useEffect(() => {
@@ -31,7 +34,9 @@ export function SignInPreview({ primary, background, values, logo, logoState, on
   const isShown = logoState === "shown" || logoState === "huge";
   return (
     <figure className="panel-preview">
-      <figcaption>Así se verá la entrada</figcaption>
+      <figcaption>
+        {inTesting ? <>Así se verá en producción <small>Mientras esté en pruebas, sale el escudo en lugar del logo y un aviso de que es una prueba.</small></> : "Así se ve al entrar"}
+      </figcaption>
       <div className="panel-preview__page" ref={page} aria-hidden="true">
         <div className="panel-preview__brand">
           {logo ? (
@@ -49,7 +54,12 @@ export function SignInPreview({ primary, background, values, logo, logoState, on
         <span className="panel-preview__input" />
         {allowPassword ? <><span className="panel-preview__label">Contraseña</span><span className="panel-preview__input" /></> : null}
         <span className="panel-preview__button">Continuar</span>
-        <span className="panel-preview__link">{allowPassword ? "¿Olvidaste tu contraseña?" : "Envíame un enlace de acceso"}</span>
+        <p className="panel-preview__row">
+          {allowPassword ? <span className="panel-preview__link">¿Olvidaste tu contraseña?</span> : null}
+          {allowEmailLink ? <span className="panel-preview__link">Envíame un enlace de acceso</span> : null}
+        </p>
+        <span className="panel-preview__passkey">Usar una passkey</span>
+        {entry === "Open" && allowPassword ? <p className="panel-preview__note panel-preview__register">¿No tienes cuenta? <span className="panel-preview__link">Crear cuenta</span></p> : null}
         {links.length ? <p className="panel-preview__links">{links.map((label) => <span key={label}>{label}</span>)}</p> : null}
       </div>
     </figure>

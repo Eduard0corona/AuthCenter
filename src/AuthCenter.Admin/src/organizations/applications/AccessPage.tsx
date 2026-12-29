@@ -6,7 +6,7 @@ import { PageState } from "../../components/PageState";
 import { LoadError } from "../LoadError";
 import { useRoleList } from "../people/usePeople";
 import { useMembershipLoss } from "../useOrganization";
-import { ACCESS, accessConsequences, accessRequest, domainsProblem, readableDomain, waysIn } from "./access";
+import { ACCESS, accessConsequences, accessRequest, domainsProblem, domainText, mixesAlphabets, readableDomain, waysIn } from "./access";
 import { entryLabel, whoEntered } from "./applications";
 import { SaveFooter } from "./SaveFooter";
 import { useApplicationForm, useOpenApplication } from "./useApplications";
@@ -47,8 +47,8 @@ function AccessForm({ roles }: { roles: ApplicationRole[] }) {
           <Value label="Quién entra">{entryLabel(access.entry)}</Value>
           <Value label="Con qué entran">{waysIn(access)}. {PASSKEYS}</Value>
           <Value label="Segundo factor">{access.requireMfa ? "Se pide a todos" : "Sólo a quien lo tenga puesto en su cuenta"}</Value>
-          <Value label="Correos que se admiten">{access.emailDomains.length ? access.emailDomains.map((domain) => <span className="panel-line" key={domain}>{readableDomain(domain)}</span>) : "Todos"}</Value>
-          <Value label="Rol de quien entra">{roles.find(({ id }) => id === access.defaultRoleId)?.name ?? "Ninguno"}</Value>
+          <Value label="Correos que se admiten">{access.emailDomains.length ? access.emailDomains.map((domain) => <span className="panel-line" key={domain}>{domainText(domain)}</span>) : "Todos"}</Value>
+          <Value label="Rol habitual">{roles.find(({ id }) => id === access.defaultRoleId)?.name ?? "Ninguno"}</Value>
         </dl>
         {notice}
       </section>
@@ -75,7 +75,9 @@ function AccessForm({ roles }: { roles: ApplicationRole[] }) {
     }
   }
 
-  const consequences = domainsProblem(domains) ? [] : accessConsequences(application.access, accessRequest(values), roles);
+  const request = domainsProblem(domains) ? null : accessRequest(values);
+  const consequences = request ? accessConsequences(application.access, request, roles) : [];
+  const mixed = request?.emailDomains.filter((domain) => mixesAlphabets(readableDomain(domain))) ?? [];
   const limit = application.inTesting ? ` Hasta ${application.maxPeopleInTesting} personas mientras esté en pruebas.` : "";
   return (
     <form className="settings-panel panel-access" aria-label="Acceso" noValidate onSubmit={(event) => void submit(event)}>
@@ -84,7 +86,7 @@ function AccessForm({ roles }: { roles: ApplicationRole[] }) {
           <Option
             key={option} type="radio" name="entry" checked={entry === option} title={entryLabel(option)} onChange={() => { if (!sending) edit({ entry: option }); }} {...(index ? {} : { input: firstOption })}
             detail={option === "Open"
-              ? `${allowPassword ? "Quien tenga una cuenta de AuthCenter o se la cree al entrar" : "Quien ya tenga una cuenta de AuthCenter"}, y acepte compartir sus datos.${limit}`
+              ? `${allowPassword ? "Quien tenga una cuenta de AuthCenter o se la cree al entrar" : "Quien ya tenga una cuenta de AuthCenter"}, y acepte compartir sus datos.${domains.trim() ? " Con un correo de los que se admiten, más abajo." : ""}${limit}`
               : "Sólo la gente que invites en «Personas». Quien ya entró puede seguir entrando."}
           />
         ))}
@@ -100,7 +102,7 @@ function AccessForm({ roles }: { roles: ApplicationRole[] }) {
         ) : null}
       </Options>
       <Options legend="Segundo factor">
-        <Option type="checkbox" checked={requireMfa} title="Pedirlo a todos" detail="Además de lo anterior, un código de una app de su teléfono. Así no basta con robar una contraseña." onChange={() => { if (!sending) edit({ requireMfa: !requireMfa }); }} />
+        <Option type="checkbox" checked={requireMfa} title="Pedirlo a todos" detail="Además de lo anterior, un código de una app de su teléfono. Así no basta con robar una contraseña. A quien entra con una passkey no se le pide." onChange={() => { if (!sending) edit({ requireMfa: !requireMfa }); }} />
       </Options>
       <Field
         label="Correos que se admiten" error={problem ?? undefined}
@@ -111,8 +113,9 @@ function AccessForm({ roles }: { roles: ApplicationRole[] }) {
           aria-invalid={Boolean(problem)} onChange={(event) => { setProblem(null); edit({ domains: event.target.value }); }}
         />
       </Field>
+      {mixed.map((domain) => <p className="alert alert--warning panel-notice panel-line" key={domain}>«{readableDomain(domain)}» mezcla letras de varios alfabetos. En internet es {domain}.</p>)}
       {roles.length || defaultRoleId ? (
-        <Field label="Rol de quien entra" help="Lo recibe quien entra por primera vez, si su invitación no le da otro. Los que ya están dentro no cambian.">
+        <Field label="Rol habitual" help="Lo recibe quien entra por primera vez, si su invitación no le da otro. Los que ya están dentro no cambian.">
           <select value={defaultRoleId ?? ""} onChange={(event) => { if (!sending) edit({ defaultRoleId: event.target.value || null }); }}>
             <option value="">Ninguno</option>
             {roles.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
