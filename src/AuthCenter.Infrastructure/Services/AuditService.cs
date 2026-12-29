@@ -39,7 +39,8 @@ public class AuditService : IAuditService
         string? ipAddress = null,
         string? userAgent = null,
         object? metadata = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Guid? organizationId = null)
     {
         try
         {
@@ -50,6 +51,7 @@ public class AuditService : IAuditService
                 Action = action,
                 UserId = userId,
                 ApplicationCode = applicationCode,
+                OrganizationId = organizationId,
                 EntityName = entityName,
                 EntityId = entityId,
                 IpAddress = ipAddress,

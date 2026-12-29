@@ -6,6 +6,7 @@ namespace AuthCenter.Application.Interfaces;
 
 public interface IAuditService
 {
+    /// <param name="organizationId">Only for what an organization may see in its activity.</param>
     Task LogAsync(
         string action,
         Guid? userId = null,
@@ -15,7 +16,8 @@ public interface IAuditService
         string? ipAddress = null,
         string? userAgent = null,
         object? metadata = null,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        Guid? organizationId = null);
 
     Task<PagedResult<AuditLogDto>> GetAsync(AuditLogQuery query, CancellationToken ct = default);
     /// <summary>The newest <paramref name="maxRows"/> events matching the filters (paging is ignored), audited as an export.</summary>

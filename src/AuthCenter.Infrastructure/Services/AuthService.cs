@@ -274,7 +274,8 @@ public class AuthService : IAuthService
         var appSystem = await _applicationService.GetByCodeWithSettingsAsync(request.ApplicationCode, ct);
         if (appSystem?.RegistrationSettings is { AllowPasswordLogin: false })
         {
-            await _auditService.LogAsync("LOGIN_FAILED", null, request.ApplicationCode, null, null, ipAddress, userAgent, new { reason = "PasswordLoginDisabled" }, ct);
+            var tried = appSystem.OrganizationId is null ? null : await _userManager.FindByEmailAsync(request.Email);
+            await LogFailedSignInAsync("LOGIN_FAILED", tried, appSystem, request.ApplicationCode, ipAddress, userAgent, new { reason = "PasswordLoginDisabled" }, ct, isKnown: false);
             return OperationResult<AuthResponse>.Failure("PASSWORD_LOGIN_DISABLED", "Password sign-in is not allowed for this application.");
         }
 
@@ -283,7 +284,7 @@ public class AuthService : IAuthService
         if (user is null || !user.IsActive)
         {
             PasswordDecoy.Verify(_userManager.PasswordHasher, request.Password);
-            await _auditService.LogAsync("LOGIN_FAILED", null, request.ApplicationCode, null, null, ipAddress, userAgent, new { reason = "UserNotFound" }, ct);
+            await LogFailedSignInAsync("LOGIN_FAILED", user, appSystem, request.ApplicationCode, ipAddress, userAgent, new { reason = "UserNotFound" }, ct, isKnown: false);
             return OperationResult<AuthResponse>.Failure("INVALID_CREDENTIALS", "Invalid email or password.");
         }
 
@@ -297,32 +298,32 @@ public class AuthService : IAuthService
 
         if (passwordResult.IsLockedOut)
         {
-            await _auditService.LogAsync("LOGIN_LOCKED_OUT", user.Id, request.ApplicationCode, null, null, ipAddress, userAgent, ct: ct);
+            await LogFailedSignInAsync("LOGIN_LOCKED_OUT", user, appSystem, request.ApplicationCode, ipAddress, userAgent, null, ct);
             return OperationResult<AuthResponse>.Failure("ACCOUNT_LOCKED", "Account temporarily locked due to repeated failed sign-in attempts.");
         }
 
         if (!passwordResult.Succeeded)
         {
-            await _auditService.LogAsync("LOGIN_FAILED", user.Id, request.ApplicationCode, null, null, ipAddress, userAgent, new { reason = "InvalidPassword" }, ct);
+            await LogFailedSignInAsync("LOGIN_FAILED", user, appSystem, request.ApplicationCode, ipAddress, userAgent, new { reason = "InvalidPassword" }, ct);
             return OperationResult<AuthResponse>.Failure("INVALID_CREDENTIALS", "Invalid email or password.");
         }
 
         if (appSystem is null || !appSystem.IsActive)
         {
-            await _auditService.LogAsync("LOGIN_FAILED", user.Id, request.ApplicationCode, null, null, ipAddress, userAgent, new { reason = "AppNotFound" }, ct);
+            await LogFailedSignInAsync("LOGIN_FAILED", user, appSystem, request.ApplicationCode, ipAddress, userAgent, new { reason = "AppNotFound" }, ct);
             return OperationResult<AuthResponse>.Failure("APP_NOT_FOUND", "Application not found or inactive.");
         }
 
         if (appSystem.RegistrationSettings?.RequireEmailConfirmation == true && !user.EmailConfirmed)
         {
-            await _auditService.LogAsync("LOGIN_FAILED", user.Id, request.ApplicationCode, null, null, ipAddress, userAgent, new { reason = "EmailNotConfirmed" }, ct);
+            await LogFailedSignInAsync("LOGIN_FAILED", user, appSystem, request.ApplicationCode, ipAddress, userAgent, new { reason = "EmailNotConfirmed" }, ct);
             return OperationResult<AuthResponse>.Failure("EMAIL_NOT_CONFIRMED", "Please confirm your email before signing in.");
         }
 
         if (await RequireAccessAsync(user, appSystem, AuthenticationContext.Password, ipAddress, userAgent, ct) is { } notAdmitted)
         {
             if (notAdmitted.ErrorCode == "ACCESS_DENIED")
-                await _auditService.LogAsync("LOGIN_FAILED", user.Id, request.ApplicationCode, null, null, ipAddress, userAgent, new { reason = "NoAccess" }, ct);
+                await LogFailedSignInAsync("LOGIN_FAILED", user, appSystem, request.ApplicationCode, ipAddress, userAgent, new { reason = "NoAccess" }, ct);
             return notAdmitted;
         }
 
@@ -337,6 +338,21 @@ public class AuthService : IAuthService
 
         await _auditService.LogAsync("LOGIN_SUCCESS", user.Id, request.ApplicationCode, null, null, ipAddress, userAgent, ct: ct);
         return await BuildAuthResponseAsync(user, appSystem.Id, appSystem.Code, ipAddress, userAgent, ct);
+    }
+
+    /// <summary>
+    /// Records a sign-in that failed. An organization is told only of whoever is in its application: of anybody
+    /// else, it would learn that they have an account. It is looked up for everybody, whether there is an
+    /// account or not and whatever the reason, so that the time of the answer does not say it either.
+    /// </summary>
+    /// <param name="isKnown">False where the event names nobody: only the organization's names whom it is about.</param>
+    private async Task LogFailedSignInAsync(
+        string action, ApplicationUser? user, ApplicationSystem? application, string applicationCode, string? ipAddress, string? userAgent, object? metadata, CancellationToken ct, bool isKnown = true)
+    {
+        var organizationId = application?.OrganizationId is null
+            ? null
+            : await OrganizationActivity.ThatSeesFailuresOfAsync(_db, application.Id, user?.Id ?? Guid.Empty, ct);
+        await _auditService.LogAsync(action, isKnown || organizationId is not null ? user?.Id : null, applicationCode, null, null, ipAddress, userAgent, metadata, ct, organizationId);
     }
 
     public async Task<OperationResult<AuthResponse>> GoogleLoginAsync(GoogleLoginRequest request, string? ipAddress, string? userAgent, CancellationToken ct = default)
@@ -590,7 +606,7 @@ public class AuthService : IAuthService
 
         if (settings.RequireEmailConfirmation && !user.EmailConfirmed)
         {
-            await _auditService.LogAsync("LOGIN_FAILED", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { reason = "EmailNotConfirmed", provider }, ct);
+            await LogFailedSignInAsync("LOGIN_FAILED", user, appSystem, appSystem.Code, ipAddress, userAgent, new { reason = "EmailNotConfirmed", provider }, ct);
             return OperationResult<AuthResponse>.Failure("EMAIL_NOT_CONFIRMED", "Please confirm your email before signing in.");
         }
 
@@ -659,7 +675,7 @@ public class AuthService : IAuthService
         // own limit alone would let whoever knows the password keep guessing codes.
         if (!await SecondFactorAttempts.TryReserveAsync(_transientState, user.Id, _dateTimeProvider.UtcNow, ct))
         {
-            await _auditService.LogAsync("LOGIN_LOCKED_OUT", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { reason = "SecondFactor" }, ct);
+            await LogFailedSignInAsync("LOGIN_LOCKED_OUT", user, appSystem, appSystem.Code, ipAddress, userAgent, new { reason = "SecondFactor" }, ct);
             return OperationResult<AuthResponse>.Failure("ACCOUNT_LOCKED", "Account temporarily locked due to repeated failed sign-in attempts.");
         }
 
@@ -800,7 +816,7 @@ public class AuthService : IAuthService
         if (await RequireAccessAsync(user, appSystem, authentication, ipAddress, userAgent, ct) is { } notAdmitted)
         {
             if (notAdmitted.ErrorCode == "ACCESS_DENIED")
-                await _auditService.LogAsync("LOGIN_FAILED", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { reason = "NoAccess", method = "federated" }, ct);
+                await LogFailedSignInAsync("LOGIN_FAILED", user, appSystem, appSystem.Code, ipAddress, userAgent, new { reason = "NoAccess", method = "federated" }, ct);
             return notAdmitted;
         }
 

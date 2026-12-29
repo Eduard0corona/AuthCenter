@@ -355,7 +355,7 @@ public sealed class OrganizationApplicationService(
         client.ApplicationSystem.Name = client.ApplicationSystem.BrandingSettings!.DisplayName = client.DisplayName = name;
 
     private void Audit(string action, OrganizationAccess access, OAuthClient client, object metadata) =>
-        db.AddAudit(action, access.OrganizationId, access.UserId, nameof(ApplicationSystem), client.ApplicationSystemId, metadata, clock.UtcNow);
+        db.AddAudit(action, access.OrganizationId, access.UserId, nameof(ApplicationSystem), client.ApplicationSystemId, metadata, clock.UtcNow, client.ApplicationSystem.Code);
 
     // Those that are off do not count: they cannot be deleted, and would fill the limit forever.
     private async Task<bool> IsLimitReachedAsync(OrganizationAccess access, CancellationToken ct) =>

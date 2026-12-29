@@ -9,6 +9,7 @@ using AuthCenter.Application.Models;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services.Organizations;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -307,6 +308,40 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
         // Nor is one's person given a role of theirs.
         var refused = await administratorOfA.PutAsJsonAsync($"{people}/{a.Customer.Id}/roles", new { roleIds = new[] { b.FreeRole.Id } });
         Assert.Equal((HttpStatusCode.NotFound, "ROLE_NOT_FOUND"), (refused.StatusCode, await ErrorCodeAsync(refused)));
+    }
+
+    /// <summary>What goes on in another organization is not reached by naming its application, nor by going on from its events.</summary>
+    [Fact]
+    public async Task ActivityFilterAndPages_ShowNothingOfAnotherOrganization()
+    {
+        var (a, b) = await CreateScenarioAsync();
+        using var administratorOfA = await PanelClientAsync(factory, a.Administrator);
+        using var administratorOfB = await PanelClientAsync(factory, b.Administrator);
+        var (activityOfA, activityOfB) = ($"/api/organizations/{a.Id}/activity", $"/api/organizations/{b.Id}/activity");
+        // Two pages of B, with events before and after its cursor.
+        await InDatabaseAsync(factory, async db =>
+        {
+            for (var minute = 0; minute < 60; minute++)
+                db.AddAudit("ORGANIZATION_ROLE_CREATED", b.Id, b.Administrator.Id, "ApplicationRole", Guid.NewGuid(), new { role = b.FreeRole.Name }, DateTime.UtcNow.AddMinutes(minute - 30));
+            return await db.SaveChangesAsync();
+        });
+        var before = (await DataAsync(await administratorOfB.GetAsync(activityOfB))).GetProperty("before").GetString()!;
+
+        foreach (var application in new[] { b.Active, b.Inactive })
+        {
+            var foreign = await administratorOfA.GetAsync($"{activityOfA}?applicationId={application.Id}");
+            Assert.Equal((HttpStatusCode.NotFound, "APPLICATION_NOT_FOUND"), (foreign.StatusCode, await ErrorCodeAsync(foreign)));
+            foreign = await administratorOfA.GetAsync($"{activityOfA}?applicationId={application.Id}&before={before}");
+            Assert.Equal((HttpStatusCode.NotFound, "APPLICATION_NOT_FOUND"), (foreign.StatusCode, await ErrorCodeAsync(foreign)));
+            Assert.NotEmpty((await DataAsync(await administratorOfB.GetAsync($"{activityOfB}?applicationId={application.Id}"))).GetProperty("events").EnumerateArray());
+        }
+
+        // It is a date: from there on, what A sees is its own.
+        var continued = await administratorOfA.GetAsync($"{activityOfA}?before={before}");
+        Assert.Empty(Shown(b, await continued.Content.ReadAsStringAsync()));
+        Assert.NotEmpty((await DataAsync(await administratorOfB.GetAsync($"{activityOfB}?before={before}"))).GetProperty("events").EnumerateArray());
+        var ofTheirs = await administratorOfA.GetAsync($"{activityOfA}?applicationId={a.Active.Id}&before={before}");
+        Assert.Empty(Shown(b, await ofTheirs.Content.ReadAsStringAsync()));
     }
 
     // --- Routes --------------------------------------------------------------------------------

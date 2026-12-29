@@ -70,7 +70,7 @@ public sealed class AuthenticationSessionIssuer : IAuthenticationSessionIssuer
         var (rawRefresh, refreshHash) = _tokens.GenerateRefreshToken();
         var refreshToken = await _refreshTokens.CreateAsync(
             user.Id, applicationCode, refreshHash, ipAddress, userAgent, authentication ?? AuthenticationContext.Password, ct);
-        if (!await StillHasTheCredentialsAsync(user, refreshToken, applicationCode, ipAddress, userAgent, ct))
+        if (!await StillHasTheCredentialsAsync(user, refreshToken, applicationSystemId, applicationCode, ipAddress, userAgent, ct))
             return OperationResult<AuthResponse>.Failure("INVALID_CREDENTIALS", "Invalid email or password.");
         var accessToken = _tokens.GenerateAccessToken(user, roles, permissions, applications, refreshToken.Id);
 
@@ -98,7 +98,7 @@ public sealed class AuthenticationSessionIssuer : IAuthenticationSessionIssuer
     /// ends the session. <paramref name="user"/> has the stamp of when it was proved. Whoever changes the
     /// credentials ends the sessions that they find, and one written behind them finds the new stamp here.
     /// </summary>
-    private async Task<bool> StillHasTheCredentialsAsync(ApplicationUser user, RefreshToken session, string applicationCode, string? ipAddress, string? userAgent, CancellationToken ct)
+    private async Task<bool> StillHasTheCredentialsAsync(ApplicationUser user, RefreshToken session, Guid applicationSystemId, string applicationCode, string? ipAddress, string? userAgent, CancellationToken ct)
     {
         var stored = await _db.Users.AsNoTracking().Where(item => item.Id == user.Id).Select(item => item.SecurityStamp).SingleOrDefaultAsync(ct);
         if (stored == user.SecurityStamp)
@@ -112,7 +112,8 @@ public sealed class AuthenticationSessionIssuer : IAuthenticationSessionIssuer
             // It was ended already.
             _db.Entry(session).State = EntityState.Detached;
         }
-        await _audit.LogAsync("LOGIN_FAILED", user.Id, applicationCode, null, null, ipAddress, userAgent, new { reason = "CredentialsChanged" }, ct);
+        await _audit.LogAsync("LOGIN_FAILED", user.Id, applicationCode, null, null, ipAddress, userAgent, new { reason = "CredentialsChanged" }, ct,
+            await OrganizationActivity.ThatSeesFailuresOfAsync(_db, applicationSystemId, user.Id, ct));
         return false;
     }
 

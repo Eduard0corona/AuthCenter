@@ -139,7 +139,8 @@ public sealed class ExternalApplicationEntry(
             var held = await db.UserRoles
                 .Where(item => item.UserId == userId && db.Roles.Any(role => role.Id == item.RoleId && role.ApplicationSystemId == applicationId))
                 .ToListAsync(ct);
-            var roleId = await RoleToGiveAsync(applicationId, invitation?.RoleId, orDefault: !wasIn, ct);
+            var role = await RoleToGiveAsync(applicationId, invitation?.RoleId, orDefault: !wasIn, ct);
+            var roleId = role?.Id;
             if (access is null)
             {
                 access = new UserApplicationAccess { Id = Guid.NewGuid(), UserId = userId, ApplicationSystemId = applicationId, IsActive = true, CreatedAt = now };
@@ -158,7 +159,7 @@ public sealed class ExternalApplicationEntry(
             if (invitation is not null)
                 await OrganizationInvitations.EndAcceptedBeforeAsync(db, invitation, userId, now, ct);
             db.AddAudit("APPLICATION_JOINED", client.ApplicationSystem.OrganizationId!.Value, userId, nameof(UserApplicationAccess), access.Id,
-                new { applicationSystemId = applicationId, scopes, invitationId = invitation?.Id, roleId, wasIn }, now, client.ApplicationSystem.Code);
+                new { applicationSystemId = applicationId, scopes, invitationId = invitation?.Id, roleId, role = role?.DisplayName, wasIn }, now, client.ApplicationSystem.Code);
             await db.SaveChangesAsync(ct);
             // The tokens that the application holds do not have the role.
             if (wasIn && isNewRole)
@@ -244,17 +245,17 @@ public sealed class ExternalApplicationEntry(
     }
 
     /// <summary>The role of the invitation or, for whoever enters without one, that of the application; none that cannot be given.</summary>
-    private async Task<Guid?> RoleToGiveAsync(Guid applicationId, Guid? invitedRoleId, bool orDefault, CancellationToken ct)
+    private async Task<ApplicationRole?> RoleToGiveAsync(Guid applicationId, Guid? invitedRoleId, bool orDefault, CancellationToken ct)
     {
         var defaultRoleId = orDefault
             ? await db.ApplicationRegistrationSettings
                 .Where(registration => registration.ApplicationSystemId == applicationId)
                 .Select(registration => registration.DefaultRoleId).SingleOrDefaultAsync(ct)
             : null;
-        var given = await db.Roles
+        var given = await db.Roles.AsNoTracking()
             .Where(role => (role.Id == invitedRoleId || role.Id == defaultRoleId) && role.ApplicationSystemId == applicationId && role.IsActive && !role.IsSystemRole)
-            .Select(role => role.Id).ToListAsync(ct);
-        return new[] { invitedRoleId, defaultRoleId }.FirstOrDefault(roleId => roleId is { } id && given.Contains(id));
+            .ToListAsync(ct);
+        return given.Find(role => role.Id == invitedRoleId) ?? given.Find(role => role.Id == defaultRoleId);
     }
 
     /// <summary>Exactly what they accept now: a consent from an access they lost does not come back with the new one.</summary>

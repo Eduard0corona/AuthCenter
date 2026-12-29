@@ -1,0 +1,784 @@
+using System.Data.Common;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using AuthCenter.Application.Interfaces;
+using AuthCenter.Contracts.Requests.Auth;
+using AuthCenter.Domain.Constants;
+using AuthCenter.Domain.Entities;
+using AuthCenter.Domain.Enums;
+using AuthCenter.Domain.Events;
+using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services.Organizations;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using static AuthCenter.IntegrationTests.ExternalApplicationSteps;
+using static AuthCenter.IntegrationTests.ExternalApplicationTestData;
+using static AuthCenter.IntegrationTests.InvitationSteps;
+using static AuthCenter.IntegrationTests.OrganizationTestClients;
+
+namespace AuthCenter.IntegrationTests;
+
+/// <summary>
+/// What an organization sees of what happens in it, and of whom. Who may ask for it is
+/// <see cref="OrganizationIsolationTests"/>.
+/// </summary>
+public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : IClassFixture<ApplicationJoinHosts>
+{
+    private const string Gone = "Gone";
+    private const string AuthCenterItself = "AuthCenter";
+
+    private WebApplicationFactory<Program> On => hosts.SwitchedOn;
+
+    // --- The closed list -----------------------------------------------------------------------
+
+    /// <summary>A new event of organizations is not shown until somebody decides whether it is, and whom it names.</summary>
+    [Fact]
+    public void EveryOrganizationEvent_IsShownOrHiddenOnPurpose()
+    {
+        var classified = OrganizationActivity.Shown.Keys.Concat(OrganizationActivity.Hidden).ToList();
+
+        Assert.Equal([], EventTypes.All.Select(item => item.Type).Where(type => type.StartsWith("ORGANIZATION_", StringComparison.Ordinal)).Except(classified));
+        Assert.Equal(classified.Count, classified.Distinct().Count());
+        Assert.All(classified, type => Assert.True(EventTypes.IsKnown(type), type));
+        Assert.Equal(
+            ["APPLICATION_JOINED", "APPLICATION_LEFT", "LOGIN_FAILED", "LOGIN_LOCKED_OUT", "OAUTH_AUTHORIZATION_GRANTED"],
+            OrganizationActivity.Shown.Keys.Where(type => !type.StartsWith("ORGANIZATION_", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
+    }
+
+    [Fact] public Task Changes_SayWhoMadeThem_AndToWhom() => CheckChangesAsync(On, AuthCenterWebApplicationFactory.AdminEmail, AuthCenterWebApplicationFactory.AdminPassword);
+    [RelationalFact] public Task Changes_SayWhoMadeThem_AndToWhom_OnSqlServer() => CheckChangesAsync(hosts.SqlServer, SqlServerWebApplicationFactory.AdminEmail, SqlServerWebApplicationFactory.AdminPassword);
+
+    private static async Task CheckChangesAsync(WebApplicationFactory<Program> root, string adminEmail, string adminPassword)
+    {
+        await using var host = root.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<IDomainRecords>(new TestDomainRecords { Otherwise = DomainRecordResult.Found })));
+        using var company = await CompanyAsync(host);
+        var (ana, person, colleague, guest, appointed) = (company.Administrator, await CreatePersonAsync(host), await CreatePersonAsync(host), await CreatePersonAsync(host), await CreatePersonAsync(host));
+        var admin = await InDatabaseAsync(host, db => db.Users.AsNoTracking().SingleAsync(user => user.Email == adminEmail));
+        using var console = await PanelClientAsync(host, new OrganizationPerson(admin.Id, admin.FullName, adminEmail, adminPassword), DomainConstants.SystemCodes.AuthCenter);
+        await GiveAccessAsync(person, company.App);
+        await InDatabaseAsync(host, async db =>
+        {
+            db.OrganizationMembers.Add(new OrganizationMember { Id = Guid.NewGuid(), OrganizationId = company.Organization, UserId = colleague.Id, Role = OrganizationMemberRole.Reader, CreatedAt = DateTime.UtcNow });
+            return await db.SaveChangesAsync();
+        });
+        var (application, organization) = (Application(company), $"/api/organizations/{company.Organization}");
+        var domain = $"{Guid.NewGuid():N}.example";
+
+        await DataAsync(await company.Client.PutAsJsonAsync($"{application}/access", new { entry = "InviteOnly", allowPassword = true }));
+        await DataAsync(await company.Client.PutAsJsonAsync($"{application}/appearance", new { name = "Tienda", primaryColor = "#2563EB", backgroundColor = "#F8FAFC" }));
+        await DataAsync(await company.Client.PutAsJsonAsync($"{application}/connection", new { redirectUris = new[] { $"https://{domain}/signin" }, postLogoutRedirectUris = Array.Empty<string>(), allowedOrigins = Array.Empty<string>() }));
+        await ProvedAsync("organization.application.rotate-secret", () => company.Client.PostAsync($"{application}/rotate-secret", null));
+        await ProvedAsync("organization.application.deactivate", () => company.Client.PostAsync($"{application}/deactivate", null));
+        await DoneAsync(company.Client.PostAsync($"{application}/activate", null));
+        var domainId = (await DataAsync(await company.Client.PostAsJsonAsync($"{organization}/domains", new { name = domain }))).GetProperty("id").GetGuid();
+        await DoneAsync(company.Client.PostAsync($"{organization}/domains/{domainId}/check", null));
+        var version = (await DataAsync(await company.Client.GetAsync(application))).GetProperty("connectionVersion").GetInt64();
+        await ProvedAsync("organization.application.promote", () => company.Client.PostAsJsonAsync($"{application}/promote", new { connectionVersion = version }));
+        var (sales, shopping) = (await CreateRoleAsync(company, "Ventas"), await CreateRoleAsync(company, "Compras"));
+        await DoneAsync(SetRolesAsync(company, person, sales, shopping));
+        await DoneAsync(SetRolesAsync(company, person));
+        await DoneAsync(CancelAsync(company, await InviteAsync(company, guest.Email, sales)));
+        await DoneAsync(company.Client.DeleteAsync($"{application}/roles/{shopping}"));
+        await DoneAsync(RemoveAsync(company, person));
+        using (var browser = await SignedInAsync(guest, await InternalAsync(host, guest)))
+            await DataAsync(await AcceptAsync(browser, await InviteToTeamAsync(company, guest.Email)));
+        await ProvedAsync("organization.member.change", () => company.Client.PutAsJsonAsync($"{organization}/members/{colleague.Id}", new { role = "Administrator" }));
+        using (var panel = await PanelClientAsync(host, colleague))
+        {
+            await panel.AddReauthenticationProofAsync(colleague.Password, "organization.member.change");
+            await DoneAsync(panel.PutAsJsonAsync($"{organization}/members/{colleague.Id}", new { role = "Reader" }));
+        }
+        await ProvedAsync("organization.member.change", () => company.Client.DeleteAsync($"{organization}/members/{colleague.Id}"));
+        await AdministerAsync("suspend", new { reason = "Reported" });
+        await AdministerAsync("reactivate", new { reason = "Solved" });
+        await AdministerAsync("administrators", new { email = appointed.Email, reason = "Asked by phone" });
+        await InDatabaseAsync(host, async db =>
+        {
+            // What the weekly check of the domains records.
+            db.AddAudit("ORGANIZATION_DOMAIN_LOST", company.Organization, null, nameof(OrganizationDomain), domainId, new { Name = domain, applications = new[] { "Tienda" } }, DateTime.UtcNow);
+            return await db.SaveChangesAsync();
+        });
+
+        const string App = "Tienda";
+        Assert.Equal(new (string, string?, string?, string?, string?)[]
+        {
+            ("DomainLost", null, AuthCenterItself, null, domain),
+            ("AdministratorAppointed", null, AuthCenterItself, appointed.Email, null),
+            ("OrganizationReactivated", null, AuthCenterItself, null, null),
+            ("OrganizationSuspended", null, AuthCenterItself, null, null),
+            ("MemberRemoved", null, ana.Email, colleague.Email, null),
+            // They did it themselves.
+            ("MemberRoleChanged", null, null, colleague.Email, "Reader"),
+            ("MemberRoleChanged", null, ana.Email, colleague.Email, "Administrator"),
+            ("MemberJoined", null, null, guest.Email, "Reader"),
+            ("InvitationSent", null, ana.Email, null, "Reader"),
+            ("PersonRemoved", App, ana.Email, person.Email, null),
+            ("RoleDeleted", App, ana.Email, null, "Compras"),
+            ("InvitationCanceled", App, ana.Email, null, "Ventas"),
+            ("InvitationSent", App, ana.Email, null, "Ventas"),
+            ("PersonRolesChanged", App, ana.Email, person.Email, null),
+            ("PersonRolesChanged", App, ana.Email, person.Email, "Compras, Ventas"),
+            ("RoleCreated", App, ana.Email, null, "Compras"),
+            ("RoleCreated", App, ana.Email, null, "Ventas"),
+            ("ApplicationPromoted", App, ana.Email, null, null),
+            ("DomainVerified", null, ana.Email, null, domain),
+            ("DomainAdded", null, ana.Email, null, domain),
+            ("ApplicationActivated", App, ana.Email, null, null),
+            ("ApplicationDeactivated", App, ana.Email, null, null),
+            ("ApplicationSecretRotated", App, ana.Email, null, null),
+            ("ApplicationConnectionChanged", App, ana.Email, null, null),
+            ("ApplicationAppearanceChanged", App, ana.Email, null, null),
+            ("ApplicationAccessChanged", App, ana.Email, null, null),
+            ("ApplicationCreated", App, ana.Email, null, null)
+        }, await SeenAsync(company));
+
+        async Task ProvedAsync(string purpose, Func<Task<HttpResponseMessage>> change)
+        {
+            await company.Client.AddReauthenticationProofAsync(ana.Password, purpose);
+            await DoneAsync(change());
+        }
+
+        async Task AdministerAsync(string action, object request)
+        {
+            await console.AddReauthenticationProofAsync(adminPassword, "admin.organization.change");
+            await DoneAsync(console.PostAsJsonAsync($"/api/organization-administration/{company.Organization}/{action}", request));
+        }
+    }
+
+    /// <summary>Whoever creates it and whoever closes it are of the organization; whoever opens it again is not.</summary>
+    [Fact]
+    public async Task CreatingClosingAndReopening_AreShown()
+    {
+        var ana = await CreatePersonAsync(On);
+        using var panel = await PanelClientAsync(On, ana);
+        var id = (await DataAsync(await panel.PostAsJsonAsync("/api/organizations", new { name = $"Acme {Guid.NewGuid():N}", acceptedTermsVersion = "2026-12" }))).GetProperty("id").GetGuid();
+        await panel.AddReauthenticationProofAsync(ana.Password, "organization.close");
+        await DoneAsync(panel.PostAsync($"/api/organizations/{id}/close", null));
+        using var console = await AdministratorAsync(On);
+        await console.AddReauthenticationProofAsync(AuthCenterWebApplicationFactory.AdminPassword, "admin.organization.change");
+        await DoneAsync(console.PostAsJsonAsync($"/api/organization-administration/{id}/reopen", new { reason = "Asked for" }));
+
+        Assert.Equal(
+            [("OrganizationReopened", null, AuthCenterItself, null, null), ("OrganizationClosed", null, ana.Email, null, null), ("OrganizationCreated", null, ana.Email, null, null)],
+            Seen(await DataAsync(await panel.GetAsync($"/api/organizations/{id}/activity"))));
+    }
+
+    /// <summary>An event that is not in the list is not shown, whatever organization it carries.</summary>
+    [Fact]
+    public async Task WhatIsNotInTheList_IsNotShown()
+    {
+        using var company = await CompanyAsync(On);
+        await InDatabaseAsync(On, async db =>
+        {
+            foreach (var type in EventTypes.All.Select(item => item.Type).Append("SOMETHING_NEW").Where(type => !OrganizationActivity.Shown.ContainsKey(type)))
+                db.AddAudit(type, company.Organization, company.Administrator.Id, "Something", Guid.NewGuid(), new { secret = "unseen" }, DateTime.UtcNow, company.App.Code);
+            return await db.SaveChangesAsync();
+        });
+
+        Assert.Equal(["ApplicationCreated"], Kinds(await ActivityAsync(company)));
+    }
+
+    // --- Entering ------------------------------------------------------------------------------
+
+    /// <summary>The first time they join and enter; silent requests are not entries that anybody made.</summary>
+    [Fact]
+    public async Task Entries_AreShown_UnlessSilent()
+    {
+        using var company = await CompanyAsync(On, "Open");
+        var person = await CreatePersonAsync(On);
+        using var browser = await SignedInAsync(person, company.App);
+
+        await EnterAndExchangeAsync(browser, company.App);
+        Assert.NotEmpty(Answer(await AuthorizeAsync(browser, company.App, prompt: "none"))["code"].ToString());
+        Assert.Equal(["PersonEntered", "PersonJoined"], Kinds(await ActivityAsync(company)).Take(2));
+
+        Assert.NotEmpty(Answer(await AuthorizeAsync(browser, company.App))["code"].ToString());
+
+        var (_, name) = await NamesAsync(company);
+        Assert.Equal(
+            [("PersonEntered", name, null, person.Email, null), ("PersonEntered", name, null, person.Email, null), ("PersonJoined", name, null, person.Email, null)],
+            (await SeenAsync(company)).Take(3));
+        Assert.Equal(3, await InDatabaseAsync(On, db => db.AuditLogs.CountAsync(audit => audit.UserId == person.Id && audit.Action == "OAUTH_AUTHORIZATION_GRANTED")));
+    }
+
+    /// <summary>Whoever was already in and accepts an invitation only gets its role: they do not join twice.</summary>
+    [Fact]
+    public async Task AcceptingAnInvitation_IsJoiningOnlyForWhoWasNotIn()
+    {
+        using var company = await CompanyAsync(On);
+        var role = await CreateRoleAsync(company, "Ventas");
+        var (invited, inside) = (await CreatePersonAsync(On), await CreatePersonAsync(On));
+        foreach (var person in new[] { invited, inside })
+        {
+            var invitation = await InviteAsync(company, person.Email, role);
+            if (person == inside)
+                await GiveAccessAsync(inside, company.App);
+            using var browser = await SignedInAsync(person, await InternalAsync(On, person));
+            await DataAsync(await AcceptAsync(browser, invitation));
+        }
+
+        var seen = (await SeenAsync(company)).Where(item => item.Kind is "PersonJoined" or "InvitationAccepted").Select(item => (item.Kind, item.Person, item.Detail));
+
+        Assert.Equal([("InvitationAccepted", inside.Email, "Ventas"), ("PersonJoined", invited.Email, "Ventas")], seen);
+    }
+
+    [Fact] public Task FailedSignIns_OnlyOfWhoIsIn() => CheckFailedAsync(On);
+    [RelationalFact] public Task FailedSignIns_OnlyOfWhoIsIn_OnSqlServer() => CheckFailedAsync(hosts.SqlServer);
+
+    private static async Task CheckFailedAsync(WebApplicationFactory<Program> host)
+    {
+        using var company = await CompanyAsync(host, "Open");
+        using var other = await AnotherApplicationAsync(company);
+        var (inside, outside, elsewhere, withdrawn) = (await CreatePersonAsync(host), await CreatePersonAsync(host), await CreatePersonAsync(host), await CreatePersonAsync(host));
+        await GiveAccessAsync(inside, company.App);
+        await GiveAccessAsync(elsewhere, other.App);
+        await GiveAccessAsync(withdrawn, company.App, active: false);
+        var nobody = new OrganizationPerson(Guid.Empty, "Nobody", NewEmail(), TestSecretGenerator.CreatePassword());
+        using var browser = BrowserOf(host);
+
+        foreach (var person in new[] { nobody, outside, elsewhere, withdrawn, inside })
+            await FailAsync(person, "INVALID_CREDENTIALS");
+        Assert.Equal([("SignInFailed", false, inside.Email)], await FailuresAsync());
+
+        // Until the account is locked, which is told the same: it may be for what they did somewhere else.
+        foreach (var person in new[] { outside, inside })
+        {
+            for (var attempt = 0; attempt < 3; attempt++)
+                await FailAsync(person, "INVALID_CREDENTIALS");
+            await FailAsync(person, "ACCOUNT_LOCKED");
+            await FailAsync(person, "ACCOUNT_LOCKED");
+        }
+        var failures = await FailuresAsync();
+        Assert.True(failures.Count > 4);
+        Assert.Contains(await AuditAsync(company, "LOGIN_LOCKED_OUT"), audit => audit.UserId == inside.Id);
+
+        // Nor when the application takes no passwords, and nobody looks at the one that was sent.
+        await ConfigureAsync(company.App, settings => settings.AllowPasswordLogin = false);
+        foreach (var person in new[] { nobody, outside, elsewhere, withdrawn, inside })
+            await FailAsync(person, "PASSWORD_LOGIN_DISABLED");
+        Assert.Equal(failures.Count + 1, (await FailuresAsync()).Count);
+
+        Assert.All(await FailuresAsync(), failure => Assert.Equal(("SignInFailed", false, inside.Email), failure));
+        // The console has them all, and whom they were of only if it knew before.
+        var stored = await InDatabaseAsync(host, db => db.AuditLogs.AsNoTracking().Where(audit => audit.ApplicationCode == company.App.Code && audit.Action == "LOGIN_FAILED").ToListAsync());
+        Assert.All(stored, audit => Assert.Equal(audit.UserId == inside.Id, audit.OrganizationId == company.Organization));
+        Assert.Contains(stored, audit => audit.UserId == outside.Id);
+        Assert.Equal(5, stored.Count(audit => audit.UserId is null));
+
+        async Task FailAsync(OrganizationPerson person, string code) =>
+            Assert.Equal(code, await ErrorCodeAsync(await browser.PostAsJsonAsync("/ui-api/session/login", Login(person with { Password = "Wrong" + person.Password }, company.App))));
+
+        async Task<List<(string, bool, string?)>> FailuresAsync() => (await ActivityAsync(company)).GetProperty("events").EnumerateArray()
+            .Where(item => !Is(item, "succeeded")).Select(item => (Text(item, "kind"), false, Named(item, "person"))).ToList();
+    }
+
+    /// <summary>With the right password too: an account that is off, one that is not confirmed, an application that is off, and a second factor that locks.</summary>
+    [Fact]
+    public async Task EveryReasonToFail_IsShown_WithoutSayingWhich()
+    {
+        using var company = await CompanyAsync(On, "Open");
+        var (off, unconfirmed, locked, person) = (await CreatePersonAsync(On), await CreatePersonAsync(On, emailConfirmed: false), await CreatePersonAsync(On), await CreatePersonAsync(On));
+        foreach (var somebody in new[] { off, unconfirmed, locked, person })
+            await GiveAccessAsync(somebody, company.App);
+        await InDatabaseAsync(On, async db =>
+        {
+            (await db.Users.SingleAsync(user => user.Id == off.Id)).IsActive = false;
+            return await db.SaveChangesAsync();
+        });
+        using var browser = BrowserOf(On);
+
+        await FailAsync(off, "INVALID_CREDENTIALS");
+        await FailAsync(unconfirmed, "EMAIL_NOT_CONFIRMED");
+        await EnableTotpAsync(On, locked);
+        string? code = null;
+        for (var attempt = 0; attempt < 10 && code != "ACCOUNT_LOCKED"; attempt++)
+        {
+            var pending = Text(await DataAsync(await browser.PostAsJsonAsync("/ui-api/session/login", Login(locked, company.App))), "mfaPendingToken");
+            for (var guess = 0; guess < 3 && code != "ACCOUNT_LOCKED"; guess++)
+                code = await ErrorCodeAsync(await browser.PostAsJsonAsync("/ui-api/session/mfa", new VerifyMfaRequest { MfaPendingToken = pending, TotpCode = "000000" }));
+        }
+        Assert.Equal("ACCOUNT_LOCKED", code);
+        await company.Client.AddReauthenticationProofAsync(company.Administrator.Password, "organization.application.deactivate");
+        await DoneAsync(company.Client.PostAsync($"{Application(company)}/deactivate", null));
+        await FailAsync(person, "APP_NOT_FOUND");
+
+        var events = (await ActivityAsync(company)).GetProperty("events").EnumerateArray().Where(item => Text(item, "kind") == "SignInFailed").ToList();
+        Assert.Equal([person.Email, locked.Email, unconfirmed.Email, off.Email], events.Select(item => Named(item, "person")));
+        Assert.All(events, item => Assert.Equal((JsonValueKind.Null, JsonValueKind.Null), (item.GetProperty("actor").ValueKind, item.GetProperty("detail").ValueKind)));
+
+        async Task FailAsync(OrganizationPerson somebody, string expected) =>
+            Assert.Equal(expected, await ErrorCodeAsync(await browser.PostAsJsonAsync("/ui-api/session/login", Login(somebody, company.App))));
+    }
+
+    /// <summary>The credential changed while the session was being written.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SignInWithACredentialThatJustChanged_IsShownOnlyOfWhoIsIn(bool isIn)
+    {
+        var before = new BeforeSaving { When = db => db.ChangeTracker.Entries<RefreshToken>().Any(entry => entry.State == EntityState.Added) };
+        await using var host = On.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<AuthCenterDbContext>(options => options.AddInterceptors(before))));
+        using var company = await CompanyAsync(host, "Open");
+        var person = await CreatePersonAsync(host);
+        if (isIn)
+            await GiveAccessAsync(person, company.App);
+        before.Next = () => InDatabaseAsync(On, async db =>
+        {
+            (await db.Users.SingleAsync(user => user.Id == person.Id)).SecurityStamp = Guid.NewGuid().ToString("N");
+            return await db.SaveChangesAsync();
+        });
+        using var browser = BrowserOf(host);
+
+        Assert.Equal("INVALID_CREDENTIALS", await ErrorCodeAsync(await browser.PostAsJsonAsync("/ui-api/session/login", Login(person, company.App))));
+
+        Assert.Null(before.Next);
+        Assert.Equal(isIn ? ["SignInFailed", "ApplicationUpdated", "ApplicationCreated"] : ["ApplicationUpdated", "ApplicationCreated"], Kinds(await ActivityAsync(company)));
+    }
+
+    /// <summary>One look at who is in the application, the same for everybody, so that the time does not tell them apart.</summary>
+    [RelationalFact]
+    public async Task FailedSignIns_AreLookedUpTheSame_WhoeverItIs()
+    {
+        var reads = new Reads();
+        await using var host = hosts.SqlServer.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<AuthCenterDbContext>(options => options.AddInterceptors(reads))));
+        using var company = await CompanyAsync(host, "Open");
+        var internalApp = await InvitationSteps.InternalAsync(host);
+        var (inside, outside) = (await CreatePersonAsync(host), await CreatePersonAsync(host));
+        await GiveAccessAsync(inside, company.App);
+        await GiveAccessAsync(inside, internalApp);
+        var nobody = new OrganizationPerson(Guid.Empty, "Nobody", NewEmail(), TestSecretGenerator.CreatePassword());
+        using var browser = BrowserOf(host);
+
+        foreach (var admitsPasswords in new[] { true, false })
+        {
+            await ConfigureAsync(company.App, settings => settings.AllowPasswordLogin = admitsPasswords);
+            foreach (var person in new[] { nobody, outside, inside })
+                Assert.Equal(1, await CountAsync(person, company.App));
+        }
+        // An internal application asks nothing more than before.
+        foreach (var person in new[] { nobody, inside })
+            Assert.Equal(0, await CountAsync(person, internalApp));
+
+        async Task<int> CountAsync(OrganizationPerson person, ExternalApp app)
+        {
+            // Answered once before, so that nothing is asked only the first time.
+            for (var time = 0; time < 2; time++)
+            {
+                reads.Of("[UserApplicationAccesses]");
+                Assert.False((await browser.PostAsJsonAsync("/ui-api/session/login", Login(person with { Password = "Wrong" + person.Password }, app))).IsSuccessStatusCode);
+            }
+            return reads.Count;
+        }
+    }
+
+    [Fact]
+    public async Task WhatInternalApplicationsRecord_CarriesNoOrganization()
+    {
+        var app = await CreateInternalClientAsync(On);
+        var person = await CreatePersonAsync(On);
+        await GiveAccessAsync(person, app);
+        using var browser = await SignedInAsync(person, app);
+        Assert.NotEmpty(Answer(await AuthorizeAsync(browser, app))["code"].ToString());
+        foreach (var somebody in new[] { person, person with { Email = NewEmail() } })
+            await browser.PostAsJsonAsync("/ui-api/session/login", Login(somebody with { Password = "Wrong" }, app));
+
+        var recorded = await InDatabaseAsync(On, db => db.AuditLogs.AsNoTracking().Where(audit => audit.ApplicationCode == app.Code).ToListAsync());
+
+        Assert.Equal(2, recorded.Count(audit => audit.Action == "LOGIN_FAILED"));
+        Assert.Single(recorded, audit => audit.Action == "OAUTH_AUTHORIZATION_GRANTED");
+        Assert.All(recorded, audit => Assert.Null(audit.OrganizationId));
+    }
+
+    /// <summary>Signing in to AuthCenter for the application is not entering it: the organization does not learn that they were there.</summary>
+    [Fact]
+    public async Task WhoNeverAccepted_LeavesNoTrace()
+    {
+        using var company = await CompanyAsync(On, "Open");
+        await ConfigureAsync(company.App, settings => settings.AllowMagicLink = true);
+        var before = await ActivityAsync(company);
+        var (person, invited) = (await CreatePersonAsync(On), await CreatePersonAsync(On));
+        await InviteAsync(company, invited.Email);
+        var newcomer = Newcomer(NewEmail());
+
+        using (var browser = BrowserOf(On))
+        {
+            await browser.PostAsJsonAsync("/ui-api/session/login", Login(person with { Password = "Wrong" }, company.App));
+            Assert.True((await browser.PostAsJsonAsync("/api/auth/magic-link/request", new MagicLinkRequest { Email = person.Email, ApplicationCode = company.App.Code })).IsSuccessStatusCode);
+            Assert.True((await browser.PostAsJsonAsync("/ui-api/session/register",
+                new RegisterRequest { FullName = newcomer.FullName, Email = newcomer.Email, Password = newcomer.Password, ApplicationCode = company.App.Code })).IsSuccessStatusCode);
+            Assert.Equal("EMAIL_NOT_CONFIRMED", await ErrorCodeAsync(await browser.PostAsJsonAsync("/ui-api/session/login", Login(newcomer, company.App))));
+        }
+        foreach (var somebody in new[] { person, invited })
+        {
+            using var browser = await SignedInAsync(somebody, company.App);
+            Assert.Equal("consent_required", Answer(await AuthorizeAsync(browser, company.App, prompt: "none"))["error"]);
+            Assert.Equal("access_denied", (await AnswerAsync(await CompleteAsync(browser, InteractionId(await AuthorizeAsync(browser, company.App)), consent: false)))["error"]);
+        }
+
+        var after = await ActivityAsync(company);
+        Assert.Equal(["InvitationSent", .. Kinds(before)], Kinds(after));
+        foreach (var trace in new[] { person, invited, newcomer }.SelectMany(somebody => new[] { somebody.Email, somebody.FullName }))
+            Assert.DoesNotContain(trace, after.GetRawText(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    // --- Names ---------------------------------------------------------------------------------
+
+    [Fact] public Task WhoLeft_HasNoName() => CheckWhoLeftAsync(On);
+    [RelationalFact] public Task WhoLeft_HasNoName_OnSqlServer() => CheckWhoLeftAsync(hosts.SqlServer);
+
+    private static async Task CheckWhoLeftAsync(WebApplicationFactory<Program> host)
+    {
+        using var company = await CompanyAsync(host, "Open");
+        using var other = await AnotherApplicationAsync(company);
+        await DoneAsync(other.Client.PutAsJsonAsync(Application(other), new { name = "Otra", entry = "Open" }));
+        var role = await CreateRoleAsync(company, "Ventas");
+        // They work there too, and manage the application as any other member.
+        var person = await CreatePersonAsync(host);
+        await InDatabaseAsync(host, async db =>
+        {
+            db.OrganizationMembers.Add(new OrganizationMember { Id = Guid.NewGuid(), OrganizationId = company.Organization, UserId = person.Id, Role = OrganizationMemberRole.Administrator, CreatedAt = DateTime.UtcNow });
+            return await db.SaveChangesAsync();
+        });
+        using var theirs = company with { Client = await PanelClientAsync(host, person) };
+        using var browser = await SignedInAsync(person, company.App);
+        await EnterAndExchangeAsync(browser, company.App);
+        await DoneAsync(SetRolesAsync(company, person, role));
+        await DoneAsync(SetRolesAsync(theirs, person));
+        await CreateRoleAsync(theirs, "Compras");
+        Assert.Equal(person.Email, (await SeenAsync(company)).First(item => item.Kind == "PersonEntered").Person);
+
+        await RevokeConsentAsync(browser);
+        await EnterAndExchangeAsync(browser, other.App);
+
+        var seen = await SeenAsync(company, $"?applicationId={company.App.Id}");
+        Assert.Equal(["PersonLeft", "RoleCreated", "PersonRolesChanged", "PersonRolesChanged", "PersonEntered", "PersonJoined", "RoleCreated"], seen.Select(item => item.Kind).Take(7));
+        // As a person of the application, nobody; as a member of the team, themselves.
+        Assert.Equal([Gone, null, Gone, Gone, Gone, Gone], seen.Take(6).Select(item => item.Person));
+        Assert.Equal([null, person.Email, person.Email, company.Administrator.Email], seen.Take(4).Select(item => item.Actor));
+        // In the other one, where they are, it is them: also in the list that has both.
+        Assert.Equal([person.Email, person.Email, Gone, null, Gone, Gone, Gone, Gone], (await SeenAsync(company)).Take(8).Select(item => item.Person));
+
+        // They are back, and it is them again.
+        await EnterAndExchangeAsync(browser, company.App);
+        Assert.DoesNotContain(await SeenAsync(company), item => item.Person == Gone);
+    }
+
+    [Fact] public Task WhoWasRemoved_KeepsIt() => CheckWhoWasRemovedAsync(On);
+    [RelationalFact] public Task WhoWasRemoved_KeepsIt_OnSqlServer() => CheckWhoWasRemovedAsync(hosts.SqlServer);
+
+    private static async Task CheckWhoWasRemovedAsync(WebApplicationFactory<Program> host)
+    {
+        using var company = await CompanyAsync(host, "Open");
+        var (person, gone) = (await CreatePersonAsync(host), await CreatePersonAsync(host));
+        foreach (var somebody in new[] { gone, person })
+        {
+            using var browser = await SignedInAsync(somebody, company.App);
+            await EnterAndExchangeAsync(browser, company.App);
+            if (somebody == gone)
+                await RevokeConsentAsync(browser);
+            else
+                await DoneAsync(RemoveAsync(company, person));
+        }
+
+        var seen = await SeenAsync(company);
+        Assert.Equal([person.Email, person.Email, person.Email, Gone, Gone, Gone], seen.Take(6).Select(item => item.Person));
+        Assert.Equal(("PersonRemoved", company.Administrator.Email), (seen[0].Kind, seen[0].Actor));
+
+        foreach (var somebody in new[] { person, gone })
+            await DeleteAccountAsync(host, somebody);
+
+        var after = await ActivityAsync(company);
+        Assert.Equal(Enumerable.Repeat(Gone, 6), Seen(after).Take(6).Select(item => item.Person));
+        AssertNoNames(after, person, gone);
+    }
+
+    /// <summary>Whoever deletes their account leaves the team by it; if AuthCenter deletes it, its administrator is not named.</summary>
+    [Fact] public Task DeletedMembers_HaveNoName() => CheckDeletedMembersAsync(On, () => AdministratorAsync(On), AuthCenterWebApplicationFactory.AdminEmail, AuthCenterWebApplicationFactory.AdminPassword);
+
+    [RelationalFact]
+    public Task DeletedMembers_HaveNoName_OnSqlServer() => CheckDeletedMembersAsync(hosts.SqlServer, async () =>
+    {
+        var admin = await InDatabaseAsync(hosts.SqlServer, db => db.Users.AsNoTracking().SingleAsync(user => user.Email == SqlServerWebApplicationFactory.AdminEmail));
+        return await PanelClientAsync(hosts.SqlServer, new OrganizationPerson(admin.Id, admin.FullName, SqlServerWebApplicationFactory.AdminEmail, SqlServerWebApplicationFactory.AdminPassword), DomainConstants.SystemCodes.AuthCenter);
+    }, SqlServerWebApplicationFactory.AdminEmail, SqlServerWebApplicationFactory.AdminPassword);
+
+    private static async Task CheckDeletedMembersAsync(WebApplicationFactory<Program> host, Func<Task<HttpClient>> consoleAsync, string adminEmail, string adminPassword)
+    {
+        using var company = await CompanyAsync(host);
+        var (byThemselves, byAuthCenter, former) = (await CreatePersonAsync(host), await CreatePersonAsync(host), await CreatePersonAsync(host));
+        await InDatabaseAsync(host, async db =>
+        {
+            foreach (var member in new[] { byThemselves, byAuthCenter, former })
+                db.OrganizationMembers.Add(new OrganizationMember { Id = Guid.NewGuid(), OrganizationId = company.Organization, UserId = member.Id, Role = OrganizationMemberRole.Administrator, CreatedAt = DateTime.UtcNow });
+            return await db.SaveChangesAsync();
+        });
+        using (var theirs = company with { Client = await PanelClientAsync(host, byThemselves) })
+            await CreateRoleAsync(theirs, "Ventas");
+        await company.Client.AddReauthenticationProofAsync(company.Administrator.Password, "organization.member.change");
+        await DoneAsync(company.Client.DeleteAsync($"/api/organizations/{company.Organization}/members/{former.Id}"));
+
+        await DeleteAccountAsync(host, byThemselves);
+        using (var console = await consoleAsync())
+        {
+            // The second one, once they were out: it was the team that took them out.
+            foreach (var person in new[] { byAuthCenter, former })
+            {
+                await console.AddReauthenticationProofAsync(adminPassword, "admin.user.delete");
+                await DoneAsync(console.DeleteAsync($"/api/users/{person.Id}"));
+            }
+        }
+
+        var activity = await ActivityAsync(company);
+        Assert.Equal(
+            [("MemberRemoved", AuthCenterItself, Gone), ("MemberRemoved", null, Gone), ("MemberRemoved", company.Administrator.Email, Gone), ("RoleCreated", Gone, null)],
+            Seen(activity).Take(4).Select(item => (item.Kind, item.Actor, item.Person)));
+        AssertNoNames(activity, byThemselves, byAuthCenter, former);
+        Assert.DoesNotContain(adminEmail, activity.GetRawText(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    // --- Fields --------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Json_HasNoOtherData()
+    {
+        using var company = await CompanyAsync(On, "Open");
+        using var other = await AnotherApplicationAsync(company);
+        var internalApp = await InvitationSteps.InternalAsync(On);
+        var person = await CreatePersonAsync(On);
+        await EnableTotpAsync(On, person);
+        await GiveAccessAsync(person, internalApp);
+        var pending = await InviteAsync(company, NewEmail());
+        var canceled = await InviteAsync(company, NewEmail());
+        await DoneAsync(CancelAsync(company, canceled));
+        await GiveAccessAsync(person, company.App);
+        using (var browser = BrowserOf(On))
+        {
+            browser.DefaultRequestHeaders.UserAgent.ParseAdd("SomeBrowser/1.0");
+            await browser.PostAsJsonAsync("/ui-api/session/login", Login(person with { Password = "Wrong" }, internalApp));
+            await browser.PostAsJsonAsync("/ui-api/session/login", Login(person with { Password = "Wrong" }, company.App));
+        }
+
+        var activity = await ActivityAsync(company);
+
+        Assert.Equal(["before", "events"], Names(activity));
+        var events = activity.GetProperty("events").EnumerateArray().ToList();
+        Assert.Equal(["SignInFailed", "InvitationCanceled", "InvitationSent", "InvitationSent", "ApplicationCreated", "ApplicationUpdated", "ApplicationCreated"], Kinds(activity));
+        Assert.All(events, item =>
+        {
+            Assert.Equal(["actor", "applicationName", "at", "detail", "id", "kind", "person", "succeeded"], Names(item));
+            AssertIsNow(item.GetProperty("at").GetDateTime());
+            foreach (var somebody in new[] { item.GetProperty("actor"), item.GetProperty("person") }.Where(somebody => somebody.ValueKind != JsonValueKind.Null))
+                Assert.Equal(["email", "kind", "name"], Names(somebody));
+        });
+        var json = activity.GetRawText();
+        var stored = await InDatabaseAsync(On, db => db.AuditLogs.AsNoTracking().Where(audit => audit.OrganizationId == company.Organization).ToListAsync());
+        Assert.Contains(stored, audit => audit.IpAddress == ApplicationJoinHosts.ClientAddress && audit.UserAgent == "SomeBrowser/1.0");
+        foreach (var hidden in new[] { ApplicationJoinHosts.ClientAddress, "SomeBrowser", "InvalidPassword", "mfa", "totp", internalApp.Code, company.App.Code, company.App.ClientId, pending.Email, canceled.Email,
+            person.Id.ToString(), company.Administrator.Id.ToString(), "metadata" })
+            Assert.DoesNotContain(hidden, json, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // --- Filter and pages ----------------------------------------------------------------------
+
+    [Fact] public Task Filter_FindsEverythingOfTheApplication() => CheckFilterAsync(On);
+    [RelationalFact] public Task Filter_FindsEverythingOfTheApplication_OnSqlServer() => CheckFilterAsync(hosts.SqlServer);
+
+    private static async Task CheckFilterAsync(WebApplicationFactory<Program> host)
+    {
+        using var company = await CompanyAsync(host, "Open");
+        using var other = await AnotherApplicationAsync(company);
+        await CreateRoleAsync(company, "Ventas");
+        await InviteToTeamAsync(company, NewEmail());
+        Assert.All(await AuditAsync(company, "ORGANIZATION_APPLICATION_CREATED"), audit => Assert.NotNull(audit.ApplicationCode));
+        // As they were recorded until now.
+        await InDatabaseAsync(host, async db =>
+        {
+            foreach (var audit in await db.AuditLogs.Where(audit => audit.OrganizationId == company.Organization && audit.Action == "ORGANIZATION_APPLICATION_CREATED").ToListAsync())
+                audit.ApplicationCode = null;
+            return await db.SaveChangesAsync();
+        });
+        var (_, name) = await NamesAsync(company);
+
+        Assert.Equal(["InvitationSent", "RoleCreated", "ApplicationCreated", "ApplicationUpdated", "ApplicationCreated"], Kinds(await ActivityAsync(company)));
+        var ofOne = await SeenAsync(company, $"?applicationId={company.App.Id}");
+        Assert.Equal([("RoleCreated", name), ("ApplicationUpdated", name), ("ApplicationCreated", name)], ofOne.Select(item => (item.Kind, item.Application)));
+        Assert.Equal(["ApplicationCreated"], Kinds(await ActivityAsync(company, $"?applicationId={other.App.Id}")));
+        await AssertRefusedAsync(await company.Client.GetAsync($"{Activity(company)}?applicationId={Guid.NewGuid()}"), HttpStatusCode.NotFound, "APPLICATION_NOT_FOUND");
+    }
+
+    [Fact] public Task Pages_AreStable() => CheckPagesAsync(On);
+    [RelationalFact] public Task Pages_AreStable_OnSqlServer() => CheckPagesAsync(hosts.SqlServer);
+
+    private static async Task CheckPagesAsync(WebApplicationFactory<Program> host)
+    {
+        using var company = await CompanyAsync(host);
+        var instant = DateTime.UtcNow;
+        var added = await AddEventsAsync(company, 120, instant);
+
+        var seen = new List<Guid>();
+        string? before = null;
+        foreach (var expected in new[] { 50, 50, 21 })
+        {
+            var page = await ActivityAsync(company, before is null ? "" : $"?before={before}");
+            seen.AddRange(Ids(page));
+            Assert.Equal(expected, page.GetProperty("events").GetArrayLength());
+            before = page.GetProperty("before").GetString();
+            // Neither what happens meanwhile nor at the same instant moves the pages.
+            if (seen.Count == 50)
+                await AddEventsAsync(company, 60, instant.AddSeconds(5));
+        }
+        Assert.Null(before);
+        Assert.Equal(121, seen.Distinct().Count());
+        Assert.Equal(added.Order(), seen.Take(120).Order());
+        Assert.Equal(seen[50..100], Ids(await ActivityAsync(company, $"?applicationId={company.App.Id}&before={CursorAt(instant, seen[49])}")));
+
+        // A last page that is full does not promise another.
+        await AddEventsAsync(company, 29, instant.AddDays(-1));
+        Assert.Null((await ActivityAsync(company, $"?before={CursorAt(instant, seen[99])}")).GetProperty("before").GetString());
+
+        foreach (var madeUp in new[] { "x", "%00", "null", new string('A', 31), new string('A', 33), new string('A', 5000), new string('_', 32), $"{Guid.NewGuid()}" })
+        {
+            var page = await ActivityAsync(company, $"?before={madeUp}");
+            Assert.Equal((0, JsonValueKind.Null), (page.GetProperty("events").GetArrayLength(), page.GetProperty("before").ValueKind));
+        }
+        Assert.Equal(50, (await ActivityAsync(company, "?before=")).GetProperty("events").GetArrayLength());
+    }
+
+    /// <summary>However many events, people and applications a page has.</summary>
+    [RelationalFact]
+    public async Task List_AsksTheDatabaseTheSame_ForOneEventAndForFifty()
+    {
+        var reads = new Reads();
+        await using var host = hosts.SqlServer.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<AuthCenterDbContext>(options => options.AddInterceptors(reads))));
+        using var company = await CompanyAsync(host);
+        var person = await CreatePersonAsync(host);
+        await GiveAccessAsync(person, company.App);
+        await AddEventsAsync(company, 1, DateTime.UtcNow, "OAUTH_AUTHORIZATION_GRANTED", person.Id);
+        var one = await CountAsync();
+
+        foreach (var _ in Enumerable.Range(0, 49))
+        {
+            var another = await CreatePersonAsync(host);
+            await GiveAccessAsync(another, company.App);
+            await AddEventsAsync(company, 1, DateTime.UtcNow, "OAUTH_AUTHORIZATION_GRANTED", another.Id);
+        }
+
+        Assert.Equal(one, await CountAsync());
+
+        async Task<(int, int, int)> CountAsync()
+        {
+            reads.Of("[AuditLogs]", "[UserApplicationAccesses]", "[AspNetUsers]");
+            await ActivityAsync(company);
+            return (reads.Counts[0], reads.Counts[1], reads.Counts[2]);
+        }
+    }
+
+    // --- Requests ------------------------------------------------------------------------------
+
+    private static string Activity(Company company) => $"/api/organizations/{company.Organization}/activity";
+    private static string Application(Company company) => $"/api/organizations/{company.Organization}/applications/{company.App.Id}";
+
+    private static async Task<JsonElement> ActivityAsync(Company company, string query = "") => await DataAsync(await company.Client.GetAsync(Activity(company) + query));
+    private static async Task<List<(string Kind, string? Application, string? Actor, string? Person, string? Detail)>> SeenAsync(Company company, string query = "") => Seen(await ActivityAsync(company, query));
+
+    /// <summary>Each event with whoever it names by their address, or by what is said instead of it.</summary>
+    private static List<(string Kind, string? Application, string? Actor, string? Person, string? Detail)> Seen(JsonElement activity) => activity.GetProperty("events").EnumerateArray()
+        .Select(item => (Text(item, "kind"), item.GetProperty("applicationName").GetString(), Named(item, "actor"), Named(item, "person"), item.GetProperty("detail").GetString())).ToList();
+
+    private static IEnumerable<string> Kinds(JsonElement activity) => activity.GetProperty("events").EnumerateArray().Select(item => Text(item, "kind"));
+    private static List<Guid> Ids(JsonElement activity) => activity.GetProperty("events").EnumerateArray().Select(item => item.GetProperty("id").GetGuid()).ToList();
+    private static IEnumerable<string> Names(JsonElement item) => item.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal);
+
+    private static string? Named(JsonElement item, string who)
+    {
+        if (item.GetProperty(who) is not { ValueKind: JsonValueKind.Object } somebody)
+            return null;
+        var (kind, name, email) = (Text(somebody, "kind"), somebody.GetProperty("name").GetString(), somebody.GetProperty("email").GetString());
+        Assert.Equal(kind == "Person", name is not null);
+        Assert.Equal(kind == "Person", email is not null);
+        return email ?? kind;
+    }
+
+    private static void AssertNoNames(JsonElement activity, params OrganizationPerson[] people)
+    {
+        foreach (var hidden in people.SelectMany(person => new[] { person.Email, person.FullName, person.Id.ToString("N"), "Deleted User", "deleted.invalid" }))
+            Assert.DoesNotContain(hidden, activity.GetRawText(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static async Task DoneAsync(Task<HttpResponseMessage> change)
+    {
+        var response = await change;
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+    }
+
+    private static Task<HttpResponseMessage> RemoveAsync(Company company, OrganizationPerson person) => company.Client.DeleteAsync($"{Application(company)}/people/{person.Id}");
+    private static Task<HttpResponseMessage> SetRolesAsync(Company company, OrganizationPerson person, params Guid[] roleIds) => company.Client.PutAsJsonAsync($"{Application(company)}/people/{person.Id}/roles", new { roleIds });
+    private static async Task<Guid> CreateRoleAsync(Company company, string name) => (await DataAsync(await company.Client.PostAsJsonAsync($"{Application(company)}/roles", new { name }))).GetProperty("id").GetGuid();
+
+    private static async Task DeleteAccountAsync(WebApplicationFactory<Program> host, OrganizationPerson person)
+    {
+        using var client = await PanelClientAsync(host, person);
+        await DoneAsync(client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/auth/account") { Content = JsonContent.Create(new { password = person.Password, confirmDeletion = true }) }));
+    }
+
+    // --- Data ----------------------------------------------------------------------------------
+
+    /// <summary>An application of AuthCenter's own that this person has, to sign in without going near the organization's.</summary>
+    private static async Task<ExternalApp> InternalAsync(WebApplicationFactory<Program> host, OrganizationPerson person)
+    {
+        var app = await InvitationSteps.InternalAsync(host);
+        await GiveAccessAsync(person, app);
+        return app;
+    }
+
+    /// <summary>Another application of the same organization, where people only enter invited.</summary>
+    private static async Task<Company> AnotherApplicationAsync(Company company)
+    {
+        var client = await PanelClientAsync(company.Host, company.Administrator);
+        var (application, secret) = await RegisterApplicationAsync(client, company.Organization);
+        var id = application.GetProperty("id").GetGuid();
+        var code = await InDatabaseAsync(company.Host, db => db.ApplicationSystems.Where(item => item.Id == id).Select(item => item.Code).SingleAsync());
+        return company with { App = new ExternalApp(id, code, Text(application, "clientId"), secret, company.Host), Client = client };
+    }
+
+    private static Task<List<Guid>> AddEventsAsync(Company company, int count, DateTime at, string action = "ORGANIZATION_ROLE_CREATED", Guid? userId = null) => InDatabaseAsync(company.Host, async db =>
+    {
+        var ids = Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).ToList();
+        foreach (var id in ids)
+            db.AddAudit(action, company.Organization, userId ?? company.Administrator.Id, nameof(ApplicationRole), Guid.NewGuid(), new { role = "Ventas" }, at, company.App.Code, id);
+        await db.SaveChangesAsync();
+        return ids;
+    });
+
+    private static string CursorAt(DateTime at, Guid id) => new OrganizationActivity.Position(at, id).ToString();
+
+    /// <summary>How many commands read each table, whatever AuthCenter does of its own meanwhile with others.</summary>
+    private sealed class Reads : DbCommandInterceptor
+    {
+        private string[] _tables = [];
+
+        public int[] Counts { get; private set; } = [];
+        public int Count => Counts[0];
+
+        public void Of(params string[] tables) => (_tables, Counts) = (tables, new int[tables.Length]);
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            for (var index = 0; index < _tables.Length; index++)
+            {
+                if (command.CommandText.Contains($"FROM {_tables[index]}", StringComparison.Ordinal))
+                    Interlocked.Increment(ref Counts[index]);
+            }
+            return ValueTask.FromResult(result);
+        }
+    }
+}

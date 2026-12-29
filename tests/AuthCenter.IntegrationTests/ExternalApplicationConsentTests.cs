@@ -837,7 +837,7 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
         Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(app, tokens)));
         // They had not been in it: the organization is told that they took their permission back, not that they left.
         var organization = await OrganizationOfAsync(app, item => item.Id);
-        Assert.Equal(["APPLICATION_JOINED", "OAUTH_CONSENT_REVOKED"],
+        Assert.Equal(["APPLICATION_JOINED", "OAUTH_AUTHORIZATION_GRANTED", "OAUTH_CONSENT_REVOKED"],
             await InDatabaseAsync(On, db => db.AuditLogs.Where(item => item.UserId == person.Id && item.OrganizationId == organization).OrderBy(item => item.CreatedAt).Select(item => item.Action).ToArrayAsync()));
     }
 

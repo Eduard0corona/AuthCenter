@@ -679,7 +679,9 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             AuthenticationMethods = authentication.Methods.Count == 0 ? null : string.Join(' ', authentication.Methods),
             AssuranceLevel = (int?)authentication.Assurance
         });
-        AddAudit("OAUTH_AUTHORIZATION_GRANTED", existing.UserId, client, metadata: new { scopes = session.Scopes, sessionId = existing.SessionId });
+        // An organization sees who enters its application, but not what the application asks in silence.
+        AddAudit("OAUTH_AUTHORIZATION_GRANTED", existing.UserId, client, metadata: new { scopes = session.Scopes, sessionId = existing.SessionId },
+            organizationId: session.Prompt.Contains(PromptNone) ? null : client.ApplicationSystem.OrganizationId);
         await _db.SaveChangesAsync(ct);
         if (client.ApplicationSystem.OrganizationId is not null)
             await RecordLastEntryAsync(existing.UserId, client.ApplicationSystemId, now, ct);
@@ -1621,13 +1623,14 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             candidate.RevokedAt = now;
     }
 
-    private void AddAudit(string action, Guid? userId, OAuthClient client, object? metadata = null)
+    private void AddAudit(string action, Guid? userId, OAuthClient client, object? metadata = null, Guid? organizationId = null)
     {
         _db.AuditLogs.Add(new AuditLog
         {
             Id = Guid.NewGuid(),
             UserId = userId,
             ApplicationCode = client.ApplicationSystem.Code,
+            OrganizationId = organizationId,
             Action = action,
             EntityName = nameof(OAuthClient),
             EntityId = client.ClientId,

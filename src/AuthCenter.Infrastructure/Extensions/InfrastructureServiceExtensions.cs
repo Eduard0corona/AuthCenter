@@ -203,6 +203,7 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<IOrganizationDomainService, Services.Organizations.OrganizationDomainService>();
         services.AddScoped<IOrganizationInvitationService, Services.Organizations.OrganizationInvitationService>();
         services.AddScoped<IOrganizationPeopleService, Services.Organizations.OrganizationPeopleService>();
+        services.AddScoped<IOrganizationActivityService, Services.Organizations.OrganizationActivityService>();
         services.AddSingleton<IDomainRecords, Services.Organizations.DnsDomainRecords>();
         services.AddSingleton<Services.Organizations.OrganizationDomainReview>();
         services.AddHostedService<Services.Organizations.OrganizationDomainReviewService>();
