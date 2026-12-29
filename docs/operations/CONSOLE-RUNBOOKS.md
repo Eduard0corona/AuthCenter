@@ -3,7 +3,7 @@
 Procedimientos para operadores y mesa de ayuda en la consola (`/admin-v2/`). Cada acción se vuelve
 a autorizar en el servidor y queda en el System Log con su `traceId`. Los errores de la consola
 terminan con **Referencia: `<traceId>`**: cópiala al ticket; con ella se encuentra la petición en
-System Log y en Azure Monitor. Nunca pidas ni copies contraseñas, códigos, tokens ni enlaces de correo.
+System Log y sus avisos en Azure Monitor ([dónde mirar](RUNBOOKS.md#registro-de-la-aplicación)). Nunca pidas ni copies contraseñas, códigos, tokens ni enlaces de correo.
 
 Permisos: cada sección indica el permiso `AUTHCENTER_*` que necesita. El rol **Admin** del seed cubre
 directorio, políticas y gobierno; rotaciones, federación, SAML y hooks requieren los permisos de
@@ -98,10 +98,9 @@ escritura de su área, y varias operaciones piden reautenticación (step-up).
 - Un `redirect_uri` rechazado: las URIs registradas se comparan exactas (esquema, host, puerto y ruta).
 - Rotar el secreto requiere step-up (`admin.oauth-client.rotate-secret`) y lo muestra una sola vez.
 - Back-channel logout que no llega: revisa la URI registrada del cliente y que responda 2xx; los
-  reintentos y sus errores no están en System Log ni en Azure Monitor, que sólo recibe trazas y métricas:
-  salen en el registro de la aplicación, que App Service no guarda si no se le pide
-  ([OPS-19](OWNER-ACTIONS.md#ops-19--autoservicio-para-empresas-externas) dice cómo, en «Ver el registro de
-  la aplicación»). El servidor de una empresa tiene 5 segundos para responder, y sus avisos se abandonan a
+  reintentos y sus errores no están en System Log, sino en el registro de la aplicación, en Azure Monitor:
+  busca `Failed to dispatch outbox message` como indica
+  [RUNBOOKS.md](RUNBOOKS.md#registro-de-la-aplicación). El servidor de una empresa tiene 5 segundos para responder, y sus avisos se abandonan a
   las 12 horas.
 
 ## 9. Gobierno: revisiones y segregación de funciones

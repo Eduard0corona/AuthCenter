@@ -254,8 +254,8 @@ public sealed class OrganizationInvitationService(
         Email = address ?? string.Empty,
         State = invitation.StateAt(now).ToString(),
         Role = invitation.MemberRole?.ToString() ?? roleName,
-        SentAt = invitation.CreatedAt.AsUtc(),
-        ExpiresAt = invitation.ExpiresAt.AsUtc(),
-        AcceptedAt = invitation.AcceptedAt.AsUtc()
+        SentAt = invitation.CreatedAt,
+        ExpiresAt = invitation.ExpiresAt,
+        AcceptedAt = invitation.AcceptedAt
     };
 }

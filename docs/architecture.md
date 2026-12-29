@@ -73,6 +73,7 @@ No layer may reference a layer above it. Infrastructure must not reference Api.
 - **Refresh token rotation**: Every use of a refresh token creates a new one and revokes the previous. Detected reuse (presenting a token that was already rotated) revokes the user's sessions for the application; the token of a session that was closed is only refused.
 - **Permission policies**: `PermissionPolicyProvider` intercepts any policy name and creates a `PermissionRequirement` from it, enabling `[Authorize(Policy = "AUTHCENTER_USERS_READ")]` without registering each permission manually.
 - **Configuration validation**: non-development environments fail fast when critical connection, JWT, and CORS settings are missing or still use placeholder values.
+- **Dates**: every `DateTime` is an instant in UTC. SQL Server's `datetime2` does not keep the zone, so a convention of `AuthCenterDbContext` reads all of them with `Kind = Utc`: services and controllers never call `DateTime.SpecifyKind` on what they read, and the API answers them with `Z`.
 - **Integration testing**: API integration tests run against EF Core InMemory and seed the same default `AUTHCENTER` application, roles, permissions, and admin flow used by the application seed.
 - **Application-scoped tokens**: login and refresh issue JWT roles, permissions, and application claims scoped to the requested application, preventing cross-application permission leakage.
 - **One session, one current credential**: a browser keeps the same single sign-on session (and `sid`) while the person moves between applications, and withdrawing access ends the sessions last used for that application. The hosted-login cookie and the first-party access token are therefore valid only for the session's latest sign-in: `FirstPartySessionCheck` refuses one issued for another application or before that sign-in, so a kept copy cannot outlive the access it describes.
@@ -128,7 +129,10 @@ No layer may reference a layer above it. Infrastructure must not reference Api.
 - **Observability and reliability**: OpenTelemetry emits ASP.NET Core, outbound HTTP, runtime and
   bounded platform metrics to Azure Monitor when its Key Vault connection reference is present.
   Custom dimensions are a fixed low-cardinality allowlist and never contain identity, credentials,
-  raw URLs or network values. The DbContext attaches the current W3C trace ID to every new audit
+  raw URLs or network values. Serilog writes the log to the console and hands warnings and errors to
+  `LogExportSink`, which exports them through the same pipeline, with the resource and trace of the
+  operation, even when that trace is not sampled. Only the values that a message names leave the
+  process, and `LogRedaction` takes credentials and email addresses out of them. The DbContext attaches the current W3C trace ID to every new audit
   entry, including event-hook envelopes, so operators can move between a request trace and System
   Log without widening the log payload. SLOs, multi-window burn alerts, k6 profiles and guarded
   restart/restore/failover scripts are versioned under `ops/` and `scripts/ops/`.

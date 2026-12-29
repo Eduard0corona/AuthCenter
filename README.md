@@ -347,7 +347,9 @@ request. TypeScript 7 waits until typescript-eslint supports it. The
 `Directory scale` workflow runs the large-directory capacity test weekly
 ([docs/operations/CAPACITY.md](docs/operations/CAPACITY.md#directorio-grande)).
 
-OpenTelemetry exports traces, metrics and bounded custom SLI dimensions to Azure Monitor. System
+OpenTelemetry exports traces, metrics and bounded custom SLI dimensions to Azure Monitor, and the
+application's log from `Warning` up, without credentials or email addresses: production keeps no other
+copy of it ([where to look](docs/operations/RUNBOOKS.md#registro-de-la-aplicación)). System
 Log entries contain only the W3C `traceId` correlation key, not telemetry payloads. SLOs and burn-
 rate rules live in `ops/slo/` and `ops/alerts/`; load/DR tooling and incident procedures are in
 `ops/load/`, `scripts/ops/` and [docs/operations](docs/operations/): support procedures with the
@@ -357,6 +359,11 @@ seed and key rotation, SDK publishing, outbound email, registering Paquetenvia w
 `scripts/ops/Register-Paquetenvia.ps1`) in [OWNER-ACTIONS.md](docs/operations/OWNER-ACTIONS.md).
 
 ## Key Endpoints
+
+Every date and time in an answer, in the CSV export and in the payload of an event hook is an instant in
+UTC and says so: `2026-12-28T10:00:00Z`, with up to seven decimals in the seconds (`createdAt` of the
+passkeys writes the same zone as `+00:00`). Show them in the time zone of whoever reads them. Send the
+dates of a request with their zone too: `Z` or an offset.
 
 ### First-party experience
 
@@ -711,8 +718,6 @@ DNS does not answer, it asks again the next day, and that only counts as a miss 
 An organization that comes back from being suspended or closed starts again without misses, but a domain
 whose check is more than 21 days late, whatever happened meanwhile, is lost at the first miss.
 Whoever administers the organization recovers a lost domain by checking it again.
-
-The dates of the domains, and `productionAt` of the applications, are in UTC and end in `Z`.
 
 **Access to an organization's application is born at consent.** People enter it only through the hosted
 login, never through `/api/auth/*`, and signing in gives no access: the organization does not see the

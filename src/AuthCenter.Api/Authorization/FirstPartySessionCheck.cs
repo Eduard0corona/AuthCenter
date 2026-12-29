@@ -32,6 +32,6 @@ public static class FirstPartySessionCheck
         // time tells apart two sign-ins to the same application with another one between them.
         return session is not null &&
             principal.HasClaim(DomainConstants.Claims.Applications, session.ApplicationCode) &&
-            issuedAt?.ToUnixTimeSeconds() >= new DateTimeOffset(DateTime.SpecifyKind(session.AuthenticatedAt, DateTimeKind.Utc)).ToUnixTimeSeconds();
+            issuedAt?.ToUnixTimeSeconds() >= new DateTimeOffset(session.AuthenticatedAt).ToUnixTimeSeconds();
     }
 }
