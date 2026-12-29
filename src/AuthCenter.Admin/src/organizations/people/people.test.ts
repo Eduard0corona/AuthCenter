@@ -6,18 +6,19 @@ const application = { inTesting: true, people: 3, maxPeopleInTesting: 25 } as Or
 
 describe("the room of an application in testing", () => {
   it("is not spoken of while everybody fits", () => {
-    expect(roomText(application, 21)).toBeNull();
-    expect(roomText({ ...application, inTesting: false, people: 3000 }, 40)).toBeNull();
+    expect(roomText(application, 21, true)).toBeNull();
+    expect(roomText({ ...application, inTesting: false, people: 3000 }, 40, true)).toBeNull();
   });
 
   it("is told when those who are invited would fill it", () => {
-    expect(roomText(application, 22)).toBe("En pruebas caben 25 personas: hay 3 dentro y 22 invitaciones pendientes. Quien llegue cuando esté llena no podrá entrar. En producción no hay límite.");
-    expect(roomText({ ...application, people: 24 }, 1)).toContain("hay 24 dentro y 1 invitación pendiente.");
+    expect(roomText(application, 22, true)).toBe("En pruebas caben 25 personas: hay 3 dentro y 22 invitaciones pendientes. Quien llegue cuando esté llena no podrá entrar. En producción no hay límite.");
+    expect(roomText({ ...application, people: 24 }, 1, true)).toContain("hay 24 dentro y 1 invitación pendiente.");
   });
 
   it("is told when there is none left, invited or not", () => {
     for (const pending of [0, 4])
-      expect(roomText({ ...application, people: 25 }, pending)).toBe("Ya entraron 25 de 25 personas: nadie más puede entrar mientras esté en pruebas. Quien invites tendrá que esperar a que haya sitio. En producción no hay límite.");
+      expect(roomText({ ...application, people: 25 }, pending, true)).toBe("Ya entraron 25 de 25 personas: nadie más puede entrar mientras esté en pruebas. Quien invites tendrá que esperar a que haya sitio. En producción no hay límite.");
+    expect(roomText({ ...application, people: 25 }, 0, false)).toBe("Ya entraron 25 de 25 personas: nadie más puede entrar mientras esté en pruebas. En producción no hay límite.");
   });
 });
 
@@ -40,6 +41,6 @@ describe("the refusals about people and roles", () => {
 
   it("help with a role in use whatever uses it", () => {
     const text = describePeopleError(new ApiError(409, "ROLE_IN_USE", ""));
-    for (const cause of ["alguien lo tiene", "quien entra", "invitación pendiente"]) expect(text).toContain(cause);
+    for (const cause of ["alguien lo tiene", "el habitual", "invitación pendiente"]) expect(text).toContain(cause);
   });
 });

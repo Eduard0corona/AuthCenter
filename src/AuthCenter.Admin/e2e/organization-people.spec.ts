@@ -16,6 +16,8 @@ interface MockRole { id: string; name: string; isDefault: boolean }
 interface MockPerson { userId: string; fullName: string; email: string; roles: string[]; joinedAt: string; lastEntryAt: string | null }
 interface MockInvitation { id: string; to: "team" | "shop"; email: string; state: "Pending" | "Accepted" | "Expired"; role: string | null; sentAt: string; expiresAt: string; acceptedAt: string | null }
 
+/** What the clock of the browser says, and that of the server. */
+const NOW = "2026-12-29T18:00:00Z";
 let made = 0;
 const newId = (kind: string) => `${kind.repeat(8)}-0000-4000-8000-${String(made += 1).padStart(12, "0")}`;
 const role = (name: string, isDefault = false): MockRole => ({ id: newId("7"), name, isDefault });
@@ -75,7 +77,8 @@ class PeopleApi {
     if (area === "invitations") return id ? this.changeInvitation(route, id) : this.answerInvitations(route, "team");
     if (!id) return json(route, { applications: [this.describe()], maxPeopleInTesting: 25, canCreate: true });
     if (id !== shopId) return json(route, refusal("APPLICATION_NOT_FOUND"), 404);
-    if (!part) return json(route, this.describe());
+    if (part === "activate") this.application.isActive = true;
+    if (!part || part === "activate") return json(route, this.describe());
     if (part === "invitations") return this.answerInvitations(route, "shop");
     return part === "roles" ? this.answerRoles(route, partId) : this.answerPeople(route, url, partId);
   }
@@ -99,9 +102,15 @@ class PeopleApi {
     const others = this.invitations.filter((item) => item.to === to && item !== replaced && item.state !== "Accepted");
     if (others.some((item) => same(item) && item.state === "Pending")) return json(route, refusal("ALREADY_INVITED"), 409);
     if (to === "team" && this.members.length + others.filter((item) => item.state === "Pending").length >= this.maxMembers) return json(route, refusal("MEMBER_LIMIT_REACHED"), 409);
-    const sent = invitation(to, email, { role: roleName, sentAt: "2026-12-29T18:00:00Z", expiresAt: "2027-01-05T18:00:00Z" });
+    const sent = invitation(to, email, { role: roleName, sentAt: NOW, expiresAt: "2027-01-05T18:00:00Z" });
     this.invitations = [sent, ...this.invitations.filter((item) => item.to !== to || !same(item) || item.state === "Accepted")];
     return json(route, dto(sent), replaced ? 200 : 201);
+  }
+
+  /** Another administrator sends it again, from another page. */
+  resendElsewhere(email: string, sentAt = "2026-12-29T17:30:00Z", roleName?: string) {
+    const old = this.invitations.find((item) => item.email === email)!;
+    this.invitations = [...this.invitations.filter((item) => item !== old), { ...old, id: newId("6"), role: roleName ?? old.role, state: "Pending", sentAt, expiresAt: "2027-01-05T17:30:00Z" }];
   }
 
   private changeInvitation(route: Route, id: string) {
@@ -125,10 +134,14 @@ class PeopleApi {
     if (!target) return json(route, refusal("PERSON_NOT_FOUND"), 404);
     if (request.method() === "DELETE") {
       this.people = this.people.filter((item) => item !== target);
+      // Those that are pending end with the access, and an accepted one is only listed while the person is in.
+      this.invitations = this.invitations.filter((item) => item.to !== "shop" || item.state === "Expired" || item.email.toLowerCase() !== target.email.toLowerCase());
       return json(route, undefined);
     }
-    const { roleIds } = request.postDataJSON() as { roleIds: string[] };
+    const { roleIds, expectedRoleIds } = request.postDataJSON() as { roleIds: string[]; expectedRoleIds: string[] };
+    const same = (one: string[], other: string[]) => JSON.stringify([...one].sort()) === JSON.stringify([...other].sort());
     if (roleIds.some((wanted) => !this.roles.some((item) => item.id === wanted))) return json(route, refusal("ROLE_NOT_FOUND"), 404);
+    if (!same(target.roles, roleIds) && !same(target.roles, expectedRoleIds)) return json(route, refusal("CONCURRENCY_CONFLICT"), 409);
     target.roles = roleIds;
     return json(route, this.describePerson(target));
   }
@@ -148,6 +161,7 @@ class PeopleApi {
     if (!target) return json(route, refusal("ROLE_NOT_FOUND"), 404);
     if (target.isDefault || this.people.some((item) => item.roles.includes(target.id)) || this.invitations.some((item) => item.state === "Pending" && item.role === target.name)) return json(route, refusal("ROLE_IN_USE"), 409);
     this.roles = this.roles.filter((item) => item !== target);
+    for (const item of this.invitations) if (item.to === "shop" && item.role === target.name) item.role = null;
     return json(route, undefined);
   }
 
@@ -176,6 +190,7 @@ const dto = ({ id, email, state, role: given, sentAt, expiresAt, acceptedAt }: M
 
 async function open(page: Page, path: string, changes: Partial<PeopleApi> = {}): Promise<PeopleApi> {
   const api = Object.assign(new PeopleApi(), changes);
+  await page.clock.setFixedTime(new Date(NOW));
   await api.install(page);
   await page.goto(`/empresas/${acmeId}${path}`);
   return api;
@@ -205,6 +220,18 @@ async function loseAnswer(page: Page, path: RegExp, method: string) {
   });
 }
 
+/** The answers to that path wait until they are released. */
+async function hold(page: Page, path: RegExp, method: string): Promise<() => Promise<void>> {
+  let release = () => undefined as void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const handler = async (route: Route) => {
+    if (route.request().method() === method) await held;
+    await route.fallback();
+  };
+  await page.route(path, handler);
+  return async () => { release(); await page.unroute(path, handler); };
+}
+
 const heading = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
 const section = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 const listed = (page: Page, list: string) => page.getByRole("list", { name: list, exact: true }).getByRole("listitem");
@@ -227,10 +254,12 @@ test("invites somebody to an application, sends it again and cancels it", async 
   await expect(page.locator("main")).not.toContainText("aún no están disponibles");
   await page.getByRole("link", { name: "Invitar a alguien" }).click();
   await expect(page).toHaveURL(`/empresas/${acmeId}${peoplePath}`);
+  // The link is gone with its page.
+  await expect(page.getByRole("heading", { level: 2, name: "Personas" })).toBeFocused();
   await expect(page.getByRole("navigation", { name: "Aplicación" }).getByRole("link")).toHaveText(["Conexión", "Personas"]);
   await expect(page.getByRole("link", { name: "Personas" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("link", { name: "Conexión" })).not.toHaveAttribute("aria-current", "page");
-  await expect(section(page, "Personas")).toContainText("Todavía no ha entrado nadie");
+  await expect(section(page, "Personas")).toContainText("Ahora no hay nadie");
   await expectAccessible(page);
 
   // The form is there: it is what comes next. What is wrong is said before sending.
@@ -305,6 +334,18 @@ test("an address that is already invited can be sent its invitation again", asyn
   await expect(listed(page, "Invitaciones")).toHaveCount(1);
   expect(api.invitations.map((item) => item.role)).toEqual(["Cajero"]);
 
+  // Whatever it said of an invitation goes with it.
+  await invite(page, "luis@cliente.test");
+  await expect(form(page).getByRole("alert")).toBeVisible();
+  await row(page, "Invitaciones", "luis@cliente.test").getByRole("button", { name: "Cancelar" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancelar la invitación" }).click();
+  await expect(form(page).getByRole("alert")).toHaveCount(0);
+  await form(page).getByRole("button", { name: "Enviar la invitación" }).click();
+  await expect(form(page).getByRole("status")).toBeVisible();
+  await row(page, "Invitaciones", "luis@cliente.test").getByRole("button", { name: "Cancelar" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancelar la invitación" }).click();
+  await expect(form(page).getByRole("status")).toHaveCount(0);
+
   // It was opened by its button, which has the focus again.
   await form(page).getByRole("button", { name: "Cerrar" }).click();
   await expect(form(page)).toHaveCount(0);
@@ -374,6 +415,10 @@ test("each refusal of an invitation is explained where it can be corrected", asy
   await expect(form(page)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Invitar a alguien" })).toHaveCount(0);
   expect(api.invitations).toEqual([]);
+  // Once it is on again, the refusal is not true.
+  await page.getByRole("button", { name: "Reactivar" }).click();
+  await expect(page.getByText("Vuelve a funcionar")).toBeVisible();
+  await expect(page.getByText("Reactívala antes")).toHaveCount(0);
 });
 
 test("invites to the team after confirming the identity", async ({ page }) => {
@@ -428,6 +473,10 @@ test("a refusal of an invitation to the team closes the question and is told in 
   await expectAccessible(page);
   await row(page, "Invitaciones", "old@acme.test").getByRole("button", { name: "Reenviar" }).click();
   await expect(row(page, "Invitaciones", "old@acme.test").getByRole("alert")).toHaveText(limit);
+  // Until there is room.
+  await row(page, "Invitaciones", "leo@acme.test").getByRole("button", { name: "Cancelar" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancelar la invitación" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
 
   await invite(page, "ana@acme.test");
   await confirmIdentity(page, "Invitar a ana@acme.test", "Enviar la invitación");
@@ -477,8 +526,76 @@ test("the invitations say which ones wait, which expired and which were accepted
   await expect(row(page, "Invitaciones", "leo@cliente.test")).toBeVisible();
   api.invitations = [];
   await page.getByRole("button", { name: "Reenviar" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Esa invitación ya no está en la lista: alguien la canceló.");
+  await expect(page.getByRole("alert")).toHaveText("Esa invitación ya no está en la lista: alguien la canceló o la persona ya la aceptó.");
   await expect(section(page, "Invitaciones")).toContainText("Ahora no hay ninguna.");
+});
+
+test("what a colleague did to an invitation meanwhile is told, and nothing is said to be sent that was not", async ({ page }) => {
+  const api = await open(page, peoplePath, { people: [person("Eva Soto")], invitations: [invitation("shop", "luis@cliente.test")] });
+  const invited = row(page, "Invitaciones", "luis@cliente.test");
+  await expect(invited).toContainText("Caduca el 2 de enero de 2027.");
+  api.resendElsewhere("luis@cliente.test");
+  await invited.getByRole("button", { name: "Reenviar" }).click();
+  await expect(invited.getByRole("alert")).toHaveText("No se envió nada ahora: luis@cliente.test ya tiene una invitación pendiente, que caduca el 5 de enero de 2027. Puedes enviársela otra vez.");
+  await expect(invited.getByRole("alert")).toBeFocused();
+  await expect(page.getByText("Enviamos otra vez")).toHaveCount(0);
+  await expectAccessible(page);
+  await invited.getByRole("button", { name: "Reenviar" }).click();
+  await expect(invited.getByRole("status")).toContainText("Enviamos otra vez la invitación");
+
+  // It is not taken away from under the colleague who has just sent it.
+  api.resendElsewhere("luis@cliente.test");
+  await invited.getByRole("button", { name: "Cancelar" }).click();
+  const cancel = page.getByRole("dialog").getByRole("button", { name: "Cancelar la invitación" });
+  await cancel.click();
+  await expect(invited.getByRole("alert")).toHaveText("No se canceló: alguien le envió otra vez la invitación a luis@cliente.test y sigue pendiente. Cancélala de nuevo si no quieres que entre.");
+  expect(api.invitations).toHaveLength(1);
+  await invited.getByRole("button", { name: "Cancelar" }).click();
+  await cancel.click();
+  await expect(section(page, "Invitaciones").getByRole("status")).toHaveText("Cancelaste la invitación a luis@cliente.test.");
+
+  // Already canceled is as good as canceling it.
+  api.invitations = [invitation("shop", "leo@cliente.test")];
+  await page.reload();
+  await page.getByRole("button", { name: "Cancelar" }).click();
+  api.invitations = [];
+  await cancel.click();
+  await expect(section(page, "Invitaciones").getByRole("status")).toHaveText("Cancelaste la invitación a leo@cliente.test.");
+});
+
+test("an invitation of a colleague is not taken for the one that was lost", async ({ page }) => {
+  const api = await open(page, peoplePath, { roles: [role("Cajero"), role("Gerente")] });
+  // It never left.
+  const cut = (route: Route) => route.request().method() === "POST" ? route.abort("connectionreset") : route.fallback();
+  await page.route(/\/invitations$/, cut);
+  await form(page).getByLabel("Rol").selectOption("Cajero");
+  await invite(page, "luis@cliente.test");
+  await expect(form(page).getByRole("alert")).toContainText("No pudimos conectar");
+  await page.unroute(/\/invitations$/, cut);
+  api.invitations = [invitation("shop", "luis@cliente.test", { role: "Gerente", sentAt: NOW })];
+  await form(page).getByRole("button", { name: "Enviar la invitación" }).click();
+  await expect(form(page).getByRole("alert")).toContainText(`luis@cliente.test ${ALREADY}, con el rol «Gerente»`);
+  await expect(form(page).getByRole("status")).toHaveCount(0);
+});
+
+test("a role that was deleted while it was chosen has to be chosen again", async ({ page }) => {
+  const api = await open(page, peoplePath, { roles: [role("Cajero"), role("Cliente", true)] });
+  const choice = form(page).getByLabel("Rol");
+  await expect(choice.locator("option")).toHaveText(["Cliente (el habitual)", "Cajero"]);
+  await choice.selectOption("Cajero");
+  api.roles = api.roles.filter((item) => item.isDefault);
+  await invite(page, "luis@cliente.test");
+  await expect(page.getByRole("alert")).toHaveText("No se hizo el cambio: ese rol ya no existe. Aquí ves los que quedan.");
+  await expect(wrong(page)).toHaveText("El rol que elegiste ya no existe. Elige otro.");
+  await expectAccessible(page);
+  const sent = api.changes.length;
+  await form(page).getByRole("button", { name: "Enviar la invitación" }).click();
+  await expect(choice).toBeFocused();
+  expect(api.changes).toHaveLength(sent);
+  await choice.selectOption("Cliente (el habitual)");
+  await form(page).getByRole("button", { name: "Enviar la invitación" }).click();
+  await expect(form(page).getByRole("status")).toContainText("Enviamos la invitación a luis@cliente.test.");
+  expect(api.changes.at(-1)!.body).toEqual({ email: "luis@cliente.test" });
 });
 
 test("many invitations are shown little by little", async ({ page }) => {
@@ -513,6 +630,14 @@ test("fifty people fit in a page, and more are looked for on the server", async 
   await pages.getByRole("button", { name: "Siguiente" }).click();
   await expect(people).toHaveCount(20);
   await expectAccessible(page);
+  // The address keeps where they were.
+  await expect(page).toHaveURL(/personas\?pagina=3$/);
+  await page.reload();
+  await expect(people.first()).toContainText("Persona 0101");
+  await page.goBack();
+  await expect(people.first()).toContainText("Persona 0051");
+  await page.goForward();
+  await expect(people.first()).toContainText("Persona 0101");
 
   // Looking for somebody goes back to the first page, and asks once for what was written.
   await page.getByLabel("Buscar por nombre o correo").fill("persona 0");
@@ -526,11 +651,19 @@ test("fifty people fit in a page, and more are looked for on the server", async 
   await expect(people.first()).toContainText("Persona 0100");
   await expect(page.getByLabel("Buscar por nombre o correo")).toBeFocused();
   expect(new Set(api.searches.slice(asked))).toEqual(new Set(["persona 01"]));
+  await expect(page).toHaveURL(/personas\?buscar=persona\+01$/);
+  // The count is not that of the previous search.
+  const release = await hold(page, /\/people\?/, "GET");
   await page.getByLabel("Buscar por nombre o correo").fill("P120@");
+  await expect(section(page, "Personas").getByRole("status")).toHaveText("Buscando…");
+  await release();
   await expect(people).toHaveCount(1);
   await expect(section(page, "Personas").getByRole("status")).toHaveText("1 persona con «P120@»");
 
   await page.getByLabel("Buscar por nombre o correo").fill("nadie & 100%");
+  await expect(section(page, "Personas")).toContainText("No encontramos a nadie con «nadie & 100%».");
+  await page.reload();
+  await expect(page.getByLabel("Buscar por nombre o correo")).toHaveValue("nadie & 100%");
   await expect(section(page, "Personas")).toContainText("No encontramos a nadie con «nadie & 100%».");
   await expect(people).toHaveCount(0);
   await expectAccessible(page);
@@ -545,6 +678,16 @@ test("the last person of the last page leaves the one before it on screen", asyn
   await page.getByRole("dialog").getByRole("button", { name: "Quitar" }).click();
   await expect(row(page, "Personas de la aplicación", "Persona 0050")).toBeVisible();
   await expect(section(page, "Personas").getByText("Persona 0051 ya no está en «Tienda web».")).toBeVisible();
+});
+
+test("the address of a page that does not exist shows the last one", async ({ page }) => {
+  await open(page, `${peoplePath}?pagina=9`, { people: crowd(51) });
+  await expect(listed(page, "Personas de la aplicación")).toHaveCount(1);
+  await expect(page).toHaveURL(/pagina=2$/);
+  for (const wrongPage of ["0", "-1", "dos", "99999999999"]) {
+    await page.goto(`/empresas/${acmeId}${peoplePath}?pagina=${wrongPage}`);
+    await expect(listed(page, "Personas de la aplicación")).toHaveCount(50);
+  }
 });
 
 test("a search that fails keeps what was written, and can be tried again", async ({ page }) => {
@@ -567,7 +710,7 @@ test("changes the roles of a person", async ({ page }) => {
   const api = await open(page, peoplePath, { people: [eva, person("Leo Paz")], roles: [cashier, manager] });
   const card = row(page, "Personas de la aplicación", "eva@cliente.test");
   await expect(card).toContainText("Cajero");
-  await expect(card).toContainText("Entró por primera vez20 dic 2026");
+  await expect(card).toContainText("Tiene acceso desde20 dic 2026");
   await expect(card).toContainText("Última entradaNinguna registrada");
   await expect(row(page, "Personas de la aplicación", "leo@cliente.test")).toContainText("Sin rol");
   await expect(row(page, "Personas de la aplicación", "leo@cliente.test")).toContainText("Última entrada27 dic 2026, 12:30");
@@ -586,14 +729,14 @@ test("changes the roles of a person", async ({ page }) => {
   await expect(dialog).toBeHidden();
   await expect(card.getByRole("status")).toHaveText("Los roles de Eva Soto ahora son: Gerente.");
   await expect(card.getByRole("status")).toBeFocused();
-  expect(api.changes.at(-1)).toEqual({ method: "PUT", path: `/api/organizations/${acmeId}/applications/${shopId}/people/${eva.userId}/roles`, body: { roleIds: [manager.id] }, proof: undefined });
+  expect(api.changes.at(-1)).toEqual({ method: "PUT", path: `/api/organizations/${acmeId}/applications/${shopId}/people/${eva.userId}/roles`, body: { roleIds: [manager.id], expectedRoleIds: [cashier.id] }, proof: undefined });
   await expect(row(page, "Roles", "Gerente")).toContainText("1 persona");
   await expect(row(page, "Roles", "Cajero")).toContainText("Nadie lo tiene");
 
   // The role was deleted meanwhile: the page is read again, and nothing changes.
-  api.roles = [manager];
   await card.getByRole("button", { name: "Cambiar roles de Eva Soto" }).click();
   await dialog.getByRole("checkbox", { name: "Cajero" }).check();
+  api.roles = [manager];
   await dialog.getByRole("button", { name: "Guardar" }).click();
   await expect(page.getByRole("alert")).toHaveText("No se hizo el cambio: ese rol ya no existe. Aquí ves los que quedan.");
   await expect(page.getByRole("alert")).toBeFocused();
@@ -602,6 +745,55 @@ test("changes the roles of a person", async ({ page }) => {
   await dialog.getByRole("checkbox", { name: "Gerente" }).uncheck();
   await dialog.getByRole("button", { name: "Guardar" }).click();
   await expect(card.getByRole("status")).toHaveText("Eva Soto ya no tiene ningún rol.");
+});
+
+test("the roles that a colleague gave meanwhile are not taken away", async ({ page }) => {
+  const [cashier, manager] = [role("Cajero"), role("Gerente")];
+  const eva = person("Eva Soto", { roles: [cashier.id] });
+  const api = await open(page, peoplePath, { people: [eva], roles: [cashier, manager] });
+  const card = row(page, "Personas de la aplicación", "eva@cliente.test");
+  await expect(card).toContainText("Cajero");
+  // Before it is opened: a role that is new, too.
+  const auditor = role("Auditora");
+  api.roles.push(auditor);
+  eva.roles = [cashier.id, auditor.id];
+  const release = await hold(page, /\/people\?/, "GET");
+  await card.getByRole("button", { name: "Cambiar roles de Eva Soto" }).click();
+  const dialog = page.getByRole("dialog", { name: "Roles de Eva Soto" });
+  await expect(dialog.getByRole("status")).toHaveText("Mirando qué roles tiene ahora…");
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Guardar" }).click({ force: true });
+  expect(api.changes).toEqual([]);
+  await release();
+  await expect(dialog.getByRole("checkbox", { name: "Auditora" })).toBeChecked();
+
+  // And while it is open.
+  await dialog.getByRole("checkbox", { name: "Cajero" }).uncheck();
+  eva.roles = [cashier.id, auditor.id, manager.id];
+  await dialog.getByRole("button", { name: "Guardar" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("No se guardó: alguien cambió sus roles mientras tanto. Ahora tiene: Cajero, Auditora, Gerente. Revísalos y vuelve a guardar.");
+  await expect(dialog.getByRole("alert")).toBeFocused();
+  for (const name of ["Cajero", "Auditora", "Gerente"]) await expect(dialog.getByRole("checkbox", { name })).toBeChecked();
+  expect(eva.roles).toHaveLength(3);
+  await expectAccessible(page);
+  await dialog.getByRole("checkbox", { name: "Cajero" }).uncheck();
+  await dialog.getByRole("button", { name: "Guardar" }).click();
+  await expect(card.getByRole("status")).toHaveText("Los roles de Eva Soto ahora son: Auditora, Gerente.");
+  expect(new Set(eva.roles)).toEqual(new Set([auditor.id, manager.id]));
+
+  // A reading that fails can be tried again; and she may have left.
+  let limited = true;
+  await page.route(/\/people\?search/, (route) => limited ? json(route, refusal("RATE_LIMIT_EXCEEDED"), 429) : route.fallback());
+  await card.getByRole("button", { name: "Cambiar roles de Eva Soto" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Llegaste al límite de intentos. Vuelve a intentarlo más tarde.");
+  limited = false;
+  await dialog.getByRole("button", { name: "Reintentar" }).click();
+  await expect(dialog.getByRole("checkbox", { name: "Gerente" })).toBeChecked();
+  await dialog.getByRole("button", { name: "Cancelar" }).click();
+  api.people = [];
+  await card.getByRole("button", { name: "Cambiar roles de Eva Soto" }).click();
+  await expect(section(page, "Personas").getByRole("alert")).toHaveText("No se cambió nada: Eva Soto ya no está en la aplicación o cambió de correo. Ya ves la lista actual.");
+  await expect(card.getByRole("button")).toHaveCount(0);
 });
 
 test("takes a person out of the application", async ({ page }) => {
@@ -638,6 +830,11 @@ test("takes a person out of the application", async ({ page }) => {
   await expect(section(page, "Personas").getByText("Zoe Mar ya no está en «Tienda web».")).toBeFocused();
   await expect(said).toHaveCount(0);
   expect(api.people.map((item) => item.fullName)).toEqual(["Leo Paz"]);
+  await leave("Leo Paz").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Quitar" }).click();
+  await expect(section(page, "Personas").getByText("Leo Paz ya no está en «Tienda web».")).toBeFocused();
+  await expect(section(page, "Personas")).toContainText("Ahora no hay nadie");
+  await expect(form(page)).toHaveCount(0);
   await expectAccessible(page);
 });
 
@@ -646,7 +843,7 @@ test("creates and deletes a role, except one that is in use", async ({ page }) =
   const api = await open(page, peoplePath, { people: [person("Eva Soto", { roles: [cashier.id] })], roles: [cashier, everybody] });
   const roles = section(page, "Roles");
   await expect(roles).toContainText("Tu aplicación recibe este nombre tal cual, en el dato «role». No se puede cambiar después");
-  await expect(row(page, "Roles", "Cliente")).toContainText("Lo recibe quien entra");
+  await expect(row(page, "Roles", "Cliente")).toContainText("Lo recibe quien entra si no le diste otro.");
   const name = roles.getByLabel("Nombre del rol nuevo");
   const create = roles.getByRole("button", { name: "Crear rol" });
   await create.click();
@@ -670,7 +867,7 @@ test("creates and deletes a role, except one that is in use", async ({ page }) =
   for (const inUse of ["Cajero", "Cliente"]) {
     await roles.getByRole("button", { name: `Borrar ${inUse}` }).click();
     await page.getByRole("dialog", { name: `Borrar el rol ${inUse}` }).getByRole("button", { name: "Borrar" }).click();
-    await expect(row(page, "Roles", inUse).getByRole("alert")).toHaveText("No se borró: alguien lo tiene, lo recibe quien entra o lo da una invitación pendiente. Quítaselo antes a esas personas y cancela esas invitaciones.");
+    await expect(row(page, "Roles", inUse).getByRole("alert")).toHaveText("No se borró: alguien lo tiene, es el habitual o lo da una invitación pendiente. Quítaselo antes a esas personas y cancela esas invitaciones.");
   }
   await expectAccessible(page);
   await roles.getByRole("button", { name: "Borrar Jefa de caja" }).click();
@@ -696,6 +893,10 @@ test("says how many fit while the application is in testing", async ({ page }) =
   await expect(page.getByRole("heading", { name: "Invitaciones" })).toBeInViewport();
   // It is still possible to invite.
   await expect(page.getByRole("button", { name: "Invitar a alguien" })).toBeVisible();
+  // Whoever cannot is only told that it is full.
+  api.role = "Reader";
+  await page.reload();
+  await expect(page.getByText("Ya entraron 25 de 25 personas: nadie más puede entrar mientras esté en pruebas. En producción no hay límite.")).toBeVisible();
 });
 
 test("a reader sees everything and changes nothing", async ({ page }) => {
@@ -715,7 +916,7 @@ test("a reader sees everything and changes nothing", async ({ page }) => {
   api.invitations = [];
   api.roles = [];
   await page.reload();
-  await expect(section(page, "Personas")).toContainText("Todavía no ha entrado nadie");
+  await expect(section(page, "Personas")).toContainText("Ahora no hay nadie");
   await expect(section(page, "Invitaciones")).toContainText("Ahora no hay ninguna.");
   await expect(section(page, "Roles")).toContainText("La aplicación todavía no tiene roles.");
   await expect(page.locator("main")).not.toContainText(/[Ii]nvita a|Crea /);

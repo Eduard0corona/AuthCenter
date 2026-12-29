@@ -5,12 +5,12 @@ import { buildQuery } from "../../utils/format";
 import { useOrganization, type useOrganizationChanges } from "../useOrganization";
 import { peopleKey, peopleUrl, rolesKey, rolesUrl } from "./people";
 
-/** One page of those who are in. What was on screen stays until the next one arrives. */
+/** One page of those who are in, with what was looked for. What was on screen stays until the next one arrives. */
 export function usePeopleList(applicationId: string, search: string, page: number) {
   const { organization } = useOrganization();
   return useQuery({
     queryKey: [...peopleKey(organization.id, applicationId), search, page],
-    queryFn: ({ signal }) => apiRequest<ApplicationPeople>(`${peopleUrl(organization.id, applicationId)}?${buildQuery({ search, page })}`, { signal }),
+    queryFn: async ({ signal }) => ({ ...await apiRequest<ApplicationPeople>(`${peopleUrl(organization.id, applicationId)}?${buildQuery({ search, page })}`, { signal }), search }),
     placeholderData: keepPreviousData
   });
 }
@@ -43,7 +43,20 @@ export function usePeopleChanges({ attempt, refresh }: ReturnType<typeof useOrga
     void refresh();
   }
 
+  const replace = (now: ApplicationPerson) => (list: ApplicationPerson[]) => list.map((person) => person.userId === now.userId ? now : person);
+
   return {
+    /** The person as they are now, whose roles somebody else may have changed; null when they are not found by their address any more. */
+    async read({ userId, email }: ApplicationPerson): Promise<ApplicationPerson | null> {
+      // A role that is new has to be in the list too.
+      void queryClient.invalidateQueries({ queryKey: rolesKey(organization.id, applicationId) });
+      const found = await apiRequest<ApplicationPeople>(`${people}?${buildQuery({ search: email, page: 1 })}`);
+      const now = found.people.find((person) => person.userId === userId) ?? null;
+      if (now) queryClient.setQueriesData<ApplicationPeople>({ queryKey: peopleKey(organization.id, applicationId) }, (page) => page && { ...page, people: replace(now)(page.people) });
+      else void refresh();
+      return now;
+    },
+
     /** Whether they are out, also when they had left by themselves. */
     remove: ({ userId }: ApplicationPerson) => attempt(async () => {
       try {
@@ -54,13 +67,18 @@ export function usePeopleChanges({ attempt, refresh }: ReturnType<typeof useOrga
       store((list) => list.filter((person) => person.userId !== userId));
     }),
 
-    /** The person with those roles and no other; null when the page was not up to date. */
-    async setRoles({ userId }: ApplicationPerson, roleIds: string[]): Promise<ApplicationPerson | null> {
-      let changed = null as ApplicationPerson | null;
+    /** The person with those roles and no other; «conflict» when they had others than those that were shown; null when the page was not up to date. */
+    async setRoles({ userId, roles: shown }: ApplicationPerson, roleIds: string[]): Promise<ApplicationPerson | "conflict" | null> {
+      let changed = null as ApplicationPerson | "conflict" | null;
       await attempt(async () => {
-        const now = await apiRequest<ApplicationPerson>(`${people}/${userId}/roles`, { method: "PUT", body: JSON.stringify({ roleIds }) });
-        changed = now;
-        store((list) => list.map((person) => person.userId === userId ? now : person));
+        try {
+          const now = await apiRequest<ApplicationPerson>(`${people}/${userId}/roles`, { method: "PUT", body: JSON.stringify({ roleIds, expectedRoleIds: shown.map(({ id }) => id) }) });
+          changed = now;
+          store(replace(now));
+        } catch (error) {
+          if (!refusedWith(error, "CONCURRENCY_CONFLICT")) throw error;
+          changed = "conflict";
+        }
       });
       return changed;
     },

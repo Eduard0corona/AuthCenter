@@ -2,10 +2,14 @@ import { act, waitFor } from "@testing-library/react";
 import type { OrganizationInvitation } from "../../api/types";
 import { type Answer, renderOrganizationHook } from "../../test/organizationHooks";
 import { useOrganizationChanges } from "../useOrganization";
-import { useInvitationChanges, useInvitationList } from "./useInvitations";
+import { type InvitedRole, useInvitationChanges, useInvitationList } from "./useInvitations";
+
+const NONE: InvitedRole = { value: "", shown: null };
+const CASHIER: InvitedRole = { value: "1", shown: "Cajero" };
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
 function invitation(id: string, email: string, changes: Partial<OrganizationInvitation> = {}): OrganizationInvitation {
-  return { id, email, state: "Pending", role: null, sentAt: "2026-12-29T18:00:00Z", expiresAt: "2027-01-05T18:00:00Z", acceptedAt: null, ...changes };
+  return { id, email, state: "Pending", role: null, sentAt: new Date().toISOString(), expiresAt: "2027-01-05T18:00:00Z", acceptedAt: null, ...changes };
 }
 
 /** The changes to the invitations of an application, whose list the server has in `stored`. */
@@ -16,69 +20,95 @@ async function start(stored: OrganizationInvitation[], change: (method: string, 
     return { list: useInvitationList("shop"), refusal: page.refusal, changes: useInvitationChanges(page, "shop") };
   }, (method, path) => method === "GET" ? { data: server.stored } : change(method, path));
   await waitFor(() => expect(result.current.list.data).toEqual(stored));
-  return { result, server, listed: () => result.current.list.data?.map(({ id }) => id) };
+  async function run<T>(action: (changes: ReturnType<typeof useInvitationChanges>) => Promise<T>): Promise<T | "failed"> {
+    let answer: T | "failed" = "failed";
+    await act(async () => { answer = await action(result.current.changes).catch(() => "failed" as const); });
+    return answer;
+  }
+  return { result, server, run, listed: () => result.current.list.data?.map(({ id }) => id) };
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("an invitation whose answer was lost is found when it is sent again", async () => {
-  const answers: Answer[] = ["lost", { refusal: "ALREADY_INVITED" }];
-  const { result, server, listed } = await start([], () => answers.shift()!);
-  await act(() => expect(result.current.changes.invite("ana@acme.com", "")).rejects.toThrow("Failed to fetch"));
-  server.stored = [invitation("1", "ana@acme.com")];
-  let sent: OrganizationInvitation | null = null;
-  await act(async () => { sent = await result.current.changes.invite("ana@acme.com", ""); });
-  expect(sent).toMatchObject({ id: "1" });
-  await waitFor(() => expect(listed()).toEqual(["1"]));
-});
+describe("an invitation whose answer was lost", () => {
+  /** What is answered the second time, when the server has this one by then. */
+  async function askTwice(there: () => OrganizationInvitation, first: Answer = "lost", role = NONE) {
+    const answers: Answer[] = [first, { refusal: "ALREADY_INVITED" }];
+    const { server, run } = await start([], () => answers.shift()!);
+    expect(await run((changes) => changes.invite("ana@acme.com", role))).toBe("failed");
+    server.stored = [there()];
+    return run((changes) => changes.invite("ana@acme.com", role));
+  }
 
-it("one that somebody else had made is not taken for the lost one", async () => {
-  // Without a lost answer, or with one for another address, or when it was there before.
-  const before = invitation("1", "ana@acme.com");
-  const answers: Answer[] = [{ refusal: "ALREADY_INVITED" }, "lost", { refusal: "ALREADY_INVITED" }, "lost", { refusal: "ALREADY_INVITED" }];
-  const { result } = await start([before], () => answers.shift()!);
-  const invite = (email: string) => act(() => expect(result.current.changes.invite(email, "")).rejects.toThrow());
-  for (const email of ["ana@acme.com", "eva@acme.com", "ana@acme.com", "ana@acme.com", "ana@acme.com"]) await invite(email);
-  expect(answers).toEqual([]);
-  expect(result.current.changes.pendingFor("ANA@acme.com")).toEqual(before);
+  it("is the one that is there when it is asked again", async () => {
+    expect(await askTwice(() => invitation("1", "ana@acme.com"))).toMatchObject({ sent: { id: "1" } });
+    expect(await askTwice(() => invitation("1", "ana@acme.com", { role: "Cajero" }), "lost", CASHIER)).toMatchObject({ sent: { id: "1" } });
+    expect(await askTwice(() => invitation("1", "ana@acme.com"), { refusal: "INTERNAL_ERROR", status: 500 })).toMatchObject({ sent: { id: "1" } });
+  });
+
+  it("is not one that somebody else made, for all that can be known", async () => {
+    // With another role, at another time, or when nothing was lost.
+    expect(await askTwice(() => invitation("1", "ana@acme.com", { role: "Gerente" }))).toMatchObject({ there: { id: "1" } });
+    expect(await askTwice(() => invitation("1", "ana@acme.com", { sentAt: minutesAgo(1) }))).toMatchObject({ there: { id: "1" } });
+    expect(await askTwice(() => invitation("1", "ana@acme.com"), { refusal: "RATE_LIMIT_EXCEEDED", status: 429 })).toMatchObject({ there: { id: "1" } });
+  });
+
+  it("is not that of another request", async () => {
+    const answers: Answer[] = ["lost", { refusal: "ALREADY_INVITED" }];
+    const { server, run } = await start([], () => answers.shift()!);
+    await run((changes) => changes.invite("eva@acme.com", NONE));
+    server.stored = [invitation("1", "ana@acme.com")];
+    expect(await run((changes) => changes.invite("ana@acme.com", NONE))).toMatchObject({ there: { id: "1" } });
+  });
 });
 
 it("one that a colleague has just made is not said to be sent", async () => {
-  const { result, server } = await start([], () => ({ refusal: "ALREADY_INVITED" }));
+  const { result, server, run } = await start([], () => ({ refusal: "ALREADY_INVITED" }));
   server.stored = [invitation("1", "ana@acme.com")];
-  await act(() => expect(result.current.changes.invite("ana@acme.com", "")).rejects.toThrow());
-  expect(result.current.changes.pendingFor("ana@acme.com")?.id).toBe("1");
+  expect(await run((changes) => changes.invite("ana@acme.com", NONE))).toMatchObject({ there: { id: "1" } });
+  expect(result.current.changes.pendingFor("ANA@acme.com")?.id).toBe("1");
 });
 
 it("the new one takes the place of what the address had, but for the one it accepted", async () => {
   const [accepted, expired, other] = [invitation("1", "ana@acme.com", { state: "Accepted" }), invitation("2", "ana@acme.com", { state: "Expired" }), invitation("3", "eva@acme.com")];
   const sent = invitation("4", "Ana@acme.com");
-  const { result, server, listed } = await start([accepted, expired, other], () => ({ data: sent }));
+  const { server, run, listed } = await start([accepted, expired, other], () => ({ data: sent }));
   server.stored = [sent, accepted, other];
-  await act(async () => { await result.current.changes.invite("Ana@acme.com", "cashier"); });
+  await run((changes) => changes.invite("Ana@acme.com", CASHIER));
   expect(listed()).toEqual(["4", "1", "3"]);
 });
 
-it("sending again one that is not there finds the one that took its place", async () => {
-  const { result, server } = await start([invitation("1", "ana@acme.com")], () => ({ refusal: "INVITATION_NOT_FOUND", status: 404 }));
-  server.stored = [invitation("2", "ana@acme.com")];
-  let sent: OrganizationInvitation | null = null;
-  await act(async () => { sent = await result.current.changes.resend(invitation("1", "ana@acme.com")); });
-  expect(sent).toMatchObject({ id: "2" });
-  server.stored = [];
-  await act(async () => { sent = await result.current.changes.resend(invitation("2", "ana@acme.com")); });
-  expect(sent).toBeNull();
-  expect(result.current.refusal).not.toBe("");
+describe("sending again one that is not there", () => {
+  const old = invitation("1", "ana@acme.com", { sentAt: minutesAgo(60) });
+
+  it("does not say that it was sent when a colleague had done it", async () => {
+    const { server, run } = await start([old], () => ({ refusal: "INVITATION_NOT_FOUND", status: 404 }));
+    server.stored = [invitation("2", "ana@acme.com")];
+    expect(await run((changes) => changes.resend(old))).toMatchObject({ there: { id: "2" } });
+  });
+
+  it("finds the one that was sent from here without an answer", async () => {
+    const answers: Answer[] = ["lost", { refusal: "INVITATION_NOT_FOUND", status: 404 }];
+    const { server, run } = await start([old], () => answers.shift()!);
+    expect(await run((changes) => changes.resend(old))).toBe("failed");
+    server.stored = [invitation("2", "ana@acme.com")];
+    expect(await run((changes) => changes.resend(old))).toMatchObject({ sent: { id: "2" } });
+  });
+
+  it("says that it is not there when there is no other", async () => {
+    const { result, server, run } = await start([old], () => ({ refusal: "INVITATION_NOT_FOUND", status: 404 }));
+    server.stored = [];
+    expect(await run((changes) => changes.resend(old))).toBeNull();
+    expect(result.current.refusal).not.toBe("");
+  });
 });
 
 it("one that is not there is canceled, unless it was sent again", async () => {
-  const { result, server, listed } = await start([invitation("1", "ana@acme.com")], () => ({ refusal: "INVITATION_NOT_FOUND", status: 404 }));
+  const { result, server, run, listed } = await start([invitation("1", "ana@acme.com")], () => ({ refusal: "INVITATION_NOT_FOUND", status: 404 }));
   server.stored = [invitation("2", "ana@acme.com")];
-  let done = true;
-  await act(async () => { done = await result.current.changes.cancel(invitation("1", "ana@acme.com")); });
-  expect(done).toBe(false);
+  expect(await run((changes) => changes.cancel(invitation("1", "ana@acme.com")))).toMatchObject({ there: { id: "2" } });
+  expect(result.current.refusal).toBe("");
   server.stored = [];
-  await act(async () => { done = await result.current.changes.cancel(invitation("2", "ana@acme.com")); });
-  expect(done).toBe(true);
+  expect(await run((changes) => changes.cancel(invitation("2", "ana@acme.com")))).toBe("gone");
   await waitFor(() => expect(listed()).toEqual([]));
 });

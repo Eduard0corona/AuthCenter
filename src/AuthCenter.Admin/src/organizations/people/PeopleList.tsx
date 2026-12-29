@@ -1,4 +1,5 @@
-import { Fragment, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import type { ApplicationPerson, ApplicationRole, OrganizationApplication } from "../../api/types";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DebouncedTextField } from "../../components/DebouncedTextField";
@@ -21,60 +22,64 @@ interface PeopleListProps {
   onTurnPage: () => void;
 }
 
-/** Who is in the application, a page at a time: the server looks for them. */
+/** The page that the address asks for: the first one when it says nothing that can be one. */
+const pageOf = (value: string | null) => /^[1-9]\d{0,5}$/.test(value ?? "") ? Number(value) : 1;
+
+/** Who is in the application, a page at a time: the server looks for them. The address keeps what was looked for. */
 export function PeopleList({ application, roles, changes, isInviteOpen, onTurnPage }: PeopleListProps) {
-  const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
-  /** Who was taken out last, and where they were. */
-  const [gone, setGone] = useState<{ person: ApplicationPerson; index: number } | null>(null);
+  const [address, setAddress] = useSearchParams();
+  const search = address.get("buscar") ?? "";
+  const page = pageOf(address.get("pagina"));
+  /** Whose row went away from here last, where it was and why. */
+  const [gone, setGone] = useState<{ userId: string; text: string; failed: boolean; index: number; search: string; page: number } | null>(null);
   const list = usePeopleList(application.id, search, page);
   const lost = useMembershipLoss(list.error);
   const { data } = list;
-  // The last one of the last page was taken out.
-  if (data && !list.isPlaceholderData && page > 1 && !data.people.length) setPage(Math.max(1, Math.min(page - 1, Math.ceil(data.total / data.pageSize))));
-
-  function turnTo(next: number): void {
-    setPage(next);
-    setGone(null);
-    onTurnPage();
-  }
+  const isOld = data !== undefined && data.search !== search;
+  const lastPage = data && !list.isPlaceholderData ? Math.max(1, Math.ceil(data.total / data.pageSize)) : page;
+  const goTo = useCallback((nextSearch: string, nextPage: number, replace: boolean) =>
+    setAddress({ ...(nextSearch ? { buscar: nextSearch } : {}), ...(nextPage > 1 ? { pagina: String(nextPage) } : {}) }, { replace }), [setAddress]);
+  // Whoever was in the last page was taken out, or the address is an old one.
+  useEffect(() => { if (page > lastPage) goTo(search, lastPage, true); }, [goTo, lastPage, page, search]);
 
   if (lost) return null;
-  const farewell = gone ? <li key={gone.person.userId}><Result text={`${inSentence(gone.person.fullName)} ya no está en «${inSentence(application.name)}».`} /></li> : null;
+  const last = gone && gone.search === search && (gone.page === page || gone.page > lastPage) ? gone : null;
+  const farewell = last ? <li key={`gone-${last.userId}`}><Result text={last.text} failed={last.failed} /></li> : null;
   const total = data ? count(data.total, "persona", "personas") : "";
   return (
     <>
       {application.people || search ? (
         <div className="panel-search" role="search">
-          <DebouncedTextField label="Buscar por nombre o correo" value={search} onCommit={(text) => { setSearch(text); setPage(1); setGone(null); }} />
-          <p className="panel-part__count" role="status">{data ? search ? `${total} con «${inSentence(search)}»` : total : ""}</p>
+          <DebouncedTextField label="Buscar por nombre o correo" value={search} onCommit={(text) => goTo(text, 1, true)} />
+          <p className="panel-part__count" role="status">{isOld ? "Buscando…" : data ? search ? `${total} con «${inSentence(search)}»` : total : ""}</p>
         </div>
       ) : null}
       {data ? (
         <>
-          {data.people.length || gone ? (
+          {data.people.length || last ? (
             <ul className="panel-list" aria-label="Personas de la aplicación" aria-busy={list.isPlaceholderData}>
               {data.people.map((person, index) => (
                 <Fragment key={person.userId}>
-                  {gone?.index === index ? farewell : null}
-                  <PersonRow person={person} application={application} roles={roles} changes={changes} onStart={() => setGone(null)} onGone={() => setGone({ person, index })} />
+                  {last?.index === index ? farewell : null}
+                  <PersonRow person={person} application={application} roles={roles} changes={changes} onStart={() => setGone(null)} onGone={(text, failed = false) => setGone({ userId: person.userId, text, failed, index, search, page })} />
                 </Fragment>
               ))}
-              {gone && gone.index >= data.people.length ? farewell : null}
+              {last && last.index >= data.people.length ? farewell : null}
             </ul>
-          ) : (
+          ) : null}
+          {data.people.length || isOld || page > lastPage ? null : (
             <div className="panel-empty">
               {search ? (
                 <p>No encontramos a nadie con «{inSentence(search)}». Prueba a escribirlo con sus acentos, o con otra parte del nombre o del correo.{isInviteOpen ? " Si todavía no aceptó su invitación, está más abajo." : ""}</p>
               ) : (
                 <>
-                  <strong>Todavía no ha entrado nadie</strong>
+                  <strong>Ahora no hay nadie</strong>
                   <p>{application.entry === "Open" ? "Aquí verás a quien entre en la aplicación." : "Aquí verás a quien acepte su invitación."}</p>
                 </>
               )}
             </div>
           )}
-          {data.total > data.pageSize ? <Pagination page={page} pageSize={data.pageSize} totalCount={data.total} totalPages={Math.ceil(data.total / data.pageSize)} onPageChange={turnTo} /> : null}
+          {data.total > data.pageSize ? <Pagination page={page} pageSize={data.pageSize} totalCount={data.total} totalPages={Math.ceil(data.total / data.pageSize)} onPageChange={(next) => { goTo(search, next, false); setGone(null); onTurnPage(); }} /> : null}
         </>
       ) : list.isPending ? <p className="panel-text">Cargando…</p> : <LoadError title="No pudimos cargar las personas" error={list.error} onRetry={() => void list.refetch()} />}
     </>
@@ -87,7 +92,7 @@ interface PersonRowProps {
   roles: ApplicationRole[];
   changes: PeopleChanges;
   onStart: () => void;
-  onGone: () => void;
+  onGone: (text: string, failed?: boolean) => void;
 }
 
 function PersonRow({ person, application, roles, changes, onStart, onGone }: PersonRowProps) {
@@ -106,7 +111,7 @@ function PersonRow({ person, application, roles, changes, onStart, onGone }: Per
   async function remove(): Promise<void> {
     setQuestion("removing");
     try {
-      if (await changes.remove(person)) onGone();
+      if (await changes.remove(person)) onGone(`${name} ya no está en «${app}».`);
     } catch (error) {
       setResult({ text: describePeopleError(error), failed: true, at: Date.now() });
     } finally {
@@ -114,10 +119,18 @@ function PersonRow({ person, application, roles, changes, onStart, onGone }: Per
     }
   }
 
-  async function saveRoles(roleIds: string[]): Promise<void> {
-    const now = await changes.setRoles(person, roleIds);
+  async function saveRoles(shown: ApplicationPerson, roleIds: string[]): Promise<boolean> {
+    const now = await changes.setRoles(shown, roleIds);
+    if (now === "conflict") return false;
     if (now) setResult({ text: now.roles.length ? `Los roles de ${name} ahora son: ${now.roles.map((role) => inSentence(role.name)).join(", ")}.` : `${name} ya no tiene ningún rol.`, failed: false, at: Date.now() });
     setQuestion(null);
+    return true;
+  }
+
+  /** Not found by that address: they are out, or have another one. */
+  function lose(): void {
+    setQuestion(null);
+    onGone(`No se cambió nada: ${name} ya no está en la aplicación o cambió de correo. Ya ves la lista actual.`, true);
   }
 
   return (
@@ -129,7 +142,7 @@ function PersonRow({ person, application, roles, changes, onStart, onGone }: Per
         <span className="cell-detail">{person.email}</span>
       </div>
       <dl className="panel-row__dates">
-        <div><dt>Entró por primera vez</dt><dd>{formatDay(person.joinedAt)}</dd></div>
+        <div><dt>Tiene acceso desde</dt><dd>{formatDay(person.joinedAt)}</dd></div>
         <div><dt>Última entrada</dt><dd>{person.lastEntryAt ? formatDate(person.lastEntryAt) : "Ninguna registrada"}</dd></div>
       </dl>
       {canManage ? (
@@ -139,7 +152,7 @@ function PersonRow({ person, application, roles, changes, onStart, onGone }: Per
         </div>
       ) : null}
       {result ? <Result key={result.at} text={result.text} failed={result.failed} /> : null}
-      {question === "roles" ? <RolesDialog name={name} application={app} held={person.roles} roles={roles} onSave={saveRoles} onCancel={() => setQuestion(null)} /> : null}
+      {question === "roles" ? <RolesDialog name={name} application={app} roles={roles} read={() => changes.read(person)} onSave={saveRoles} onLost={lose} onCancel={() => setQuestion(null)} /> : null}
       {question === "remove" || question === "removing" ? (
         <ConfirmDialog
           open busy={question === "removing"} title={`Quitar a ${name} de ${app}`} confirmLabel="Quitar" dangerous onConfirm={() => void remove()} onCancel={() => setQuestion(null)}

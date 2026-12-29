@@ -11,11 +11,11 @@ export const rolesUrl = (organizationId: string, applicationId: string) => `${ap
 /** «1 persona», «3,000 personas». */
 export const count = (number: number, one: string, several: string) => `${number.toLocaleString("es-MX")} ${number === 1 ? one : several}`;
 
-/** That an application in testing is full, or would be with those who are invited. */
-export function roomText(application: OrganizationApplication, pending: number): string | null {
+/** That an application in testing is full, or would be with those who are invited. What it means for a new invitation is told to whoever can send one. */
+export function roomText(application: OrganizationApplication, pending: number, canInvite: boolean): string | null {
   const { inTesting, people, maxPeopleInTesting: room } = application;
   const full = whoEntered(application);
-  if (full) return `${full} Quien invites tendrá que esperar a que haya sitio. En producción no hay límite.`;
+  if (full) return `${full}${canInvite ? " Quien invites tendrá que esperar a que haya sitio." : ""} En producción no hay límite.`;
   return inTesting && people + pending >= room
     ? `En pruebas caben ${room} personas: hay ${people} dentro y ${count(pending, "invitación pendiente", "invitaciones pendientes")}. Quien llegue cuando esté llena no podrá entrar. En producción no hay límite.`
     : null;
@@ -34,7 +34,7 @@ const MESSAGES: Record<string, string> = {
   PERSON_NOT_FOUND: "Esa persona ya no está en la aplicación.",
   ROLE_EXISTS: "La aplicación ya tiene un rol con ese nombre: está en la lista.",
   ROLE_LIMIT_REACHED: "La aplicación ya tiene el máximo de roles. Borra antes uno que nadie use.",
-  ROLE_IN_USE: "No se borró: alguien lo tiene, lo recibe quien entra o lo da una invitación pendiente. Quítaselo antes a esas personas y cancela esas invitaciones."
+  ROLE_IN_USE: "No se borró: alguien lo tiene, es el habitual o lo da una invitación pendiente. Quítaselo antes a esas personas y cancela esas invitaciones."
 };
 
 /** The panel's words for a failure, with those of the people, their roles and their invitations. */

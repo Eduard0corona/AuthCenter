@@ -1,8 +1,8 @@
 import { ApiError } from "../../api/client";
-import type { OrganizationInvitation } from "../../api/types";
+import type { OrganizationInvitation, OrganizationRole } from "../../api/types";
 import { longDate } from "../../utils/format";
 import { applicationKey, applicationsUrl, describeApplicationError } from "../applications/applications";
-import { describeError, organizationKey } from "../organizations";
+import { describeError, organizationKey, roleLabel } from "../organizations";
 
 /** Those to an application or, without one, to the team. */
 export const invitationsKey = (organizationId: string, applicationId?: string) => [...(applicationId ? applicationKey(organizationId, applicationId) : organizationKey(organizationId)), "invitations"];
@@ -55,6 +55,17 @@ export function sentText({ email, expiresAt }: OrganizationInvitation, again: bo
   return `Enviamos ${again ? "otra vez " : ""}la invitación a ${email}. Caduca el ${longDate(expiresAt)}.${again ? " El enlace anterior ya no sirve." : ""}`;
 }
 
+const roleText = (role: string, toTeam: boolean) => toTeam ? `, como ${roleLabel(role as OrganizationRole).toLowerCase()}` : `, con el rol «${role}»`;
+
+/** That nothing was sent now. `wanted` is the role that was asked for: sending it again does not change the one it has. */
+export function alreadyText({ email, role, expiresAt }: OrganizationInvitation, toTeam: boolean, wanted: string | null = role): string {
+  const other = role === wanted ? "" : ` Para darle otro ${toTeam ? "papel" : "rol"}, cancélala y hazle una nueva.`;
+  return `${email} ya tiene una invitación pendiente${role === null ? "" : roleText(role, toTeam)}, que caduca el ${longDate(expiresAt)}. Puedes enviársela otra vez.${other}`;
+}
+
+/** That what was canceled goes on. A newer decision of somebody else is not undone without being seen. */
+export const resentText = ({ email }: OrganizationInvitation) => `No se canceló: alguien le envió otra vez la invitación a ${email} y sigue pendiente. Cancélala de nuevo si no quieres que entre.`;
+
 const ADDRESS_MESSAGES: Record<string, string> = {
   VALIDATION_FAILED: "AuthCenter no acepta este correo. Revisa que esté bien escrito.",
   EMAIL_DOMAIN_NOT_ALLOWED: "La aplicación sólo admite correos de algunos dominios, y el de este no está entre ellos.",
@@ -67,7 +78,7 @@ const MESSAGES: Record<string, string> = {
   ...ADDRESS_MESSAGES,
   ALREADY_INVITED: "Esta dirección ya tiene una invitación pendiente.",
   INVITATION_LIMIT_REACHED: "Tu empresa ya envió hoy todas las invitaciones que puede enviar en un día. Vuelve a intentarlo mañana.",
-  INVITATION_NOT_FOUND: "Esa invitación ya no está en la lista: alguien la canceló.",
+  INVITATION_NOT_FOUND: "Esa invitación ya no está en la lista: alguien la canceló o la persona ya la aceptó.",
   ROLE_NOT_FOUND: "No se hizo el cambio: ese rol ya no existe. Aquí ves los que quedan."
 };
 

@@ -60,8 +60,8 @@ function RoleRow({ role, changes, created, onStart, onDeleted }: RoleRowProps) {
   return (
     <li className="panel-row panel-row--short">
       <div className="panel-member__person">
-        <strong><bdi>{role.name}</bdi></strong>{role.isDefault ? <span className="tag">Lo recibe quien entra</span> : null}
-        <span className="cell-detail">{role.people ? count(role.people, "persona", "personas") : "Nadie lo tiene"}</span>
+        <strong><bdi>{role.name}</bdi></strong>{role.isDefault ? <span className="tag">Habitual</span> : null}
+        <span className="cell-detail">{role.people ? count(role.people, "persona", "personas") : "Nadie lo tiene"}{role.isDefault ? ". Lo recibe quien entra si no le diste otro." : ""}</span>
       </div>
       {canManage ? (
         <div className="button-group panel-row__actions">

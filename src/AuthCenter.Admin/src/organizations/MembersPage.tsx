@@ -76,7 +76,7 @@ export default function MembersPage() {
       />
       {refusal ? <Result key={refusal} text={refusal} failed /> : null}
       {feedback ? <p className="alert alert--success panel-focus" role="status" ref={feedbackRef} tabIndex={-1}>{feedback}</p> : null}
-      {canManage && form === "open" ? <InvitationForm changes={inviting} teamSize={teamSize} onSent={() => setFeedback("")} onClose={() => setForm("closed")} /> : null}
+      {canManage && form === "open" ? <InvitationForm invitations={invitations.data} changes={inviting} teamSize={teamSize} onSent={() => setFeedback("")} onClose={() => setForm("closed")} /> : null}
       <ul className="panel-list" aria-label="Personas del equipo">
         {team.map((member) => (
           <li className="panel-member" key={member.userId}>

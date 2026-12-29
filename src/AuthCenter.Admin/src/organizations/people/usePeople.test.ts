@@ -13,7 +13,7 @@ async function start(change: (method: string, path: string, body: unknown) => An
     const page = useOrganizationChanges();
     return { people: usePeopleList("shop", "", 1), roles: useRoleList("shop"), refusal: page.refusal, changes: usePeopleChanges(page, "shop") };
   }, (method, path, body) => method !== "GET" ? change(method, path, body)
-    : path.includes("/roles") ? { data: server.roles } : { data: { people: server.people, total: server.people.length, page: 1, pageSize: 50 } });
+    : path.includes("/roles") ? { data: server.roles } : { data: { people: server.people.filter(({ email }) => !path.includes("search=") || path.includes(encodeURIComponent(email))), total: server.people.length, page: 1, pageSize: 50 } });
   await waitFor(() => { expect(result.current.people.data).toBeDefined(); expect(result.current.roles.data).toBeDefined(); });
   return { result, server };
 }
@@ -41,7 +41,26 @@ it("gives all the roles that were chosen, also none", async () => {
   await act(async () => { await result.current.changes.setRoles(person("ana"), ["1"]); });
   expect(result.current.people.data?.people[0]?.roles).toEqual([{ id: "1", name: "Cajero" }]);
   await act(async () => { await result.current.changes.setRoles(person("ana"), []); });
-  expect(sent).toEqual([{ roleIds: ["1"] }, { roleIds: [] }]);
+  expect(sent).toEqual([{ roleIds: ["1"], expectedRoleIds: [] }, { roleIds: [], expectedRoleIds: [] }]);
+});
+
+it("does not change the roles over those that a colleague gave", async () => {
+  const { result, server } = await start((_, __, body) => {
+    expect(body).toEqual({ roleIds: ["2"], expectedRoleIds: [] });
+    return { refusal: "CONCURRENCY_CONFLICT" };
+  });
+  server.people = [person("ana", [{ id: "1", name: "Cajero" }]), person("eva")];
+  let answer: unknown;
+  await act(async () => { answer = await result.current.changes.setRoles(person("ana"), ["2"]); });
+  expect(answer).toBe("conflict");
+  // It is told in the question, which goes on open.
+  expect(result.current.refusal).toBe("");
+  await act(async () => { answer = await result.current.changes.read(person("ana")); });
+  expect(answer).toEqual(server.people[0]);
+  await waitFor(() => expect(result.current.people.data?.people).toEqual(server.people));
+  server.people = [person("eva")];
+  await act(async () => { answer = await result.current.changes.read(person("ana")); });
+  expect(answer).toBeNull();
 });
 
 it("a role that exists is read again, for it to be seen in the list", async () => {
@@ -64,6 +83,6 @@ it("a role that is not there any more is deleted, and one in use is not", async 
   let done = false;
   await act(async () => { done = await result.current.changes.deleteRole(role("1", "Cajero")); });
   expect(done).toBe(true);
-  expect(result.current.roles.data).toEqual([]);
+  await waitFor(() => expect(result.current.roles.data).toEqual([]));
   expect(result.current.refusal).toBe("");
 });

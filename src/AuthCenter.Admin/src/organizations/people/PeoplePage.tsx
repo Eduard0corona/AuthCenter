@@ -25,10 +25,19 @@ export default function PeoplePage() {
   const page = useOrganizationChanges(describePeopleError);
   const inviting = useInvitationChanges(page, application.id);
   const changes = usePeopleChanges(page, application.id);
-  const [form, setForm] = useState<"open" | "closed" | null>(null);
+  const [form, setForm] = useState<"unopened" | "first" | "open" | "closed" | null>(null);
+  const [wasActive, setWasActive] = useState(application.isActive);
   const openForm = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  const loaded = Boolean(invitations.data && roles.data);
   useEffect(() => { if (form === "closed") openForm.current?.focus(); }, [form]);
+  // The link that led here may be gone with its page.
+  useEffect(() => { if (loaded && document.activeElement === document.body) title.current?.focus(); }, [loaded]);
+  // A refusal because it was off is not true any more.
+  if (application.isActive !== wasActive) {
+    setWasActive(application.isActive);
+    if (application.isActive) page.clearRefusal();
+  }
 
   if (invitations.isPending || roles.isPending || lost) return <PageState title="Cargando las personas" busy />;
   if (!invitations.data || !roles.data)
@@ -36,11 +45,11 @@ export default function PeoplePage() {
 
   const canInvite = canManage && application.isActive;
   const nobody = !application.people && !invitations.data.length;
-  const inForm = canInvite && form === "open";
-  // It is what comes next. It stays open when the list stops being empty.
-  if (canInvite && nobody && form === null) setForm("open");
+  const inForm = canInvite && (form === "open" || form === "first");
+  // At first, it is what comes next when there is nobody. Not once the last one is taken out.
+  if (form === null) setForm(canInvite && nobody ? "first" : "unopened");
   const pending = pendingCount(invitations.data);
-  const room = roomText(application, pending);
+  const room = roomText(application, pending, canInvite);
   return (
     <>
       {page.refusal ? <Result key={page.refusal} text={page.refusal} failed /> : null}
@@ -53,7 +62,7 @@ export default function PeoplePage() {
           </div>
         </div>
         {room ? <p className="alert alert--warning panel-notice">{room}</p> : null}
-        {inForm ? <InvitationForm changes={inviting} roles={roles.data} onSent={() => setForm("open")} {...(nobody ? {} : { onClose: () => setForm("closed") })} /> : null}
+        {inForm ? <InvitationForm invitations={invitations.data} changes={inviting} roles={roles.data} onSent={() => setForm("open")} {...(nobody && form === "first" ? {} : { onClose: () => setForm("closed") })} /> : null}
         <PeopleList application={application} roles={roles.data} changes={changes} isInviteOpen={invitations.data.some(({ state }) => state !== "Accepted")} onTurnPage={() => title.current?.focus()} />
       </section>
       <InvitationList invitations={invitations.data} changes={inviting} canSend={canInvite} />

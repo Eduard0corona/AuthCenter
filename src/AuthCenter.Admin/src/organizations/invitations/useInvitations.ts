@@ -19,73 +19,102 @@ export function useInvitationList(applicationId?: string, enabled = true) {
 const refusedWith = (error: unknown, ...codes: string[]) => error instanceof ApiError && codes.includes(error.code);
 
 /** Refusals that are told where the person is, once the lists show what they speak of. */
-const SEEN_IN_LISTS = ["ALREADY_INVITED", "ALREADY_IN_APPLICATION", "ALREADY_A_MEMBER", "MEMBER_LIMIT_REACHED"];
+const SEEN_IN_LISTS = ["ALREADY_INVITED", "ALREADY_IN_APPLICATION", "ALREADY_A_MEMBER", "MEMBER_LIMIT_REACHED", "INVITATION_NOT_FOUND"];
+
+/** What came of asking for an email: that it was sent, or that the address has a pending invitation which was not sent now. */
+export type Sending = { sent: OrganizationInvitation } | { there: OrganizationInvitation };
+
+/** The role as it is sent, and as the list says it: null without one. */
+export interface InvitedRole {
+  value: string;
+  shown: string | null;
+}
+
+/** How far the clock of this computer may be from the server's before a lost answer is in doubt. */
+const CLOCK_MS = 5_000;
+
+/** A request without an answer, and between when it may have arrived. */
+interface Unanswered {
+  request: string;
+  from: number;
+  to: number;
+}
 
 /** Changes to the invitations, with the refusals of the page they are in. See useOrganizationChanges. */
 export function useInvitationChanges({ attempt, refresh }: ReturnType<typeof useOrganizationChanges>, applicationId?: string) {
   const { organization } = useOrganization();
   const queryClient = useQueryClient();
   const key = invitationsKey(organization.id, applicationId);
-  /** What was sent without an answer, and the invitations that there were before. */
-  const unanswered = useRef<{ body: string; before: string[] } | null>(null);
+  const unanswered = useRef<Unanswered[]>([]);
 
-  const current = () => queryClient.getQueryData<OrganizationInvitation[]>(key) ?? [];
+  const pendingFor = (address: string) => pendingOf(queryClient.getQueryData<OrganizationInvitation[]>(key) ?? [], address);
 
-  /** What the server answered is seen at once. A new one takes the place of whatever that address had. */
+  /** What the server answered is seen at once. */
   function store(change: (list: OrganizationInvitation[]) => OrganizationInvitation[]): void {
     queryClient.setQueryData<OrganizationInvitation[]>(key, (list) => list && change(list));
     void refresh();
   }
 
-  async function send(url: string, request: RequestInit, findSent: (error: unknown) => OrganizationInvitation | undefined): Promise<OrganizationInvitation | null> {
-    let sent = null as OrganizationInvitation | null;
+  /**
+   * Null when the page was not up to date. When the same was asked for before and its answer was lost,
+   * the pending invitation that is found is that one, but only if everything says so: another
+   * administrator may have made it, and nobody is told of an email that was not sent.
+   */
+  async function send(url: string, body: string | undefined, { email, role, proofToken }: { email: string; role: string | null; proofToken?: string | undefined }): Promise<Sending | null> {
+    let result = null as Sending | null;
+    const request = url + (body ?? "");
+    const from = Date.now();
     await attempt(async () => {
       try {
-        sent = await apiRequest<OrganizationInvitation>(url, { method: "POST", ...request });
+        const sent = await apiRequest<OrganizationInvitation>(url, { method: "POST", ...(body ? { body } : {}), ...(proofToken ? { headers: { "X-AuthCenter-Reauthentication": proofToken } } : {}) });
+        result = { sent };
       } catch (error) {
-        if (refusedWith(error, "INVITATION_NOT_FOUND", ...SEEN_IN_LISTS)) await refresh();
-        sent = findSent(error) ?? null;
-        if (!sent) throw error;
+        // Past the limit of requests nothing was done.
+        if (mayHaveBeenCreated(error) && !(error instanceof ApiError && error.status === 429)) unanswered.current.push({ request, from, to: Date.now() });
+        if (refusedWith(error, ...SEEN_IN_LISTS)) await refresh();
+        const there = refusedWith(error, "ALREADY_INVITED", "INVITATION_NOT_FOUND") ? pendingFor(email) : undefined;
+        if (!there) throw error;
+        const at = Date.parse(there.sentAt);
+        const mine = there.role === role && unanswered.current.some((lost) => lost.request === request && at >= lost.from - CLOCK_MS && at <= lost.to + CLOCK_MS);
+        result = mine ? { sent: there } : { there };
       }
-      const made = sent;
-      store((list) => [made, ...list.filter(({ state, email }) => state === "Accepted" || !sameAddress(email, made.email))]);
+      if (!("sent" in result)) return;
+      unanswered.current = unanswered.current.filter((lost) => lost.request !== request);
+      const { sent } = result;
+      // It takes the place of whatever that address had.
+      store((list) => [sent, ...list.filter((other) => other.state === "Accepted" || !sameAddress(other.email, sent.email))]);
     });
-    return sent;
+    return result;
   }
 
-  /** The invitation; null when the page was not up to date. An invitation sent again because its answer was lost finds the first one. */
-  async function invite(email: string, role: string, proofToken?: string): Promise<OrganizationInvitation | null> {
-    const body = JSON.stringify(applicationId ? { email, ...(role ? { roleId: role } : {}) } : { email, role });
-    const before = unanswered.current?.body === body ? unanswered.current.before : current().map(({ id }) => id);
-    const repeated = unanswered.current?.body === body;
-    unanswered.current = null;
-    return send(invitationsUrl(organization.id, applicationId), { body, ...(proofToken ? { headers: { "X-AuthCenter-Reauthentication": proofToken } } : {}) }, (error) => {
-      if (mayHaveBeenCreated(error)) unanswered.current = { body, before };
-      const there = repeated && refusedWith(error, "ALREADY_INVITED") ? pendingOf(current(), email) : undefined;
-      return there && !before.includes(there.id) ? there : undefined;
-    });
-  }
+  return {
+    pendingFor,
 
-  /** Each time it is sent it is another one: if that one is not there, somebody sent it already, perhaps without an answer. */
-  function resend({ id, email }: OrganizationInvitation): Promise<OrganizationInvitation | null> {
-    return send(`/api/organizations/${organization.id}/invitations/${id}/resend`, {}, (error) => refusedWith(error, "INVITATION_NOT_FOUND") ? pendingOf(current(), email) : undefined);
-  }
+    invite: (email: string, role: InvitedRole, proofToken?: string) =>
+      send(invitationsUrl(organization.id, applicationId), JSON.stringify(applicationId ? { email, ...(role.value ? { roleId: role.value } : {}) } : { email, role: role.value }), { email, role: role.shown, proofToken }),
 
-  /** Whether it is gone, also when somebody else took it away before. */
-  function cancel({ id, email }: OrganizationInvitation): Promise<boolean> {
-    return attempt(async () => {
-      try {
-        await apiRequest<void>(`/api/organizations/${organization.id}/invitations/${id}`, { method: "DELETE" });
-      } catch (error) {
-        if (refusedWith(error, "INVITATION_NOT_FOUND", ...SEEN_IN_LISTS)) await refresh();
-        // Sent again meanwhile, there is another one.
-        if (!refusedWith(error, "INVITATION_NOT_FOUND") || pendingOf(current(), email)) throw error;
-      }
-      store((list) => list.filter((invitation) => invitation.id !== id));
-    });
-  }
+    /** Each time it is sent it is another one. */
+    resend: ({ id, email, role }: OrganizationInvitation) => send(`/api/organizations/${organization.id}/invitations/${id}/resend`, undefined, { email, role }),
 
-  return { invite, resend, cancel, pendingFor: (address: string) => pendingOf(current(), address) };
+    /**
+     * «gone», also when somebody else took it away before; the one that took its place when somebody sent
+     * it again meanwhile, which goes on; null when the page was not up to date.
+     */
+    async cancel({ id, email }: OrganizationInvitation): Promise<"gone" | { there: OrganizationInvitation } | null> {
+      let there: OrganizationInvitation | undefined;
+      const done = await attempt(async () => {
+        try {
+          await apiRequest<void>(`/api/organizations/${organization.id}/invitations/${id}`, { method: "DELETE" });
+        } catch (error) {
+          if (refusedWith(error, ...SEEN_IN_LISTS)) await refresh();
+          if (!refusedWith(error, "INVITATION_NOT_FOUND")) throw error;
+          there = pendingFor(email);
+        }
+        if (!there) store((list) => list.filter((invitation) => invitation.id !== id));
+      });
+      return there ? { there } : done ? "gone" : null;
+    }
+  };
 }
 
 export type InvitationChanges = ReturnType<typeof useInvitationChanges>;

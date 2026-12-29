@@ -1,6 +1,6 @@
 import { ApiError } from "../../api/client";
 import type { OrganizationInvitation } from "../../api/types";
-import { describeInvitationError, inOrder, invitationDates, pendingOf, readAddress, sentText } from "./invitations";
+import { alreadyText, describeInvitationError, inOrder, invitationDates, pendingOf, readAddress, sentText } from "./invitations";
 
 function invitation(email: string, changes: Partial<OrganizationInvitation> = {}): OrganizationInvitation {
   return { id: email, email, state: "Pending", role: null, sentAt: "2026-12-29T18:00:00Z", expiresAt: "2027-01-05T18:00:00Z", acceptedAt: null, ...changes };
@@ -63,6 +63,15 @@ describe("the list of invitations", () => {
     expect(sentText(invitation("ana@acme.com"), false)).toBe("Enviamos la invitación a ana@acme.com. Caduca el 5 de enero de 2027.");
     expect(sentText(invitation("ana@acme.com"), true)).toBe("Enviamos otra vez la invitación a ana@acme.com. Caduca el 5 de enero de 2027. El enlace anterior ya no sirve.");
   });
+});
+
+it("says what a pending one is for, and how to give another role", () => {
+  const to = (role: string | null) => invitation("ana@acme.com", { role });
+  const says = "ana@acme.com ya tiene una invitación pendiente";
+  expect(alreadyText(to(null), false)).toBe(`${says}, que caduca el 5 de enero de 2027. Puedes enviársela otra vez.`);
+  expect(alreadyText(to("Cajero"), false, "Gerente")).toBe(`${says}, con el rol «Cajero», que caduca el 5 de enero de 2027. Puedes enviársela otra vez. Para darle otro rol, cancélala y hazle una nueva.`);
+  expect(alreadyText(to("Reader"), true, "Reader")).toBe(`${says}, como lector, que caduca el 5 de enero de 2027. Puedes enviársela otra vez.`);
+  expect(alreadyText(to("Reader"), true, "Administrator")).toContain("Para darle otro papel, cancélala");
 });
 
 describe("the refusals of an invitation", () => {

@@ -4,7 +4,8 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { roleLabel } from "../organizations";
 import { Result } from "../Result";
 import { useOrganization } from "../useOrganization";
-import { describeInvitationError, INVITATIONS_TITLE, inOrder, invitationDates, pendingCount, sentText } from "./invitations";
+import { alreadyText, INVITATIONS_TITLE, inOrder, invitationDates, pendingCount, resentText, sentText } from "./invitations";
+import { Refusal } from "./Refusal";
 import type { InvitationChanges } from "./useInvitations";
 
 /** An application may have thousands of accepted ones. */
@@ -20,7 +21,7 @@ interface InvitationListProps {
 }
 
 /** Where the last change was made, and what it did. */
-type Done = { sent: OrganizationInvitation } | { gone: OrganizationInvitation; index: number };
+type Done = { on: OrganizationInvitation; text: string; warning: boolean } | { gone: OrganizationInvitation; index: number };
 
 export function InvitationList({ invitations, changes, teamSize, canSend }: InvitationListProps) {
   const [shown, setShown] = useState(SHOWN_AT_ONCE);
@@ -38,8 +39,8 @@ export function InvitationList({ invitations, changes, teamSize, canSend }: Invi
             <Fragment key={invitation.id}>
               {gone?.index === index ? farewell : null}
               <InvitationRow
-                invitation={invitation} changes={changes} canSend={canSend} toTeam={teamSize !== undefined} describe={(error) => describeInvitationError(error, teamSize)}
-                sent={done && "sent" in done && done.sent.id === invitation.id} onSent={(sent) => setDone({ sent })} onStart={() => setDone(null)} onGone={() => setDone({ gone: invitation, index })}
+                invitation={invitation} changes={changes} canSend={canSend} teamSize={teamSize}
+                done={done && "on" in done && done.on.id === invitation.id ? done : null} onDone={setDone} onStart={() => setDone(null)} onGone={() => setDone({ gone: invitation, index })}
               />
             </Fragment>
           ))}
@@ -61,21 +62,22 @@ interface InvitationRowProps {
   invitation: OrganizationInvitation;
   changes: InvitationChanges;
   canSend: boolean;
-  toTeam: boolean;
-  describe: (error: unknown) => string;
-  /** It has just been sent again from here. */
-  sent: boolean | null;
+  teamSize: number | undefined;
+  /** What was just done from here. */
+  done: { text: string; warning: boolean } | null;
   onStart: () => void;
-  onSent: (sent: OrganizationInvitation) => void;
+  /** Of the invitation that there is now, which is another one each time it is sent. */
+  onDone: (done: Done) => void;
   onGone: () => void;
 }
 
-function InvitationRow({ invitation, changes, canSend, toTeam, describe, sent, onStart, onSent, onGone }: InvitationRowProps) {
+function InvitationRow({ invitation, changes, canSend, teamSize, done, onStart, onDone, onGone }: InvitationRowProps) {
   const { canManage } = useOrganization();
   const [busy, setBusy] = useState<"resend" | "cancel" | null>(null);
   const [asking, setAsking] = useState(false);
   const [failure, setFailure] = useState<{ error: unknown; at: number } | null>(null);
   const { email, state, role } = invitation;
+  const toTeam = teamSize !== undefined;
   const { label, badge } = STATES[state];
   const whom = <span className="sr-only"> la invitación a {email}</span>;
 
@@ -95,10 +97,16 @@ function InvitationRow({ invitation, changes, canSend, toTeam, describe, sent, o
   }
 
   const resend = () => run("resend", async () => {
-    const again = await changes.resend(invitation);
-    if (again) onSent(again);
+    const sending = await changes.resend(invitation);
+    if (!sending) return;
+    if ("sent" in sending) onDone({ on: sending.sent, text: sentText(sending.sent, true), warning: false });
+    else onDone({ on: sending.there, text: `No se envió nada ahora: ${alreadyText(sending.there, toTeam)}`, warning: true });
   });
-  const cancel = () => run("cancel", async () => { if (await changes.cancel(invitation)) onGone(); });
+  const cancel = () => run("cancel", async () => {
+    const canceled = await changes.cancel(invitation);
+    if (canceled === "gone") onGone();
+    else if (canceled) onDone({ on: canceled.there, text: resentText(canceled.there), warning: true });
+  });
 
   return (
     <li className="panel-row panel-row--invitation">
@@ -113,7 +121,7 @@ function InvitationRow({ invitation, changes, canSend, toTeam, describe, sent, o
           <button className="button button--small button--danger-quiet" type="button" aria-disabled={busy !== null} onClick={() => { if (state === "Expired") void cancel(); else if (!busy) setAsking(true); }}>{state === "Expired" ? "Borrar" : "Cancelar"}{whom}</button>
         </div>
       ) : null}
-      {failure ? <Result key={failure.at} text={describe(failure.error)} failed /> : sent ? <Result key={invitation.id} text={sentText(invitation, true)} /> : null}
+      {failure ? <Refusal key={failure.at} error={failure.error} teamSize={teamSize} focused /> : done ? <Result key={done.text} text={done.text} warning={done.warning} /> : null}
       {asking ? (
         <ConfirmDialog
           open busy={busy === "cancel"} title={`Cancelar la invitación a ${email}`} confirmLabel="Cancelar la invitación" cancelLabel="Volver" dangerous onConfirm={() => void cancel()} onCancel={() => setAsking(false)}
