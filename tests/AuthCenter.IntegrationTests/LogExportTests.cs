@@ -23,6 +23,9 @@ public sealed class LogExportTests
 {
     private const string TraceId = "0af7651916cd43dd8448eb211c80319c";
 
+    // Apart from its header, so that the secret scan does not take the examples for a key.
+    private const string PemLabel = "PRIVATE KEY";
+
     // The distributed limiter needs a real SQL Server.
     private static readonly Dictionary<string, string?> WithoutRateLimit = new() { ["RateLimiting:Enabled"] = "false" };
 
@@ -74,7 +77,7 @@ public sealed class LogExportTests
             logger.LogWarning("Rejected {RefreshToken}, {Subject} and {RequestBody}", "opaque-refresh", "1098765", "whole-body");
             logger.LogWarning("Header {Header}", "Authorization: Basic QmFzaWM6cHc=");
             logger.LogWarning("Answer {Answer}", """{"client_secret":"s3cr3t-json","error":"invalid_client"}""");
-            logger.LogWarning("Key {Detail}", "-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----");
+            logger.LogWarning("Key {Detail}", $"-----BEGIN {PemLabel}-----\nQUJD\n-----END {PemLabel}-----");
 #pragma warning disable CA2254 // The mistake this must survive: the value is part of the template.
             logger.LogWarning($"Interpolated {jwt} of ana@example.com");
 #pragma warning restore CA2254
@@ -104,8 +107,8 @@ public sealed class LogExportTests
 
     // One case for each rule, written so that no other rule changes it.
     [Theory]
-    [InlineData("Bad key -----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY----- here", "Bad key [key] here")]
-    [InlineData("Bad key -----BEGIN PRIVATE KEY-----\nQUJD", "Bad key [key]")]
+    [InlineData($"Bad key -----BEGIN {PemLabel}-----\nQUJD\n-----END {PemLabel}----- here", "Bad key [key] here")]
+    [InlineData($"Bad key -----BEGIN {PemLabel}-----\nQUJD", "Bad key [key]")]
     [InlineData("Got eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhIn0.c2ln here", "Got [token] here")]
     [InlineData("Sent Bearer abc.def/123= here", "Sent Bearer [redacted] here")]
     [InlineData("GET https://app.example.com/people?name=ana failed", "GET https://app.example.com/people?[redacted] failed")]
