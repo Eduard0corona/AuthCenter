@@ -3,6 +3,36 @@
 Todos los comandos deben registrar incidente, operador, hora UTC y `traceId` relacionado. Nunca
 copies tokens, cadenas de conexión, claves ni cuerpos de autenticación al ticket.
 
+## Registro de la aplicación
+
+Los avisos y errores (`Warning` o más) llegan a Azure Monitor en unos minutos y se guardan 30 días. Muchos
+fallos sólo se ven ahí: correos que no se pudieron encolar, el outbox, los event hooks, el mantenimiento de
+gobierno o un DNS que no contesta. En el portal: Application Insights de AuthCenter → *Logs*.
+
+```kusto
+traces
+| where timestamp > ago(24h) and severityLevel >= 2
+| project timestamp, severityLevel, message,
+    category = tostring(customDimensions["CategoryName"]),
+    error = tostring(customDimensions["exception.message"]),
+    stack = tostring(customDimensions["exception.stacktrace"]), operation_Id
+| order by timestamp desc
+```
+
+- **Con la Referencia de un ticket** (`traceId`): `union requests, traces | where operation_Id == "<traceId>"`.
+  Puede salir el aviso sin su petición: de las trazas se guardan unas cinco por segundo; de los avisos, todos.
+- **Qué fallo se repite:** añade `| summarize count() by message, category` en lugar del `project`.
+- Los errores del registro están en `traces`. En `exceptions` sólo están los que guarda una traza.
+- **No están:** los mensajes informativos, la línea de cada petición (ya es una traza) ni lo que Entity
+  Framework repite, salvo un guardado que falla. Tampoco un fallo **al arrancar**, anterior al envío: ése sale
+  en App Service → *Diagnose and solve problems* → *Application Event Logs*.
+- **Datos personales:** el correo, los tokens, los códigos, las contraseñas y la consulta de los enlaces salen
+  como `[email]`, `[token]` o `[redacted]`. Sí se ven los identificadores internos, los dominios de las
+  empresas y los nombres de servidores. Si ves otro dato sensible, trátalo como un incidente y añade su caso
+  a `LogRedaction`.
+
+No actives `stdoutLogEnabled`: escribe archivos sin límite en el disco del sitio.
+
 ## Credencial o llave comprometida
 
 1. Revoca sesiones/familias afectadas y desactiva el cliente o token de provisioning.
@@ -25,6 +55,8 @@ copies tokens, cadenas de conexión, claves ni cuerpos de autenticación al tick
    los mensajes con `Type = 'email.v1'`: la tabla guarda también los avisos de cierre, y los de una
    empresa (`backchannel-logout.org.v1:…`) pueden acumularse sin retrasar el correo si su servidor no
    responde.
+   La causa está en el [registro](#registro-de-la-aplicación): `Failed to send`, `Failed to dispatch outbox
+   message` o `Could not queue`.
 2. Pausa reintentos si el proveedor rechaza credenciales para evitar lockout.
 3. Rota la credencial en Key Vault, restaura el dispatcher y confirma magic-link/OTP con cuenta de
    prueba sin informar si un correo real existe.
@@ -222,7 +254,8 @@ que es cada 15 minutos. Si está, siguen comprobados. Si no está, depende de cu
 
 ## Event Hook atascado
 
-1. Examina destino, intento, `LastError` acotado y estado dead-letter; no copies el payload.
+1. Examina destino, intento, `LastError` acotado y estado dead-letter; no copies el payload. Cada fallo está
+   también en el [registro](#registro-de-la-aplicación), como `Event hook delivery`.
 2. Confirma HTTPS público y que DNS no resuelva a red privada.
 3. Corrige el consumidor, usa replay explícito y deduplica por `X-AuthCenter-Event-Id`.
 

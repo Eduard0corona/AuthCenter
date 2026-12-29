@@ -1,5 +1,6 @@
 using AuthCenter.Application.Telemetry;
 using Azure.Monitor.OpenTelemetry.Exporter;
+using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
@@ -39,7 +40,21 @@ public static class ObservabilityExtensions
                     .AddRuntimeInstrumentation();
                 if (exportToAzureMonitor)
                     metrics.AddAzureMonitorMetricExporter(options => options.ConnectionString = azureMonitorConnection);
-            });
+            })
+            // Fed by LogExportSink, which decides what leaves the process.
+            .WithLogging(
+                logging =>
+                {
+                    if (exportToAzureMonitor)
+                        logging.AddAzureMonitorLogExporter(options =>
+                        {
+                            options.ConnectionString = azureMonitorConnection;
+                            // Azure Monitor keeps a few traces per second. By default the logs of the others
+                            // are dropped with them, and a failure may be told nowhere else.
+                            options.EnableTraceBasedLogsSampler = false;
+                        });
+                },
+                options => options.IncludeFormattedMessage = true);
         return services;
     }
 }
