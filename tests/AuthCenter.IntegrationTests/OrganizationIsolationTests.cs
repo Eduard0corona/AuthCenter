@@ -43,14 +43,16 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
     /// <summary>
     /// A valid request for a resource of an organization: its other route values, its body and the
     /// proof it needs; and how the resource is stored, to see whether a request changed it. A read that
-    /// shows one resource at a time says in <c>AlsoRead</c> which other one to look at for leaks.
+    /// shows one resource at a time says in <c>AlsoRead</c> which other one to look at for leaks, and a body
+    /// that names something of the organization is made by <c>BodyOf</c>.
     /// </summary>
     private sealed record NestedResource(
         Func<TestOrganization, Dictionary<string, string>> RouteValues,
         Func<AuthCenterDbContext, TestOrganization, Task<object?>> Describe,
         object? Body = null,
         string? ProofPurpose = null,
-        Func<TestOrganization, Dictionary<string, string>>? AlsoRead = null);
+        Func<TestOrganization, Dictionary<string, string>>? AlsoRead = null,
+        Func<TestOrganization, object>? BodyOf = null);
 
     // Only what the route names is found here. A route that takes the id of another organization's
     // resource in its query or its body needs a test of its own.
@@ -79,7 +81,7 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
         [$"DELETE {Invitation}"] = new(ToTeamInRoute, DescribeInvitationsAsync),
         [$"GET {Application}/people"] = new(ActiveInRoute, DescribePeopleAsync),
         [$"DELETE {Person}"] = new(CustomerInRoute, DescribePeopleAsync),
-        [$"PUT {Person}/roles"] = new(CustomerInRoute, DescribePeopleAsync, new { roleIds = Array.Empty<Guid>() }),
+        [$"PUT {Person}/roles"] = new(CustomerInRoute, DescribePeopleAsync, BodyOf: organization => new { roleIds = Array.Empty<Guid>(), expectedRoleIds = new[] { organization.HeldRole.Id } }),
         [$"GET {Application}/roles"] = new(ActiveInRoute, DescribePeopleAsync),
         [$"POST {Application}/roles"] = new(ActiveInRoute, DescribePeopleAsync, new { name = "Ventas" }),
         [$"DELETE {Application}/roles/{{roleId:guid}}"] = new(FreeRoleInRoute, DescribePeopleAsync)
@@ -263,13 +265,14 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
             var (a, b) = await CreateScenarioAsync();
             using var administratorOfA = await PanelClientAsync(factory, a.Administrator);
             using var administratorOfB = await PanelClientAsync(factory, b.Administrator);
+            var body = resource.BodyOf?.Invoke(a) ?? resource.Body;
             var before = await DescribeAsync(a);
             var resourceBefore = await DescribeAsync(resource, a);
 
             // B's administrator, with B in the route and everything else of A.
             if (resource.ProofPurpose is not null)
                 await administratorOfB.AddReauthenticationProofAsync(b.Administrator.Password, resource.ProofPurpose);
-            var foreign = await SendAsync(administratorOfB, route, a with { Id = b.Id }, resource.Body);
+            var foreign = await SendAsync(administratorOfB, route, a with { Id = b.Id }, body);
 
             Assert.True(foreign.StatusCode == HttpStatusCode.NotFound, $"{route} reaches a resource of another organization: {(int)foreign.StatusCode} {await foreign.Content.ReadAsStringAsync()}");
             // It looked for the resource: B's administrator is let into B.
@@ -280,7 +283,7 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
             // The very same request is good for whoever owns the resource, and changes what is described.
             if (resource.ProofPurpose is not null)
                 await administratorOfA.AddReauthenticationProofAsync(a.Administrator.Password, resource.ProofPurpose);
-            var owned = await SendAsync(administratorOfA, route, a, resource.Body);
+            var owned = await SendAsync(administratorOfA, route, a, body);
             Assert.True(owned.IsSuccessStatusCode, $"{route}: the request in {nameof(NestedResources)} is not valid: {(int)owned.StatusCode} {await owned.Content.ReadAsStringAsync()}");
             if (!route.IsRead)
                 Assert.True(resourceBefore != await DescribeAsync(resource, a), $"{route}: the description in {nameof(NestedResources)} does not show what the request changes.");
@@ -306,7 +309,7 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
             Assert.Empty(Shown(b, await (await administratorOfA.GetAsync($"{people}?page={page}")).Content.ReadAsStringAsync()));
 
         // Nor is one's person given a role of theirs.
-        var refused = await administratorOfA.PutAsJsonAsync($"{people}/{a.Customer.Id}/roles", new { roleIds = new[] { b.FreeRole.Id } });
+        var refused = await administratorOfA.PutAsJsonAsync($"{people}/{a.Customer.Id}/roles", new { roleIds = new[] { b.FreeRole.Id }, expectedRoleIds = new[] { a.HeldRole.Id } });
         Assert.Equal((HttpStatusCode.NotFound, "ROLE_NOT_FOUND"), (refused.StatusCode, await ErrorCodeAsync(refused)));
     }
 
@@ -493,7 +496,7 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
         var customer = await CreatePersonAsync(factory);
         await GiveAccessAsync(customer, new ExternalApp(active.Id, string.Empty, active.ClientId, null, factory));
         var (held, free) = (await AddRoleAsync(), await AddRoleAsync());
-        await DataAsync(await panel.PutAsJsonAsync($"/api/organizations/{id}/applications/{active.Id}/people/{customer.Id}/roles", new { roleIds = new[] { held.Id } }));
+        await DataAsync(await panel.PutAsJsonAsync($"/api/organizations/{id}/applications/{active.Id}/people/{customer.Id}/roles", new { roleIds = new[] { held.Id }, expectedRoleIds = Array.Empty<Guid>() }));
         return new TestOrganization(id, name, administrator, reader, active, inactive, domain, proven, toTeam, toApplication, customer, held, free);
 
         async Task<TestRole> AddRoleAsync()

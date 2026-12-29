@@ -915,7 +915,13 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
     }
 
     private static Task<HttpResponseMessage> RemoveAsync(Company company, OrganizationPerson person) => company.Client.DeleteAsync($"{Application(company)}/people/{person.Id}");
-    private static Task<HttpResponseMessage> SetRolesAsync(Company company, OrganizationPerson person, params Guid[] roleIds) => company.Client.PutAsJsonAsync($"{Application(company)}/people/{person.Id}/roles", new { roleIds });
+    /// <summary>With the roles that the person has now as those that were shown.</summary>
+    private static async Task<HttpResponseMessage> SetRolesAsync(Company company, OrganizationPerson person, params Guid[] roleIds)
+    {
+        var expectedRoleIds = await InDatabaseAsync(company.Host, db => db.UserRoles
+            .Where(held => held.UserId == person.Id && db.Roles.Any(role => role.Id == held.RoleId && role.ApplicationSystemId == company.App.Id)).Select(held => held.RoleId).ToArrayAsync());
+        return await company.Client.PutAsJsonAsync($"{Application(company)}/people/{person.Id}/roles", new { roleIds, expectedRoleIds });
+    }
     private static async Task<Guid> CreateRoleAsync(Company company, string name) => (await DataAsync(await company.Client.PostAsJsonAsync($"{Application(company)}/roles", new { name }))).GetProperty("id").GetGuid();
 
     private static async Task DeleteAccountAsync(WebApplicationFactory<Program> host, OrganizationPerson person)

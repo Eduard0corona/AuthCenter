@@ -96,8 +96,12 @@ public sealed class OrganizationPeopleService(
             var held = await db.UserRoles.Where(item => item.UserId == userId)
                 .Join(db.Roles.Where(role => role.ApplicationSystemId == applicationId), item => item.RoleId, role => role.Id, (item, role) => new { Held = item, role.DisplayName })
                 .ToListAsync(ct);
-            if (!held.Select(item => item.Held.RoleId).ToHashSet().SetEquals(wanted))
+            var now = held.Select(item => item.Held.RoleId).ToHashSet();
+            // Those that were asked for are not a conflict: an answer that was lost had arrived.
+            if (!now.SetEquals(wanted))
             {
+                if (!now.SetEquals(request.ExpectedRoleIds!))
+                    return OperationResult<OrganizationPersonDto>.Failure("CONCURRENCY_CONFLICT", "Somebody else changed the roles of this person. Read them again.");
                 db.UserRoles.RemoveRange(held.Select(item => item.Held).Where(item => !wanted.Contains(item.RoleId)));
                 db.UserRoles.AddRange(wanted.Except(held.Select(item => item.Held.RoleId)).Select(roleId => new IdentityUserRole<Guid> { UserId = userId, RoleId = roleId }));
                 Audit(Guid.NewGuid(), "ORGANIZATION_PERSON_ROLES_CHANGED", access, client, nameof(UserApplicationAccess), accessId, new

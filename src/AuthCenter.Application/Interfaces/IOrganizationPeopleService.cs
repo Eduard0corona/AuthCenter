@@ -24,7 +24,8 @@ public interface IOrganizationPeopleService
 
     /// <summary>
     /// Gives the person exactly these roles. The tokens that the application holds of them end, unless
-    /// they had the same roles, so that the next ones tell it.
+    /// they had the same roles, so that the next ones tell it. CONCURRENCY_CONFLICT if their roles are not
+    /// those that the request expected.
     /// </summary>
     Task<OperationResult<OrganizationPersonDto>> SetRolesAsync(OrganizationAccess access, Guid applicationId, Guid userId, SetPersonRolesRequest request, CancellationToken ct = default);
 

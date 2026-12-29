@@ -480,13 +480,39 @@ public sealed class OrganizationPeopleTests(ApplicationJoinHosts hosts) : IClass
 
         // Nor do those that cannot be: all of them or none.
         await AssertRefusedAsync(await SetRolesAsync(company, person, seller, Guid.NewGuid()), HttpStatusCode.NotFound, RoleNotFound);
-        foreach (var body in new object[] { new { }, new { roleIds = (Guid[]?)null }, new { roleIds = Enumerable.Range(0, 21).Select(_ => Guid.NewGuid()) } })
+        var tooMany = Enumerable.Range(0, 21).Select(_ => Guid.NewGuid()).ToArray();
+        Guid[] none = [];
+        foreach (var body in new object[] { new { }, new { expectedRoleIds = none }, new { roleIds = none }, new { roleIds = tooMany, expectedRoleIds = none }, new { roleIds = none, expectedRoleIds = tooMany } })
             await AssertRefusedAsync(await company.Client.PutAsJsonAsync($"{People(company)}/{person.Id}/roles", body), HttpStatusCode.BadRequest, "VALIDATION_FAILED");
         await AssertInAsync(company, person.Id, seller, buyer);
 
         await DataAsync(await SetRolesAsync(company, person));
         Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(company.App, tokens)));
         Assert.Empty(RolesIn(await ExchangeNextAsync(browser, company.App)));
+    }
+
+    [Fact] public Task Roles_AreNotChangedOverThoseThatSomebodyElseGave() => CheckOldRolesAsync(On);
+    [RelationalFact] public Task Roles_AreNotChangedOverThoseThatSomebodyElseGave_OnSqlServer() => CheckOldRolesAsync(hosts.SqlServer);
+
+    private static async Task CheckOldRolesAsync(WebApplicationFactory<Program> host)
+    {
+        using var company = await CompanyAsync(host);
+        var (seller, buyer) = (await CreateRoleAsync(company, "Ventas"), await CreateRoleAsync(company, "Compras"));
+        var person = await CreatePersonAsync(host);
+        await GiveAccessAsync(person, company.App);
+        await DataAsync(await ReplaceRolesAsync(company, person, [], buyer));
+
+        // The page of another administrator still shows no role: neither more nor fewer.
+        foreach (var wanted in new Guid[][] { [seller], [seller, buyer], [] })
+            await AssertRefusedAsync(await ReplaceRolesAsync(company, person, [seller], wanted), HttpStatusCode.Conflict, "CONCURRENCY_CONFLICT");
+        await AssertRefusedAsync(await ReplaceRolesAsync(company, person, [], seller), HttpStatusCode.Conflict, "CONCURRENCY_CONFLICT");
+        await AssertInAsync(company, person.Id, buyer);
+
+        // What was asked is what there is, as when only the answer was lost: nothing is taken from anybody.
+        await DataAsync(await ReplaceRolesAsync(company, person, [], buyer));
+        Assert.Single(await AuditAsync(company, "ORGANIZATION_PERSON_ROLES_CHANGED"));
+        await DataAsync(await ReplaceRolesAsync(company, person, [buyer, buyer], seller));
+        await AssertInAsync(company, person.Id, seller);
     }
 
     [Theory]
@@ -672,7 +698,7 @@ public sealed class OrganizationPeopleTests(ApplicationJoinHosts hosts) : IClass
             foreach (var refused in created.Where(response => response.StatusCode != HttpStatusCode.Created))
                 await AssertRefusedAsync(refused, HttpStatusCode.Conflict, "ROLE_EXISTS");
 
-            var (giving, deleting) = (SetRolesAsync(company, person, role), DeleteRoleAsync(company, role));
+            var (giving, deleting) = (ReplaceRolesAsync(company, person, [], role), DeleteRoleAsync(company, role));
             await Task.WhenAll(giving, deleting);
 
             var exists = await InDatabaseAsync(company.Host, db => db.Roles.AnyAsync(item => item.Id == role));
@@ -740,7 +766,12 @@ public sealed class OrganizationPeopleTests(ApplicationJoinHosts hosts) : IClass
     private static async Task<DateTime?> LastEntryAsync(Company company, OrganizationPerson person) =>
         (await PersonAsync(company, person)).GetProperty("lastEntryAt") is { ValueKind: JsonValueKind.String } at ? at.GetDateTime() : null;
     private static Task<HttpResponseMessage> RemoveAsync(Company company, OrganizationPerson person) => company.Client.DeleteAsync($"{People(company)}/{person.Id}");
-    private static Task<HttpResponseMessage> SetRolesAsync(Company company, OrganizationPerson person, params Guid[] roleIds) => company.Client.PutAsJsonAsync($"{People(company)}/{person.Id}/roles", new { roleIds });
+    /// <summary>As the panel does: with the roles that the person has now as those that were shown.</summary>
+    private static async Task<HttpResponseMessage> SetRolesAsync(Company company, OrganizationPerson person, params Guid[] roleIds) =>
+        await ReplaceRolesAsync(company, person, await InDatabaseAsync(company.Host, db => db.UserRoles
+            .Where(held => held.UserId == person.Id && db.Roles.Any(role => role.Id == held.RoleId && role.ApplicationSystemId == company.App.Id)).Select(held => held.RoleId).ToArrayAsync()), roleIds);
+    private static Task<HttpResponseMessage> ReplaceRolesAsync(Company company, OrganizationPerson person, Guid[] expectedRoleIds, params Guid[] roleIds) =>
+        company.Client.PutAsJsonAsync($"{People(company)}/{person.Id}/roles", new { roleIds, expectedRoleIds });
     private static async Task<Guid> CreateRoleAsync(Company company, string name) => (await DataAsync(await company.Client.PostAsJsonAsync(Roles(company), new { name }))).GetProperty("id").GetGuid();
     private static Task<HttpResponseMessage> DeleteRoleAsync(Company company, Guid role) => company.Client.DeleteAsync($"{Roles(company)}/{role}");
 

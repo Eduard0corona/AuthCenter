@@ -41,9 +41,15 @@ public sealed class InviteToApplicationRequestValidator : AbstractValidator<Invi
 
 public sealed class SetPersonRolesRequestValidator : AbstractValidator<SetPersonRolesRequest>
 {
-    public SetPersonRolesRequestValidator() => RuleFor(request => request.RoleIds)
-        .Must(roleIds => roleIds is { Count: <= OrganizationRoleNames.MaxPerApplication })
-        .WithMessage($"The roles are required, even if there are none, and are at most {OrganizationRoleNames.MaxPerApplication}.");
+    public SetPersonRolesRequestValidator()
+    {
+        RuleFor(request => request.RoleIds).Must(IsList).WithMessage(ListRule("roles"));
+        RuleFor(request => request.ExpectedRoleIds).Must(IsList).WithMessage(ListRule("expected roles"));
+    }
+
+    private static bool IsList(IReadOnlyList<Guid>? roleIds) => roleIds is { Count: <= OrganizationRoleNames.MaxPerApplication };
+
+    private static string ListRule(string roles) => $"The {roles} are required, even if there are none, and are at most {OrganizationRoleNames.MaxPerApplication}.";
 }
 
 public sealed class CreateOrganizationRoleRequestValidator : AbstractValidator<CreateOrganizationRoleRequest>
