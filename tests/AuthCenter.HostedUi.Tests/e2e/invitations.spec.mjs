@@ -386,7 +386,7 @@ test("an account that only its administrator can confirm says so", async ({ page
 test("whoever is signed in to the unconfirmed account accepts without losing anything", async ({ page, request }) => {
   const person = await createUsedAccount(request);
   await signInWithPassword(page, person, `/login?application=${lenient.code}&return_url=/portal`);
-  await page.waitForURL("**/portal");
+  await page.waitForURL(url => url.pathname === "/portal");
 
   await page.goto(await inviteToShop(person.email));
   await accept(page).click();
@@ -396,7 +396,7 @@ test("whoever is signed in to the unconfirmed account accepts without losing any
 test("whoever is signed in with another account changes it here", async ({ page, request }) => {
   const [invited, other] = [await createPerson(request, token), await registerUser(request, lenient.code)];
   await signInWithPassword(page, other, `/login?application=${lenient.code}&return_url=/portal`);
-  await page.waitForURL("**/portal");
+  await page.waitForURL(url => url.pathname === "/portal");
   await page.goto(await inviteToShop(invited.email));
 
   await expectInvited(page);
@@ -436,7 +436,7 @@ test("whoever is signed in with another account changes it here", async ({ page,
 test("somebody new who is signed in with another account creates the invited one here", async ({ page, request }) => {
   const [email, other] = [newEmail("invited"), await registerUser(request, lenient.code)];
   await signInWithPassword(page, other, `/login?application=${lenient.code}&return_url=/portal`);
-  await page.waitForURL("**/portal");
+  await page.waitForURL(url => url.pathname === "/portal");
   await page.goto(await inviteToShop(email));
 
   await button(page, "Cambiar de cuenta").click();
