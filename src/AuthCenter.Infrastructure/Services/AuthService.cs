@@ -50,6 +50,7 @@ public class AuthService : IAuthService
     private readonly ExternalApplicationEntry _entry;
     private readonly SignInChannel _channel;
     private readonly InvitedAccounts _invitedAccounts;
+    private readonly LastingCredentials _credentials;
 
     public AuthService(
         UserManager<ApplicationUser> userManager,
@@ -79,7 +80,8 @@ public class AuthService : IAuthService
         IOptions<OrganizationSettings> organizations,
         ExternalApplicationEntry entry,
         SignInChannel channel,
-        InvitedAccounts invitedAccounts)
+        InvitedAccounts invitedAccounts,
+        LastingCredentials credentials)
     {
         _userManager = userManager;
         _signInManager = signInManager;
@@ -109,6 +111,7 @@ public class AuthService : IAuthService
         _entry = entry;
         _channel = channel;
         _invitedAccounts = invitedAccounts;
+        _credentials = credentials;
     }
 
     public async Task<OperationResult<AuthResponse>> RegisterAsync(RegisterRequest request, string? ipAddress, string? userAgent, CancellationToken ct = default)
@@ -725,7 +728,7 @@ public class AuthService : IAuthService
         await _auditService.LogAsync("LOGIN_SUCCESS", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { mfa = true }, ct);
         string? deviceToken = null;
         if (request.TrustDevice)
-            deviceToken = await CreateTrustedDeviceAsync(user.Id, userAgent, ct);
+            deviceToken = await CreateTrustedDeviceAsync(user, userAgent, ct);
 
         return await BuildAuthResponseAsync(user, appSystem.Id, appSystem.Code, ipAddress, userAgent, deviceToken, AuthenticationContext.WithSecondFactor(pending.PrimaryMethod), ct);
     }
@@ -1485,22 +1488,33 @@ public class AuthService : IAuthService
         return await _sessionIssuer.IssueAsync(user, appSystemId, appCode, ipAddress, userAgent, deviceToken, authentication, ct);
     }
 
-    private async Task<string> CreateTrustedDeviceAsync(Guid userId, string? userAgent, CancellationToken ct)
+    /// <summary>Null if the credentials changed since they were proved: this sign-in gets no session either.</summary>
+    private async Task<string?> CreateTrustedDeviceAsync(ApplicationUser user, string? userAgent, CancellationToken ct)
     {
         var rawToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         var now = _dateTimeProvider.UtcNow;
 
-        _db.UserTrustedDevices.Add(new UserTrustedDevice
+        var device = new UserTrustedDevice
         {
             Id = Guid.NewGuid(),
-            UserId = userId,
+            UserId = user.Id,
             TokenHash = _tokenService.HashToken(rawToken),
             DeviceName = DeriveDeviceName(userAgent),
             CreatedAt = now,
             ExpiresAt = now.AddDays(30)
-        });
-        await _db.SaveChangesAsync(ct);
-        await _auditService.LogAsync("TRUSTED_DEVICE_CREATED", userId, ct: ct);
+        };
+        var created = await _credentials.TryWriteAsync(user, async () =>
+        {
+            // The answer to the commit of the attempt before may have been lost.
+            if (await _db.UserTrustedDevices.AnyAsync(item => item.Id == device.Id, ct))
+                return true;
+            _db.UserTrustedDevices.Add(device);
+            await _db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        if (!created)
+            return null;
+        await _auditService.LogAsync("TRUSTED_DEVICE_CREATED", user.Id, ct: ct);
 
         return rawToken;
     }

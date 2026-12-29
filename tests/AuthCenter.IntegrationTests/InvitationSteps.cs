@@ -6,6 +6,7 @@ using System.Text.Json;
 using AuthCenter.Application.Common;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Contracts.Requests.Auth;
+using AuthCenter.Contracts.Requests.Federation;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
@@ -211,5 +212,17 @@ internal static class InvitationSteps
     {
         await using var scope = host.Services.CreateAsyncScope();
         return [.. (await OutboxMail.ReadAsync(scope.ServiceProvider)).Where(mail => mail.ToEmail.Equals(email, StringComparison.OrdinalIgnoreCase))];
+    }
+
+    /// <summary>A provider of the application, whose word about an address is enough to link the account.</summary>
+    public static async Task<Guid> CreateProviderAsync(WebApplicationFactory<Program> host, ExternalApp app, FakeOidcProvider idp)
+    {
+        using var admin = await AdministratorAsync(host);
+        await admin.AddReauthenticationProofAsync(AuthCenterWebApplicationFactory.AdminPassword, "admin.federation.change");
+        return (await DataAsync(await admin.PostAsJsonAsync("/api/federation/providers", new UpsertFederationProviderRequest
+        {
+            ApplicationSystemId = app.Id, Name = $"Idp-{Guid.NewGuid():N}", Protocol = "Oidc", Issuer = idp.Issuer, ClientId = idp.ClientId, ClientSecret = idp.ClientSecret,
+            JitProvisioningEnabled = true, AccountLinkingMode = "VerifiedEmail", RequireVerifiedEmail = true
+        }))).GetProperty("id").GetGuid();
     }
 }

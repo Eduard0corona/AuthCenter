@@ -27,6 +27,7 @@ public class TotpService : IMfaService
     private readonly IAuditService _auditService;
     private readonly IEmailService _emailService;
     private readonly ITransientStateStore _transientState;
+    private readonly LastingCredentials _credentials;
 
     public TotpService(
         AuthCenterDbContext db,
@@ -35,7 +36,8 @@ public class TotpService : IMfaService
         IDateTimeProvider dateTimeProvider,
         IAuditService auditService,
         IEmailService emailService,
-        ITransientStateStore transientState)
+        ITransientStateStore transientState,
+        LastingCredentials credentials)
     {
         _db = db;
         _userManager = userManager;
@@ -44,6 +46,7 @@ public class TotpService : IMfaService
         _auditService = auditService;
         _emailService = emailService;
         _transientState = transientState;
+        _credentials = credentials;
     }
 
     public async Task<OperationResult<MfaSetupResponse>> SetupTotpAsync(Guid userId, CancellationToken ct = default)
@@ -63,26 +66,17 @@ public class TotpService : IMfaService
         var secretBase32 = Base32Encoding.ToString(secretBytes);
         var now = _dateTimeProvider.UtcNow;
 
-        if (existing is null)
+        var written = await WriteAsync(user, now, credential =>
         {
-            existing = new UserMfaCredential
-            {
-                Id = Guid.NewGuid(),
-                UserId = userId,
-                CreatedAt = now
-            };
-            _db.UserMfaCredentials.Add(existing);
-        }
-
-        existing.EncryptedTotpSecret = Encrypt(secretBase32);
-        existing.Method = MfaMethod.Totp;
-        existing.IsEnabled = false;
-        existing.EnabledAt = null;
-        existing.HashedBackupCodes = null;
-        existing.BackupCodesRegeneratedAt = null;
-        existing.UpdatedAt = now;
-
-        await _db.SaveChangesAsync(ct);
+            credential.EncryptedTotpSecret = Encrypt(secretBase32);
+            credential.Method = MfaMethod.Totp;
+            credential.IsEnabled = false;
+            credential.EnabledAt = null;
+            credential.HashedBackupCodes = null;
+            credential.BackupCodesRegeneratedAt = null;
+        }, ct);
+        if (!written)
+            return OperationResult<MfaSetupResponse>.Failure(LastingCredentials.ChangedCode, LastingCredentials.ChangedMessage);
         await _auditService.LogAsync("MFA_SETUP_STARTED", userId, ct: ct);
 
         var issuer = _settings.TotpIssuer;
@@ -96,10 +90,30 @@ public class TotpService : IMfaService
         });
     }
 
+    /// <summary>Changes the one factor of the account, or creates it.</summary>
+    /// <param name="only">The one that was verified, which must still be there; without it, there must be none enabled.</param>
+    private Task<bool> WriteAsync(ApplicationUser user, DateTime now, Action<UserMfaCredential> change, CancellationToken ct, Guid? only = null) =>
+        _credentials.TryWriteAsync(user, async () =>
+        {
+            var credential = await _db.UserMfaCredentials.SingleOrDefaultAsync(item => item.UserId == user.Id, ct);
+            if (only is null ? credential is { IsEnabled: true } : credential?.Id != only)
+                return false;
+            if (credential is null)
+            {
+                credential = new UserMfaCredential { Id = Guid.NewGuid(), UserId = user.Id, CreatedAt = now };
+                _db.UserMfaCredentials.Add(credential);
+            }
+            change(credential);
+            credential.UpdatedAt = now;
+            await _db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+
     public async Task<OperationResult<BackupCodesResponse>> EnableTotpAsync(Guid userId, EnableMfaRequest request, CancellationToken ct = default)
     {
+        var user = await _userManager.FindByIdAsync(userId.ToString());
         var credential = await _db.UserMfaCredentials.FirstOrDefaultAsync(m => m.UserId == userId, ct);
-        if (credential is null)
+        if (user is null || credential is null)
             return OperationResult<BackupCodesResponse>.Failure("MFA_NOT_SETUP", "MFA setup has not been started.");
 
         if (credential.IsEnabled)
@@ -110,14 +124,16 @@ public class TotpService : IMfaService
 
         var (rawCodes, hashes) = GenerateBackupCodes(userId);
         var now = _dateTimeProvider.UtcNow;
-        credential.Method = MfaMethod.Totp;
-        credential.IsEnabled = true;
-        credential.EnabledAt = now;
-        credential.HashedBackupCodes = JsonSerializer.Serialize(hashes);
-        credential.BackupCodesRegeneratedAt = now;
-        credential.UpdatedAt = now;
-
-        await _db.SaveChangesAsync(ct);
+        var written = await WriteAsync(user, now, verified =>
+        {
+            verified.Method = MfaMethod.Totp;
+            verified.IsEnabled = true;
+            verified.EnabledAt = now;
+            verified.HashedBackupCodes = JsonSerializer.Serialize(hashes);
+            verified.BackupCodesRegeneratedAt = now;
+        }, ct, only: credential.Id);
+        if (!written)
+            return OperationResult<BackupCodesResponse>.Failure(LastingCredentials.ChangedCode, LastingCredentials.ChangedMessage);
         await _auditService.LogAsync("MFA_ENABLED", userId, ct: ct);
 
         return OperationResult<BackupCodesResponse>.Success(new BackupCodesResponse { Codes = rawCodes });
@@ -211,8 +227,9 @@ public class TotpService : IMfaService
 
     public async Task<OperationResult<BackupCodesResponse>> RegenerateBackupCodesAsync(Guid userId, string totpCode, CancellationToken ct = default)
     {
+        var user = await _userManager.FindByIdAsync(userId.ToString());
         var credential = await _db.UserMfaCredentials.FirstOrDefaultAsync(m => m.UserId == userId && m.IsEnabled, ct);
-        if (credential is null)
+        if (user is null || credential is null)
             return OperationResult<BackupCodesResponse>.Failure("MFA_NOT_ENABLED", "MFA is not enabled.");
 
         if (!await SecondFactorAttempts.TryReserveAsync(_transientState, userId, _dateTimeProvider.UtcNow, ct))
@@ -230,11 +247,13 @@ public class TotpService : IMfaService
         await SecondFactorAttempts.ClearAsync(_transientState, userId, ct);
         var (rawCodes, hashes) = GenerateBackupCodes(userId);
         var now = _dateTimeProvider.UtcNow;
-        credential.HashedBackupCodes = JsonSerializer.Serialize(hashes);
-        credential.BackupCodesRegeneratedAt = now;
-        credential.UpdatedAt = now;
-
-        await _db.SaveChangesAsync(ct);
+        var written = await WriteAsync(user, now, verified =>
+        {
+            verified.HashedBackupCodes = JsonSerializer.Serialize(hashes);
+            verified.BackupCodesRegeneratedAt = now;
+        }, ct, only: credential.Id);
+        if (!written)
+            return OperationResult<BackupCodesResponse>.Failure(LastingCredentials.ChangedCode, LastingCredentials.ChangedMessage);
         await _auditService.LogAsync("MFA_BACKUP_CODES_REGENERATED", userId, ct: ct);
 
         return OperationResult<BackupCodesResponse>.Success(new BackupCodesResponse { Codes = rawCodes });
@@ -316,8 +335,9 @@ public class TotpService : IMfaService
 
     public async Task<OperationResult> EnableEmailOtpAsync(Guid userId, EnableEmailMfaRequest request, CancellationToken ct = default)
     {
+        var user = await _userManager.FindByIdAsync(userId.ToString());
         var storedCode = await _transientState.GetAsync(MfaStatePurposes.EmailOtpSetup, userId.ToString(), ct);
-        if (storedCode is null)
+        if (user is null || storedCode is null)
             return OperationResult.Failure("SETUP_NOT_INITIATED", "No pending email OTP setup. Call /mfa/email-otp/setup first.");
 
         if (!await SecondFactorAttempts.TryReserveAsync(_transientState, userId, _dateTimeProvider.UtcNow, ct))
@@ -333,30 +353,15 @@ public class TotpService : IMfaService
             return OperationResult.Failure("MFA_ALREADY_ENABLED", "MFA is already enabled.");
 
         var now = _dateTimeProvider.UtcNow;
-        if (existing is null)
+        var written = await WriteAsync(user, now, credential =>
         {
-            _db.UserMfaCredentials.Add(new UserMfaCredential
-            {
-                Id = Guid.NewGuid(),
-                UserId = userId,
-                Method = MfaMethod.EmailOtp,
-                EncryptedTotpSecret = string.Empty,
-                IsEnabled = true,
-                EnabledAt = now,
-                CreatedAt = now,
-                UpdatedAt = now
-            });
-        }
-        else
-        {
-            existing.Method = MfaMethod.EmailOtp;
-            existing.EncryptedTotpSecret = string.Empty;
-            existing.IsEnabled = true;
-            existing.EnabledAt = now;
-            existing.UpdatedAt = now;
-        }
-
-        await _db.SaveChangesAsync(ct);
+            credential.Method = MfaMethod.EmailOtp;
+            credential.EncryptedTotpSecret = string.Empty;
+            credential.IsEnabled = true;
+            credential.EnabledAt = now;
+        }, ct);
+        if (!written)
+            return OperationResult.Failure(LastingCredentials.ChangedCode, LastingCredentials.ChangedMessage);
         await _auditService.LogAsync("MFA_EMAIL_OTP_ENABLED", userId, ct: ct);
 
         return OperationResult.Success();

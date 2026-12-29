@@ -20,6 +20,7 @@ public sealed class ExternalIdentityLinkService : IExternalIdentityLinkService
     private readonly IAppleAuthService _apple;
     private readonly IDateTimeProvider _clock;
     private readonly IAuditService _audit;
+    private readonly LastingCredentials _credentials;
 
     public ExternalIdentityLinkService(
         AuthCenterDbContext db,
@@ -29,7 +30,8 @@ public sealed class ExternalIdentityLinkService : IExternalIdentityLinkService
         IGitHubAuthService gitHub,
         IAppleAuthService apple,
         IDateTimeProvider clock,
-        IAuditService audit)
+        IAuditService audit,
+        LastingCredentials credentials)
     {
         _db = db;
         _userManager = userManager;
@@ -39,6 +41,7 @@ public sealed class ExternalIdentityLinkService : IExternalIdentityLinkService
         _apple = apple;
         _clock = clock;
         _audit = audit;
+        _credentials = credentials;
     }
 
     public async Task<OperationResult> LinkAsync(
@@ -66,41 +69,32 @@ public sealed class ExternalIdentityLinkService : IExternalIdentityLinkService
         if (!string.Equals(payload.Email, user.Email, StringComparison.OrdinalIgnoreCase))
             return OperationResult.Failure("EXTERNAL_EMAIL_MISMATCH", "External provider email must match the current account.");
 
-        var existingIdentity = await _db.ExternalIdentityProviders
-            .FirstOrDefaultAsync(
-                identity => identity.Provider == provider && identity.ProviderUserId == payload.Subject,
-                ct);
-
-        if (existingIdentity is not null && existingIdentity.UserId != userId)
-            return OperationResult.Failure("EXTERNAL_IDENTITY_IN_USE", "External identity is already linked to another account.");
-
-        var now = _clock.UtcNow;
-        if (existingIdentity is null)
+        var isInUse = false;
+        var linked = await _credentials.TryWriteAsync(user, async () =>
         {
-            _db.ExternalIdentityProviders.Add(new ExternalIdentityProvider
+            var now = _clock.UtcNow;
+            var identity = await _db.ExternalIdentityProviders
+                .FirstOrDefaultAsync(item => item.Provider == provider && item.ProviderUserId == payload.Subject, ct);
+            isInUse = identity is not null && identity.UserId != userId;
+            if (isInUse)
+                return false;
+            if (identity is null)
             {
-                Id = Guid.NewGuid(),
-                UserId = userId,
-                Provider = provider,
-                ProviderUserId = payload.Subject,
-                Email = payload.Email,
-                DisplayName = payload.Name,
-                PictureUrl = payload.PictureUrl,
-                LinkedAt = now,
-                LastUsedAt = now,
-                IsActive = true
-            });
-        }
-        else
-        {
-            existingIdentity.IsActive = true;
-            existingIdentity.Email = payload.Email;
-            existingIdentity.DisplayName = payload.Name;
-            existingIdentity.PictureUrl = payload.PictureUrl;
-            existingIdentity.LastUsedAt = now;
-        }
-
-        await _db.SaveChangesAsync(ct);
+                identity = new ExternalIdentityProvider { Id = Guid.NewGuid(), UserId = userId, Provider = provider, ProviderUserId = payload.Subject, LinkedAt = now };
+                _db.ExternalIdentityProviders.Add(identity);
+            }
+            identity.IsActive = true;
+            identity.Email = payload.Email;
+            identity.DisplayName = payload.Name;
+            identity.PictureUrl = payload.PictureUrl;
+            identity.LastUsedAt = now;
+            await _db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        if (isInUse)
+            return OperationResult.Failure("EXTERNAL_IDENTITY_IN_USE", "External identity is already linked to another account.");
+        if (!linked)
+            return OperationResult.Failure(LastingCredentials.ChangedCode, LastingCredentials.ChangedMessage);
         await _audit.LogAsync("LINK_PROVIDER", userId: userId, entityId: provider, ct: ct);
         return OperationResult.Success();
     }

@@ -121,6 +121,7 @@ public static class InfrastructureServiceExtensions
             options.Stores.SchemaVersion = IdentitySchemaVersions.Version3;
             options.Stores.MaxLengthForKeys = 450;
         })
+        .AddUserManager<AccountManager>()
         .AddPasswordValidator<CommonPasswordValidator>()
         .AddEntityFrameworkStores<AuthCenterDbContext>()
         .AddDefaultTokenProviders();
@@ -157,6 +158,8 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<IEndSessionService, EndSessionService>();
         services.AddScoped<IApiResourceService, ApiResourceService>();
         services.AddScoped<SignInChannel>();
+        services.AddScoped<OpenSession>();
+        services.AddScoped<LastingCredentials>();
         services.AddScoped<IApplicationJoinService, ApplicationJoinService>();
         services.AddScoped<IAuthenticationSessionIssuer, AuthenticationSessionIssuer>();
         services.AddScoped<IAuditService, AuditService>();

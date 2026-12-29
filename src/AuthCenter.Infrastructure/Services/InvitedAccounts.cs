@@ -118,7 +118,7 @@ public sealed class InvitedAccounts(
                 ? OperationResult<Guid>.Success(account.Id)
                 : AccountExists();
         }
-        if (accountState == InvitedAccountState.NeedsRecovery)
+        if (accountState is InvitedAccountState.NeedsRecovery or InvitedAccountState.NeedsAdministrator)
             return NeedsRecovery();
         // Always one, whatever the application of the invitation uses: they may have signed in elsewhere with the one that goes.
         var password = request.Password ?? string.Empty;
@@ -140,7 +140,7 @@ public sealed class InvitedAccounts(
     }
 
     private static OperationResult<Guid> NeedsRecovery() =>
-        OperationResult<Guid>.Failure("ACCOUNT_NEEDS_RECOVERY", "This email address has an account that is in use. Reset its password and open the invitation again.");
+        OperationResult<Guid>.Failure("ACCOUNT_NEEDS_RECOVERY", "This email address has an account that is in use. Recover it and open the invitation again.");
 
     private static OperationResult<Guid> Weak(IEnumerable<IdentityError> errors)
     {

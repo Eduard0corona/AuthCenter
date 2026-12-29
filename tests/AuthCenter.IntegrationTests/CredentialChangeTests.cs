@@ -1,11 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Text.Json;
 using AuthCenter.Contracts.Requests.Auth;
-using AuthCenter.Contracts.Requests.Federation;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Security;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -101,6 +100,67 @@ public sealed class CredentialChangeTests(ApplicationJoinHosts hosts) : IClassFi
             browsers.ForEach(browser => browser.Dispose());
         }
     }
+
+    // --- A password stored with less work ------------------------------------------------------
+
+    /// <summary>Storing it again is not changing it: whoever else is signing in with it enters too.</summary>
+    [RelationalFact]
+    public async Task UpgradingTheHash_RefusesNobody()
+    {
+        var host = hosts.SqlServer;
+        var app = await InternalAsync(host);
+        for (var round = 0; round < 6; round++)
+        {
+            var person = await CreatePersonAsync(host);
+            await GiveAccessAsync(person, app);
+            var stamp = await StoreWithLessWorkAsync(host, person);
+            var browsers = Enumerable.Range(0, 4).Select(_ => BrowserOf(host)).ToList();
+
+            foreach (var answer in await Task.WhenAll(browsers.Select(browser => browser.PostAsJsonAsync("/ui-api/session/login", Login(person, app)))))
+                await DataAsync(answer);
+
+            foreach (var browser in browsers)
+                Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync("/ui-api/session")).StatusCode);
+            var user = await UserAsync(host, person.Email);
+            Assert.Equal((stamp, 220_000), (user.SecurityStamp, EvenCostPasswordHasher.StoredIterations(user.PasswordHash!)));
+            browsers.ForEach(browser => browser.Dispose());
+        }
+    }
+
+    /// <summary>But not over one that was changed meanwhile.</summary>
+    [Fact] public Task UpgradingTheHash_DoesNotUndoAReset() => CheckUpgradeDuringResetAsync(hosts.SwitchedOn);
+    [RelationalFact] public Task UpgradingTheHash_DoesNotUndoAReset_OnSqlServer() => CheckUpgradeDuringResetAsync(hosts.SqlServer);
+
+    private static async Task CheckUpgradeDuringResetAsync(WebApplicationFactory<Program> root)
+    {
+        var before = new BeforeSaving();
+        await using var host = root.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<AuthCenterDbContext>(options => options.AddInterceptors(before))));
+        var person = await CreatePersonAsync(host);
+        var app = await InternalAsync(host);
+        await GiveAccessAsync(person, app);
+        await StoreWithLessWorkAsync(host, person);
+        using var browser = BrowserOf(host);
+        var changed = "";
+        before.When = db => db.ChangeTracker.Entries<ApplicationUser>().Any(entry => entry.State == EntityState.Modified);
+        before.Next = async () => changed = await ResetAsync(host, person);
+
+        var answer = await browser.PostAsJsonAsync("/ui-api/session/login", Login(person, app));
+
+        Assert.Null(before.Next);
+        await AssertRefusedAsync(answer, HttpStatusCode.Unauthorized, "INVALID_CREDENTIALS");
+        await AssertRefusedAsync(await browser.PostAsJsonAsync("/ui-api/session/login", Login(person, app)), HttpStatusCode.Unauthorized, "INVALID_CREDENTIALS");
+        await DataAsync(await browser.PostAsJsonAsync("/ui-api/session/login", Login(person with { Password = changed }, app)));
+    }
+
+    /// <summary>With Identity's default, as before the work was raised. Gives the stamp of the account.</summary>
+    private static Task<string?> StoreWithLessWorkAsync(WebApplicationFactory<Program> host, OrganizationPerson person) => InDatabaseAsync(host, async db =>
+    {
+        var user = await db.Users.SingleAsync(item => item.Id == person.Id);
+        user.PasswordHash = new PasswordHasher<ApplicationUser>().HashPassword(user, person.Password);
+        await db.SaveChangesAsync();
+        return user.SecurityStamp;
+    });
 
     // --- Between two steps ---------------------------------------------------------------------
 
@@ -212,27 +272,24 @@ public sealed class CredentialChangeTests(ApplicationJoinHosts hosts) : IClassFi
     private async Task<string> FederateAsync(WebApplicationFactory<Program> host, HttpClient browser, ExternalApp app, OrganizationPerson person)
     {
         var idp = hosts.IdentityProviders.CreateOidc();
-        using var admin = await AdministratorAsync(host);
-        await admin.AddReauthenticationProofAsync(AuthCenterWebApplicationFactory.AdminPassword, "admin.federation.change");
-        var provider = await DataAsync(await admin.PostAsJsonAsync("/api/federation/providers", new UpsertFederationProviderRequest
-        {
-            ApplicationSystemId = app.Id, Name = $"Idp-{Guid.NewGuid():N}", Protocol = "Oidc", Issuer = idp.Issuer, ClientId = idp.ClientId, ClientSecret = idp.ClientSecret,
-            JitProvisioningEnabled = true, AccountLinkingMode = "VerifiedEmail", RequireVerifiedEmail = true
-        }));
-        var start = await DataAsync(await browser.PostAsJsonAsync("/ui-api/session/federation/start", new { providerId = provider.GetProperty("id").GetGuid(), applicationCode = app.Code }));
+        var provider = await CreateProviderAsync(host, app, idp);
+        var start = await DataAsync(await browser.PostAsJsonAsync("/ui-api/session/federation/start", new { providerId = provider, applicationCode = app.Code }));
         var callback = await browser.GetAsync(new Uri(idp.SignIn(Text(start, "redirectUrl"), new FakeUpstreamUser(Guid.NewGuid().ToString("N"), person.Email))).PathAndQuery);
         var location = callback.Headers.Location!.OriginalString;
         return QueryHelpers.ParseQuery(location[location.IndexOf('?')..])["federation_result"].ToString();
     }
 
-    private static async Task ResetAsync(WebApplicationFactory<Program> host, OrganizationPerson person)
+    /// <summary>Gives the new password.</summary>
+    private static async Task<string> ResetAsync(WebApplicationFactory<Program> host, OrganizationPerson person)
     {
         await using var scope = host.Services.CreateAsyncScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
         var token = await users.GeneratePasswordResetTokenAsync((await users.FindByIdAsync(person.Id.ToString()))!);
         using var owner = host.CreateClient();
-        var reset = await owner.PostAsJsonAsync("/api/auth/reset-password", new ResetPasswordRequest { Email = person.Email, Token = token, NewPassword = TestSecretGenerator.CreatePassword() });
+        var changed = TestSecretGenerator.CreatePassword();
+        var reset = await owner.PostAsJsonAsync("/api/auth/reset-password", new ResetPasswordRequest { Email = person.Email, Token = token, NewPassword = changed });
         Assert.True(reset.IsSuccessStatusCode, await reset.Content.ReadAsStringAsync());
+        return changed;
     }
 
     private static async Task AssertHasNoSessionAsync(WebApplicationFactory<Program> host, SignIn signIn)

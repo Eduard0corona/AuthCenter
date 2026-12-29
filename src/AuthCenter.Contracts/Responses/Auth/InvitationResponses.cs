@@ -21,7 +21,8 @@ public sealed class InvitationOfferDto
 
     /// <summary>
     /// What the address has: <c>None</c> or <c>Unconfirmed</c> (nobody proved that it is theirs), and they
-    /// register; <c>NeedsRecovery</c>, and they reset its password; or <c>Ready</c>, and they sign in.
+    /// register; <c>NeedsRecovery</c>, and they reset its password; <c>NeedsAdministrator</c>, which has no
+    /// password to reset, so they ask AuthCenter's administrator; or <c>Ready</c>, and they sign in.
     /// </summary>
     public string Account { get; init; } = string.Empty;
 

@@ -24,6 +24,9 @@ internal enum InvitedAccountState
 
     /// <summary>Nor this one, but somebody gave it something: only recovering its password opens it.</summary>
     NeedsRecovery,
+
+    /// <summary>The same, but it has no password to recover: only AuthCenter's administrator can give it one.</summary>
+    NeedsAdministrator,
     Ready
 }
 
@@ -216,7 +219,10 @@ public sealed class InvitationAcceptance(
         {
             null => InvitedAccountState.None,
             { EmailConfirmed: true } => InvitedAccountState.Ready,
-            _ => await UnconfirmedAccount.WasGivenSomethingAsync(db, account.Id, ct) ? InvitedAccountState.NeedsRecovery : InvitedAccountState.Unconfirmed
+            _ when !await UnconfirmedAccount.WasGivenSomethingAsync(db, account.Id, ct) => InvitedAccountState.Unconfirmed,
+            // What recovering the password asks for.
+            { HasLocalPassword: true, IsExternalUser: false } => InvitedAccountState.NeedsRecovery,
+            _ => InvitedAccountState.NeedsAdministrator
         };
         return OperationResult<Offer>.Success(new Offer(invitation, application, account, state));
     }

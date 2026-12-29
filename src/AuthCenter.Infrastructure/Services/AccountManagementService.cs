@@ -25,6 +25,7 @@ public class AccountManagementService : IAccountManagementService
     private readonly IAuditService _auditService;
     private readonly ISingleSignOnSessionService _sessions;
     private readonly IUserAccessService _access;
+    private readonly LastingCredentials _credentials;
 
     public AccountManagementService(
         AuthCenterDbContext db,
@@ -36,7 +37,8 @@ public class AccountManagementService : IAccountManagementService
         IDateTimeProvider dateTimeProvider,
         IAuditService auditService,
         ISingleSignOnSessionService sessions,
-        IUserAccessService access)
+        IUserAccessService access,
+        LastingCredentials credentials)
     {
         _db = db;
         _userManager = userManager;
@@ -48,6 +50,7 @@ public class AccountManagementService : IAccountManagementService
         _auditService = auditService;
         _sessions = sessions;
         _access = access;
+        _credentials = credentials;
     }
 
     public async Task<OperationResult> ChangePasswordAsync(Guid userId, Guid? currentSessionId, ChangePasswordRequest request, CancellationToken ct = default)
@@ -256,6 +259,10 @@ public class AccountManagementService : IAccountManagementService
         var user = await _userManager.FindByIdAsync(userId.ToString());
         if (user is null)
             return OperationResult.Failure("USER_NOT_FOUND", "User not found.");
+
+        // The link that is sent works as long as these credentials, so they must be those of whoever asks.
+        if (!_credentials.AreThoseOf(user))
+            return OperationResult.Failure(LastingCredentials.ChangedCode, LastingCredentials.ChangedMessage);
 
         var newEmail = request.NewEmail.Trim().ToLowerInvariant();
 

@@ -37,6 +37,7 @@ public sealed class ReauthenticationService : IReauthenticationService
     private readonly IAuditService _audit;
     private readonly IDateTimeProvider _clock;
     private readonly PasskeySettings _settings;
+    private readonly LastingCredentials _credentials;
 
     public ReauthenticationService(
         UserManager<ApplicationUser> users,
@@ -44,7 +45,8 @@ public sealed class ReauthenticationService : IReauthenticationService
         ITransientStateStore state,
         IAuditService audit,
         IDateTimeProvider clock,
-        IOptions<PasskeySettings> settings)
+        IOptions<PasskeySettings> settings,
+        LastingCredentials credentials)
     {
         _users = users;
         _signIn = signIn;
@@ -52,6 +54,7 @@ public sealed class ReauthenticationService : IReauthenticationService
         _audit = audit;
         _clock = clock;
         _settings = settings.Value;
+        _credentials = credentials;
     }
 
     public async Task<OperationResult<ReauthenticationProofResponse>> VerifyPasswordAsync(
@@ -131,8 +134,7 @@ public sealed class ReauthenticationService : IReauthenticationService
         if (!assertion.Succeeded || assertion.User?.Id != userId || assertion.Passkey is null || !assertion.Passkey.IsUserVerified)
             return OperationResult<ReauthenticationProofResponse>.Failure("INVALID_PASSKEY_ASSERTION", "A user-verified passkey is required.");
 
-        var updated = await _users.AddOrUpdatePasskeyAsync(assertion.User, assertion.Passkey);
-        if (!updated.Succeeded)
+        if (!await _credentials.TrySavePasskeyAsync(assertion.User, assertion.Passkey, isNew: false, ct))
             return OperationResult<ReauthenticationProofResponse>.Failure("PASSKEY_UPDATE_FAILED", "Passkey state could not be updated.");
 
         return OperationResult<ReauthenticationProofResponse>.Success(await CreateProofAsync(userId, request.Purpose, AuthenticationAssuranceLevel.PhishingResistant, ipAddress, userAgent, ct));
