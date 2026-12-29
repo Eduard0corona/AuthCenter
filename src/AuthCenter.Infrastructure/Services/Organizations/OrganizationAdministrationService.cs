@@ -82,7 +82,7 @@ public sealed class OrganizationAdministrationService(
         var applications = await db.ApplicationSystems.AsNoTracking()
             .Where(application => application.OrganizationId == id)
             .OrderBy(application => application.Name).ThenBy(application => application.Id)
-            .Select(application => new OrganizationDetailApplicationDto { Id = application.Id, Code = application.Code, Name = application.Name, IsActive = application.IsActive, ProductionAt = application.ProductionAt.AsUtc() })
+            .Select(application => new OrganizationDetailApplicationDto { Id = application.Id, Code = application.Code, Name = application.Name, IsActive = application.IsActive, ProductionAt = application.ProductionAt })
             .ToListAsync(ct);
         var now = clock.UtcNow;
         return new OrganizationDetailDto
@@ -100,8 +100,8 @@ public sealed class OrganizationAdministrationService(
             Members = members,
             Domains = domains.Select(domain => new OrganizationDetailDomainDto
             {
-                Name = domain.Name, State = domain.State.ToString(), VerifiedAt = domain.VerifiedAt.AsUtc(), LostAt = domain.LostAt.AsUtc(),
-                LosesOn = OrganizationDomains.LosesOn(domain, organization, now).AsUtc()
+                Name = domain.Name, State = domain.State.ToString(), VerifiedAt = domain.VerifiedAt, LostAt = domain.LostAt,
+                LosesOn = OrganizationDomains.LosesOn(domain, organization, now)
             }).ToList(),
             Applications = applications
         };

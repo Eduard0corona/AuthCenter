@@ -128,9 +128,7 @@ function expireStepAfter(seconds) {
 
 function watchInteractionExpiry() {
   if (!interaction?.expiresAt) return;
-  // The server's times are UTC; a value without an offset must not be read as local time.
-  const value = String(interaction.expiresAt);
-  const remaining = Date.parse(/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(value) ? value : `${value}Z`) - Date.now();
+  const remaining = Date.parse(interaction.expiresAt) - Date.now();
   clearTimeout(expiryTimer);
   expiryTimer = setTimeout(() => {
     if (!leaving) showUnavailable("La solicitud de inicio de sesión expiró. Vuelve a la aplicación para empezar de nuevo.");

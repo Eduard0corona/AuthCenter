@@ -64,6 +64,13 @@ public class AuthCenterDbContext : IdentityDbContext<ApplicationUser, Applicatio
     public DbSet<OrganizationMember> OrganizationMembers => Set<OrganizationMember>();
     public DbSet<OrganizationDomain> OrganizationDomains => Set<OrganizationDomain>();
 
+    /// <summary>
+    /// Every date is an instant in UTC, but SQL Server does not keep it: a <c>datetime2</c> comes back without
+    /// its zone, the API would answer it without the "Z", and browsers would take it for local time.
+    /// </summary>
+    protected override void ConfigureConventions(ModelConfigurationBuilder configuration) =>
+        configuration.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);

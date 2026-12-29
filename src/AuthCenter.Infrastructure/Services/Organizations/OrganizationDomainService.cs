@@ -193,10 +193,10 @@ public sealed class OrganizationDomainService(
         RecordName = domain.RecordName,
         RecordValue = domain.RecordValue,
         State = domain.State.ToString(),
-        VerifiedAt = domain.VerifiedAt.AsUtc(),
-        LostAt = domain.LostAt.AsUtc(),
+        VerifiedAt = domain.VerifiedAt,
+        LostAt = domain.LostAt,
         FailedChecks = domain.FailedChecks,
-        NextCheckAt = domain.NextCheckAt.AsUtc(),
-        LosesOn = losesOn.AsUtc()
+        NextCheckAt = domain.NextCheckAt,
+        LosesOn = losesOn
     };
 }
