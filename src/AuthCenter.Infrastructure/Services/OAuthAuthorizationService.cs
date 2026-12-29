@@ -674,6 +674,8 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         });
         AddAudit("OAUTH_AUTHORIZATION_GRANTED", existing.UserId, client, metadata: new { scopes = session.Scopes, sessionId = existing.SessionId });
         await _db.SaveChangesAsync(ct);
+        if (client.ApplicationSystem.OrganizationId is not null)
+            await RecordLastEntryAsync(existing.UserId, client.ApplicationSystemId, now, ct);
         await RecordSessionClientAsync(existing, client, now, ct);
 
         return SuccessResponse(session.RedirectUri, session.State, session.ResponseMode, rawCode);
@@ -692,6 +694,23 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
                 [],
                 request.AcrValues.Select(AuthenticationContext.AssuranceFor).FirstOrDefault(level => level <= session.Assurance),
                 session.SessionId);
+
+    /// <summary>
+    /// What the organization sees of when the person last entered, silent requests included. Written on the
+    /// row, whatever it had: two tabs that enter at once are two entries, and neither fails for the other.
+    /// </summary>
+    private async Task RecordLastEntryAsync(Guid userId, Guid applicationId, DateTime now, CancellationToken ct)
+    {
+        var access = _db.UserApplicationAccesses.Where(item => item.UserId == userId && item.ApplicationSystemId == applicationId && item.IsActive);
+        if (_db.Database.IsRelational())
+        {
+            await access.ExecuteUpdateAsync(setters => setters.SetProperty(item => item.LastEntryAt, now), ct);
+            return;
+        }
+        foreach (var item in await access.ToListAsync(ct))
+            item.LastEntryAt = now;
+        await _db.SaveChangesAsync(ct);
+    }
 
     /// <summary>
     /// Remembers that the client received tokens through this session, so ending the session can

@@ -285,12 +285,9 @@ public class RoleService : IRoleService
 
     public async Task<IList<string>> GetPermissionCodesForUserAsync(Guid userId, Guid applicationSystemId, CancellationToken ct = default) =>
         await GetEffectiveRoleIds(userId, applicationSystemId)
+            .Join(RolesThatCountIn(applicationSystemId), roleId => roleId, role => role.Id, (roleId, _) => roleId)
             .Join(_db.RolePermissions, roleId => roleId, rp => rp.RoleId, (_, rp) => rp)
-            .Where(rp =>
-                rp.Role.IsActive &&
-                rp.Permission.IsActive &&
-                rp.Permission.ApplicationSystemId == applicationSystemId &&
-                (!rp.Role.ApplicationSystemId.HasValue || rp.Role.ApplicationSystemId == applicationSystemId))
+            .Where(rp => rp.Permission.IsActive && rp.Permission.ApplicationSystemId == applicationSystemId)
             .Select(rp => rp.Permission.Code)
             .Distinct()
             .ToListAsync(ct);
@@ -305,13 +302,19 @@ public class RoleService : IRoleService
 
     public async Task<IList<string>> GetRoleNamesForUserAsync(Guid userId, Guid applicationSystemId, CancellationToken ct = default) =>
         await GetEffectiveRoleIds(userId, applicationSystemId)
-            .Join(_db.Roles, roleId => roleId, role => role.Id, (_, role) => role)
-            .Where(r =>
-                r.IsActive &&
-                (!r.ApplicationSystemId.HasValue || r.ApplicationSystemId == applicationSystemId))
+            .Join(RolesThatCountIn(applicationSystemId), roleId => roleId, role => role.Id, (_, role) => role)
             .Select(r => r.DisplayName)
             .Distinct()
             .ToListAsync(ct);
+
+    /// <summary>
+    /// The application's own and those of no application, which are what somebody is in AuthCenter: not for
+    /// an organization, whose application neither gives them nor should learn of them.
+    /// </summary>
+    private IQueryable<ApplicationRole> RolesThatCountIn(Guid applicationSystemId) => _db.Roles.Where(role =>
+        role.IsActive &&
+        (role.ApplicationSystemId == applicationSystemId ||
+         (role.ApplicationSystemId == null && !_db.ApplicationSystems.Any(application => application.Id == applicationSystemId && application.OrganizationId != null))));
 
     private IQueryable<Guid> GetEffectiveRoleIds(Guid userId, Guid? applicationSystemId)
     {

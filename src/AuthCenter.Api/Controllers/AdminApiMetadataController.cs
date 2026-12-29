@@ -38,6 +38,8 @@ public sealed class AdminApiMetadataController(IHostEnvironment environment, ICo
             ["ROLE_NOT_FOUND"] = "The application does not have the role, or it cannot be given.", ["EMAIL_DOMAIN_NOT_ALLOWED"] = "The application does not accept addresses of that domain.",
             ["MEMBER_LIMIT_REACHED"] = "The team has as many people as it may, those who are invited included.",
             ["INVITATION_LIMIT_REACHED"] = "The organization sent as many invitations as it may in 24 hours.", ["INVITATION_RECIPIENT_LIMIT"] = "The organization sent the address as many invitations as it may in 24 hours.",
+            ["PERSON_NOT_FOUND"] = "The person is not in the application.", ["ROLE_EXISTS"] = "The application already has a role with that name.",
+            ["ROLE_IN_USE"] = "Somebody has the role, or would get it by entering or by accepting an invitation.", ["ROLE_LIMIT_REACHED"] = "The application has as many roles as it may.",
             ["INTERNAL_ERROR"] = "An unexpected server error occurred; provide traceId to support."
         },
         StepUpPurposes = new Dictionary<string, string>(StringComparer.Ordinal)

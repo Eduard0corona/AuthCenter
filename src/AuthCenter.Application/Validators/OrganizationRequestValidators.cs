@@ -39,6 +39,20 @@ public sealed class InviteToApplicationRequestValidator : AbstractValidator<Invi
     public InviteToApplicationRequestValidator() => RuleFor(request => request.Email).IsInvitedAddress();
 }
 
+public sealed class SetPersonRolesRequestValidator : AbstractValidator<SetPersonRolesRequest>
+{
+    public SetPersonRolesRequestValidator() => RuleFor(request => request.RoleIds)
+        .Must(roleIds => roleIds is { Count: <= OrganizationRoleNames.MaxPerApplication })
+        .WithMessage($"The roles are required, even if there are none, and are at most {OrganizationRoleNames.MaxPerApplication}.");
+}
+
+public sealed class CreateOrganizationRoleRequestValidator : AbstractValidator<CreateOrganizationRoleRequest>
+{
+    public CreateOrganizationRoleRequestValidator() => RuleFor(request => request.Name)
+        .Must(name => OrganizationRoleNames.Normalize(name) is not null)
+        .WithMessage($"The name must have 1 to {OrganizationRoleNames.MaxLength} letters, digits, spaces, - or _.");
+}
+
 public sealed class CreateOrganizationApplicationRequestValidator : AbstractValidator<CreateOrganizationApplicationRequest>
 {
     /// <summary>What is proposed from the address is longer, and has to fit where it is stored.</summary>

@@ -19,7 +19,7 @@ public sealed record SignInCheck(bool IsAllowed, bool HasAccess, bool NeedsConfi
 
 /// <summary>
 /// Who may enter an organization's application by accepting to, because it is open or because they are
-/// invited, the only place that lets them in, and the way out.
+/// invited, the only place that lets them in, and the ways out: leaving and being withdrawn.
 /// </summary>
 public sealed class ExternalApplicationEntry(
     AuthCenterDbContext db, IUserAccessService userAccess, IRefreshTokenService refreshTokens, IDateTimeProvider clock, IOptions<OrganizationSettings> settings)
@@ -205,17 +205,43 @@ public sealed class ExternalApplicationEntry(
                 db.AddAudit("OAUTH_CONSENT_REVOKED", organizationId, userId, nameof(OAuthConsentGrant), consent!.Id,
                     new { applicationSystemId = applicationId }, clock.UtcNow, client.ApplicationSystem.Code);
             }
-            if (consent is not null)
-                db.OAuthConsentGrants.Remove(consent);
-            db.UserRoles.RemoveRange(await db.UserRoles
-                .Where(held => held.UserId == userId && db.Roles.Any(role => role.Id == held.RoleId && role.ApplicationSystemId == applicationId)).ToListAsync(ct));
-            await db.SaveChangesAsync(ct);
-            // Once the access is gone, so that the client gets no new grant behind the ones that end.
-            await refreshTokens.RevokeApplicationGrantsAsync(applicationId, userId, ct);
+            await EndWithoutAccessAsync(userId, client, ct);
             if (transaction is not null)
                 await transaction.CommitAsync(ct);
             return true;
         });
+
+    /// <summary>
+    /// The organization takes the person out: as leaving, but the record of their access stays, inactive, so
+    /// that they do not enter again by themselves, and their pending invitations to the application end.
+    /// Only for whoever is in it, inside a transaction that holds the lock of its people.
+    /// </summary>
+    internal async Task WithdrawAsync(OAuthClient client, Guid userId, CancellationToken ct)
+    {
+        var (applicationId, now) = (client.ApplicationSystemId, clock.UtcNow);
+        var access = await db.UserApplicationAccesses.SingleAsync(item => item.UserId == userId && item.ApplicationSystemId == applicationId && item.IsActive, ct);
+        (access.IsActive, access.RevokedAt) = (false, now);
+        // By the address alone: one that they have not confirmed, or an account that is off, may be good tomorrow.
+        foreach (var invitationId in await OrganizationInvitations.Pending(db, now)
+            .Where(invitation => invitation.ApplicationSystemId == applicationId && db.Users.Any(user => user.Id == userId && user.NormalizedEmail == invitation.NormalizedEmail))
+            .Select(invitation => invitation.Id).ToListAsync(ct))
+        {
+            await OrganizationInvitations.TryEndAsync(db, invitationId, now, ct);
+        }
+        await EndWithoutAccessAsync(userId, client, ct);
+    }
+
+    /// <summary>Ends what is left of somebody whose access has just been taken away, and saves both.</summary>
+    private async Task EndWithoutAccessAsync(Guid userId, OAuthClient client, CancellationToken ct)
+    {
+        var applicationId = client.ApplicationSystemId;
+        db.OAuthConsentGrants.RemoveRange(await db.OAuthConsentGrants.Where(item => item.UserId == userId && item.OAuthClientId == client.Id).ToListAsync(ct));
+        db.UserRoles.RemoveRange(await db.UserRoles
+            .Where(held => held.UserId == userId && db.Roles.Any(role => role.Id == held.RoleId && role.ApplicationSystemId == applicationId)).ToListAsync(ct));
+        await db.SaveChangesAsync(ct);
+        // Once the access is gone, so that the client gets no new grant behind the ones that end.
+        await refreshTokens.RevokeApplicationGrantsAsync(applicationId, userId, ct);
+    }
 
     /// <summary>The role of the invitation or, for whoever enters without one, that of the application; none that cannot be given.</summary>
     private async Task<Guid?> RoleToGiveAsync(Guid applicationId, Guid? invitedRoleId, bool orDefault, CancellationToken ct)

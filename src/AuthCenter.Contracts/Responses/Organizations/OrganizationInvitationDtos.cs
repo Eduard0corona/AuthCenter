@@ -13,7 +13,7 @@ public sealed class OrganizationInvitationDto
     /// <summary>Pending, Accepted or Expired.</summary>
     public string State { get; init; } = string.Empty;
 
-    /// <summary>What accepting gives: Administrator or Reader in the team; in an application, the name of the role, or null if it has none.</summary>
+    /// <summary>What accepting gives: Administrator or Reader in the team; in an application, the name of the role, or null if it has none or that role was deleted since.</summary>
     public string? Role { get; init; }
     public DateTime SentAt { get; init; }
     public DateTime ExpiresAt { get; init; }

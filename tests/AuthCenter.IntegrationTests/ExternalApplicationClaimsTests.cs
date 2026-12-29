@@ -113,6 +113,62 @@ public sealed class ExternalApplicationClaimsTests(ApplicationJoinHosts hosts) :
         AssertTold(exchanged, "access_token", SessionOf(tokens), authTime: null, acr: null);
     }
 
+    /// <summary>
+    /// What somebody is in AuthCenter, or in its internal applications, is not for an organization to know.
+    /// An internal application goes on receiving the roles that have no application.
+    /// </summary>
+    [Fact]
+    public async Task GlobalRoleOfAuthCenter_NeverReachesAnOrganization()
+    {
+        var app = await RegisterExternalAsync(On);
+        var internalApp = await CreateInternalClientAsync(On);
+        var person = await CreatePersonAsync(On);
+        await GiveAccessAsync(person, app);
+        await GiveAccessAsync(person, internalApp);
+        var seller = await AddRoleAsync(app);
+        var name = $"Global-{Guid.NewGuid():N}";
+        await InDatabaseAsync(On, async db =>
+        {
+            var role = new ApplicationRole { Id = Guid.NewGuid(), Name = name, NormalizedName = name.ToUpperInvariant(), DisplayName = name, CreatedAt = DateTime.UtcNow };
+            db.Roles.Add(role);
+            db.UserRoles.AddRange(new() { UserId = person.Id, RoleId = role.Id }, new() { UserId = person.Id, RoleId = seller });
+            // And a permission of each application, which it would also give in the organization's.
+            foreach (var (application, code) in new[] { (app, "OF-GLOBAL"), (internalApp, "INTERNAL") })
+            {
+                var permission = new Permission { Id = Guid.NewGuid(), Code = code, Name = code, ApplicationSystemId = application.Id, CreatedAt = DateTime.UtcNow };
+                db.AddRange(permission, new RolePermission { RoleId = role.Id, PermissionId = permission.Id });
+            }
+            return await db.SaveChangesAsync();
+        });
+        using var browser = await SignedInAsync(person, app);
+
+        // Neither in the session of the hosted pages for that application.
+        var session = await DataAsync(await browser.GetAsync("/ui-api/session"));
+        Assert.Equal(["Seller"], session.GetProperty("user").GetProperty("roles").EnumerateArray().Select(role => role.GetString()));
+        UseCsrf(browser, session);
+        var tokens = await EnterAsync(browser, app);
+        var refreshed = await JsonAsync(await RefreshAsync(app, tokens));
+        foreach (var token in new[] { tokens, refreshed })
+        {
+            Assert.Equal(["Seller"], Claims(token, DomainConstants.Claims.Role));
+            Assert.Equal(["SELL"], Claims(token, DomainConstants.Claims.Permissions));
+            Assert.DoesNotContain(name, (await IntrospectAsync(app, token.GetProperty("access_token").GetString()!)).GetRawText());
+        }
+        Assert.Empty(Claims(tokens, DomainConstants.Claims.Role, "id_token"));
+
+        var (location, verifier) = await AuthorizeWithVerifierAsync(browser, internalApp);
+        using var spa = On.CreateClient();
+        var own = await JsonAsync(await spa.PostAsync("/oauth/token", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["grant_type"] = "authorization_code", ["client_id"] = internalApp.ClientId, ["code"] = Answer(location)["code"]!, ["redirect_uri"] = RedirectUri, ["code_verifier"] = verifier
+        })));
+        Assert.Equal([name], Claims(own, DomainConstants.Claims.Role));
+        Assert.Equal(["INTERNAL"], Claims(own, DomainConstants.Claims.Permissions));
+
+        static string[] Claims(JsonElement tokens, string type, string token = "access_token") =>
+            [.. new JwtSecurityTokenHandler().ReadJwtToken(tokens.GetProperty(token).GetString()).Claims.Where(claim => claim.Type == type).Select(claim => claim.Value)];
+    }
+
     // --- Steps -----------------------------------------------------------------------------------
 
     /// <summary>Somebody whose session in AuthCenter has a second factor.</summary>

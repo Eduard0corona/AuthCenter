@@ -58,6 +58,22 @@ internal static class OrganizationInvitations
         return true;
     }
 
+    /// <summary>
+    /// Takes the role out of all that name it, or it could not be deleted. The caller checked that none of
+    /// them is pending: what an accepted one gave is in the audit, and nobody has that role any more.
+    /// </summary>
+    public static async Task ForgetRoleAsync(AuthCenterDbContext db, Guid roleId, CancellationToken ct)
+    {
+        var naming = db.OrganizationInvitations.Where(invitation => invitation.RoleId == roleId);
+        if (db.Database.IsRelational())
+        {
+            await naming.ExecuteUpdateAsync(setters => setters.SetProperty(invitation => invitation.RoleId, (Guid?)null), ct);
+            return;
+        }
+        foreach (var invitation in await naming.ToListAsync(ct))
+            invitation.RoleId = null;
+    }
+
     /// <summary>Ends the ones to the same place that the person accepted before, so that the organization sees them once.</summary>
     public static async Task EndAcceptedBeforeAsync(AuthCenterDbContext db, OrganizationInvitation accepted, Guid userId, DateTime now, CancellationToken ct)
     {
