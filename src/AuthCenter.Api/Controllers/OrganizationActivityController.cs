@@ -5,6 +5,7 @@ using AuthCenter.Application.Models;
 using AuthCenter.Contracts.Responses;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace AuthCenter.Api.Controllers;
 
@@ -14,6 +15,7 @@ namespace AuthCenter.Api.Controllers;
 [Route("api/organizations/{organizationId:guid}/activity")]
 public sealed class OrganizationActivityController(IOrganizationActivityService activity) : ControllerBase
 {
+    [EnableRateLimiting(RateLimitingExtensions.OrganizationActivity)]
     [HttpGet]
     [OrganizationAccess(OrganizationAccessLevel.Member)]
     public async Task<IActionResult> Get([FromQuery] Guid? applicationId, [FromQuery] string? before, CancellationToken ct) =>

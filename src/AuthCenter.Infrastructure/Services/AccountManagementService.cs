@@ -331,9 +331,11 @@ public class AccountManagementService : IAccountManagementService
         }
 
         var organizationIds = await OrganizationMemberships.OrganizationIdsAsync(_db, userId, ct);
+        var applicationIds = await ExternalApplicationDepartures.ApplicationIdsAsync(_db, userId, ct);
         await using var transaction = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
         await SuperAdminInvariantLock.AcquireAsync(_db, ct);
         var memberships = await OrganizationMemberships.LockAsync(_db, userId, organizationIds, ct);
+        var accesses = await ExternalApplicationDepartures.LockAsync(_db, userId, applicationIds, ct);
         if (await _access.IsLastEffectiveSuperAdminAsync(userId, ct))
             return OperationResult.Failure("LAST_SUPER_ADMIN", "The last effective SuperAdmin cannot be deleted.");
 
@@ -380,6 +382,7 @@ public class AccountManagementService : IAccountManagementService
         }
         foreach (var membership in memberships)
             OrganizationMemberships.Remove(_db, membership, userId, now);
+        ExternalApplicationDepartures.Record(_db, accesses, now);
         await _db.SaveChangesAsync(ct);
         if (transaction is not null)
             await transaction.CommitAsync(ct);

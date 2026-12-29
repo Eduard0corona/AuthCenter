@@ -188,7 +188,8 @@ public sealed class ExternalApplicationEntry(
             var applicationId = client.ApplicationSystemId;
             await using var transaction = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
             await OrganizationLock.AcquireForPeopleOfApplicationAsync(db, applicationId, ct);
-            var access = await db.UserApplicationAccesses.SingleOrDefaultAsync(item => item.UserId == userId && item.ApplicationSystemId == applicationId && item.IsActive, ct);
+            // Not that of an account that was deleted meanwhile, which is told already.
+            var access = await ExternalApplications.People(db).SingleOrDefaultAsync(item => item.UserId == userId && item.ApplicationSystemId == applicationId, ct);
             var consent = await db.OAuthConsentGrants.SingleOrDefaultAsync(item => item.UserId == userId && item.OAuthClientId == client.Id, ct);
             // They had just left, in another tab or with a second click.
             if (access is null && consent is null)

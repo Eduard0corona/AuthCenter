@@ -871,6 +871,11 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("OrganizationId", "CreatedAt");
 
+                    b.HasIndex("OrganizationId", "ApplicationCode", "CreatedAt")
+                        .HasFilter("[OrganizationId] IS NOT NULL");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("OrganizationId", "ApplicationCode", "CreatedAt"), new[] { "Action", "EntityId" });
+
                     b.ToTable("AuditLogs");
                 });
 

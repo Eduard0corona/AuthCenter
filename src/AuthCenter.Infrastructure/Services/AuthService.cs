@@ -274,8 +274,7 @@ public class AuthService : IAuthService
         var appSystem = await _applicationService.GetByCodeWithSettingsAsync(request.ApplicationCode, ct);
         if (appSystem?.RegistrationSettings is { AllowPasswordLogin: false })
         {
-            var tried = appSystem.OrganizationId is null ? null : await _userManager.FindByEmailAsync(request.Email);
-            await LogFailedSignInAsync("LOGIN_FAILED", tried, appSystem, request.ApplicationCode, ipAddress, userAgent, new { reason = "PasswordLoginDisabled" }, ct, isKnown: false);
+            await LogUnnamedFailureAsync(request, appSystem, "PasswordLoginDisabled", ipAddress, userAgent, ct);
             return OperationResult<AuthResponse>.Failure("PASSWORD_LOGIN_DISABLED", "Password sign-in is not allowed for this application.");
         }
 
@@ -284,7 +283,7 @@ public class AuthService : IAuthService
         if (user is null || !user.IsActive)
         {
             PasswordDecoy.Verify(_userManager.PasswordHasher, request.Password);
-            await LogFailedSignInAsync("LOGIN_FAILED", user, appSystem, request.ApplicationCode, ipAddress, userAgent, new { reason = "UserNotFound" }, ct, isKnown: false);
+            await LogUnnamedFailureAsync(request, appSystem, "UserNotFound", ipAddress, userAgent, ct);
             return OperationResult<AuthResponse>.Failure("INVALID_CREDENTIALS", "Invalid email or password.");
         }
 
@@ -342,17 +341,30 @@ public class AuthService : IAuthService
 
     /// <summary>
     /// Records a sign-in that failed. An organization is told only of whoever is in its application: of anybody
-    /// else, it would learn that they have an account. It is looked up for everybody, whether there is an
-    /// account or not and whatever the reason, so that the time of the answer does not say it either.
+    /// else, it would learn that they have an account. It is looked up for everybody and
+    /// whatever the reason, so that the time of the answer does not say it either.
     /// </summary>
-    /// <param name="isKnown">False where the event names nobody: only the organization's names whom it is about.</param>
     private async Task LogFailedSignInAsync(
-        string action, ApplicationUser? user, ApplicationSystem? application, string applicationCode, string? ipAddress, string? userAgent, object? metadata, CancellationToken ct, bool isKnown = true)
+        string action, ApplicationUser user, ApplicationSystem? application, string applicationCode, string? ipAddress, string? userAgent, object? metadata, CancellationToken ct)
     {
         var organizationId = application?.OrganizationId is null
             ? null
-            : await OrganizationActivity.ThatSeesFailuresOfAsync(_db, application.Id, user?.Id ?? Guid.Empty, ct);
-        await _auditService.LogAsync(action, isKnown || organizationId is not null ? user?.Id : null, applicationCode, null, null, ipAddress, userAgent, metadata, ct, organizationId);
+            : await OrganizationActivity.ThatSeesFailuresOfAsync(_db, application.Id, user.Id, ct);
+        await _auditService.LogAsync(action, user.Id, applicationCode, null, null, ipAddress, userAgent, metadata, ct, organizationId);
+    }
+
+    /// <summary>
+    /// The same for a sign-in that failed before it was anybody's. The person goes in the metadata and not as the
+    /// user of the event: failures raise the risk of their user, and nothing stops whoever knows an address from
+    /// causing these.
+    /// </summary>
+    private async Task LogUnnamedFailureAsync(LoginRequest request, ApplicationSystem? application, string reason, string? ipAddress, string? userAgent, CancellationToken ct)
+    {
+        var seen = application?.OrganizationId is null
+            ? null
+            : await OrganizationActivity.ThatSeesFailuresOfAsync(_db, application.Id, _userManager.NormalizeEmail(request.Email), ct);
+        await _auditService.LogAsync("LOGIN_FAILED", null, request.ApplicationCode, null, null, ipAddress, userAgent,
+            seen is null ? new { reason } : new { reason, userId = seen.UserId }, ct, seen?.OrganizationId);
     }
 
     public async Task<OperationResult<AuthResponse>> GoogleLoginAsync(GoogleLoginRequest request, string? ipAddress, string? userAgent, CancellationToken ct = default)

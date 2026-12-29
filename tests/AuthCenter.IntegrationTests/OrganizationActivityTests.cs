@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
@@ -10,6 +11,7 @@ using AuthCenter.Domain.Enums;
 using AuthCenter.Domain.Events;
 using AuthCenter.Infrastructure.Persistence;
 using AuthCenter.Infrastructure.Services.Organizations;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -58,8 +60,7 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
             services.AddSingleton<IDomainRecords>(new TestDomainRecords { Otherwise = DomainRecordResult.Found })));
         using var company = await CompanyAsync(host);
         var (ana, person, colleague, guest, appointed) = (company.Administrator, await CreatePersonAsync(host), await CreatePersonAsync(host), await CreatePersonAsync(host), await CreatePersonAsync(host));
-        var admin = await InDatabaseAsync(host, db => db.Users.AsNoTracking().SingleAsync(user => user.Email == adminEmail));
-        using var console = await PanelClientAsync(host, new OrganizationPerson(admin.Id, admin.FullName, adminEmail, adminPassword), DomainConstants.SystemCodes.AuthCenter);
+        using var console = await ConsoleAsync(host, adminEmail, adminPassword);
         await GiveAccessAsync(person, company.App);
         await InDatabaseAsync(host, async db =>
         {
@@ -111,18 +112,18 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
             ("AdministratorAppointed", null, AuthCenterItself, appointed.Email, null),
             ("OrganizationReactivated", null, AuthCenterItself, null, null),
             ("OrganizationSuspended", null, AuthCenterItself, null, null),
-            ("MemberRemoved", null, ana.Email, colleague.Email, null),
+            ("MemberRemoved", null, ana.Email, colleague.FullName, null),
             // They did it themselves.
-            ("MemberRoleChanged", null, null, colleague.Email, "Reader"),
-            ("MemberRoleChanged", null, ana.Email, colleague.Email, "Administrator"),
+            ("MemberRoleChanged", null, null, colleague.FullName, "Reader"),
+            ("MemberRoleChanged", null, ana.Email, colleague.FullName, "Administrator"),
             ("MemberJoined", null, null, guest.Email, "Reader"),
             ("InvitationSent", null, ana.Email, null, "Reader"),
-            ("PersonRemoved", App, ana.Email, person.Email, null),
+            ("PersonRemoved", App, ana.Email, person.FullName, null),
             ("RoleDeleted", App, ana.Email, null, "Compras"),
             ("InvitationCanceled", App, ana.Email, null, "Ventas"),
             ("InvitationSent", App, ana.Email, null, "Ventas"),
-            ("PersonRolesChanged", App, ana.Email, person.Email, null),
-            ("PersonRolesChanged", App, ana.Email, person.Email, "Compras, Ventas"),
+            ("PersonRolesChanged", App, ana.Email, person.FullName, null),
+            ("PersonRolesChanged", App, ana.Email, person.FullName, "Compras, Ventas"),
             ("RoleCreated", App, ana.Email, null, "Compras"),
             ("RoleCreated", App, ana.Email, null, "Ventas"),
             ("ApplicationPromoted", App, ana.Email, null, null),
@@ -227,6 +228,21 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
         Assert.Equal([("InvitationAccepted", inside.Email, "Ventas"), ("PersonJoined", invited.Email, "Ventas")], seen);
     }
 
+    /// <summary>A reader who accepts being an administrator was made one by whoever invited them, not by themselves.</summary>
+    [Fact]
+    public async Task AcceptingAnotherRoleInTheTeam_IsAcceptingAnInvitation()
+    {
+        using var company = await CompanyAsync(On);
+        var reader = await CreatePersonAsync(On);
+        var invitation = await InviteToTeamAsync(company, reader.Email, "Administrator");
+        await AddMemberAsync(company, reader, OrganizationMemberRole.Reader);
+        using var browser = await SignedInAsync(reader, await InternalAsync(On, reader));
+
+        await DataAsync(await AcceptAsync(browser, invitation));
+
+        Assert.Equal([("InvitationAccepted", null, null, reader.Email, "Administrator"), ("InvitationSent", null, company.Administrator.Email, null, "Administrator")], (await SeenAsync(company)).Take(2));
+    }
+
     [Fact] public Task FailedSignIns_OnlyOfWhoIsIn() => CheckFailedAsync(On);
     [RelationalFact] public Task FailedSignIns_OnlyOfWhoIsIn_OnSqlServer() => CheckFailedAsync(hosts.SqlServer);
 
@@ -266,9 +282,10 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
         Assert.All(await FailuresAsync(), failure => Assert.Equal(("SignInFailed", false, inside.Email), failure));
         // The console has them all, and whom they were of only if it knew before.
         var stored = await InDatabaseAsync(host, db => db.AuditLogs.AsNoTracking().Where(audit => audit.ApplicationCode == company.App.Code && audit.Action == "LOGIN_FAILED").ToListAsync());
-        Assert.All(stored, audit => Assert.Equal(audit.UserId == inside.Id, audit.OrganizationId == company.Organization));
+        Assert.All(stored, audit => Assert.Equal(audit.UserId == inside.Id || audit.MetadataJson!.Contains(inside.Id.ToString()), audit.OrganizationId == company.Organization));
+        Assert.Single(stored, audit => audit.MetadataJson!.Contains("userId"));
         Assert.Contains(stored, audit => audit.UserId == outside.Id);
-        Assert.Equal(5, stored.Count(audit => audit.UserId is null));
+        Assert.Equal(6, stored.Count(audit => audit.UserId is null));
 
         async Task FailAsync(OrganizationPerson person, string code) =>
             Assert.Equal(code, await ErrorCodeAsync(await browser.PostAsJsonAsync("/ui-api/session/login", Login(person with { Password = "Wrong" + person.Password }, company.App))));
@@ -315,6 +332,42 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
             Assert.Equal(expected, await ErrorCodeAsync(await browser.PostAsJsonAsync("/ui-api/session/login", Login(somebody, company.App))));
     }
 
+    /// <summary>
+    /// Anybody can cause a failure that is nobody's as often as they like: with somebody's address, they must not
+    /// raise the risk that the access policies of every application see in them.
+    /// </summary>
+    [Theory]
+    [InlineData("PasswordLoginDisabled")]
+    [InlineData("UserNotFound")]
+    public async Task FailuresThatNamedNobody_DoNotRaiseTheRisk(string reason)
+    {
+        using var company = await CompanyAsync(On, "Open");
+        var person = await CreatePersonAsync(On);
+        await GiveAccessAsync(person, company.App);
+        if (reason == "PasswordLoginDisabled")
+            await ConfigureAsync(company.App, settings => settings.AllowPasswordLogin = false);
+        else
+            await SetActiveAsync(false);
+        using var browser = BrowserOf(On);
+
+        for (var attempt = 0; attempt < 6; attempt++)
+            Assert.False((await browser.PostAsJsonAsync("/ui-api/session/login", Login(person, company.App))).IsSuccessStatusCode);
+
+        // The organization sees them all, and whose they were.
+        Assert.Equal(Enumerable.Repeat(("SignInFailed", person.Email), 6), (await SeenAsync(company)).Take(6).Select(item => (item.Kind, item.Person!)));
+        Assert.Equal(6, (await AuditAsync(company, "LOGIN_FAILED")).Count(audit => audit.UserId is null && audit.MetadataJson!.Contains(reason)));
+        await SetActiveAsync(true);
+        await using var scope = On.Services.CreateAsyncScope();
+        var signals = await scope.ServiceProvider.GetRequiredService<IAuthenticationRiskService>().AssessAndRecordAsync(person.Id, ApplicationJoinHosts.ClientAddress, "SomeBrowser/1.0");
+        Assert.Equal(["FIRST_OBSERVATION"], signals.ReasonCodes);
+
+        Task SetActiveAsync(bool active) => InDatabaseAsync(On, async db =>
+        {
+            (await db.Users.SingleAsync(user => user.Id == person.Id)).IsActive = active;
+            return await db.SaveChangesAsync();
+        });
+    }
+
     /// <summary>The credential changed while the session was being written.</summary>
     [Theory]
     [InlineData(true)]
@@ -356,25 +409,25 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
         var nobody = new OrganizationPerson(Guid.Empty, "Nobody", NewEmail(), TestSecretGenerator.CreatePassword());
         using var browser = BrowserOf(host);
 
-        foreach (var admitsPasswords in new[] { true, false })
-        {
-            await ConfigureAsync(company.App, settings => settings.AllowPasswordLogin = admitsPasswords);
-            foreach (var person in new[] { nobody, outside, inside })
-                Assert.Equal(1, await CountAsync(person, company.App));
-        }
+        foreach (var person in new[] { nobody, outside, inside })
+            Assert.Equal(1, (await CountAsync(person, company.App)).Accesses);
+        // Without passwords it is all that is asked: not even whether there is an account.
+        await ConfigureAsync(company.App, settings => settings.AllowPasswordLogin = false);
+        foreach (var person in new[] { nobody, outside, inside })
+            Assert.Equal((1, 0), await CountAsync(person, company.App));
         // An internal application asks nothing more than before.
         foreach (var person in new[] { nobody, inside })
-            Assert.Equal(0, await CountAsync(person, internalApp));
+            Assert.Equal(0, (await CountAsync(person, internalApp)).Accesses);
 
-        async Task<int> CountAsync(OrganizationPerson person, ExternalApp app)
+        async Task<(int Accesses, int Accounts)> CountAsync(OrganizationPerson person, ExternalApp app)
         {
             // Answered once before, so that nothing is asked only the first time.
             for (var time = 0; time < 2; time++)
             {
-                reads.Of("[UserApplicationAccesses]");
+                reads.Begin();
                 Assert.False((await browser.PostAsJsonAsync("/ui-api/session/login", Login(person with { Password = "Wrong" + person.Password }, app))).IsSuccessStatusCode);
             }
-            return reads.Count;
+            return (reads.Of("UserApplicationAccesses"), reads.Of("AspNetUsers", without: "UserApplicationAccesses"));
         }
     }
 
@@ -487,8 +540,13 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
                 await DoneAsync(RemoveAsync(company, person));
         }
 
-        var seen = await SeenAsync(company);
-        Assert.Equal([person.Email, person.Email, person.Email, Gone, Gone, Gone], seen.Take(6).Select(item => item.Person));
+        // What they do with their account afterwards is theirs: the organization is not told their new address.
+        var address = NewEmail();
+        await ChangeAddressAsync(host, person, address);
+        var before = await ActivityAsync(company);
+        var seen = Seen(before);
+        Assert.Equal([person.FullName, person.FullName, person.FullName, Gone, Gone, Gone], seen.Take(6).Select(item => item.Person));
+        AssertNoAddress(before, person.Email, address);
         Assert.Equal(("PersonRemoved", company.Administrator.Email), (seen[0].Kind, seen[0].Actor));
 
         foreach (var somebody in new[] { person, gone })
@@ -499,17 +557,101 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
         AssertNoNames(after, person, gone);
     }
 
-    /// <summary>Whoever deletes their account leaves the team by it; if AuthCenter deletes it, its administrator is not named.</summary>
-    [Fact] public Task DeletedMembers_HaveNoName() => CheckDeletedMembersAsync(On, () => AdministratorAsync(On), AuthCenterWebApplicationFactory.AdminEmail, AuthCenterWebApplicationFactory.AdminPassword);
-
-    [RelationalFact]
-    public Task DeletedMembers_HaveNoName_OnSqlServer() => CheckDeletedMembersAsync(hosts.SqlServer, async () =>
+    /// <summary>The same for whoever was in the team: what they did keeps their name, and the organization does not go on knowing their address.</summary>
+    [Fact]
+    public async Task FormerMembers_KeepOnlyTheirName()
     {
-        var admin = await InDatabaseAsync(hosts.SqlServer, db => db.Users.AsNoTracking().SingleAsync(user => user.Email == SqlServerWebApplicationFactory.AdminEmail));
-        return await PanelClientAsync(hosts.SqlServer, new OrganizationPerson(admin.Id, admin.FullName, SqlServerWebApplicationFactory.AdminEmail, SqlServerWebApplicationFactory.AdminPassword), DomainConstants.SystemCodes.AuthCenter);
-    }, SqlServerWebApplicationFactory.AdminEmail, SqlServerWebApplicationFactory.AdminPassword);
+        using var company = await CompanyAsync(On);
+        var member = await CreatePersonAsync(On);
+        await AddMemberAsync(company, member);
+        using (var theirs = company with { Client = await PanelClientAsync(On, member) })
+            await CreateRoleAsync(theirs, "Ventas");
+        Assert.Equal(member.Email, (await SeenAsync(company))[0].Actor);
 
-    private static async Task CheckDeletedMembersAsync(WebApplicationFactory<Program> host, Func<Task<HttpClient>> consoleAsync, string adminEmail, string adminPassword)
+        await company.Client.AddReauthenticationProofAsync(company.Administrator.Password, "organization.member.change");
+        await DoneAsync(company.Client.DeleteAsync($"/api/organizations/{company.Organization}/members/{member.Id}"));
+        var address = NewEmail();
+        await ChangeAddressAsync(On, member, address);
+
+        var activity = await ActivityAsync(company);
+        Assert.Equal([("MemberRemoved", company.Administrator.Email, member.FullName), ("RoleCreated", member.FullName, null)], Seen(activity).Take(2).Select(item => (item.Kind, item.Actor, item.Person)));
+        AssertNoAddress(activity, member.Email, address);
+    }
+
+    /// <summary>A deleted account leaves the applications of organizations, whoever deleted it, and nothing else is told of it.</summary>
+    [Fact] public Task DeletedAccounts_LeaveTheApplications() => CheckDeletedAccountsAsync(On, AuthCenterWebApplicationFactory.AdminEmail, AuthCenterWebApplicationFactory.AdminPassword);
+    [RelationalFact] public Task DeletedAccounts_LeaveTheApplications_OnSqlServer() => CheckDeletedAccountsAsync(hosts.SqlServer, SqlServerWebApplicationFactory.AdminEmail, SqlServerWebApplicationFactory.AdminPassword);
+
+    private static async Task CheckDeletedAccountsAsync(WebApplicationFactory<Program> host, string adminEmail, string adminPassword)
+    {
+        using var company = await CompanyAsync(host);
+        using var other = await AnotherApplicationAsync(company);
+        using var withdrawnFrom = await CompanyAsync(host);
+        using var console = await ConsoleAsync(host, adminEmail, adminPassword);
+        foreach (var byThemselves in new[] { true, false })
+        {
+            var person = await CreatePersonAsync(host);
+            var internalApp = await InternalAsync(host, person);
+            await GiveAccessAsync(person, company.App);
+            await GiveAccessAsync(person, other.App);
+            await GiveAccessAsync(person, withdrawnFrom.App, active: false);
+
+            if (byThemselves)
+                await DeleteAccountAsync(host, person);
+            else
+                await DeleteByConsoleAsync(console, adminPassword, person);
+
+            var left = await InDatabaseAsync(host, db => db.AuditLogs.AsNoTracking().Where(audit => audit.UserId == person.Id && audit.Action == "APPLICATION_LEFT").ToListAsync());
+            Assert.Equal(new[] { company.App.Code, other.App.Code }.Order(), left.Select(audit => audit.ApplicationCode).Order());
+            Assert.All(left, audit => Assert.Equal(company.Organization, audit.OrganizationId));
+            Assert.False(await InDatabaseAsync(host, db => db.AuditLogs.AnyAsync(audit => audit.ApplicationCode == internalApp.Code && audit.Action != "LOGIN_SUCCESS")));
+            foreach (var application in new[] { company, other })
+            {
+                var activity = await ActivityAsync(application, $"?applicationId={application.App.Id}");
+                Assert.Equal(("PersonLeft", null, Gone), Seen(activity).Select(item => (item.Kind, item.Actor, item.Person)).First());
+                AssertNoNames(activity, person);
+            }
+        }
+        Assert.DoesNotContain("PersonLeft", Kinds(await ActivityAsync(withdrawnFrom)));
+    }
+
+    /// <summary>They leave in another tab, or the organization withdraws them, just as the account is being deleted: it is told once.</summary>
+    [RelationalFact] public Task DeletingTheAccountWhileLeaving_IsToldOnce() => CheckDeletingWhileAsync((_, browser, consent, _) => browser.DeleteAsync($"/oauth/consents/{consent}"));
+    [RelationalFact] public Task DeletingTheAccountWhileWithdrawn_IsToldOnce() => CheckDeletingWhileAsync((company, _, _, person) => RemoveAsync(company, person));
+
+    private async Task CheckDeletingWhileAsync(Func<Company, HttpClient, Guid, OrganizationPerson, Task<HttpResponseMessage>> leave)
+    {
+        var before = new BeforeCommit { When = db => db.ChangeTracker.Entries<ApplicationUser>().Any(entry => entry.Entity.DeletedAt is not null) };
+        await using var host = hosts.SqlServer.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<AuthCenterDbContext>(options => options.AddInterceptors(before))));
+        using var company = await CompanyAsync(host, "Open");
+        var person = await CreatePersonAsync(host);
+        using var browser = await SignedInAsync(person, company.App);
+        await EnterAndExchangeAsync(browser, company.App);
+        var consent = Assert.Single((await DataAsync(await browser.GetAsync("/oauth/consents"))).EnumerateArray()).GetProperty("id").GetGuid();
+        using var panel = await PanelClientAsync(host, person);
+        Task<HttpResponseMessage>? leaving = null;
+        before.Next = async session =>
+        {
+            leaving = leave(company, browser, consent, person);
+            await BeforeCommit.UntilItWaitsAsync(host, session, leaving);
+        };
+
+        await DoneAsync(SendDeletionAsync(panel, person));
+
+        Assert.Null(before.Next);
+        await leaving!;
+        var told = await InDatabaseAsync(host, db => db.AuditLogs.AsNoTracking().Where(audit => audit.OrganizationId == company.Organization &&
+            (audit.Action == "APPLICATION_LEFT" || audit.Action == "ORGANIZATION_PERSON_REMOVED")).Select(audit => audit.Action).ToListAsync());
+        Assert.Equal(["APPLICATION_LEFT"], told);
+    }
+
+    /// <summary>Whoever deletes their account leaves the team by it; if AuthCenter deletes it, its administrator is not named.</summary>
+    [Fact] public Task DeletedMembers_HaveNoName() => CheckDeletedMembersAsync(On, AuthCenterWebApplicationFactory.AdminEmail, AuthCenterWebApplicationFactory.AdminPassword);
+
+    [RelationalFact] public Task DeletedMembers_HaveNoName_OnSqlServer() => CheckDeletedMembersAsync(hosts.SqlServer, SqlServerWebApplicationFactory.AdminEmail, SqlServerWebApplicationFactory.AdminPassword);
+
+    private static async Task CheckDeletedMembersAsync(WebApplicationFactory<Program> host, string adminEmail, string adminPassword)
     {
         using var company = await CompanyAsync(host);
         var (byThemselves, byAuthCenter, former) = (await CreatePersonAsync(host), await CreatePersonAsync(host), await CreatePersonAsync(host));
@@ -525,14 +667,11 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
         await DoneAsync(company.Client.DeleteAsync($"/api/organizations/{company.Organization}/members/{former.Id}"));
 
         await DeleteAccountAsync(host, byThemselves);
-        using (var console = await consoleAsync())
+        using (var console = await ConsoleAsync(host, adminEmail, adminPassword))
         {
             // The second one, once they were out: it was the team that took them out.
             foreach (var person in new[] { byAuthCenter, former })
-            {
-                await console.AddReauthenticationProofAsync(adminPassword, "admin.user.delete");
-                await DoneAsync(console.DeleteAsync($"/api/users/{person.Id}"));
-            }
+                await DeleteByConsoleAsync(console, adminPassword, person);
         }
 
         var activity = await ActivityAsync(company);
@@ -651,6 +790,55 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
         Assert.Equal(50, (await ActivityAsync(company, "?before=")).GetProperty("events").GetArrayLength());
     }
 
+    /// <summary>The events that carry the code of the application and the older ones that do not are one list.</summary>
+    [Fact] public Task FilteredPages_GoThroughBothKinds() => CheckFilteredPagesAsync(On);
+    [RelationalFact] public Task FilteredPages_GoThroughBothKinds_OnSqlServer() => CheckFilteredPagesAsync(hosts.SqlServer);
+
+    private static async Task CheckFilteredPagesAsync(WebApplicationFactory<Program> host)
+    {
+        using var company = await CompanyAsync(host);
+        var now = DateTime.UtcNow.AddHours(1);
+        await InDatabaseAsync(host, async db =>
+        {
+            // Four at each instant, two of each kind.
+            for (var number = 0; number < 140; number++)
+                db.AddAudit("ORGANIZATION_APPLICATION_UPDATED", company.Organization, company.Administrator.Id, nameof(ApplicationSystem), company.App.Id, new { }, now.AddSeconds(number / 4), number % 2 == 0 ? company.App.Code : null);
+            return await db.SaveChangesAsync();
+        });
+
+        var (all, filtered) = (await ReadAllAsync("?"), await ReadAllAsync($"?applicationId={company.App.Id}&"));
+
+        Assert.Equal(141, filtered.Count);
+        Assert.Equal(all, filtered);
+
+        async Task<List<Guid>> ReadAllAsync(string query)
+        {
+            var seen = new List<Guid>();
+            for (string? before = ""; before is not null;)
+            {
+                var page = await ActivityAsync(company, $"{query}before={before}");
+                seen.AddRange(Ids(page));
+                before = page.GetProperty("before").GetString();
+            }
+            return seen;
+        }
+    }
+
+    [Fact]
+    public async Task Reading_HasALimitPerPerson()
+    {
+        using var host = On.WithWebHostBuilder(builder => builder.UseSetting("RateLimiting:Enabled", "true"));
+        using var company = await CompanyAsync(host);
+        var colleague = await CreatePersonAsync(host);
+        await AddMemberAsync(company, colleague, OrganizationMemberRole.Reader);
+        using var theirs = await PanelClientAsync(host, colleague);
+        for (var request = 0; request < 30; request++)
+            await ActivityAsync(company);
+
+        await AssertRefusedAsync(await company.Client.GetAsync(Activity(company)), HttpStatusCode.TooManyRequests, "RATE_LIMIT_EXCEEDED");
+        await DataAsync(await theirs.GetAsync(Activity(company)));
+    }
+
     /// <summary>However many events, people and applications a page has.</summary>
     [RelationalFact]
     public async Task List_AsksTheDatabaseTheSame_ForOneEventAndForFifty()
@@ -673,11 +861,11 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
 
         Assert.Equal(one, await CountAsync());
 
-        async Task<(int, int, int)> CountAsync()
+        async Task<(int, int, int, int)> CountAsync()
         {
-            reads.Of("[AuditLogs]", "[UserApplicationAccesses]", "[AspNetUsers]");
+            reads.Begin();
             await ActivityAsync(company);
-            return (reads.Counts[0], reads.Counts[1], reads.Counts[2]);
+            return (reads.Of("AuditLogs"), reads.Of("UserApplicationAccesses"), reads.Of("AspNetUsers"), reads.Of("OrganizationMembers"));
         }
     }
 
@@ -689,7 +877,7 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
     private static async Task<JsonElement> ActivityAsync(Company company, string query = "") => await DataAsync(await company.Client.GetAsync(Activity(company) + query));
     private static async Task<List<(string Kind, string? Application, string? Actor, string? Person, string? Detail)>> SeenAsync(Company company, string query = "") => Seen(await ActivityAsync(company, query));
 
-    /// <summary>Each event with whoever it names by their address, or by what is said instead of it.</summary>
+    /// <summary>Each event with whoever it names by their address, by their name if that is all, or by what is said instead.</summary>
     private static List<(string Kind, string? Application, string? Actor, string? Person, string? Detail)> Seen(JsonElement activity) => activity.GetProperty("events").EnumerateArray()
         .Select(item => (Text(item, "kind"), item.GetProperty("applicationName").GetString(), Named(item, "actor"), Named(item, "person"), item.GetProperty("detail").GetString())).ToList();
 
@@ -703,14 +891,21 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
             return null;
         var (kind, name, email) = (Text(somebody, "kind"), somebody.GetProperty("name").GetString(), somebody.GetProperty("email").GetString());
         Assert.Equal(kind == "Person", name is not null);
-        Assert.Equal(kind == "Person", email is not null);
-        return email ?? kind;
+        Assert.False(kind != "Person" && email is not null);
+        // Whoever is out has a name and no address.
+        return email ?? name ?? kind;
     }
 
     private static void AssertNoNames(JsonElement activity, params OrganizationPerson[] people)
     {
         foreach (var hidden in people.SelectMany(person => new[] { person.Email, person.FullName, person.Id.ToString("N"), "Deleted User", "deleted.invalid" }))
             Assert.DoesNotContain(hidden, activity.GetRawText(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void AssertNoAddress(JsonElement activity, params string[] addresses)
+    {
+        foreach (var address in addresses)
+            Assert.DoesNotContain(address, activity.GetRawText(), StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task DoneAsync(Task<HttpResponseMessage> change)
@@ -726,7 +921,22 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
     private static async Task DeleteAccountAsync(WebApplicationFactory<Program> host, OrganizationPerson person)
     {
         using var client = await PanelClientAsync(host, person);
-        await DoneAsync(client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/auth/account") { Content = JsonContent.Create(new { password = person.Password, confirmDeletion = true }) }));
+        await DoneAsync(SendDeletionAsync(client, person));
+    }
+
+    private static Task<HttpResponseMessage> SendDeletionAsync(HttpClient client, OrganizationPerson person) =>
+        client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/auth/account") { Content = JsonContent.Create(new { password = person.Password, confirmDeletion = true }) });
+
+    private static async Task<HttpClient> ConsoleAsync(WebApplicationFactory<Program> host, string email, string password)
+    {
+        var admin = await InDatabaseAsync(host, db => db.Users.AsNoTracking().SingleAsync(user => user.Email == email));
+        return await PanelClientAsync(host, new OrganizationPerson(admin.Id, admin.FullName, email, password), DomainConstants.SystemCodes.AuthCenter);
+    }
+
+    private static async Task DeleteByConsoleAsync(HttpClient console, string adminPassword, OrganizationPerson person)
+    {
+        await console.AddReauthenticationProofAsync(adminPassword, "admin.user.delete");
+        await DoneAsync(console.DeleteAsync($"/api/users/{person.Id}"));
     }
 
     // --- Data ----------------------------------------------------------------------------------
@@ -738,6 +948,20 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
         await GiveAccessAsync(person, app);
         return app;
     }
+
+    private static Task AddMemberAsync(Company company, OrganizationPerson person, OrganizationMemberRole role = OrganizationMemberRole.Administrator) => InDatabaseAsync(company.Host, db =>
+    {
+        db.OrganizationMembers.Add(new OrganizationMember { Id = Guid.NewGuid(), OrganizationId = company.Organization, UserId = person.Id, Role = role, CreatedAt = DateTime.UtcNow });
+        return db.SaveChangesAsync();
+    });
+
+    /// <summary>As they do from their portal.</summary>
+    private static Task ChangeAddressAsync(WebApplicationFactory<Program> host, OrganizationPerson person, string address) => InDatabaseAsync(host, async db =>
+    {
+        var user = await db.Users.SingleAsync(item => item.Id == person.Id);
+        (user.Email, user.NormalizedEmail, user.UserName, user.NormalizedUserName) = (address, address.ToUpperInvariant(), address, address.ToUpperInvariant());
+        return await db.SaveChangesAsync();
+    });
 
     /// <summary>Another application of the same organization, where people only enter invited.</summary>
     private static async Task<Company> AnotherApplicationAsync(Company company)
@@ -760,24 +984,22 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
 
     private static string CursorAt(DateTime at, Guid id) => new OrganizationActivity.Position(at, id).ToString();
 
-    /// <summary>How many commands read each table, whatever AuthCenter does of its own meanwhile with others.</summary>
+    /// <summary>What is read, to count it by table: AuthCenter does its own things meanwhile with others.</summary>
     private sealed class Reads : DbCommandInterceptor
     {
-        private string[] _tables = [];
+        private ConcurrentQueue<string> _commands = new();
 
-        public int[] Counts { get; private set; } = [];
-        public int Count => Counts[0];
+        public void Begin() => _commands = new();
 
-        public void Of(params string[] tables) => (_tables, Counts) = (tables, new int[tables.Length]);
+        /// <param name="without">Leaves out the commands that read this table too.</param>
+        public int Of(string table, string? without = null) => _commands.Count(command => IsOf(command, table) && (without is null || !IsOf(command, without)));
+
+        private static bool IsOf(string command, string table) => command.Contains($"FROM [{table}]", StringComparison.Ordinal);
 
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
             DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
-            for (var index = 0; index < _tables.Length; index++)
-            {
-                if (command.CommandText.Contains($"FROM {_tables[index]}", StringComparison.Ordinal))
-                    Interlocked.Increment(ref Counts[index]);
-            }
+            _commands.Enqueue(command.CommandText);
             return ValueTask.FromResult(result);
         }
     }

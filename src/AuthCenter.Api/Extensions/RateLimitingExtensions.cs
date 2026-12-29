@@ -45,6 +45,7 @@ public static class RateLimitingExtensions
     public const string OrganizationPeopleChange = "organization-people-change";
     public const string OrganizationDomainChange = "organization-domain-change";
     public const string OrganizationInvitation = "organization-invitation";
+    public const string OrganizationActivity = "organization-activity";
 
     private static RateLimitRule PerIp(int permits, TimeSpan window) => new(RateLimitDimension.Ip, permits, window);
     private static RateLimitRule PerAccount(int permits, TimeSpan window) => new(RateLimitDimension.Account, permits, window);
@@ -101,6 +102,8 @@ public static class RateLimitingExtensions
             [OrganizationDomainChange] = [new(RateLimitDimension.Person, 60, TimeSpan.FromHours(1))],
             // More than the invitations of a day, which are what limits the email that is sent.
             [OrganizationInvitation] = [new(RateLimitDimension.Person, 100, TimeSpan.FromHours(1))],
+            // Reading 1,500 events a minute is more than anybody does. It reads the table that every sign-in writes.
+            [OrganizationActivity] = [new(RateLimitDimension.Person, 30, TimeSpan.FromMinutes(1))],
             // Server-side clients call from one address for all their users, so the token endpoints
             // count per client; only requests that name no client fall back to the address.
             [OAuthToken] =

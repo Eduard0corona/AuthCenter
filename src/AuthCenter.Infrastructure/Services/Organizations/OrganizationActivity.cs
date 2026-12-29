@@ -22,9 +22,9 @@ internal static class OrganizationActivity
         Nobody,
         /// <summary>Its administrator, whose name is not the organization's to know, or its own checks.</summary>
         AuthCenter,
-        /// <summary>Is or was in the team: named while their account exists.</summary>
+        /// <summary>Is or was in the team: named while their account exists, and with their address while they are in it.</summary>
         Member,
-        /// <summary>Of the application of the event: named while they are in it, or if the organization withdrew them.</summary>
+        /// <summary>Of the application of the event: named with their address while they are in it, and without it if the organization withdrew them.</summary>
         Person
     }
 
@@ -78,7 +78,7 @@ internal static class OrganizationActivity
         ["LOGIN_LOCKED_OUT"] = new("SignInFailed", Naming.Nobody, Naming.Person, Succeeded: false)
     };
 
-    /// <summary>Somebody who was already in accepted an invitation, which is not joining.</summary>
+    /// <summary>Somebody who was already in the application, or in the team, accepted an invitation, which is not joining nor changing their own role.</summary>
     internal const string InvitationAccepted = "InvitationAccepted";
 
     /// <summary>
@@ -89,7 +89,7 @@ internal static class OrganizationActivity
 
     /// <summary>
     /// The organization that is told when this person fails to sign in to the application: its own, if they
-    /// are in it now. One query, the same for whoever has no account (an empty id).
+    /// are in it now.
     /// </summary>
     public static Task<Guid?> ThatSeesFailuresOfAsync(AuthCenterDbContext db, Guid applicationSystemId, Guid userId, CancellationToken ct)
     {
@@ -100,6 +100,18 @@ internal static class OrganizationActivity
             .Select(application => application.OrganizationId)
             .SingleOrDefaultAsync(ct);
     }
+
+    /// <summary>
+    /// The same by the address that somebody typed, for the failures that name nobody, and who is in the
+    /// application with it. Again one query, whether there is an account or not.
+    /// </summary>
+    public static Task<FailureOf?> ThatSeesFailuresOfAsync(AuthCenterDbContext db, Guid applicationSystemId, string? normalizedEmail, CancellationToken ct) =>
+        ExternalApplications.People(db)
+            .Where(access => access.ApplicationSystemId == applicationSystemId && access.ApplicationSystem.OrganizationId != null && access.User.NormalizedEmail == normalizedEmail)
+            .Select(access => new FailureOf(access.ApplicationSystem.OrganizationId!.Value, access.UserId))
+            .SingleOrDefaultAsync(ct);
+
+    internal sealed record FailureOf(Guid OrganizationId, Guid UserId);
 
     /// <summary>
     /// The place of an event in the list, which has an order even among those of one instant. It only says
@@ -145,14 +157,9 @@ public sealed class OrganizationActivityService(AuthCenterDbContext db) : IOrgan
             .ToListAsync(ct);
 
         var events = db.AuditLogs.AsNoTracking().Where(audit => audit.OrganizationId == access.OrganizationId && ShownActions.Contains(audit.Action));
-        if (applicationId is { } id)
-        {
-            if (applications.Find(application => application.Id == id) is not { } asked)
-                return null;
-            // The changes of an application did not always carry its code.
-            var entityId = asked.Id.ToString();
-            events = events.Where(audit => audit.ApplicationCode == asked.Code || (audit.EntityName == nameof(ApplicationSystem) && audit.EntityId == entityId));
-        }
+        var asked = applications.Find(application => application.Id == applicationId);
+        if (applicationId is not null && asked is null)
+            return null;
         if (!string.IsNullOrWhiteSpace(before))
         {
             if (OrganizationActivity.Position.Read(before) is not { } position)
@@ -162,16 +169,28 @@ public sealed class OrganizationActivityService(AuthCenterDbContext db) : IOrgan
             events = events.Where(audit => audit.CreatedAt <= at && (audit.CreatedAt < at || audit.Id.CompareTo(last) < 0));
         }
 
-        // One more than the page has, to know whether there are others.
-        var found = await events.OrderByDescending(audit => audit.CreatedAt).ThenByDescending(audit => audit.Id).Take(PageSize + 1).ToListAsync(ct);
+        var newest = Newest(events);
+        if (asked is not null)
+        {
+            // The changes of an application did not always carry its code. Apart, because one condition for both
+            // reads every event of the organization, and each of these goes through its code, or through none.
+            var entityId = asked.Id.ToString();
+            newest = Newest(Newest(events.Where(audit => audit.ApplicationCode == asked.Code))
+                .Concat(Newest(events.Where(audit => audit.ApplicationCode == null && audit.EntityName == nameof(ApplicationSystem) && audit.EntityId == entityId))));
+        }
+        var found = await newest.ToListAsync(ct);
         var page = found.Take(PageSize).Select(audit => Read(audit, applications)).ToList();
-        var names = await FindNamesAsync(page, ct);
+        var names = await FindNamesAsync(access.OrganizationId, page, ct);
         return new OrganizationActivityDto
         {
             Events = page.Select(item => ToDto(item, names)).ToList(),
             Before = found.Count > PageSize ? new OrganizationActivity.Position(page[^1].Audit.CreatedAt, page[^1].Audit.Id).ToString() : null
         };
     }
+
+    /// <summary>One more than a page has, to know whether there are others.</summary>
+    private static IQueryable<AuditLog> Newest(IQueryable<AuditLog> events) =>
+        events.OrderByDescending(audit => audit.CreatedAt).ThenByDescending(audit => audit.Id).Take(PageSize + 1);
 
     private sealed record Application(Guid Id, string Code, string Name);
 
@@ -186,7 +205,12 @@ public sealed class OrganizationActivityService(AuthCenterDbContext db) : IOrgan
             : audit.EntityName == nameof(ApplicationSystem) ? applications.Find(item => item.Id.ToString() == audit.EntityId) : null;
         using var metadata = JsonDocument.Parse(audit.MetadataJson ?? "{}");
         var fields = metadata.RootElement;
-        var isAcceptance = audit.Action == "APPLICATION_JOINED" && fields.TryGetProperty("wasIn", out var wasIn) && wasIn.ValueKind == JsonValueKind.True;
+        var isAcceptance = audit.Action switch
+        {
+            "APPLICATION_JOINED" => fields.TryGetProperty("wasIn", out var wasIn) && wasIn.ValueKind == JsonValueKind.True,
+            "ORGANIZATION_MEMBER_ROLE_CHANGED" => fields.TryGetProperty("invitationId", out _),
+            _ => false
+        };
         return new Event(
             audit, shown, application,
             fields.TryGetProperty("userId", out var userId) && userId.TryGetGuid(out var about) ? about : audit.UserId,
@@ -205,25 +229,29 @@ public sealed class OrganizationActivityService(AuthCenterDbContext db) : IOrgan
 
     private sealed record Account(string Name, string? Email, DateTime? DeletedAt);
 
-    /// <param name="InApplications">Who has a record of access, by application: whoever left has none, and whoever the organization withdrew keeps it.</param>
-    private sealed record Names(Dictionary<Guid, Account> Accounts, HashSet<(Guid UserId, Guid ApplicationId)> InApplications);
+    /// <param name="Members">Who is in the team now.</param>
+    /// <param name="Accesses">Who has a record of access, by application, and whether they are in: whoever left has none, and whoever the organization withdrew keeps it.</param>
+    private sealed record Names(Dictionary<Guid, Account> Accounts, HashSet<Guid> Members, Dictionary<(Guid UserId, Guid ApplicationId), bool> Accesses);
 
-    private async Task<Names> FindNamesAsync(List<Event> page, CancellationToken ct)
+    private async Task<Names> FindNamesAsync(Guid organizationId, List<Event> page, CancellationToken ct)
     {
         var people = page.Where(item => item.Shown.About == OrganizationActivity.Naming.Person && item.AboutId is not null && item.Application is not null).ToList();
         var (peopleIds, applicationIds) = (people.Select(item => item.AboutId!.Value).Distinct().ToList(), people.Select(item => item.Application!.Id).Distinct().ToList());
-        var inApplications = peopleIds.Count == 0
+        var accesses = peopleIds.Count == 0
             ? []
             : await db.UserApplicationAccesses.Where(access => peopleIds.Contains(access.UserId) && applicationIds.Contains(access.ApplicationSystemId))
-                .Select(access => new { access.UserId, access.ApplicationSystemId }).ToListAsync(ct);
+                .Select(access => new { access.UserId, access.ApplicationSystemId, access.IsActive }).ToListAsync(ct);
 
         var ids = page.SelectMany(item => new[] { item.Audit.UserId, item.AboutId }).OfType<Guid>().Distinct().ToList();
+        var members = ids.Count == 0
+            ? []
+            : await db.OrganizationMembers.Where(member => member.OrganizationId == organizationId && ids.Contains(member.UserId)).Select(member => member.UserId).ToListAsync(ct);
         // The deleted ones too, for when they were; their name is never shown.
         var accounts = ids.Count == 0
             ? []
             : await db.Users.IgnoreQueryFilters().Where(user => ids.Contains(user.Id))
                 .ToDictionaryAsync(user => user.Id, user => new Account(user.FullName, user.Email, user.DeletedAt), ct);
-        return new Names(accounts, inApplications.Select(access => (access.UserId, access.ApplicationSystemId)).ToHashSet());
+        return new Names(accounts, [.. members], accesses.ToDictionary(access => (access.UserId, access.ApplicationSystemId), access => access.IsActive));
     }
 
     private static OrganizationActivityEventDto ToDto(Event item, Names names)
@@ -263,10 +291,13 @@ public sealed class OrganizationActivityService(AuthCenterDbContext db) : IOrgan
             case OrganizationActivity.Naming.AuthCenter:
                 return new ActivityPersonDto { Kind = ActivityPersonDto.AuthCenter };
         }
-        var isKnown = naming == OrganizationActivity.Naming.Member ||
-            (userId is { } person && item.Application is { } application && names.InApplications.Contains((person, application.Id)));
-        return isKnown && userId is { } id && names.Accounts.GetValueOrDefault(id) is { DeletedAt: null } account
-            ? new ActivityPersonDto { Kind = ActivityPersonDto.Named, Name = account.Name, Email = account.Email }
-            : new ActivityPersonDto { Kind = ActivityPersonDto.Gone };
+        var gone = new ActivityPersonDto { Kind = ActivityPersonDto.Gone };
+        if (userId is not { } id || names.Accounts.GetValueOrDefault(id) is not { DeletedAt: null } account)
+            return gone;
+        var isIn = names.Members.Contains(id);
+        if (naming == OrganizationActivity.Naming.Person && (item.Application is not { } application || !names.Accesses.TryGetValue((id, application.Id), out isIn)))
+            return gone;
+        // Whoever is out keeps their name in what they did. Their address may change, and is no longer the organization's to know.
+        return new ActivityPersonDto { Kind = ActivityPersonDto.Named, Name = account.Name, Email = isIn ? account.Email : null };
     }
 }

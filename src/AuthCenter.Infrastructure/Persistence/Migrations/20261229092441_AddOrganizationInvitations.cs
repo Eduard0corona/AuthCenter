@@ -11,6 +11,15 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            // The slow step, first: while it lasts events wait to be written, but the accesses, that every
+            // request reads and the next step locks, do not.
+            migrationBuilder.CreateIndex(
+                name: "IX_AuditLogs_OrganizationId_ApplicationCode_CreatedAt",
+                table: "AuditLogs",
+                columns: new[] { "OrganizationId", "ApplicationCode", "CreatedAt" },
+                filter: "[OrganizationId] IS NOT NULL")
+                .Annotation("SqlServer:Include", new[] { "Action", "EntityId" });
+
             migrationBuilder.AddColumn<DateTime>(
                 name: "LastEntryAt",
                 table: "UserApplicationAccesses",
@@ -117,6 +126,10 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
             migrationBuilder.DropColumn(
                 name: "LastEntryAt",
                 table: "UserApplicationAccesses");
+
+            migrationBuilder.DropIndex(
+                name: "IX_AuditLogs_OrganizationId_ApplicationCode_CreatedAt",
+                table: "AuditLogs");
         }
     }
 }

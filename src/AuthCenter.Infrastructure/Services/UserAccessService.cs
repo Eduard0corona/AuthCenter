@@ -706,12 +706,14 @@ public class UserAccessService : IUserAccessService
     private async Task<OperationResult> AdminDeleteUserCoreAsync(Guid userId, CancellationToken ct = default)
     {
         var organizationIds = await OrganizationMemberships.OrganizationIdsAsync(_db, userId, ct);
+        var applicationIds = await ExternalApplicationDepartures.ApplicationIdsAsync(_db, userId, ct);
         await using var transaction = _db.Database.IsRelational()
             ? await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct)
             : null;
         await SuperAdminInvariantLock.AcquireAsync(_db, ct);
         // An organization may be left without an administrator here: the lock only keeps its members' own changes apart.
         var memberships = await OrganizationMemberships.LockAsync(_db, userId, organizationIds, ct);
+        var accesses = await ExternalApplicationDepartures.LockAsync(_db, userId, applicationIds, ct);
         var user = await _userManager.FindByIdAsync(userId.ToString());
         if (user is null)
             return OperationResult.Failure("USER_NOT_FOUND", "User not found.");
@@ -742,6 +744,7 @@ public class UserAccessService : IUserAccessService
             Close(request, AccessRequestStatus.Cancelled, "The account was deleted.");
         foreach (var membership in memberships)
             OrganizationMemberships.Remove(_db, membership, _currentUser.UserId, now);
+        ExternalApplicationDepartures.Record(_db, accesses, now);
         AddAudit("USER_ANONYMIZED", userId);
         // Deleting an account is up to AuthCenter, also when it had something in an external application.
         using (ExternalApplicationWriteGuard.Allow())

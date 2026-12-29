@@ -45,10 +45,12 @@ public sealed class ActivityPersonDto
     public const string AuthCenter = "AuthCenter";
 
     /// <summary>
-    /// Person, the only one with a name and an address; Gone, whoever left the application or deleted their
+    /// Person, the only one with a name; Gone, whoever left the application or deleted their
     /// account; or AuthCenter, its administrator or its own checks.
     /// </summary>
     public string Kind { get; init; } = string.Empty;
     public string? Name { get; init; }
+
+    /// <summary>Only of whoever is in now: null for somebody the organization withdrew and for a former member of the team.</summary>
     public string? Email { get; init; }
 }
