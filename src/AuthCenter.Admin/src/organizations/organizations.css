@@ -96,6 +96,31 @@
 .panel-failure .panel-values .button { margin-top: 0; }
 .panel-failure .panel-values + p { margin-top: .65rem; }
 
+/* The people of an application, its roles and the invitations. */
+.panel-tabs { margin-bottom: 1.25rem; }
+.alert + .panel-tabs { margin-top: 1rem; }
+.panel-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem; margin-bottom: 2rem; }
+.panel-part > *, .panel-part .panel-list { margin-bottom: 0; }
+.panel-part__heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
+.panel-part__heading h2 { margin: 0; font-size: 1.15rem; }
+.panel-part__count { margin: 0; overflow-wrap: anywhere; color: var(--slate-600); font-size: .86rem; }
+.panel-part > .button { justify-self: start; }
+.panel-search { display: grid; grid-template-columns: minmax(0, 24rem) minmax(0, 1fr); align-items: end; gap: .5rem 1rem; }
+.panel-search .panel-part__count { padding-bottom: .6rem; }
+.panel-row { display: grid; grid-template-columns: minmax(0, 1fr) 11.5rem 13rem; align-items: center; gap: .75rem 1rem; padding: .9rem 1rem; border: 1px solid var(--slate-200); border-radius: .75rem; background: var(--white); }
+.panel-row:not(:has(.panel-row__actions)) { grid-template-columns: minmax(0, 1fr) 11.5rem; }
+.panel-row--invitation, .panel-row--short { grid-template-columns: minmax(0, 1fr) auto; }
+.panel-row--invitation:not(:has(.panel-row__actions)), .panel-row--short:not(:has(.panel-row__actions)) { grid-template-columns: minmax(0, 1fr); }
+.panel-row > .alert { grid-column: 1 / -1; }
+.panel-row > .alert, .panel-part li > .alert { margin: 0; }
+.panel-row__none { font-size: .8rem; }
+.panel-row__actions { justify-content: flex-end; }
+.panel-row__dates { display: grid; gap: .35rem; margin: 0; font-size: .8rem; }
+.panel-row__dates dt { color: var(--slate-500); }
+.panel-row__dates dd { margin: 0; color: var(--slate-700); }
+.panel-row .tag, .panel-row .status-badge { margin: 0; }
+.panel-row .tag { min-width: 0; overflow-wrap: anywhere; }
+
 /* What an application is missing to go to production. */
 .panel-missing { display: grid; gap: .4rem; margin: .5rem 0 0; padding-left: 1.2rem; font-size: .88rem; }
 .panel-missing li { overflow-wrap: anywhere; }
@@ -103,6 +128,10 @@
 @media (max-width: 760px) {
   .panel-member { grid-template-columns: minmax(0, 1fr) auto; }
   .panel-member__actions { grid-column: 1 / -1; justify-content: flex-start; text-align: left; }
+  .panel-row, .panel-row:not(:has(.panel-row__actions)), .panel-search { grid-template-columns: minmax(0, 1fr); }
+  .panel-row__dates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .panel-row__actions { justify-content: flex-start; }
+  .panel-search .panel-part__count { padding: 0; }
   .panel-details, .panel-close { grid-template-columns: 1fr; }
   .dialog__actions--in-order { flex-direction: column; }
   .topbar__actions { gap: .5rem; }
@@ -114,7 +143,9 @@
   .panel-nav { flex-direction: column; align-items: stretch; border-bottom: 0; }
   .panel-nav > div { border-bottom: 1px solid var(--slate-200); }
   .panel-nav > a { padding: .6rem 0 0; text-align: right; }
-  .panel-brand { line-height: 1.25; }
+  .panel-brand { gap: .5rem; line-height: 1.25; }
+  .topbar { gap: .5rem; padding-inline: .75rem; }
+  .topbar__actions { gap: .25rem; }
   .panel-brand strong { display: block; }
 }
 /* Only the shield is left; the link keeps its name for screen readers. */

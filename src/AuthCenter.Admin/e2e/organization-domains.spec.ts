@@ -80,7 +80,7 @@ class DomainsApi {
     if (!area) return json(route, { ...organization, statusReason: this.status === "Suspended" ? "Impago" : null, createdAt: "2026-12-20T10:00:00Z", version: 3 });
     if (method !== "GET" && this.role !== "Administrator") return json(route, refusal("ORGANIZATION_ROLE_REQUIRED"), 403);
     if (method !== "GET" && this.status !== "Active") return json(route, refusal("ORGANIZATION_SUSPENDED"), 409);
-    if (area === "members") return json(route, []);
+    if (area === "members" || area === "invitations") return json(route, []);
     return area === "domains" ? this.answerDomains(route, id, action) : this.answerApplications(route, id, action);
   }
 
@@ -118,7 +118,7 @@ class DomainsApi {
     const application = this.application;
     if (!id) return json(route, { applications: [this.describe()], maxPeopleInTesting: 25, canCreate: true });
     if (id !== application.id) return json(route, refusal("APPLICATION_NOT_FOUND"), 404);
-    if (request.method() === "GET") return json(route, this.describe());
+    if (request.method() === "GET") return json(route, action === "invitations" ? [] : this.describe());
     if (action === "activate") {
       application.isActive = true;
       return json(route, this.describe());
@@ -771,7 +771,7 @@ test("a promotion whose answer was lost is asked for again without harm", async 
 
 test("refuses in its field an address that production does not admit", async ({ page }) => {
   const api = await open(page, new DomainsApi([verified("acme.com")], shop({ productionAt: "2026-12-21T10:00:00Z", entry: "InviteOnly", people: 0 })), shopPath);
-  await expect(page.getByText("Todavía no puede entrar nadie. Las invitaciones aún no están disponibles: para que entre gente, elige «Cualquiera con cuenta» y guarda.")).toBeVisible();
+  await expect(page.getByText("Todavía no puede entrar nadie. Invita a la primera persona o, más abajo, elige «Cualquiera con cuenta».")).toBeVisible();
   const connection = section(page, "Direcciones");
   const returns = page.getByLabel("Direcciones de regreso");
   const save = page.getByRole("button", { name: "Guardar direcciones" });

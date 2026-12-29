@@ -21,7 +21,7 @@ export function whoEntered({ inTesting, people, maxPeopleInTesting }: Organizati
     : null;
 }
 
-/** Only those who are invited, and nobody is yet: what whoever has just registered it has to know. */
+/** Only those who are invited, and nobody accepted yet: unless an invitation is pending, what whoever has just registered it has to know. */
 export function nobodyEnters({ isActive, entry, people }: OrganizationApplication): boolean {
   return isActive && entry === "InviteOnly" && people === 0;
 }

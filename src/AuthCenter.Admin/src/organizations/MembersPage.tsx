@@ -6,8 +6,13 @@ import { useSession } from "../auth/session";
 import { PageHeader } from "../components/PageHeader";
 import { PageState } from "../components/PageState";
 import { IdentityDialog } from "./IdentityDialog";
+import { InvitationForm } from "./invitations/InvitationForm";
+import { InvitationList } from "./invitations/InvitationList";
+import { describeInvitationError, pendingCount } from "./invitations/invitations";
+import { useInvitationChanges, useInvitationList } from "./invitations/useInvitations";
 import { LoadError } from "./LoadError";
 import { isOnlyAdministrator, membersKey, organizationKey, roleLabel } from "./organizations";
+import { Result } from "./Result";
 import { useMembershipLoss, useOrganization, useOrganizationChanges } from "./useOrganization";
 
 /** A member and what is about to happen to them: another role, or null to remove them. */
@@ -16,10 +21,13 @@ interface PendingChange {
   role: OrganizationRole | null;
 }
 
-export function MembersPage() {
+export default function MembersPage() {
   const { user } = useSession();
   const { organization, canManage, depart } = useOrganization();
-  const { attempt, refresh, refusal } = useOrganizationChanges();
+  // In the words of the team. Its limit, which needs to know how many there are, is told by the form and the list.
+  const changes = useOrganizationChanges((error) => describeInvitationError(error, 0));
+  const { attempt, refresh, refusal } = changes;
+  const inviting = useInvitationChanges(changes);
   const queryClient = useQueryClient();
   const [pending, setPending] = useState<PendingChange | null>(null);
   const [feedback, setFeedback] = useState("");
@@ -28,14 +36,20 @@ export function MembersPage() {
     queryKey: membersKey(organization.id),
     queryFn: ({ signal }) => apiRequest<OrganizationMember[]>(`/api/organizations/${organization.id}/members`, { signal })
   });
-  const lost = useMembershipLoss(members.error);
+  const invitations = useInvitationList();
+  const lost = useMembershipLoss(members.error ?? invitations.error);
+  const [form, setForm] = useState<"open" | "closed" | null>(null);
+  const openForm = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (form === "closed") openForm.current?.focus(); }, [form]);
   // The button of the change is usually gone with it, so the focus goes to its result.
   useEffect(() => { if (feedback) feedbackRef.current?.focus(); }, [feedback]);
 
-  if (members.isPending || lost) return <PageState title="Cargando el equipo" busy />;
-  if (!members.data) return <LoadError title="No pudimos cargar el equipo" error={members.error} onRetry={() => void members.refetch()} />;
+  if (members.isPending || invitations.isPending || lost) return <PageState title="Cargando el equipo" busy />;
+  if (!members.data || !invitations.data)
+    return <LoadError title="No pudimos cargar el equipo" error={members.error ?? invitations.error} onRetry={() => { void members.refetch(); void invitations.refetch(); }} />;
 
   const team = members.data;
+  const teamSize = team.length + pendingCount(invitations.data);
   const isMe = (member: OrganizationMember) => member.userId === user.id;
 
   async function apply({ member, role }: PendingChange, proofToken: string): Promise<void> {
@@ -56,9 +70,13 @@ export function MembersPage() {
 
   return (
     <>
-      <PageHeader title="Equipo" description={`Quiénes ven ${organization.name} y quiénes la administran.${canManage ? " Por ahora no se puede invitar a más personas desde aquí." : ""}`} />
-      {refusal ? <p className="alert alert--error" role="alert">{refusal}</p> : null}
+      <PageHeader
+        title="Equipo" description={`Quiénes ven ${organization.name} y quiénes la administran.`}
+        actions={canManage && form !== "open" ? <button className="button" type="button" ref={openForm} onClick={() => setForm("open")}>Invitar a alguien</button> : null}
+      />
+      {refusal ? <Result key={refusal} text={refusal} failed /> : null}
       {feedback ? <p className="alert alert--success panel-focus" role="status" ref={feedbackRef} tabIndex={-1}>{feedback}</p> : null}
+      {canManage && form === "open" ? <InvitationForm changes={inviting} teamSize={teamSize} onSent={() => setFeedback("")} onClose={() => setForm("closed")} /> : null}
       <ul className="panel-list" aria-label="Personas del equipo">
         {team.map((member) => (
           <li className="panel-member" key={member.userId}>
@@ -71,6 +89,7 @@ export function MembersPage() {
           </li>
         ))}
       </ul>
+      <InvitationList invitations={invitations.data} changes={inviting} teamSize={teamSize} canSend={canManage} />
       {pending ? (
         <IdentityDialog
           purpose="organization.member.change" {...questionOf(pending, isMe(pending.member), organization.name)}

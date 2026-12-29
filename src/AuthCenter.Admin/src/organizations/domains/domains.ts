@@ -1,5 +1,6 @@
 import { ApiError } from "../../api/client";
 import type { ApplicationAddressProblem, OrganizationDomain, OrganizationDomainState } from "../../api/types";
+import { longDate } from "../../utils/format";
 import { describeError, organizationKey } from "../organizations";
 
 export const domainsKey = (organizationId: string) => [...organizationKey(organizationId), "domains"];
@@ -101,11 +102,6 @@ export function provenText(name: string, before: OrganizationDomainState): strin
   if (before === "Pending") return `${name} quedó comprobado. Ya puedes pasar a producción las aplicaciones que lo usan.`;
   if (before === "Lost") return `${name} vuelve a estar comprobado. Tus aplicaciones no dejaron de funcionar, y ya puedes añadirles direcciones de este dominio.`;
   return `Encontramos el registro: ${name} sigue comprobado.`;
-}
-
-/** Only the day: es-MX writes «4 de enero de 2027». */
-export function longDate(value: string | Date): string {
-  return new Intl.DateTimeFormat("es-MX", { dateStyle: "long" }).format(new Date(value));
 }
 
 /**

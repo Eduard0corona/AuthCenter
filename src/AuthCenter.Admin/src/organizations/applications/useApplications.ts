@@ -1,10 +1,23 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { useOutletContext } from "react-router-dom";
 import { apiRequest, ApiError } from "../../api/client";
 import type { OrganizationApplication, OrganizationApplicationList } from "../../api/types";
 import { organizationKey } from "../organizations";
-import { useOrganization, useOrganizationChanges } from "../useOrganization";
+import { type OrganizationContext, useOrganization, useOrganizationChanges } from "../useOrganization";
 import { applicationKey, applicationsKey, applicationsUrl, describeApplicationError, isStored } from "./applications";
+
+/** What the pages of an application get, besides what those of its organization do. */
+export interface ApplicationContext extends OrganizationContext {
+  application: OrganizationApplication;
+  /** That the page has just turned it off, for the notice above it to take the focus. */
+  onTurnedOff: () => void;
+}
+
+/** The application of the page, from the shell around it. */
+export function useOpenApplication(): ApplicationContext {
+  return useOutletContext<ApplicationContext>();
+}
 
 export function useApplicationList() {
   const { organization, canManage } = useOrganization();
@@ -51,7 +64,7 @@ export function useApplicationChanges(applicationId: string, describe = describe
         throw error;
       });
       // A reading that began before would bring the previous one back.
-      await queryClient.cancelQueries({ queryKey: key });
+      await queryClient.cancelQueries({ queryKey: key, exact: true });
       queryClient.setQueryData(key, changed);
       void queryClient.invalidateQueries({ queryKey: applicationsKey(organization.id), exact: true });
     });

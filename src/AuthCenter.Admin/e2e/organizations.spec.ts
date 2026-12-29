@@ -63,6 +63,7 @@ class PanelApi {
       const mine = target?.members.find((item) => item.userId === me);
       if (!target || !mine) return json(route, refusal("ORGANIZATION_NOT_FOUND"), 404);
       if (method === "GET" && area === "applications") return json(route, { applications: [], maxPeopleInTesting: 25, canCreate: mine.role === "Administrator" && target.status === "Active" });
+      if (method === "GET" && area === "invitations") return json(route, []);
       if (method === "GET") return json(route, area === "members" ? target.members : this.describe(target, mine.role));
       if (mine.role !== "Administrator") return json(route, refusal("ORGANIZATION_ROLE_REQUIRED"), 403);
       if (target.status !== "Active") return json(route, refusal("ORGANIZATION_SUSPENDED"), 409);
@@ -375,7 +376,7 @@ test("changes a role and removes a member after confirming the identity", async 
   await openPanel(page, acmeId, api);
   await page.getByRole("link", { name: "Equipo" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Equipo" })).toBeFocused();
-  await expect(page.getByText(/no se puede invitar/)).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Invitar a alguien" })).toBeVisible();
   await expectAccessible(page);
 
   const promote = page.getByRole("button", { name: "Hacer administrador a Leo Paz" });
@@ -429,7 +430,7 @@ test("a change made meanwhile by someone else is not overwritten", async ({ page
   Object.assign(api.organizations[0]!.members[2]!, { version: 9, role: "Administrator" });
   const dialog = await confirmIdentity(page, "Hacer administrador a Leo Paz", "Hacer administrador");
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole("alert")).toContainText("Alguien cambió");
+  await expect(page.getByRole("alert")).toContainText("Alguien cambió el equipo");
   await expect(row(page, "leo@acme.test")).toContainText("Administrador");
   await page.getByRole("button", { name: "Pasar a lector a Leo Paz" }).click();
   await confirmIdentity(page, "Pasar a lector a Leo Paz", "Pasar a lector");
@@ -613,7 +614,7 @@ test("a reader is not told about inviting", async ({ page }) => {
   api.organizations = [organization(acmeId, "Acme", team("Reader"))];
   await openPanel(page, `${acmeId}/equipo`, api);
   await expect(page.getByText("Quiénes ven Acme y quiénes la administran.")).toBeVisible();
-  await expect(page.getByText(/invitar/)).toHaveCount(0);
+  await expect(page.getByText(/[Ii]nvitar/)).toHaveCount(0);
 });
 
 test("a failure outside the pages is told in the panel's words", async ({ page }) => {

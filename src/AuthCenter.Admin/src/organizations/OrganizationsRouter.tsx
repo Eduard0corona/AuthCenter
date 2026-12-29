@@ -2,13 +2,15 @@ import { lazy } from "react";
 import { Link, Route, Routes } from "react-router-dom";
 import { PageState } from "../components/PageState";
 import { HomePage } from "./HomePage";
-import { MembersPage } from "./MembersPage";
 import { OrganizationShell } from "./OrganizationShell";
 import { OverviewPage } from "./OverviewPage";
 import { PanelShell } from "./PanelShell";
 
+const MembersPage = lazy(() => import("./MembersPage"));
 const NewApplicationPage = lazy(() => import("./applications/NewApplicationPage"));
+const ApplicationShell = lazy(() => import("./applications/ApplicationShell"));
 const ApplicationPage = lazy(() => import("./applications/ApplicationPage"));
+const PeoplePage = lazy(() => import("./people/PeoplePage"));
 const DomainsPage = lazy(() => import("./domains/DomainsPage"));
 
 export function OrganizationsRouter() {
@@ -19,7 +21,10 @@ export function OrganizationsRouter() {
         <Route path=":organizationId" element={<OrganizationShell />}>
           <Route index element={<OverviewPage />} />
           <Route path="aplicaciones/nueva" element={<NewApplicationPage />} />
-          <Route path="aplicaciones/:applicationId" element={<ApplicationPage />} />
+          <Route path="aplicaciones/:applicationId" element={<ApplicationShell />}>
+            <Route index element={<ApplicationPage />} />
+            <Route path="personas" element={<PeoplePage />} />
+          </Route>
           <Route path="equipo" element={<MembersPage />} />
           <Route path="dominios" element={<DomainsPage />} />
         </Route>

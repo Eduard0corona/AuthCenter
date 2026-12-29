@@ -85,7 +85,7 @@ class ApplicationsApi {
 
     const target = this.applications.find((item) => item.id === applicationId);
     if (!target) return json(route, refusal("APPLICATION_NOT_FOUND"), 404);
-    if (method === "GET") return json(route, this.describe(target));
+    if (method === "GET") return json(route, action === "invitations" ? [] : this.describe(target));
     if (method === "PUT") return this.update(route, target, action);
     if (action === "activate") {
       if (!target.isActive && !this.hasRoom()) return json(route, refusal("APPLICATION_LIMIT_REACHED"), 409);
@@ -259,13 +259,11 @@ test("registers a web application and shows its secret once", async ({ page }) =
   await expect(guide.getByRole("link", { name: /Desarrolladores/ })).toHaveAttribute("href", "/desarrolladores#dotnet");
   await expect(page.locator("body")).not.toContainText(firstSecret);
   // Nobody can enter yet, and it says how to try it.
-  const closed = page.getByText("Todavía no puede entrar nadie. Las invitaciones aún no están disponibles: para probarla, elige «Cualquiera con cuenta» y guarda.");
+  const closed = page.getByText("Todavía no puede entrar nadie. Invita a la primera persona o, más abajo, elige «Cualquiera con cuenta».");
   await expect(closed).toBeVisible();
   expect((await closed.boundingBox())!.y).toBeLessThan((await guide.boundingBox())!.y);
-  await expect(page.getByText(/invitaciones/)).toHaveCount(1);
-  await page.getByRole("button", { name: "Ir a «Quién entra»" }).click();
-  await expect(page.getByRole("group", { name: "Quién entra" })).toBeFocused();
-  await expect(page.getByRole("radio", { name: "Cualquiera con cuenta" })).toBeInViewport();
+  await expect(page.getByRole("link", { name: "Invitar a alguien" })).toHaveAttribute("href", `/empresas/${acmeId}/aplicaciones/${createdId}/personas`);
+  await expect(page.locator("main")).not.toContainText("aún no están disponibles");
   // The whole journey of the library, and what another language needs.
   await expect(guide).toContainText("dotnet run --launch-profile https");
   await expect(guide).toContainText("logoutUrl");
@@ -1040,7 +1038,7 @@ test("explains why another application cannot be created", async ({ page }) => {
 
 test("does not blame the limit when the person stopped administering or the organization was suspended", async ({ page }) => {
   const api = await open(page, new ApplicationsApi([shop()]), "/equipo");
-  await page.route((url) => url.pathname.endsWith("/members"), (route) => json(route, []));
+  await page.route((url) => /\/(members|invitations)$/.test(url.pathname), (route) => json(route, []));
   await expect(page.getByRole("link", { name: "Aplicaciones" })).toBeVisible();
   api.role = "Reader";
   await page.getByRole("link", { name: "Aplicaciones" }).click();

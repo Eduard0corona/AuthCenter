@@ -852,6 +852,53 @@ export interface CreatedOrganizationApplication {
   clientSecret: string | null;
 }
 
+/** Accepted ones are listed only while the person is in. */
+export type OrganizationInvitationState = "Pending" | "Accepted" | "Expired";
+
+/** To the team or to an application. It does not say whether the address had an account. */
+export interface OrganizationInvitation {
+  id: string;
+  /** The one it was sent to; once accepted, the one that the person has now. */
+  email: string;
+  state: OrganizationInvitationState;
+  /** In the team, an OrganizationRole; in an application, the name of the role, or null without one. */
+  role: string | null;
+  sentAt: string;
+  expiresAt: string;
+  acceptedAt: string | null;
+}
+
+export interface ApplicationPersonRole {
+  id: string;
+  name: string;
+}
+
+export interface ApplicationPerson {
+  userId: string;
+  fullName: string;
+  email: string;
+  roles: ApplicationPersonRole[];
+  /** Since when they are in: a new date for whoever came back. */
+  joinedAt: string;
+  /** Null when no entry is known. */
+  lastEntryAt: string | null;
+}
+
+export interface ApplicationPeople {
+  people: ApplicationPerson[];
+  /** In all the pages. */
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface ApplicationRole extends ApplicationPersonRole {
+  /** How many of those who are in have it. */
+  people: number;
+  /** Whoever enters without an invitation that gives another one gets it. */
+  isDefault: boolean;
+}
+
 /** Lost: it was proven, and its record is no longer found. */
 export type OrganizationDomainState = "Pending" | "Verified" | "Lost";
 

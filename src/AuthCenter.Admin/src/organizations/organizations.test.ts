@@ -1,7 +1,7 @@
 import { ApiError } from "../api/client";
 import type { OrganizationMember } from "../api/types";
 import {
-  creationAttempt, creationBlockedReason, describeError, httpsUrl, isNoLongerMember, isOnlyAdministrator, isIdentifier, isOutdated,
+  creationAttempt, creationBlockedReason, describeError, httpsUrl, inSentence, isNoLongerMember, isOnlyAdministrator, isIdentifier, isOutdated,
   mayHaveBeenCreated, needsSignIn, nameError, roleLabel
 } from "./organizations";
 
@@ -24,6 +24,13 @@ describe("the name of an organization", () => {
     expect(nameError("  Peñafiel S.A. de C.V.  ")).toBeNull();
     expect(nameError(` ${"a".repeat(100)} `)).toBeNull();
   });
+});
+
+it("keeps the order of a sentence with a name from right to left", () => {
+  for (const name of ["Ana Ruiz", "Peñafiel S.A. de C.V.", "Łukasz", "田中"]) expect(inSentence(name)).toBe(name);
+  expect(inSentence("شركة")).toBe("\u2068شركة\u2069");
+  // Nor does a mark that turns the text around go on after the name.
+  expect(inSentence("Ana\u202e\u2069 Ruiz")).toBe("\u2068Ana Ruiz\u2069");
 });
 
 describe("one attempt to create an organization", () => {
@@ -68,10 +75,10 @@ describe("what a refusal means", () => {
     expect(isNoLongerMember(new ApiError(404, "ORGANIZATION_NOT_FOUND", ""))).toBe(true);
     expect(isNoLongerMember(new ApiError(404, "REQUEST_FAILED", ""))).toBe(false);
     for (const code of ["ORGANIZATION_ROLE_REQUIRED", "ORGANIZATION_SUSPENDED", "ORGANIZATION_MEMBER_NOT_FOUND", "CONCURRENCY_CONFLICT", "LAST_ORGANIZATION_ADMINISTRATOR", "APPLICATION_NOT_FOUND", "APPLICATION_LIMIT_REACHED",
-      "APPLICATION_NOT_READY", "APPLICATION_INACTIVE", "DOMAIN_NOT_FOUND", "DOMAIN_LIMIT_REACHED"])
+      "APPLICATION_NOT_READY", "APPLICATION_INACTIVE", "DOMAIN_NOT_FOUND", "DOMAIN_LIMIT_REACHED", "INVITATION_NOT_FOUND", "PERSON_NOT_FOUND", "ROLE_NOT_FOUND"])
       expect(isOutdated(new ApiError(409, code, ""))).toBe(true);
     // They may have been given with the page as it is.
-    for (const code of ["INVALID_REAUTHENTICATION", "DOMAIN_RECORD_NOT_FOUND", "DOMAIN_IN_USE"]) expect(isOutdated(new ApiError(409, code, ""))).toBe(false);
+    for (const code of ["INVALID_REAUTHENTICATION", "DOMAIN_RECORD_NOT_FOUND", "DOMAIN_IN_USE", "ALREADY_INVITED", "ROLE_IN_USE"]) expect(isOutdated(new ApiError(409, code, ""))).toBe(false);
     expect(isOutdated(new TypeError("Failed to fetch"))).toBe(false);
   });
 });
