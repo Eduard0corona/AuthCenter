@@ -129,13 +129,15 @@
         <div class="actions"><button id="consent-allow" type="button">Permitir</button><button id="consent-deny" class="secondary" type="button">Denegar</button></div>
       </section>
 
+      <div id="invitation-view" class="stack titled" hidden data-view></div>
+
       <section id="entry-view" class="stack" hidden data-view aria-labelledby="entry-title">
         <h2 id="entry-title" tabindex="-1"></h2>
         <p id="entry-origin"></p>
         <div id="entry-request" class="stack">
           <div>
             <p id="entry-organization"></p>
-            <ul id="entry-data"></ul>
+            <ul id="entry-data" class="received"></ul>
           </div>
           <p id="entry-account"></p>
           <p class="muted">No recibe tu contraseña ni sabe qué otras aplicaciones usas.</p>

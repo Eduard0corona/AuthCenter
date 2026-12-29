@@ -1,17 +1,13 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import {
   addVirtualAuthenticator, adminToken, authorizationRequest, authorizeUrl, baseURL, call, changeInConsole, createApplication, createClient, createExternalApplication, createPerson,
-  enterExternalApplication, exchangeForIdToken, expectPortal, fillCredentials, linkIn, logoutUrl, newEmail, newPassword, openInConsole, promote, registerUser, required, signInWithPassword, signOutInSecondTab, statusOf, waitForMail
+  enterExternalApplication, exchangeForIdToken, expectAccessible, expectInOrder, expectPortal, fillCredentials, linkIn, logoutUrl, LONG_NAME, LONG_ORGANIZATION, newEmail, newPassword, openInConsole, promote, registerUser, required, signInWithPassword, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
 
 // Entering the application of an organization: the hosted login says whose it is and what it would
 // get, and nothing happens until the person accepts.
 
 const TESTING = "Aplicación en pruebas. AuthCenter todavía no ha comprobado de quién es.";
-// As long as they may be, and with nowhere to break the line.
-const LONG_NAME = `Reservas y pedidos del restaurante ${"W".repeat(65)}`;
-const LONG_ORGANIZATION = `Comercializadora ${"Ñ".repeat(60)} S.A. de C.V.`;
 // The address of a new application, https://app. before it and / after it, has at most 200 characters.
 const LONG_DOMAIN = `${[63, 63, 54].map(length => "w".repeat(length)).join(".")}.test`;
 
@@ -33,16 +29,6 @@ test.beforeEach(async ({ page }) => {
 const entry = page => page.locator("#entry-view");
 const title = (page, name) => page.getByRole("heading", { name: `Entrar a ${name}`, exact: true });
 
-/** axe and nothing out of the page, on a phone and on a desktop. */
-async function expectAccessible(page) {
-  for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
-    await page.setViewportSize(viewport);
-    const { violations } = await new AxeBuilder({ page }).options({ rules: { "target-size": { enabled: true } } }).analyze();
-    expect(violations.map(violation => `${viewport.width} · ${violation.id}: ${violation.nodes.map(node => node.target.join(" ")).join(", ")}`)).toEqual([]);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth), `width at ${viewport.width}`).toBeLessThanOrEqual(viewport.width);
-  }
-}
-
 const origin = page => page.locator("#entry-title + p");
 
 /** Whose the application is: right after the title, which keeps the focus and says it too. */
@@ -52,23 +38,6 @@ async function expectOrigin(page, name, text) {
   await expect(origin(page)).toBeVisible();
   await expect(origin(page)).toHaveText(text);
   await expect(page.getByText(TESTING).filter({ visible: true })).toHaveCount(text === TESTING ? 1 : 0);
-}
-
-/** The end of whose the application is, seen on the screen character after character. */
-async function expectInOrder(page, end) {
-  const seen = await origin(page).evaluate((paragraph, length) => {
-    const characters = [];
-    const texts = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
-    while (texts.nextNode()) for (let at = 0; at < texts.currentNode.length; at++) {
-      const range = document.createRange();
-      range.setStart(texts.currentNode, at);
-      range.setEnd(texts.currentNode, at + 1);
-      const { top, left } = range.getBoundingClientRect();
-      characters.push({ character: range.toString(), top: Math.round(top), left });
-    }
-    return characters.slice(-length).sort((one, other) => one.top - other.top || one.left - other.left).map(({ character }) => character).join("");
-  }, end.length);
-  expect(seen).toBe(end);
 }
 
 /** As the server answers once the weekly review loses the domain, which takes three weeks. */
@@ -178,12 +147,12 @@ test("a name written from right to left does not disorder the address after it",
   await promote(playwright, app, "123.example.test");
   await signInWithPassword(page, await createPerson(request, token), authorizeUrl(app));
   await expectOrigin(page, app.name, `AuthCenter comprobó que ${app.organization} controla 123.example.test.`);
-  await expectInOrder(page, " controla 123.example.test.");
+  await expectInOrder(origin(page), " controla 123.example.test.");
 
   await loseDomain(page, "123.example.test");
   await page.goto(authorizeUrl(app));
   await expectOrigin(page, app.name, `AuthCenter ya no puede comprobar que esta dirección sea de ${app.organization}: 123.example.test.`);
-  await expectInOrder(page, ": 123.example.test.");
+  await expectInOrder(origin(page), ": 123.example.test.");
 });
 
 test("somebody declines and goes back to the application", async ({ page, request }) => {

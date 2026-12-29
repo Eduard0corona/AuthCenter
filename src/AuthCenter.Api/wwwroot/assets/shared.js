@@ -100,6 +100,13 @@ export function status(element, message, type = "") {
   element.className = `status ${type}`.trim();
 }
 
+/** A name that somebody else chose, in the middle of a sentence: written from right to left, it must not disorder the rest. */
+export function isolated(text) {
+  const node = document.createElement("bdi");
+  node.textContent = text;
+  return node;
+}
+
 export function formatDate(value) {
   return value ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "—";
 }

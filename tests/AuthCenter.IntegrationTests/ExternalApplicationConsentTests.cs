@@ -743,7 +743,7 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
         });
         var (unredeemed, verifier) = await AuthorizeWithVerifierAsync(browser, app);
         var grant = await GrantAsync(browser, app);
-        Assert.Equal(await OrganizationOfAsync(app, organization => organization.Name), grant.GetProperty("organizationName").GetString());
+        Assert.Equal((await OrganizationOfAsync(app, organization => organization.Name), false), (grant.GetProperty("organizationName").GetString(), grant.GetProperty("needsInvitation").GetBoolean()));
         var access = await InDatabaseAsync(On, db => db.UserApplicationAccesses.SingleAsync(item => item.UserId == person.Id && item.ApplicationSystemId == app.Id));
 
         await LeaveAsync(browser, grant);
@@ -902,7 +902,7 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
         using var browser = await SignedInElsewhereAsync(person);
         Assert.NotEmpty((await AnswerAsync(await CompleteAsync(browser, InteractionId(await AuthorizeAsync(browser, app)))))["code"].ToString());
         var grant = await GrantAsync(browser, app);
-        Assert.Equal(JsonValueKind.Null, grant.GetProperty("organizationName").ValueKind);
+        Assert.Equal((JsonValueKind.Null, false), (grant.GetProperty("organizationName").ValueKind, grant.GetProperty("needsInvitation").GetBoolean()));
 
         await LeaveAsync(browser, grant);
 
@@ -1077,35 +1077,6 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
     }
 
     // --- Data ----------------------------------------------------------------------------------
-
-    private static Task ConnectAsync(ExternalApp app, params string[] redirectUris) => InDatabaseAsync(app.Host, async db =>
-    {
-        (await db.OAuthClients.SingleAsync(item => item.ApplicationSystemId == app.Id)).RedirectUrisJson = JsonSerializer.Serialize(redirectUris);
-        return await db.SaveChangesAsync();
-    });
-
-    private static Task SetProductionAsync(ExternalApp app) => InDatabaseAsync(app.Host, async db =>
-    {
-        (await db.ApplicationSystems.SingleAsync(item => item.Id == app.Id)).ProductionAt = DateTime.UtcNow;
-        return await db.SaveChangesAsync();
-    });
-
-    /// <summary>Leaves the domains of the application's organization in this state, adding those it did not have.</summary>
-    private static async Task SetDomainsAsync(ExternalApp app, OrganizationDomainState state, params string[] names)
-    {
-        var organization = await OrganizationOfAsync(app, item => item.Id);
-        await InDatabaseAsync(app.Host, async db =>
-        {
-            foreach (var name in names)
-            {
-                var domain = await db.OrganizationDomains.SingleOrDefaultAsync(item => item.OrganizationId == organization && item.Name == name)
-                    ?? db.OrganizationDomains.Add(new OrganizationDomain { Id = Guid.NewGuid(), OrganizationId = organization, Name = name, Token = "unused", CreatedAt = DateTime.UtcNow }).Entity;
-                domain.VerifiedAt = state == OrganizationDomainState.Pending ? null : DateTime.UtcNow;
-                domain.LostAt = state == OrganizationDomainState.Lost ? DateTime.UtcNow : null;
-            }
-            return await db.SaveChangesAsync();
-        });
-    }
 
     private static async Task WithdrawAsync(OrganizationPerson person, ExternalApp app) => await InDatabaseAsync(app.Host, async db =>
     {

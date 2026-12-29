@@ -10,6 +10,9 @@ public sealed class OAuthConsentGrantDto
 
     /// <summary>Whose the application is; null for AuthCenter's own. Revoking the consent of an organization's leaves the application.</summary>
     public string? OrganizationName { get; init; }
+
+    /// <summary>It lets in only invited people: whoever leaves it needs another invitation to come back.</summary>
+    public bool NeedsInvitation { get; init; }
     public IReadOnlyList<string> Scopes { get; init; } = [];
     public DateTime GrantedAt { get; init; }
     public DateTime UpdatedAt { get; init; }

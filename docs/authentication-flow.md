@@ -69,6 +69,7 @@ AuthCenter, the links in its emails open hosted pages:
 | `/confirm-email?token&email&application` | Confirm → `POST /api/auth/confirm-email` |
 | `/confirm-email-change?token&email&userId` | Confirm → `POST /api/auth/email-change/confirm` |
 | `/magic-link?token&email&application` | Sign in → `POST /ui-api/session/magic-link {token}` |
+| `/invitacion?token` | An organization's invitation, always at AuthCenter: `POST /ui-api/session/invitation/describe`, then `register` or a sign-in, then `accept` |
 
 The page removes the token from the address bar before anything else, is served with
 `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, and acts only on a click, so link

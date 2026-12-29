@@ -455,7 +455,8 @@ async function revokeSession(item) {
 }
 
 async function leaveApplication(item) {
-  if (!window.confirm(`¿Salir de ${item.applicationName}? ${item.organizationName} dejará de verte en su lista. Conserva los datos que ya recibió.`)) return;
+  const question = `¿Salir de ${item.applicationName}? ${item.organizationName} dejará de verte en su lista. Conserva los datos que ya recibió.`;
+  if (!window.confirm(item.needsInvitation ? `${question} Para volver necesitarás otra invitación.` : question)) return;
   await endConsent(item, `Saliste de ${item.applicationName}.`);
 }
 

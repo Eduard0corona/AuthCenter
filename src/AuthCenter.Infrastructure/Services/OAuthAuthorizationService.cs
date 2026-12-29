@@ -867,6 +867,8 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
                 ApplicationCode = item.OAuthClient.ApplicationSystem.Code,
                 ApplicationName = item.OAuthClient.ApplicationSystem.Name,
                 OrganizationName = _db.Organizations.Where(organization => organization.Id == item.OAuthClient.ApplicationSystem.OrganizationId).Select(organization => organization.Name).FirstOrDefault(),
+                NeedsInvitation = item.OAuthClient.ApplicationSystem.OrganizationId != null &&
+                    item.OAuthClient.ApplicationSystem.RegistrationSettings!.RegistrationMode != ApplicationRegistrationMode.Open,
                 item.ScopesJson,
                 item.GrantedAt,
                 item.UpdatedAt
@@ -880,6 +882,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             ApplicationCode = item.ApplicationCode,
             ApplicationName = item.ApplicationName,
             OrganizationName = item.OrganizationName,
+            NeedsInvitation = item.NeedsInvitation,
             Scopes = DeserializeValues(item.ScopesJson),
             GrantedAt = item.GrantedAt,
             UpdatedAt = item.UpdatedAt

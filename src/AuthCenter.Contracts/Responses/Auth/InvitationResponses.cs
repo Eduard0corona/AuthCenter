@@ -17,7 +17,18 @@ public sealed class InvitationOfferDto
 
     /// <summary>What the application may ask for of the person, which accepting gives it.</summary>
     public IReadOnlyList<string> Scopes { get; init; } = [];
+
+    /// <summary>AuthCenter has not checked whose the application is.</summary>
     public bool InTesting { get; init; }
+
+    /// <summary>
+    /// The proven domain of the organization that covers the address of the application. Null in testing,
+    /// in production if that domain was lost, and when it is to the team.
+    /// </summary>
+    public string? VerifiedDomain { get; init; }
+
+    /// <summary>The host of that address, in ASCII, as browsers show it. Empty when it is to the team.</summary>
+    public string RedirectHost { get; init; } = string.Empty;
 
     /// <summary>
     /// What the address has: <c>None</c> or <c>Unconfirmed</c> (nobody proved that it is theirs), and they
@@ -37,6 +48,9 @@ public sealed class InvitationOfferDto
 
     /// <summary>The person who is signed in accepted it already.</summary>
     public bool IsAccepted { get; init; }
+
+    /// <summary>Where they go then, as when they accepted it.</summary>
+    public AcceptedInvitationDto? Accepted { get; init; }
 }
 
 public sealed class AcceptedInvitationDto

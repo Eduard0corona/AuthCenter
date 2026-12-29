@@ -138,20 +138,20 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--brand-strong); o
 .brand img:not([hidden]) + .brand-mark { display: none; }
 .auth-heading { display: grid; gap: .5rem; }
 .auth-heading .muted, .auth-content .muted { font-size: .95rem; }
-/* Each further step has its own heading: the page title stays for assistive technology only. */
-.auth-content:has(#login-form[hidden]) .auth-heading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+/* Each further step has its own heading, but for those that are titled by the page: its title stays for assistive technology only. */
+.auth-content:has(#login-form[hidden]):not(:has(.titled:not([hidden]))) .auth-heading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
 .auth-content form > button[type="submit"], .auth-content > section > button, #passkey, #next .button { width: 100%; }
 .auth-content .actions > button, .auth-content .actions > .button { flex: 1 1 auto; }
 #register-prompt { text-align: center; }
 #federation-hint, #register-password-hint { margin-top: -.65rem; font-size: .85rem; }
 #restart, #next { margin: 0; }
 /* The names are the organization's: long, or with nowhere to break. */
-#entry-view, .auth-heading { min-width: 0; overflow-wrap: anywhere; }
-#entry-title:focus { outline: none; }
-/* This step has the notice of its own, after its title. */
-.auth-content:has(#entry-view:not([hidden])) #testing-notice { display: none; }
-#entry-data { display: grid; gap: .35rem; margin: .5rem 0 0; padding-left: 1.25rem; font-weight: 600; }
-#entry-data:empty { display: none; }
+#entry-view, #invitation-view, .auth-heading { min-width: 0; overflow-wrap: anywhere; }
+#entry-title:focus, #page-title:focus { outline: none; }
+/* These steps have the notice of their own, after the title. */
+.auth-content:has(#entry-view:not([hidden]), #invitation-view:not([hidden])) #testing-notice { display: none; }
+.received { display: grid; gap: .35rem; margin: .5rem 0 0; padding-left: 1.25rem; font-weight: 600; }
+.received:empty { display: none; }
 .auth-footer { display: grid; justify-items: center; gap: .6rem; width: 100%; max-width: 25.5rem; padding-top: 1.25rem; border-top: 1px solid var(--border); color: var(--muted); font-size: .82rem; }
 .secure-note { display: flex; align-items: center; gap: .45rem; }
 .secure-note .icon { width: 1rem; height: 1rem; color: var(--success); stroke-width: 2; }

@@ -90,6 +90,7 @@ public sealed class InvitationAcceptanceTests(ApplicationJoinHosts hosts) : ICla
         // And its page sends them on, and nobody else.
         var after = await OfferAsync(browser, invitation);
         Assert.Equal((true, invitation.Email, application), (Is(after, "isAccepted"), Text(after, "email"), Text(after, "applicationName")));
+        Assert.Equal(accepted.GetRawText(), after.GetProperty("accepted").GetRawText());
         using var stranger = BrowserOf(host);
         await AssertRefusedAsync(await DescribeAsync(stranger, invitation), HttpStatusCode.NotFound, NotAvailable);
         // The company sees them as accepted.
@@ -223,6 +224,49 @@ public sealed class InvitationAcceptanceTests(ApplicationJoinHosts hosts) : ICla
             await OfferAsync(browser, invitations[time % 3]);
 
         Assert.Equal(before, await StateAsync());
+    }
+
+    /// <summary>As when entering: whose AuthCenter knows that the application is, by the address where they would go.</summary>
+    [Fact]
+    public async Task Describe_SaysWhoseTheApplicationIs()
+    {
+        using var company = await CompanyAsync(On);
+        await ConnectAsync(company.App, "https://app.example.test/callback", "https://elsewhere.test/callback");
+        await SetDomainsAsync(company.App, OrganizationDomainState.Verified, "example.test", "elsewhere.test");
+        var invitation = await InviteAsync(company, NewEmail());
+        using var browser = BrowserOf(On);
+
+        Assert.Equal((true, null, "app.example.test"), await ShownAsync(invitation));
+        await SetProductionAsync(company.App);
+        Assert.Equal((false, "example.test", "app.example.test"), await ShownAsync(invitation));
+        await SetDomainsAsync(company.App, OrganizationDomainState.Lost, "example.test");
+        Assert.Equal((false, null, "app.example.test"), await ShownAsync(invitation));
+        // The panel is AuthCenter's own.
+        Assert.Equal((false, null, ""), await ShownAsync(await InviteToTeamAsync(company, NewEmail())));
+
+        async Task<(bool, string?, string)> ShownAsync(Invitation of)
+        {
+            var offer = await OfferAsync(browser, of);
+            Assert.Equal(JsonValueKind.Null, offer.GetProperty("accepted").ValueKind);
+            return (Is(offer, "inTesting"), offer.GetProperty("verifiedDomain").GetString(), Text(offer, "redirectHost"));
+        }
+    }
+
+    /// <summary>The portal tells whoever is about to leave, who could not come back on their own.</summary>
+    [Theory]
+    [InlineData("InviteOnly", true)]
+    [InlineData("Open", false)]
+    public async Task Leaving_SaysWhetherAnotherInvitationIsNeeded(string entry, bool needsInvitation)
+    {
+        using var company = await CompanyAsync(On, entry);
+        var invitation = await InviteAsync(company, NewEmail());
+        using var browser = BrowserOf(On);
+        UsingCsrf(browser, await DataAsync(await RegisterAsync(browser, invitation, Newcomer(invitation.Email))));
+        await DataAsync(await AcceptAsync(browser, invitation));
+
+        var consent = Assert.Single((await DataAsync(await browser.GetAsync("/oauth/consents"))).EnumerateArray());
+
+        Assert.Equal(needsInvitation, Is(consent, "needsInvitation"));
     }
 
     [Fact]
@@ -689,6 +733,7 @@ public sealed class InvitationAcceptanceTests(ApplicationJoinHosts hosts) : ICla
 
         Assert.Equal((company.Organization, JsonValueKind.Null), (accepted.GetProperty("organizationId").GetGuid(), accepted.GetProperty("applicationUrl").ValueKind));
         Assert.Equal("Administrator", Text(await DataAsync(await browser.GetAsync($"/api/organizations/{company.Organization}")), "role"));
+        Assert.Equal(accepted.GetRawText(), (await OfferAsync(browser, invitation)).GetProperty("accepted").GetRawText());
         var joined = Assert.Single(await AuditAsync(company, "ORGANIZATION_MEMBER_JOINED"));
         Assert.Equal(id, joined.UserId);
         Assert.Contains(invitation.Id.ToString(), joined.MetadataJson);

@@ -101,10 +101,13 @@ public sealed class InvitationAcceptance(
                     : OperationResult<AcceptedInvitationDto>.Failure(accepted.ErrorCode, accepted.Message);
             }
         }
-        return OperationResult<AcceptedInvitationDto>.Success(invitation.ApplicationSystemId is { } applicationId
-            ? new() { ApplicationUrl = ExternalApplications.EntryAddress(await ClientAsync(applicationId, ct)) }
-            : new() { OrganizationId = invitation.OrganizationId });
+        return OperationResult<AcceptedInvitationDto>.Success(
+            Accepted(invitation, invitation.ApplicationSystemId is { } applicationId ? await ClientAsync(applicationId, ct) : null));
     }
+
+    private static AcceptedInvitationDto Accepted(OrganizationInvitation invitation, OAuthClient? client) => client is null
+        ? new() { OrganizationId = invitation.OrganizationId }
+        : new() { ApplicationUrl = ExternalApplications.EntryAddress(client) };
 
     /// <summary>The pending invitation of the token and the account it is for, for whoever is about to register. The caller changes nothing if this fails.</summary>
     internal async Task<OperationResult<Offer>> FindOfferAsync(string token, CancellationToken ct) =>
@@ -265,19 +268,30 @@ public sealed class InvitationAcceptance(
     private Task<OAuthClient> ClientAsync(Guid applicationId, CancellationToken ct) =>
         db.OAuthClients.AsNoTracking().Include(client => client.ApplicationSystem).SingleAsync(client => client.ApplicationSystemId == applicationId, ct);
 
-    private async Task<InvitationOfferDto> ToDtoAsync(Offer offer, Guid? signedInUserId, CancellationToken ct) => new()
+    private async Task<InvitationOfferDto> ToDtoAsync(Offer offer, Guid? signedInUserId, CancellationToken ct)
     {
-        OrganizationName = offer.Invitation.Organization.Name,
-        ApplicationName = offer.IsToTeam ? null : offer.Application.Name,
-        ApplicationCode = offer.Application.Code,
-        MemberRole = offer.Invitation.MemberRole?.ToString(),
-        Email = offer.Invitation.Email ?? offer.Account?.Email ?? string.Empty,
-        Scopes = offer.IsToTeam ? [] : ExternalApplications.Scopes((await ClientAsync(offer.Application.Id, ct)).ClientType),
-        InTesting = ExternalApplications.IsInTesting(offer.Application),
-        Account = offer.State.ToString(),
-        AsksPassword = offer.State == InvitedAccountState.Unconfirmed ||
-            (offer.State == InvitedAccountState.None && offer.Application.RegistrationSettings!.AllowPasswordLogin),
-        IsSignedIn = signedInUserId is not null && offer.Account?.Id == signedInUserId,
-        IsAccepted = offer.Invitation.AcceptedAt is not null
-    };
+        var client = offer.IsToTeam ? null : await ClientAsync(offer.Application.Id, ct);
+        var address = client is null ? null : ExternalApplications.ReturnAddress(client);
+        var inTesting = ExternalApplications.IsInTesting(offer.Application);
+        return new()
+        {
+            OrganizationName = offer.Invitation.Organization.Name,
+            ApplicationName = client is null ? null : offer.Application.Name,
+            ApplicationCode = offer.Application.Code,
+            MemberRole = offer.Invitation.MemberRole?.ToString(),
+            Email = offer.Invitation.Email ?? offer.Account?.Email ?? string.Empty,
+            Scopes = client is null ? [] : ExternalApplications.Scopes(client.ClientType),
+            InTesting = inTesting,
+            VerifiedDomain = address is null || inTesting
+                ? null
+                : ProductionRules.DomainOf(address, await OrganizationDomains.VerifiedAsync(db, offer.Invitation.OrganizationId, ct)),
+            RedirectHost = address is null ? string.Empty : new Uri(address).IdnHost,
+            Account = offer.State.ToString(),
+            AsksPassword = offer.State == InvitedAccountState.Unconfirmed ||
+                (offer.State == InvitedAccountState.None && offer.Application.RegistrationSettings!.AllowPasswordLogin),
+            IsSignedIn = signedInUserId is not null && offer.Account?.Id == signedInUserId,
+            IsAccepted = offer.Invitation.AcceptedAt is not null,
+            Accepted = offer.Invitation.AcceptedAt is null ? null : Accepted(offer.Invitation, client)
+        };
+    }
 }

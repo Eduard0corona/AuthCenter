@@ -47,11 +47,14 @@ public static class ExternalApplications
     /// </summary>
     public static string? EntryAddress(OAuthClient client)
     {
-        if (JsonSerializer.Deserialize<List<string>>(client.RedirectUrisJson)?.FirstOrDefault() is not { } returnAddress)
+        if (ReturnAddress(client) is not { } returnAddress)
             return null;
         var added = new[] { "/signin-authcenter", "/callback" }.FirstOrDefault(ending => returnAddress.EndsWith(ending, StringComparison.Ordinal));
         return added is null ? new Uri(returnAddress).GetLeftPart(UriPartial.Authority) : returnAddress[..^added.Length];
     }
+
+    /// <summary>The first address that it sends people back to.</summary>
+    public static string? ReturnAddress(OAuthClient client) => JsonSerializer.Deserialize<List<string>>(client.RedirectUrisJson)?.FirstOrDefault();
 }
 
 public sealed record ProposedConnection(string[] RedirectUris, string[] PostLogoutRedirectUris, string[] Origins, string? BackchannelLogoutUri);

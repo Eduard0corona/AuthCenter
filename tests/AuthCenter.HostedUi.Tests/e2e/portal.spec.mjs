@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
-  addVirtualAuthenticator, adminToken, baseURL, call, createApplication, expectPortal, linkIn, newEmail, newPassword,
-  registerUser, signInInSecondTab, signInWithPassword, signOut, statusOf, waitForMail
+  addVirtualAuthenticator, adminToken, baseURL, call, createApplication, createExternalApplication, createPerson, expectPortal, invite, linkIn, newEmail, newPassword,
+  openPanel, registerUser, signInInSecondTab, signInWithPassword, signOut, statusOf, waitForMail
 } from "./support.mjs";
 import { totp } from "./totp.mjs";
 
@@ -184,6 +184,26 @@ test("what one user asked for is not done on the account of another who signed i
 
   const login = await call(request, "POST", "/api/auth/login", { data: { email: other.email, password: other.password, applicationCode: openApp.code } });
   expect(login.ok).toBe(true);
+});
+
+test("whoever leaves an application that lets in only invited people is told that they will need another invitation", async ({ page, playwright, request }) => {
+  const app = await createExternalApplication(playwright, token, { entry: "InviteOnly" });
+  const person = await createPerson(request, token);
+  const panel = await openPanel(playwright, app);
+  await page.goto(await invite(panel, app.panel.organizationId, { applicationId: app.id, email: person.email }));
+  await panel.dispose();
+  await page.locator("#password").fill(person.password);
+  await page.getByRole("button", { name: "Continuar", exact: true }).click();
+  await page.getByRole("button", { name: "Aceptar", exact: true }).click();
+  await expect(page.getByRole("heading", { name: `Ya tienes acceso a ${app.name}` })).toBeVisible();
+
+  await page.goto("/portal#consents");
+  const questions = [];
+  page.once("dialog", dialog => { questions.push(dialog.message()); return dialog.accept(); });
+  await page.getByRole("button", { name: `Salir de la aplicación ${app.name}` }).click();
+
+  await expect(statusOf(page)).toHaveText(`Saliste de ${app.name}.`);
+  expect(questions).toEqual([`¿Salir de ${app.name}? ${app.organization} dejará de verte en su lista. Conserva los datos que ya recibió. Para volver necesitarás otra invitación.`]);
 });
 
 test("the account is deleted after confirming with the password", async ({ page, request }) => {

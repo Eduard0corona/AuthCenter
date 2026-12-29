@@ -1,3 +1,4 @@
+import { INVITATION_PATH, keepInvitation } from "./invitation.js";
 import { api, appendTheme, passwordProblem, setCsrf, status } from "./shared.js";
 
 // Pages opened from the links AuthCenter emails: set a password (reset or invitation) and
@@ -65,7 +66,7 @@ passwordForm.addEventListener("submit", async event => {
     await api("/api/auth/reset-password", { method: "POST", anyUser: true, body: JSON.stringify({ email: emailAddress, token, newPassword }) });
     passwordForm.reset();
     passwordForm.hidden = true;
-    finish(config.done, "success");
+    finish(config.done, "success", page === "/reset-password" ? pendingInvitationPath() : null, "Volver a la invitación");
   } catch (error) { fail(error); }
 });
 
@@ -92,21 +93,36 @@ function fail(error) {
   finish("El enlace no es válido, expiró o ya se usó. Pide uno nuevo.", "error");
 }
 
-function finish(text, type, nextPath = null) {
+function finish(text, type, nextPath = null, nextLabel = "Continuar e iniciar sesión") {
   status(message, text, type);
   const next = document.querySelector("#next");
   const link = document.querySelector("#next-link");
   link.href = nextPath ?? (applicationCode && applicationCode !== "AUTHCENTER" ? `/login?application=${encodeURIComponent(applicationCode)}` : "/login");
-  link.textContent = nextPath ? "Continuar e iniciar sesión" : "Iniciar sesión";
+  link.textContent = nextPath ? nextLabel : "Iniciar sesión";
   next.hidden = false;
+}
+
+/** What the hosted login saved in this browser to be continued from an email, within the minutes that it lasts. */
+function pendingSignIn() {
+  try {
+    const pending = JSON.parse(localStorage.getItem("authcenter.pendingSignIn") || "null");
+    return pending?.expiresAt > Date.now() ? pending : null;
+  } catch { return null; }
+}
+
+// Whoever changed the password because the page of an invitation asked for it goes back there.
+function pendingInvitationPath() {
+  const token = pendingSignIn()?.invitation;
+  if (!token) return null;
+  keepInvitation(token);
+  return INVITATION_PATH;
 }
 
 // A new account confirmed in the browser that created it continues the sign-in that was under way
 // there (the hosted login saved it), within the minutes that request lasts.
 function pendingSignInPath() {
-  let pending = null;
-  try { pending = JSON.parse(localStorage.getItem("authcenter.pendingSignIn") || "null"); } catch { return null; }
-  if (!pending || !(pending.expiresAt > Date.now())) return null;
+  const pending = pendingSignIn();
+  if (!pending) return null;
   if (pending.interactionId)
     return `/login?${pending.saml ? "saml_interaction" : "interaction_id"}=${encodeURIComponent(pending.interactionId)}`;
   if (!pending.returnUrl) return null;
