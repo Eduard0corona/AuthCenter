@@ -31,6 +31,8 @@ app.MapGet("/api/me", [Authorize] (HttpContext context) => Results.Ok(new
     subject = context.User.FindFirst("sub")?.Value,
     name = context.User.FindFirst("name")?.Value
 }));
+// The roles that somebody has in the application, by their name: a company gives them in its panel.
+app.MapGet("/api/me/roles/{role}", [Authorize] (string role, HttpContext context) => Results.Ok(new { role, isInRole = context.User.IsInRole(role) }));
 app.MapGet("/api/orders", [Authorize(Policy = "Orders.Read")] () =>
     Results.Ok(new { message = "Permission enforced from the AuthCenter access token." }));
 

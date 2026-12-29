@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import {
-  adminToken, authorizeUrl, baseURL, changeInConsole, createApplication, createOrganization, enrollSecondFactor, fillCredentials, linkIn, newEmail, newPassword,
+  adminToken, authorizeUrl, baseURL, changeInConsole, createApplication, createExternalApplication, createOrganization, enrollSecondFactor, fillCredentials, linkIn, newEmail, newPassword,
   openInConsole, publishRecord, registerUser, required, signUp, statusOf, waitForMail
 } from "./support.mjs";
 
@@ -26,6 +26,13 @@ async function newBrowserPage(browser) {
   const context = await browser.newContext();
   extraContexts.push(context);
   return await context.newPage();
+}
+
+/** What the policy of the pages refuses from now on, in every tab of those browsers. */
+function refusedByPolicy(...pages) {
+  const refused = [];
+  for (const page of pages) page.context().on("console", message => { if (message.text().includes("Content Security Policy")) refused.push(message.text()); });
+  return refused;
 }
 
 test.afterEach(async () => {
@@ -274,8 +281,7 @@ test("a company proves its domain and takes its application to production, whoev
     await page.getByRole("button", { name: "Guardar acceso" }).click();
     await expect(page.getByText("Guardado.")).toBeVisible();
     // The preview gives its colours with a script: the policy of the page admits no styles written in it.
-    const refused = [];
-    page.on("console", message => { if (message.text().includes("Content Security Policy")) refused.push(message.text()); });
+    const refused = refusedByPolicy(page);
     await page.getByRole("link", { name: "Apariencia" }).click();
     await page.getByRole("textbox", { name: /^Color de los botones/ }).fill("#0b5d3b");
     await expect(page.locator(".panel-preview__button")).toHaveCSS("background-color", "rgb(11, 93, 59)");
@@ -354,4 +360,139 @@ test("a company proves its domain and takes its application to production, whoev
     await expect(consolePage.getByRole("table", { name: "Aplicaciones" }).getByRole("row", { name: appName })).toContainText("En producción");
     await expectAccessible(consolePage);
   });
+});
+
+/** Somebody new creates the account of the invited address, from the page that its link opened. */
+async function registerFromInvitation(page, fullName) {
+  const password = newPassword();
+  await page.getByLabel("Nombre completo").fill(fullName);
+  await page.locator("#register-password").fill(password);
+  await page.locator("#register-confirm").fill(password);
+  await page.getByRole("button", { name: "Crear cuenta y continuar" }).click();
+}
+
+test("a company invites its team and a person with a role, sees them enter, changes their role and takes them out", async ({ page, browser, playwright, request }) => {
+  test.slow();
+  const appName = "Pedidos";
+  const [colleague, person] = [await newBrowserPage(browser), await newBrowserPage(browser)];
+  const refused = refusedByPolicy(page, colleague, person);
+  // Another company's, which the person is in too.
+  const other = await createExternalApplication(playwright, await adminToken(request));
+  /** What the application receives when the person, who is signed in, goes to it. */
+  const enter = async app => {
+    const request = new URL(authorizeUrl(app), baseURL);
+    await person.goto(request.href);
+    const answer = new URL(person.url());
+    expect([answer.origin + answer.pathname, answer.searchParams.get("state")]).toEqual([app.redirectUri, request.searchParams.get("state")]);
+    return answer.searchParams.get("error") ?? (answer.searchParams.get("code") ? "code" : "nothing");
+  };
+  const owner = await openOwnOrganization(page);
+  let client;
+
+  await test.step("a colleague without an account creates it, sets up the second factor and reads the panel", async () => {
+    const email = newEmail("colleague");
+    await page.getByRole("link", { name: "Equipo" }).click();
+    await page.getByRole("button", { name: "Invitar a alguien" }).click();
+    await page.getByRole("textbox", { name: /^Correo/ }).fill(email);
+    await expect(page.getByRole("radio", { name: /^Lector/ })).toBeChecked();
+    await page.getByRole("button", { name: "Enviar la invitación" }).click();
+    await confirmInPanel(page, "Enviar la invitación", owner);
+    await expect(page.getByRole("status").filter({ hasText: `Enviamos la invitación a ${email}.` })).toBeVisible();
+    await expectAccessible(page);
+
+    await colleague.goto(linkIn(await waitForMail(email, "Access governance")));
+    await expect(colleague.getByRole("heading", { level: 1 })).toHaveText(`${owner.organization} te invita a su equipo`);
+    await registerFromInvitation(colleague, "Leo Colega");
+    await enrollSecondFactor(colleague, /\/invitacion$/);
+    // Having an account is not having accepted.
+    await page.reload();
+    await expect(memberRow(page, "Ana Fundadora")).toBeVisible();
+    await expect(memberRow(page, "Leo Colega")).toHaveCount(0);
+
+    await colleague.getByRole("button", { name: "Aceptar", exact: true }).click();
+    await colleague.getByRole("link", { name: `Ir a ${owner.organization}` }).click();
+    await expect(colleague.getByRole("heading", { level: 1, name: owner.organization })).toBeVisible();
+    await expect(detail(colleague, "Tu papel")).toContainText("Lector");
+    await colleague.getByRole("link", { name: "Equipo" }).click();
+    await expect(memberRow(colleague, "Leo Colega")).toContainText(email);
+    await expect(colleague.getByRole("button", { name: "Invitar a alguien" })).toHaveCount(0);
+  });
+
+  await test.step("the company registers an application that only lets in invited people, with two roles", async () => {
+    await page.getByRole("link", { name: "Aplicaciones" }).click();
+    await page.getByRole("link", { name: "Nueva aplicación" }).click();
+    await page.getByLabel("Nombre de la aplicación").fill(appName);
+    await page.getByRole("radio", { name: /Es sólo JavaScript/ }).check();
+    await page.getByLabel("Dirección de la aplicación").fill(baseURL);
+    await page.getByRole("button", { name: "Crear aplicación" }).click();
+    client = {
+      clientId: await shownValue(page.getByRole("region", { name: "Conecta tu aplicación" }), "Identificador"),
+      redirectUri: await page.getByLabel("Direcciones de regreso").inputValue()
+    };
+    await page.getByRole("link", { name: "Personas", exact: true }).click();
+    for (const role of ["Compras", "Ventas"]) {
+      await page.getByLabel("Nombre del rol nuevo").fill(role);
+      await page.getByRole("button", { name: "Crear rol" }).click();
+      await expect(page.getByRole("status").filter({ hasText: `Creaste el rol ${role}.` })).toBeVisible();
+    }
+  });
+
+  const people = page.getByRole("list", { name: "Personas de la aplicación" }).getByRole("listitem");
+  await test.step("a person is invited with a role, accepts and enters", async () => {
+    const email = newEmail("customer");
+    await page.getByRole("textbox", { name: /^Correo/ }).fill(email);
+    await page.getByRole("combobox", { name: /^Rol/ }).selectOption({ label: "Compras" });
+    await page.getByRole("button", { name: "Enviar la invitación" }).click();
+    await expect(page.getByRole("status").filter({ hasText: `Enviamos la invitación a ${email}.` })).toBeVisible();
+
+    await person.goto(linkIn(await waitForMail(email, "Access governance")));
+    await expect(person.getByRole("heading", { level: 1 })).toHaveText(`${owner.organization} te invita a ${appName}`);
+    await registerFromInvitation(person, "Eva Invitada");
+    await person.getByRole("button", { name: "Aceptar", exact: true }).click();
+    await expect(person.getByRole("heading", { level: 1 })).toHaveText(`Ya tienes acceso a ${appName}`);
+    expect(await enter(client)).toBe("code");
+
+    await person.goto(authorizeUrl(other));
+    await person.getByRole("button", { name: "Aceptar y entrar" }).click();
+    await person.waitForURL(url => url.href.startsWith(other.redirectUri));
+
+    await page.reload();
+    await expect(people).toHaveCount(1);
+    for (const text of ["Eva Invitada", email, "Compras"]) await expect(people).toContainText(text);
+    await expect(people).not.toContainText("Ninguna registrada");
+    await expectAccessible(page);
+  });
+
+  await test.step("the administrator changes their role", async () => {
+    await people.getByRole("button", { name: "Cambiar roles" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("checkbox", { name: "Compras" })).toBeChecked();
+    await dialog.getByRole("checkbox", { name: "Compras" }).uncheck();
+    await dialog.getByRole("checkbox", { name: "Ventas" }).check();
+    await dialog.getByRole("button", { name: "Guardar" }).click();
+    await expect(people.getByRole("status")).toHaveText("Los roles de Eva Invitada ahora son: Ventas.");
+    await page.reload();
+    await expect(people).toContainText("Ventas");
+    await expect(people).not.toContainText("Compras");
+  });
+
+  await test.step("the administrator sees them enter and takes them out: they stay in the other application and cannot come back", async () => {
+    const event = text => page.getByRole("main").getByRole("listitem").filter({ hasText: text });
+    await page.getByRole("link", { name: "Actividad" }).click();
+    for (const text of [`Eva Invitada entró en ${appName}.`, `Eva Invitada se unió a ${appName}, con el rol Compras.`, `Ana Fundadora invitó a alguien a ${appName}, con el rol Compras.`, "Leo Colega entró en el equipo, con el papel de Lector."])
+      await expect(event(text)).toBeVisible();
+
+    await page.getByRole("link", { name: "Aplicaciones" }).click();
+    await page.getByRole("link", { name: appName }).click();
+    await page.getByRole("link", { name: "Personas", exact: true }).click();
+    await people.getByRole("button", { name: "Quitar" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Quitar" }).click();
+    await expect(page.getByRole("status").filter({ hasText: `Eva Invitada ya no está en «${appName}».` })).toBeVisible();
+
+    expect(await enter(client)).toBe("access_denied");
+    expect(await enter(other)).toBe("code");
+    await page.getByRole("link", { name: "Actividad" }).click();
+    await expect(event(`Ana Fundadora quitó a Eva Invitada de ${appName}.`)).toBeVisible();
+  });
+  expect(refused).toEqual([]);
 });

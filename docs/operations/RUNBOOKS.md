@@ -111,7 +111,8 @@ az webapp config set -g <resource-group> -n <app-name> `
    avisos no cierran nada y no se repiten. AuthCenter ya retiró los permisos de renovar, así que la
    aplicación pierde a la persona cuando intenta renovar o cuando caduca su propia sesión. Esa instancia
    tampoco sabe entregar los avisos que la nueva guarda para las empresas: anota un intento fallido y la
-   nueva los entrega en el siguiente.
+   nueva los entrega en el siguiente. Lo mismo pasa con los correos de invitación en una instancia anterior al
+   PR 100.
 
 ### Volver a una versión anterior
 
@@ -119,17 +120,18 @@ Lo que hay que apagar en la base depende de cuál es el último de estos pull re
 a la que vuelves. Con su commit, que está en el run de `CI/CD` que la desplegó:
 
 ```bash
-git log --oneline --merges <commit> | grep -E 'pull request #(91|95|98) '
+git log --oneline --merges <commit> | grep -E 'pull request #(91|95|98|100) '
 ```
 
 Si no sale nada, no contiene ninguno.
 
 | Contiene | Panel de empresas | Aplicaciones de las empresas | Por qué |
 |---|---|---|---|
-| Ninguno de los tres | Apágalo | Apágalas | No conoce el panel: cualquiera podría registrarse en él. Trata las aplicaciones como internas |
+| Ninguno de los cuatro | Apágalo | Apágalas | No conoce el panel: cualquiera podría registrarse en él. Trata las aplicaciones como internas |
 | El 91, no el 95 | Déjalo | Apágalas | Trata las aplicaciones como internas |
-| El 95, no el 98 | Déjalo | Déjalas | No conoce los dominios ni el paso a producción |
-| El 98 | Déjalo | Déjalas | Lo conoce todo: no hace falta nada de lo que sigue |
+| El 95, no el 98 | Déjalo | Déjalas, sin sus logos | No conoce los dominios ni el paso a producción, ni lo de la fila siguiente |
+| El 98, no el 100 | Déjalo | Déjalas, sin sus logos | No conoce las invitaciones, y enseña el logo de cada empresa sin protección |
+| El 100 | Déjalo | Déjalas | Lo conoce todo: no hace falta nada de lo que sigue |
 
 **Si dudas entre dos filas, usa la de arriba**: apagar de más sólo deja a gente sin entrar un rato. Tratar las
 aplicaciones como internas es grave: en las abiertas, registrarse da acceso sin aceptar nada y sin límite de
@@ -172,7 +174,47 @@ cuando intentan renovar o cuando caduca su propia sesión.
      AND OrganizationId IN (SELECT Id FROM Organizations WHERE Status = 0);
    ```
 
-**Si no hay que apagar nada** (contiene el 95, no el 98), esa versión trata las aplicaciones en producción
+**Si contiene el 95 y no el 100, quita antes los logos de las empresas.** De lo que guardan con la versión nueva,
+es lo único que la anterior no sabe proteger. El logo es una dirección que elige la empresa. La versión anterior
+lo enseña también en las aplicaciones en pruebas, donde ayudaría a hacerse pasar por otro, y no protege a quien lo
+carga: un logo que redirige a AuthCenter puede decirle a la empresa quién abre el portal y, en algún caso,
+cerrarle la sesión.
+
+1. **Antes** de volver, guarda en el incidente lo que devuelve la primera consulta, que son las órdenes para
+   devolverlos, y quítalos:
+
+   ```sql
+   SELECT 'UPDATE ApplicationBrandingSettings SET LogoUrl = N''' + REPLACE(b.LogoUrl, '''', '''''') + ''' WHERE LogoUrl IS NULL AND Id = ''' + CONVERT(nvarchar(36), b.Id) + ''';' AS Guardar
+   FROM ApplicationBrandingSettings b JOIN ApplicationSystems a ON a.Id = b.ApplicationSystemId
+   WHERE a.OrganizationId IS NOT NULL AND b.LogoUrl IS NOT NULL;
+
+   UPDATE b SET LogoUrl = NULL
+   FROM ApplicationBrandingSettings b JOIN ApplicationSystems a ON a.Id = b.ApplicationSystemId
+   WHERE a.OrganizationId IS NOT NULL AND b.LogoUrl IS NOT NULL;
+   ```
+2. Cuando la versión anterior esté en todas las instancias, repite las dos: alguna empresa pudo guardar otro
+   mientras tanto. Los navegadores pueden seguir enseñando el que ya tenían hasta 5 minutos.
+3. Cuando vuelva la nueva, ejecuta las órdenes que guardaste.
+
+**Qué pasa mientras corre una versión con el 98 y sin el 100:**
+
+- Lo que cada empresa cerró sigue cerrado: donde apagó la contraseña no se entra ni se crea cuenta con una, donde
+  pide segundo factor se pide, los dominios de correo se respetan, y quien fue retirado no vuelve.
+- Los accesos y los roles ya dados siguen valiendo, y los roles llegan a las aplicaciones.
+- Los enlaces de invitación dan un 404 y nadie puede aceptar una. Cuando vuelva la nueva sirven otra vez, si no
+  pasaron sus 7 días. Los correos de invitación que estaban en la cola tampoco salen: esa versión no sabe
+  enviarlos y los reintenta (`Failed to dispatch outbox message`), hasta que la nueva los envía.
+- El panel no enseña personas, roles, invitaciones, apariencia ni actividad: la empresa no puede invitar ni
+  retirar a nadie. Si alguien tiene que salir con urgencia, puede desactivar la aplicación entera.
+- Quien no tenga contraseña, en una aplicación que ahora la exige, no puede pedir una hasta que vuelva la nueva.
+- Las entradas de esos días no aparecerán en la actividad ni como última entrada.
+- Vuelven dos fugas pequeñas: una empresa puede averiguar si quien visita su sitio fue retirado de su aplicación
+  o podría entrar (`prompt=none`), y su aplicación recibe los roles de AuthCenter que no son de ninguna
+  aplicación, si la persona tiene alguno.
+
+No deshagas la migración: la versión anterior funciona con ella, y deshacerla borraría las invitaciones.
+
+**Si además no contiene el 98**, vale todo lo anterior y esa versión trata las aplicaciones en producción
 como si estuvieran en pruebas, hasta que despliegues otra vez la nueva:
 
 - Vuelven el aviso a quien entra y el límite de personas. Nadie pierde el acceso, pero en una aplicación que

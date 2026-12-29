@@ -76,6 +76,45 @@ The page removes the token from the address bar before anything else, is served 
 scanners that open it do not consume the token. A magic link requested from the hosted login
 continues, in the same browser, the authorization request or return URL it was requested from.
 
+## Invitation of an organization
+
+```
+Panel -> POST /api/organizations/{id}/applications/{applicationId}/invitations  { email, roleId }
+         POST /api/organizations/{id}/invitations                               { email, role }   to the team
+Email -> /invitacion?token=...   (7 days; sending it again makes another link and ends this one)
+
+POST /ui-api/session/invitation/describe  { token }
+     -> { organizationName, applicationName, applicationCode, memberRole, email, scopes, inTesting,
+          verifiedDomain, redirectHost, account, hasPassword, asksPassword, isSignedIn, isAccepted, accepted }
+POST /ui-api/session/invitation/register  { token, fullName, password }   any of the steps of a sign-in
+POST /ui-api/session/invitation/accept    { token }                       { applicationUrl } or { organizationId }
+```
+
+1. An invitation gives nothing until it is accepted. `describe` changes nothing, so the scanners of the
+   mail do not use it up, and it is the only one that says whether the address has an account: whoever has
+   the token received the email. The organization is never told.
+2. `account` says what comes next: `None` or `Unconfirmed`, they register; `Ready`, they sign in, to the
+   application or, for the team, to the panel; `NeedsRecovery`, the page sends them an email to choose
+   another password and they open the invitation again; `NeedsAdministrator`, only AuthCenter's
+   administrator can help them.
+3. Registering an `Unconfirmed` account gives it back to the owner of the address: anybody could have
+   created it. The password is replaced, and its sessions, passkeys, second factor, trusted devices, linked
+   providers and consents go (`ACCOUNT_TAKEN_BACK`). An account to which somebody gave something (a role
+   that is not a default one, a group, a team, an access) is not taken back: it is `NeedsRecovery`, or
+   `NeedsAdministrator` if it has no password of its own.
+4. `accept` only takes the cookie of this browser, never a bearer token, and a session of the invited
+   address. To an application it gives the access, the role of the invitation or the default one, and the
+   consent, in one transaction. To the team it gives the membership; the panel asks for its second factor.
+   Accepting again what was accepted is the same success.
+
+| Code | Meaning |
+|---|---|
+| `404 INVITATION_NOT_AVAILABLE` | One answer for a token that does not exist and for an invitation that was canceled, sent again or accepted by somebody else, or whose application is off, organization not active, domain not admitted or person withdrawn from the panel |
+| `410 INVITATION_EXPIRED` | Its 7 days passed |
+| `409 INVITATION_FOR_ANOTHER_ACCOUNT` | Whoever is signed in has another address |
+| `409 ACCOUNT_EXISTS`, `409 ACCOUNT_NEEDS_RECOVERY` | Registering, when they have to sign in or to recover the account |
+| `409 APPLICATION_TEST_LIMIT_REACHED`, `409 MEMBER_LIMIT_REACHED` | There is no room now. The invitation goes on |
+
 ## Hosted sign-in steps
 
 ```
@@ -109,8 +148,9 @@ POST /ui-api/session/login | passkey/complete | magic-link | federation/complete
 5. `requiresJoin` is only for the organizations panel (`AUTHCENTER_ORGANIZATIONS`): someone with an
    account and a confirmed email, whom nobody gave or withdrew access to it before, is asked first.
    It is offered while self-service is on, to emails of the domains that registering in the panel
-   accepts, and always to members of an organization that is not closed; the MFA enrollment may also answer it. `joinToken` is single-use and expires with twice
-   the MFA window; a spent one answers `INVALID_JOIN_TOKEN` (401). Accepting continues with any of
+   accepts, and always to members of an organization that is not closed and to whoever has a pending
+   invitation to the team of an active one; the MFA enrollment may also answer it. `joinToken` is single-use
+   and expires with twice the MFA window; a spent one answers `INVALID_JOIN_TOKEN` (401). Accepting continues with any of
    the steps above, and the access is granted only when the session is created: a sign-in left
    halfway grants nothing.
 
@@ -177,7 +217,8 @@ Client -> GET /oauth/authorize
    request (no prompt=login/select_account, within max_age, same subject as id_token_hint, consent
    already given), AuthCenter evaluates the client's application for that session (step 5) and, if
    it allows it, answers the client directly. prompt=none never shows a page: it returns
-   login_required (no usable session or a step-up is needed), consent_required or access_denied.
+   login_required (no usable session or a step-up is needed), consent_required or access_denied. An
+   organization's application gets consent_required for anybody who is not in it (see below).
 3. Otherwise AuthCenter stores a 10-minute interaction bound to this browser and redirects to the
    client login URL (the hosted login, https://<authcenter>/login) with `interaction_id`. The page
    reads GET /oauth/interactions/{interactionId}/context and signs the user in to the client's
@@ -252,7 +293,8 @@ organization's. It is only a notice: whoever could enter still can.
    full) and `EMAIL_NOT_CONFIRMED` keep the interaction, and `blockedCode` tells them beforehand. Signing in
    with an address that is not confirmed answers `EMAIL_NOT_CONFIRMED` too. Somebody without access in an
    application that is not `Open`, or whom the organization withdrew, gets `ACCESS_DENIED` when signing
-   in; with a session already open they go back to the application as `access_denied`.
+   in; with a session already open they go back to the application as `access_denied`. A pending invitation
+   to their confirmed address opens both, also without its link: accepting here accepts it.
 5. DELETE /oauth/consents/{grantId}, "Salir de la aplicación" in the portal, takes away the access, its
    roles, the consent and the grants. The AuthCenter session goes on.
 6. While the application is off, or its organization suspended or closed, it has no active client: a
@@ -266,6 +308,27 @@ organization's. It is only a notice: whoever could enter still can.
    `acr` only comes if the request had `acr_values`, with the first class of that list that the session
    meets, even if it meets a higher one. `auth_time` only comes if the request had `max_age`. A refreshed
    access token says the same as the first one.
+8. A silent request (`prompt=none`) answers `consent_required` for whoever is signed in to AuthCenter and is
+   not in the application, whatever the reason: an organization can ask it of anybody who visits its site,
+   and must not learn whether they were withdrawn or could enter. It evaluates and records nothing. For
+   whoever is in, it works as always and counts as their last entry, but the activity does not show it.
+9. The organization decides how people sign in: password, emailed link or both; a second factor; the domains
+   of the addresses. Without passwords nobody creates an account by themselves, only from an invitation;
+   signing in with one answers `PASSWORD_LOGIN_DISABLED`, and asking for the link with an address that
+   nobody confirmed sends its confirmation again. Where passwords are used, «Olvidé mi contraseña» also
+   gives one to a confirmed account that has none, unless something outside organizations governs it: a
+   linked provider, SCIM, or an access, a role or a group of an internal application.
+10. When the organization withdraws somebody or changes their roles, only the grants of that application end.
+    It learns by the back-channel notice, if it has a public address for it, or when it renews: the refresh
+    token is refused. An access token already given lasts until it expires (`Jwt:AccessTokenMinutes`, 15)
+    for whoever validates it alone; that of somebody withdrawn is refused at once by introspection and
+    `/oauth/userinfo`. A session that the application keeps by itself, without renewing nor receiving the
+    notice, is up to the application.
+
+The logo of an application is an address that its organization chose. `/oauth/authorize`, `/oauth/logout`,
+the SAML pages and the answers of a sign-in refuse with `400 INVALID_REQUEST` what the browser loads as an
+image, a style, a script, a font, audio or video (`Sec-Fetch-Dest`), so that a logo that redirects there
+neither signs anybody in nor out. The hosted pages show their shield instead of a logo that does not load.
 
 ## APIs, token exchange and introspection
 
