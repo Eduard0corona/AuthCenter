@@ -75,6 +75,18 @@ test("the authenticator app is enabled, its backup codes regenerated and then di
   await expect(statusOf(page)).toHaveText("Verificación en dos pasos desactivada.");
 });
 
+test("whoever changes something after the credentials of the account did is told to sign in again", async ({ page, request }) => {
+  const user = await openPortal(page, request);
+  await page.getByRole("link", { name: "Seguridad" }).click();
+  // The answer to a request that was past the check of its session when they changed.
+  await page.route("**/api/auth/mfa/setup", route => route.fulfill({ status: 400, json: { success: false, errorCode: "CREDENTIALS_CHANGED", message: "The credentials of the account changed. Sign in again." } }));
+
+  await page.getByRole("button", { name: "Configurar app de autenticación" }).click();
+  await confirmIdentity(page, user.password);
+
+  await expect(statusOf(page)).toHaveText("Los datos de acceso de tu cuenta acaban de cambiar. Vuelve a iniciar sesión para continuar.");
+});
+
 test("the password is changed and the owner is told by email", async ({ page, request }) => {
   const user = await openPortal(page, request);
   await page.getByRole("link", { name: "Seguridad" }).click();

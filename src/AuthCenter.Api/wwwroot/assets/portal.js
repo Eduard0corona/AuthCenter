@@ -807,6 +807,7 @@ function reauthenticate(purpose, description) {
 
 const errorMessages = {
   REAUTHENTICATION_REQUIRED: "Confirma tu identidad de nuevo para continuar.",
+  CREDENTIALS_CHANGED: "Los datos de acceso de tu cuenta acaban de cambiar. Vuelve a iniciar sesión para continuar.",
   ACCOUNT_LOCKED: "Demasiados intentos fallidos. Por seguridad, espera unos minutos antes de volver a intentarlo.",
   INVALID_MFA_CODE: "El código no es válido. Inténtalo de nuevo.",
   INVALID_CODE: "El código no es válido. Inténtalo de nuevo.",

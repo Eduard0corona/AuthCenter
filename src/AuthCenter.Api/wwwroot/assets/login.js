@@ -255,6 +255,8 @@ const signInMessages = {
   TOKEN_ALREADY_USED: "Este paso ya se usó. Inicia sesión de nuevo.",
   INVALID_JOIN_TOKEN: "La solicitud expiró o ya se usó. Inicia sesión de nuevo.",
   INVALID_ENROLLMENT: "La configuración expiró. Inicia sesión de nuevo.",
+  MFA_ALREADY_ENABLED: "La verificación en dos pasos ya está activa en tu cuenta. Inicia sesión de nuevo.",
+  CREDENTIALS_CHANGED: "Los datos de acceso de tu cuenta acaban de cambiar. Inicia sesión de nuevo.",
   PASSKEY_CEREMONY_EXPIRED: "La operación con passkey expiró. Inténtalo de nuevo.",
   INVALID_PASSKEY_ASSERTION: "No pudimos verificar tu passkey. Inténtalo de nuevo.",
   INVALID_MAGIC_LINK_TOKEN: "El enlace de acceso no es válido o expiró. Pide uno nuevo.",
@@ -269,7 +271,7 @@ const signInMessages = {
 
 function handleSignInError(error) {
   if (error.status === 429) return status(message, "Demasiados intentos. Espera un momento e inténtalo de nuevo.", "error");
-  if (["INVALID_MFA_TOKEN", "TOKEN_ALREADY_USED", "INVALID_ENROLLMENT", "INVALID_FORCED_CHANGE_TOKEN", "INVALID_JOIN_TOKEN"].includes(error.code))
+  if (["INVALID_MFA_TOKEN", "TOKEN_ALREADY_USED", "INVALID_ENROLLMENT", "INVALID_FORCED_CHANGE_TOKEN", "INVALID_JOIN_TOKEN", "MFA_ALREADY_ENABLED", "CREDENTIALS_CHANGED"].includes(error.code))
     return backToLogin(signInMessages[error.code], "error");
   if (["APP_NOT_FOUND", "APP_INACTIVE"].includes(error.code) && interaction?.isExternal) return showApplicationUnavailable();
   status(message, signInMessages[error.code] ?? error.message, "error");
