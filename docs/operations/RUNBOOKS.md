@@ -71,47 +71,146 @@ az webapp config set -g <resource-group> -n <app-name> `
    script y vuelve a ejecutar el job `deploy` (*Re-run failed jobs*).
 3. `database-schema: Degraded` significa que la base va por delante del código (tras revertir un
    despliegue): el código anterior funciona si las migraciones nuevas son compatibles hacia atrás,
-   que es la regla para escribirlas. Planea el siguiente despliegue hacia adelante. Si el código
-   anterior no conoce el panel de empresas, lo trata como una aplicación abierta al registro: apágalo
-   con `UPDATE ApplicationSystems SET IsActive = 0 WHERE Code = 'AUTHCENTER_ORGANIZATIONS';` y vuelve a
-   ponerlo en `1` al desplegar otra vez (`OWNER-ACTIONS.md`, OPS-19).
-
-   Si el código anterior no distingue las aplicaciones de las empresas, las trata como internas: en las
-   abiertas, registrarse da acceso sin aceptar nada y sin límite de personas, y `/api/auth/login` da tokens.
-   **Antes** de volver a él, guarda la lista de las que están encendidas y apágalas. Nadie podrá entrar en
-   ellas mientras tanto, y sus sesiones dejan de renovarse:
-
-   ```sql
-   SELECT Id, Code, Name, OrganizationId FROM ApplicationSystems
-   WHERE OrganizationId IS NOT NULL AND IsActive = 1; -- guarda el resultado en el incidente
-   UPDATE ApplicationSystems SET IsActive = 0 WHERE OrganizationId IS NOT NULL AND IsActive = 1;
-   ```
-
-   Mientras corra el código anterior, no reactives ni reabras ninguna empresa: volvería a encender sus
-   aplicaciones.
-
-   Cuando el código anterior esté ya en todas las instancias, retira los avisos pendientes de esas
-   aplicaciones: los toma por correos, no sabe entregarlos y, si son miles, retrasarían a los de verdad.
-
-   ```sql
-   UPDATE OutboxMessages SET ProcessedAt = SYSUTCDATETIME(), LockedUntil = NULL
-   WHERE ProcessedAt IS NULL AND Type LIKE 'backchannel-logout.org.v1:%';
-   ```
-
-   Cuando la versión nueva esté otra vez en todas las instancias, enciende sólo las de esa lista: las demás
-   las había apagado su empresa. Las de una empresa suspendida o cerrada mientras tanto siguen apagadas:
-
-   ```sql
-   UPDATE ApplicationSystems SET IsActive = 1
-   WHERE Id IN ('<Id de la lista>', '<Id de la lista>')
-     AND OrganizationId IN (SELECT Id FROM Organizations WHERE Status = 0);
-   ```
+   que es la regla para escribirlas. Planea el siguiente despliegue hacia adelante. **Antes** de
+   volver a una versión anterior, mira en [«Volver a una versión anterior»](#volver-a-una-versión-anterior)
+   si hay que apagar algo.
 4. Mientras conviven dos versiones, una instancia anterior a las aplicaciones de empresas puede enviar los
    avisos de cierre que hablan de una persona, y no de una sesión, con un `sid` lleno de ceros. Esos
    avisos no cierran nada y no se repiten. AuthCenter ya retiró los permisos de renovar, así que la
    aplicación pierde a la persona cuando intenta renovar o cuando caduca su propia sesión. Esa instancia
    tampoco sabe entregar los avisos que la nueva guarda para las empresas: anota un intento fallido y la
    nueva los entrega en el siguiente.
+
+### Volver a una versión anterior
+
+Lo que hay que apagar en la base depende de cuál es el último de estos pull requests que contiene la versión
+a la que vuelves. Con su commit, que está en el run de `CI/CD` que la desplegó:
+
+```bash
+git log --oneline --merges <commit> | grep -E 'pull request #(91|95|98) '
+```
+
+Si no sale nada, no contiene ninguno.
+
+| Contiene | Panel de empresas | Aplicaciones de las empresas | Por qué |
+|---|---|---|---|
+| Ninguno de los tres | Apágalo | Apágalas | No conoce el panel: cualquiera podría registrarse en él. Trata las aplicaciones como internas |
+| El 91, no el 95 | Déjalo | Apágalas | Trata las aplicaciones como internas |
+| El 95, no el 98 | Déjalo | Déjalas | No conoce los dominios ni el paso a producción |
+| El 98 | Déjalo | Déjalas | Lo conoce todo: no hace falta nada de lo que sigue |
+
+**Si dudas entre dos filas, usa la de arriba**: apagar de más sólo deja a gente sin entrar un rato. Tratar las
+aplicaciones como internas es grave: en las abiertas, registrarse da acceso sin aceptar nada y sin límite de
+personas, y `/api/auth/login` da tokens. Apagar de más también pierde los avisos de cierre de sesión que
+descarta el paso 4, aunque una versión con el 95 sabría entregarlos: esas aplicaciones pierden a la persona
+cuando intentan renovar o cuando caduca su propia sesión.
+
+**Si hay que apagar algo:**
+
+1. **Antes** de volver, apaga el panel, sólo en el primer caso:
+
+   ```sql
+   UPDATE ApplicationSystems SET IsActive = 0 WHERE Code = 'AUTHCENTER_ORGANIZATIONS';
+   ```
+2. También **antes**, en los dos primeros casos, guarda la lista de las aplicaciones encendidas y apágalas.
+   Nadie podrá entrar en ellas mientras tanto, y sus sesiones dejan de renovarse:
+
+   ```sql
+   SELECT Id, Code, Name, OrganizationId FROM ApplicationSystems
+   WHERE OrganizationId IS NOT NULL AND IsActive = 1; -- guarda el resultado en el incidente
+   UPDATE ApplicationSystems SET IsActive = 0 WHERE OrganizationId IS NOT NULL AND IsActive = 1;
+   ```
+3. Mientras corra el código anterior, no reactives ni reabras ninguna empresa: volvería a encender sus
+   aplicaciones.
+4. Cuando el código anterior esté ya en todas las instancias, retira los avisos pendientes de esas
+   aplicaciones: los toma por correos, no sabe entregarlos y, si son miles, retrasarían a los de verdad.
+
+   ```sql
+   UPDATE OutboxMessages SET ProcessedAt = SYSUTCDATETIME(), LockedUntil = NULL
+   WHERE ProcessedAt IS NULL AND Type LIKE 'backchannel-logout.org.v1:%';
+   ```
+5. Cuando la versión nueva esté otra vez en todas las instancias, enciende el panel, si lo apagaste, y sólo
+   las aplicaciones de esa lista: las demás las había apagado su empresa. Las de una empresa suspendida o
+   cerrada mientras tanto siguen apagadas:
+
+   ```sql
+   UPDATE ApplicationSystems SET IsActive = 1 WHERE Code = 'AUTHCENTER_ORGANIZATIONS'; -- sólo si lo apagaste
+   UPDATE ApplicationSystems SET IsActive = 1
+   WHERE Id IN ('<Id de la lista>', '<Id de la lista>')
+     AND OrganizationId IN (SELECT Id FROM Organizations WHERE Status = 0);
+   ```
+
+**Si no hay que apagar nada** (contiene el 95, no el 98), esa versión trata las aplicaciones en producción
+como si estuvieran en pruebas, hasta que despliegues otra vez la nueva:
+
+- Vuelven el aviso a quien entra y el límite de personas. Nadie pierde el acceso, pero en una aplicación que
+  ya llegó al límite no entra nadie nuevo.
+- Se detiene la revisión semanal de los dominios. Al volver sigue sola, y ese tiempo no cuenta contra ninguna
+  empresa.
+- No reactives ni reabras ninguna empresa hasta que vuelva la nueva. Esa versión no sabe cuánto llevan sus
+  dominios sin revisar: uno que nadie miró en meses seguiría comprobado tres semanas más, y otro que ya tenía
+  fallos podría perderse al primero.
+- Una empresa puede añadir a una aplicación en producción direcciones de un dominio que no comprobó, y al
+  volver se quedan. Al volver, búscalas:
+  1. En el System Log, mira los eventos `ORGANIZATION_APPLICATION_CONNECTION_CHANGED` de esos días. Cada uno
+     guarda la lista entera de direcciones. Sólo importan los de las aplicaciones que la ficha de su empresa,
+     en la consola, da por «En producción».
+  2. Compara cada uno con el evento anterior de la misma aplicación, si lo hay: importan las direcciones
+     nuevas que no estén en un dominio que la ficha dé por «Comprobado» o «Por revisar».
+  3. La consola no puede cambiarlas. Pide a la empresa que las quite o que compruebe su dominio: su panel se lo
+     avisa en la página de la aplicación.
+
+## Una empresa no puede comprobar su dominio
+
+Si el panel le dice «Este dominio no se puede comprobar ahora», su registro está bien. Una empresa suspendida
+comprobó antes ese dominio, uno que está por encima o uno que está por debajo, y mientras siga suspendida
+nadie más puede. El panel no lo cuenta, y tú tampoco debes: ninguna empresa tiene por qué saber que otra está
+suspendida.
+
+1. Busca cuál es, con el dominio como lo muestra el panel:
+
+   ```sql
+   DECLARE @dominio nvarchar(240) = N'tienda.acme.com';
+   SELECT o.Id, o.Name, o.StatusReason, d.Id AS DominioId, d.Name AS Dominio
+   FROM OrganizationDomains d JOIN Organizations o ON o.Id = d.OrganizationId
+   WHERE o.Status = 1 AND d.VerifiedAt IS NOT NULL
+     AND (d.Name = @dominio OR @dominio LIKE N'%.' + d.Name OR d.Name LIKE N'%.' + @dominio);
+   ```
+2. Mira si es la misma gente con otra empresa: compara los equipos en la consola, en «Empresas». Si lo es, no
+   hagas nada: el bloqueo es para eso.
+3. Si no lo es, puede que el dominio haya cambiado de dueño. Confírmalo con algo que no sea el registro, que
+   sólo dice quién lo controla hoy: la factura de la compra, por ejemplo. Entonces libera el dominio de la
+   suspendida, sin reactivarla, con el `DominioId` de la consulta. Si salieron varias filas, una por una:
+
+   ```sql
+   UPDATE OrganizationDomains
+   SET VerifiedAt = NULL, LostAt = NULL, AnsweredAt = NULL, NextCheckAt = NULL, FailedChecks = 0, Version = Version + 1
+   WHERE Id = '<DominioId>' AND OrganizationId IN (SELECT Id FROM Organizations WHERE Status = 1);
+   ```
+
+   Tiene que cambiar una fila. Anótalo en el incidente, porque no queda en el System Log, y pide a la empresa
+   nueva que vuelva a pulsar «Comprobar». La suspendida conserva el dominio en su lista, sin comprobar: si un
+   día vuelve, tendrá que demostrarlo otra vez. Sus aplicaciones en producción se quedan como están: apagadas.
+4. Si no puedes confirmarlo, el dominio sólo se libera al reactivar la suspendida. Decide con el motivo de la
+   suspensión delante.
+
+## Una empresa suspendida o cerrada vuelve
+
+Al reactivarla o reabrirla, AuthCenter busca el registro de sus dominios comprobados en la siguiente revisión,
+que es cada 15 minutos. Si está, siguen comprobados. Si no está, depende de cuánto tiempo estuvo parada:
+
+| Parada | Si no está el registro |
+|---|---|
+| Hasta 3 semanas | Es el primer fallo, aunque tuviera otros de antes: el dominio se pierde al tercero seguido, a uno por semana |
+| Más de 4 semanas | El dominio se pierde en esa primera revisión: las tres semanas de fallos ya pasaron sin que nadie preguntara |
+
+- Entre 3 y 4 semanas depende del dominio: cuenta desde el día en que tocaba su revisión semanal, y a los 21
+  días de retraso pasa a la segunda fila. Suspender una empresa que ya estaba cerrada no acorta la cuenta.
+- Que el DNS no conteste no es un fallo hasta que lleva 30 días sin contestar, contados desde la vuelta.
+- Los dominios sin comprobar y los que ya se habían perdido se quedan como estaban.
+- En ese segundo caso, la ficha y el panel dicen «Por revisar» hasta que se encuentre el registro. Antes de
+  reactivarla, pide a la empresa que mire si sigue puesto. Si pierde el dominio, sus aplicaciones siguen
+  funcionando y lo recupera al volver a poner el registro y pulsar «Comprobar».
 
 ## Key Vault
 

@@ -28,7 +28,7 @@ public sealed class ReauthenticationService : IReauthenticationService
         "admin.super-admin.remove", "admin.federation.change",
         "admin.provisioning-token.rotate", "admin.provisioning-token.revoke", "admin.event-hook.rotate-secret",
         "admin.organization.change", "organization.member.change", "organization.close",
-        "organization.application.rotate-secret", "organization.application.deactivate"
+        "organization.application.rotate-secret", "organization.application.deactivate", "organization.application.promote"
     };
 
     private readonly UserManager<ApplicationUser> _users;

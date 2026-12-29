@@ -201,7 +201,7 @@ git-ignored and its values are for local use only.
 | `Cors:AllowedOrigins` | Origins of first-party frontends allowed to call `/api/*` with credentials. OAuth clients register their own browser origins (`AllowedCorsOrigins`) for the token, revocation and UserInfo endpoints; discovery and JWKS are public; the hosted UI (`/ui-api/*`, `/oauth/authorize`, pages) never answers cross-origin |
 | `RateLimiting:Enabled` | Turns rate limiting on or off (default on, except in the `Testing` environment) |
 | `RateLimiting:DistributedEnabled` | Shares the counters of every instance in SQL Server instead of memory |
-| `RateLimiting:Rules:{policy}` | Replaces a policy's rules: an array of `{ Dimension, PermitLimit, WindowSeconds }`, with `Dimension` `Ip` (IPv4 address or IPv6 `/64` network, so a home or office on IPv6 counts as one), `Account` (email in the body), `Client` (OAuth client), `AnonymousIp` (the same as `Ip`, only when no client is named) or `Person` (whoever is signed in). Defaults: login 5/min per address and 20/15 min per account; password reset and magic links also per account; `/oauth/token`, `/oauth/revoke` and `/oauth/introspect` 1200/min per client and 60/min per address without a client; federation discovery 30/min per address and 10/min per email, federation start and completion 20/min per address and the providers' answers (`federation-callback`) 60/min; `/oauth/authorize` 300/min per address; the SAML identity provider endpoints (`saml-idp`) 60/min per address; an organization's applications, 20 new ones an hour per address and 60 changes an hour per person (`organization-application-change`) |
+| `RateLimiting:Rules:{policy}` | Replaces a policy's rules: an array of `{ Dimension, PermitLimit, WindowSeconds }`, with `Dimension` `Ip` (IPv4 address or IPv6 `/64` network, so a home or office on IPv6 counts as one), `Account` (email in the body), `Client` (OAuth client), `AnonymousIp` (the same as `Ip`, only when no client is named) or `Person` (whoever is signed in). Defaults: login 5/min per address and 20/15 min per account; password reset and magic links also per account; `/oauth/token`, `/oauth/revoke` and `/oauth/introspect` 1200/min per client and 60/min per address without a client; federation discovery 30/min per address and 10/min per email, federation start and completion 20/min per address and the providers' answers (`federation-callback`) 60/min; `/oauth/authorize` 300/min per address; the SAML identity provider endpoints (`saml-idp`) 60/min per address; an organization's applications, 20 new ones an hour per address and 60 changes an hour per person (`organization-application-change`); its domains, 60 changes or checks an hour per person (`organization-domain-change`) |
 | `AllowedHosts` | Host header allow-list. `*` by default; narrow it to your public hostnames when deploying |
 | `Database:MigrateOnStartup` | Apply pending EF Core migrations at startup, creating the database if it does not exist (default: on only in Development). Instances starting together serialize on a SQL Server application lock |
 | `AzureMonitor:ConnectionString` | Versionless Key Vault reference for the Application Insights connection string; mandatory outside Development/Testing |
@@ -218,7 +218,10 @@ git-ignored and its values are for local use only.
 | `Organizations:TermsVersion`, `Organizations:TermsUrl`, `Organizations:DataProcessingUrl` | Version (up to 50 characters) and absolute `https` addresses of the terms and data processing conditions that whoever creates an organization accepts. Startup fails if one is missing while self-service is on |
 | `Organizations:MaxPerPerson` | Whoever already administers this many organizations, not counting closed ones, cannot create another (default 3, from 1 to 100) |
 | `Organizations:MaxApplications` | Active applications an organization may have; those it turned off do not count (default 10, from 1 to 1000) |
-| `Organizations:MaxPeopleInTesting` | People who may be in an application while it is in testing, as every application of an organization is for now (default 25, from 1 to 1000) |
+| `Organizations:MaxPeopleInTesting` | People who may be in an application while it is in testing, as every application of an organization is until it goes to production (default 25, from 1 to 1000) |
+| `Organizations:MaxDomains` | Domains an organization may have, proven or not (default 20, from 1 to 1000) |
+| `Organizations:AdministratorEmail` | One address, of whoever runs AuthCenter: hears of each application that goes to production and of each domain that an organization loses. Startup fails without it while self-service is on, and always if it is not one plain address |
+| `Organizations:DnsServers` | DNS servers to ask for the records of the domains, each `ip` or `ip:port`, in this order: the first that says yes or no decides. Empty, those of the system (default). Startup fails if one is not an IP address, also with self-service off |
 | `Email:DevelopmentPickupDirectory` | Development and tests only: write each email as a JSON file in this directory instead of sending it. Startup fails if it is set in any other environment |
 
 The API fails fast in every environment when `Jwt:RsaPrivateKeyPem` is missing, invalid, or still uses a placeholder. Outside `Development` and `Testing`, it also fails when:
@@ -366,7 +369,7 @@ seed and key rotation, SDK publishing, outbound email, registering Paquetenvia w
 | `/portal` | Account portal: password, two-step verification (authenticator or email, backup codes), passkeys, sessions and trusted devices, applications (**Abrir** signs in to a SAML application that accepts sign-ins started by AuthCenter; access requests with their status), approvals for application owners (access requests and access reviews), linked identity providers (link an organization's provider, unlink), consent grants, email change and account deletion. Sensitive changes ask for the password or a passkey again |
 | `/reset-password`, `/accept-invitation`, `/confirm-email`, `/confirm-email-change`, `/magic-link` | Pages the links in AuthCenter's emails open when `ActionLinks` point at AuthCenter. The single-use token leaves the address bar at once, the pages send no referrer and each action needs a click |
 | `/admin-v2/` | Administrative console: directory and profile schema, applications (with their owners), OAuth clients and API catalog, SAML applications, lifecycle, federation, roles, permissions and access policies, access governance (requests, reviews, separation of duties), System Log and Event Hooks, and the organizations that manage themselves (**Empresas**). `/admin` redirects here |
-| `/empresas/` | Organizations panel: whoever signs in sees only their own organizations, with their applications, their team and their status. Creating an account and an organization is offered only while self-service is on (see [Organizations](#organizations)) |
+| `/empresas/` | Organizations panel: whoever signs in sees only their own organizations, with their applications, their domains, their team and their status. Creating an account and an organization is offered only while self-service is on (see [Organizations](#organizations)) |
 
 These pages use a server-issued encrypted cookie; bearer tokens and refresh tokens are never
 written to browser storage. Cookie-authenticated writes require the `X-AuthCenter-CSRF` double-
@@ -671,11 +674,45 @@ did not exist.
 | POST | `/api/organizations/{id}/applications/{applicationId}/rotate-secret` | Replace its secret (`organization.application.rotate-secret` proof) |
 | POST | `/api/organizations/{id}/applications/{applicationId}/activate` | Turn it on again |
 | POST | `/api/organizations/{id}/applications/{applicationId}/deactivate` | Turn it off: its grants end and nobody enters (`organization.application.deactivate` proof) |
+| POST | `/api/organizations/{id}/applications/{applicationId}/promote` | Move it to production, for good (`connectionVersion`; `organization.application.promote` proof) |
+| GET | `/api/organizations/{id}/domains` | List its domains: `state` (`Pending`, `Verified` or `Lost`), the TXT record that proves each one (`recordName`, `recordValue`) and, if its record is missing, when it will be lost (`losesOn`) |
+| POST | `/api/organizations/{id}/domains` | Add one (`name`, such as `acme.com`, without scheme or path). It serves for everything below it |
+| POST | `/api/organizations/{id}/domains/{domainId}/check` | Look for its record now, which may take up to 12 seconds. Finding it proves the domain, or recovers a lost one; not finding it changes nothing |
+| DELETE | `/api/organizations/{id}/domains/{domainId}` | Remove one. Added again, its record has another value |
 
 Every member reads; only an administrator changes, and not while the organization is suspended
 (`409 ORGANIZATION_SUSPENDED`). The routes of the applications also answer `404 APPLICATION_NOT_FOUND`,
 `409 APPLICATION_LIMIT_REACHED` (`Organizations:MaxApplications`), `409 APPLICATION_WITHOUT_SECRET` (a
 `Browser` one) and `409 CONCURRENCY_CONFLICT` (it changed after the `version` that was sent).
+
+**Going to production.** An application is born in testing: it admits `Organizations:MaxPeopleInTesting`
+people and tells whoever enters that it is a test. In production it has neither the limit nor the notice,
+and it never goes back to testing. Every address it has, its logo and links included, must use HTTPS in a
+domain that the organization proved with a TXT record, or below one; so must each address added later. The
+domain has to be its own: nobody can put the record in `azurewebsites.net`.
+
+| Code | Meaning |
+|------|---------|
+| `404 DOMAIN_NOT_FOUND` | The organization does not have it |
+| `409 DOMAIN_ALREADY_ADDED`, `409 DOMAIN_LIMIT_REACHED` | It is already in the list, or the list is full (`Organizations:MaxDomains`) |
+| `409 DOMAIN_RECORD_NOT_FOUND` | The DNS answered, and the record is not there yet |
+| `409 DOMAIN_RECORD_NAME_REPEATED` | It is there with the domain twice in its name, because the DNS provider adds it by itself. `details` has the name to write at that provider |
+| `409 DOMAIN_LOOKUP_FAILED` | The DNS did not answer |
+| `409 DOMAIN_UNAVAILABLE` | The record is right, but the domain cannot be verified now. [RUNBOOKS.md](docs/operations/RUNBOOKS.md#una-empresa-no-puede-comprobar-su-dominio) says why |
+| `409 DOMAIN_IN_USE` | An application in production, on or off, needs it |
+| `409 APPLICATION_NOT_READY` | It cannot go to production yet: `details` has a line for each address that is not admitted |
+| `409 APPLICATION_INACTIVE` | It is off: activate it before it goes to production |
+| `400 ADDRESS_NOT_IN_VERIFIED_DOMAIN` | It is in production, and `details` has a line for each new address that is not admitted |
+
+AuthCenter looks for the record of each proven domain again every week. After three misses in a row the
+domain is lost: it admits no new addresses, and the administrators of the organization and
+`Organizations:AdministratorEmail` get an email. The applications that use it go on as they were. When the
+DNS does not answer, it asks again the next day, and that only counts as a miss after 30 days of silence.
+An organization that comes back from being suspended or closed starts again without misses, but a domain
+whose check is more than 21 days late, whatever happened meanwhile, is lost at the first miss.
+Whoever administers the organization recovers a lost domain by checking it again.
+
+The dates of the domains, and `productionAt` of the applications, are in UTC and end in `Z`.
 
 **Access to an organization's application is born at consent.** People enter it only through the hosted
 login, never through `/api/auth/*`, and signing in gives no access: the organization does not see the
@@ -689,7 +726,7 @@ AuthCenter's administrators use another API, with `AUTHCENTER_ORGANIZATIONS_READ
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/organization-administration` | Search organizations by name, member email or status, or those left without an administrator |
-| GET | `/api/organization-administration/{id}` | Read one with its team and applications |
+| GET | `/api/organization-administration/{id}` | Read one with its team, its domains and its applications, each with the date it went to production (`productionAt`) |
 | POST | `/api/organization-administration/{id}/suspend` | Suspend it: its applications stop working and its panel becomes read-only |
 | POST | `/api/organization-administration/{id}/reactivate` | Reactivate it, with the applications the suspension turned off |
 | POST | `/api/organization-administration/{id}/reopen` | Recover a closed one |
@@ -1159,6 +1196,11 @@ axe checks (`HOSTED_UI_CHROMIUM` can point at a local Chromium). The same variab
 Server integration tests of `dotnet test`. The console's own Playwright suite (`npm run test:e2e`)
 uses mocked responses and checks every route with axe (including the WCAG 2.2 `target-size` rule)
 on desktop and mobile, and its reflow at 320 pixels.
+
+The end-to-end suite never asks the real DNS about the domains of organizations. Playwright also starts
+`dns.mjs`, a small DNS server on `127.0.0.1:5072` (`HOSTED_UI_DNS_PORT`), and the API asks it through
+`Organizations:DnsServers`. A test publishes a TXT record with `publishRecord(name, value)`; any other
+name does not exist.
 
 `npm run test:sdk` needs the same two builds: `dotnet build -c Release`, and `npm run build` in
 `src/AuthCenter.Admin` for the panel and the console. It starts the same API on

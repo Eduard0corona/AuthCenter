@@ -6,14 +6,14 @@
 .panel-account { padding: .5rem .35rem; color: var(--slate-700); font-size: .88rem; font-weight: 600; text-decoration: none; white-space: nowrap; }
 .panel-account:hover { color: var(--blue-700); text-decoration: underline; }
 
-.panel-nav { display: flex; flex-wrap: wrap; gap: .25rem 1.4rem; margin-bottom: 1.75rem; border-bottom: 1px solid var(--slate-200); }
+.panel-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1.75rem; border-bottom: 1px solid var(--slate-200); }
+.panel-nav > div { display: flex; gap: 1.4rem; }
 .panel-nav a { padding: .55rem 0; border-bottom: 2px solid transparent; color: var(--slate-600); font-size: .9rem; font-weight: 600; text-decoration: none; }
 .panel-nav a:hover { color: var(--slate-950); }
 .panel-nav a.active { border-color: var(--blue-700); color: var(--blue-700); }
-.panel-nav a:last-child { margin-left: auto; }
 
 .panel-notice { margin-bottom: 1.5rem; }
-.settings-panel > .panel-notice { margin: 0; }
+.settings-panel > .panel-notice, .panel-sections > .panel-notice { margin: 0; }
 .panel-notice p { margin: 0; }
 .panel-notice p + p { margin-top: .35rem; }
 .panel-form-title { margin: 0; font-size: 1rem; }
@@ -48,7 +48,8 @@
 .panel-sections .panel-close { display: grid; gap: .9rem 1.25rem; }
 .panel-sections .panel-form-title, .panel-sections .panel-close h2 { font-size: 1.05rem; }
 .alert + .panel-closed { margin-top: 1.25rem; }
-.panel-closed p { flex: 1 1 20rem; }
+.panel-closed p, .panel-unproven { flex: 1 1 20rem; }
+.panel-unproven { display: grid; gap: .75rem; }
 .panel-text { margin: .25rem 0 0; color: var(--slate-600); font-size: .88rem; }
 .panel-technical { color: var(--slate-500); font-weight: 500; }
 .panel-options { display: grid; gap: .6rem; }
@@ -75,6 +76,30 @@
 .panel-steps h3 { margin: 0 0 .2rem; font-size: .92rem; }
 .panel-steps p { margin: 0 0 .4rem; }
 
+/* The domains of an organization. */
+.button[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
+.panel-domain-form { margin-bottom: 1.25rem; }
+.panel-domain-preview { margin: .6rem 0 0; overflow-wrap: anywhere; color: var(--slate-700); font-size: .88rem; }
+.panel-domain__heading { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; }
+.panel-domain__heading > div { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; min-width: 0; min-height: 2rem; }
+.panel-domain__heading h2 { min-width: 0; overflow-wrap: anywhere; }
+.panel-domain__heading .button { flex: none; }
+.panel-beside { align-items: center; }
+.panel-beside .panel-text { margin: 0; }
+.panel-guide summary { width: fit-content; color: var(--blue-700); font-size: .88rem; font-weight: 600; cursor: pointer; }
+.panel-guide > .panel-text { margin: .75rem 0 1rem; }
+.panel-guide .panel-values { margin: .6rem 0 .9rem; }
+.panel-names { margin: 0 0 .9rem; padding: .85rem 1rem; border: 1px solid var(--slate-200); border-radius: .6rem; background: var(--slate-50); }
+.panel-names .panel-values { margin-bottom: 0; }
+.panel-guide li p:last-child { margin-bottom: 0; }
+.panel-failure .button, .panel-failure .panel-values { margin-top: .5rem; }
+.panel-failure .panel-values .button { margin-top: 0; }
+.panel-failure .panel-values + p { margin-top: .65rem; }
+
+/* What an application is missing to go to production. */
+.panel-missing { display: grid; gap: .4rem; margin: .5rem 0 0; padding-left: 1.2rem; font-size: .88rem; }
+.panel-missing li { overflow-wrap: anywhere; }
+
 @media (max-width: 760px) {
   .panel-member { grid-template-columns: minmax(0, 1fr) auto; }
   .panel-member__actions { grid-column: 1 / -1; justify-content: flex-start; text-align: left; }
@@ -85,6 +110,10 @@
 }
 
 @media (max-width: 480px) {
+  /* The way out does not fit beside the tabs: it goes below their line. */
+  .panel-nav { flex-direction: column; align-items: stretch; border-bottom: 0; }
+  .panel-nav > div { border-bottom: 1px solid var(--slate-200); }
+  .panel-nav > a { padding: .6rem 0 0; text-align: right; }
   .panel-brand { line-height: 1.25; }
   .panel-brand strong { display: block; }
 }

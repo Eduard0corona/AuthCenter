@@ -26,6 +26,13 @@ public sealed class AdminApiMetadataController(IHostEnvironment environment, ICo
             ["PANEL_ACCESS_WITHDRAWN"] = "The person's access to the organizations panel was withdrawn; restore it before appointing them.",
             ["APPLICATION_NOT_FOUND"] = "The application does not exist in the organization.", ["APPLICATION_LIMIT_REACHED"] = "The organization has as many active applications as it may.",
             ["APPLICATION_WITHOUT_SECRET"] = "An application in the browser has no secret to rotate.",
+            ["APPLICATION_NOT_READY"] = "The application has addresses that production does not admit; the details name them.", ["APPLICATION_INACTIVE"] = "The application is off, and has to be activated first.",
+            ["ADDRESS_NOT_IN_VERIFIED_DOMAIN"] = "New addresses in production must use HTTPS in a verified domain of the organization; the details name those that do not.",
+            ["DOMAIN_IN_USE"] = "An application in production has addresses that no other verified domain covers.",
+            ["DOMAIN_NOT_FOUND"] = "The domain does not exist in the organization.", ["DOMAIN_ALREADY_ADDED"] = "The organization already has the domain.",
+            ["DOMAIN_LIMIT_REACHED"] = "The organization has as many domains as it may.", ["DOMAIN_RECORD_NOT_FOUND"] = "The DNS does not have the record that proves the domain.",
+            ["DOMAIN_RECORD_NAME_REPEATED"] = "The record is in the DNS with the domain twice in its name; the details give the name that has to be typed at the provider.",
+            ["DOMAIN_LOOKUP_FAILED"] = "The DNS did not answer; nothing is known about the record.", ["DOMAIN_UNAVAILABLE"] = "The domain cannot be verified in this organization at the moment.",
             ["INTERNAL_ERROR"] = "An unexpected server error occurred; provide traceId to support."
         },
         StepUpPurposes = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -35,7 +42,8 @@ public sealed class AdminApiMetadataController(IHostEnvironment environment, ICo
             ["admin.federation.change"] = "Change federation configuration", ["admin.provisioning-token.rotate"] = "Rotate a provisioning token",
             ["admin.provisioning-token.revoke"] = "Revoke a provisioning token", ["admin.event-hook.rotate-secret"] = "Rotate an event hook signing secret",
             ["admin.organization.change"] = "Suspend, reactivate, reopen or staff an organization",
-            ["organization.application.rotate-secret"] = "Rotate the secret of an organization's application", ["organization.application.deactivate"] = "Deactivate an organization's application"
+            ["organization.application.rotate-secret"] = "Rotate the secret of an organization's application", ["organization.application.deactivate"] = "Deactivate an organization's application",
+            ["organization.application.promote"] = "Move an organization's application to production"
         },
         OperationPermissions = new Dictionary<string, string>(StringComparer.Ordinal)
         {

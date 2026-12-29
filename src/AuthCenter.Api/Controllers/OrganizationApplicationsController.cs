@@ -20,6 +20,7 @@ public sealed class OrganizationApplicationsController(IOrganizationApplicationS
 {
     private const string RotateSecretPurpose = "organization.application.rotate-secret";
     private const string DeactivatePurpose = "organization.application.deactivate";
+    private const string PromotePurpose = "organization.application.promote";
 
     [HttpGet]
     [OrganizationAccess(OrganizationAccessLevel.Member)]
@@ -86,9 +87,20 @@ public sealed class OrganizationApplicationsController(IOrganizationApplicationS
             : OrganizationResponses.ReauthenticationRequired(DeactivatePurpose);
     }
 
+    [EnableRateLimiting(RateLimitingExtensions.OrganizationApplicationChange)]
+    [HttpPost("{applicationId:guid}/promote")]
+    [OrganizationAccess(OrganizationAccessLevel.Administrator)]
+    public async Task<IActionResult> Promote(Guid applicationId, [FromBody] PromoteApplicationRequest request, CancellationToken ct)
+    {
+        var access = HttpContext.GetOrganizationAccess();
+        return await HasProofAsync(access, PromotePurpose, ct)
+            ? Answer(await applications.PromoteAsync(access, applicationId, request, ct))
+            : OrganizationResponses.ReauthenticationRequired(PromotePurpose);
+    }
+
     private Task<bool> HasProofAsync(OrganizationAccess access, string purpose, CancellationToken ct) =>
         reauthentication.ConsumeProofAsync(access.UserId, purpose, Request.Headers["X-AuthCenter-Reauthentication"].ToString(), ct);
 
     private static ObjectResult Answer<T>(OperationResult<T> result) =>
-        result.IsSuccess ? new OkObjectResult(ApiResponse<object>.Ok(result.Data!)) : OrganizationResponses.Failure(result.ErrorCode, result.Message);
+        result.IsSuccess ? new OkObjectResult(ApiResponse<object>.Ok(result.Data!)) : OrganizationResponses.Failure(result.ErrorCode, result.Message, result.Details);
 }

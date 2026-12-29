@@ -57,8 +57,9 @@ public sealed class ExternalApplicationsTests
     }
 
     [Fact]
-    public void OnlyTheApplicationsOfAnOrganization_AreInTesting()
+    public void OnlyTheApplicationsOfAnOrganization_AreInTesting_UntilTheyGoToProduction()
     {
+        Assert.False(ExternalApplications.IsInTesting(new ApplicationSystem { OrganizationId = Guid.NewGuid(), ProductionAt = DateTime.UtcNow }));
         Assert.True(ExternalApplications.IsInTesting(new ApplicationSystem { OrganizationId = Guid.NewGuid() }));
         Assert.False(ExternalApplications.IsInTesting(new ApplicationSystem()));
     }

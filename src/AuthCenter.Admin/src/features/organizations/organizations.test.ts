@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../../api/client";
-import type { OrganizationStatus } from "../../api/types";
-import { actionTexts, allowedActions, describeOrganizationError, isOutdated, organizationFilters, organizationStatus, validateChange } from "./organizations";
+import type { OrganizationDomainState, OrganizationStatus } from "../../api/types";
+import { actionTexts, allowedActions, describeOrganizationError, domainState, isOutdated, organizationFilters, organizationStatus, validateChange } from "./organizations";
 
 function refusal(code: string, status = 409) {
   return new ApiError(status, code, `English text of ${code}.`, [], "trace-7");
@@ -31,6 +31,13 @@ describe("what can be done with an organization", () => {
     expect(organizationStatus("Suspended")).toEqual({ label: "Suspendida", tone: "warning" });
     expect(organizationStatus("Closed")).toEqual({ label: "Cerrada", tone: "inactive" });
     expect(organizationStatus("Other" as OrganizationStatus)).toEqual({ label: "Other", tone: "inactive" });
+
+    const stateOf = (state: OrganizationDomainState, losesOn: string | null = null) => domainState({ state, losesOn });
+    expect(stateOf("Pending")).toEqual({ label: "Sin comprobar", tone: "inactive" });
+    expect(stateOf("Verified")).toEqual({ label: "Comprobado", tone: "active" });
+    expect(stateOf("Verified", "2027-01-18T12:00:00Z")).toEqual({ label: "Por revisar", tone: "warning" });
+    expect(stateOf("Lost")).toEqual({ label: "Ya no está comprobado", tone: "warning" });
+    expect(stateOf("Other" as OrganizationDomainState)).toEqual({ label: "Other", tone: "inactive" });
   });
 });
 

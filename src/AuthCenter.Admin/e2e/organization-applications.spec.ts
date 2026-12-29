@@ -16,7 +16,7 @@ const secondSecret = "second-example-secret-for-tests";
 interface MockApplication {
   id: string; name: string; type: "Web" | "Browser"; isActive: boolean; inTesting: boolean; people: number; clientId: string; authority: string | null;
   scopes: string[]; entry: "Open" | "InviteOnly"; redirectUris: string[]; postLogoutRedirectUris: string[]; allowedOrigins: string[]; backchannelLogoutUri: string | null;
-  createdAt: string; version: number; connectionVersion: number;
+  createdAt: string; productionAt: string | null; productionProblems: { address: string; reason: string }[]; version: number; connectionVersion: number;
 }
 
 function shop(changes: Partial<MockApplication> = {}): MockApplication {
@@ -24,7 +24,7 @@ function shop(changes: Partial<MockApplication> = {}): MockApplication {
     id: shopId, name: "Tienda web", type: "Web", isActive: true, inTesting: true, people: 3, clientId: "app-k3m5q7s2u4w6y2a4c6e2g4i6", authority: "https://authcenter.example",
     scopes: ["openid", "profile", "email", "offline_access"], entry: "Open",
     redirectUris: ["https://tienda.acme.com/signin-authcenter"], postLogoutRedirectUris: ["https://tienda.acme.com/signout-callback-authcenter"], allowedOrigins: [],
-    backchannelLogoutUri: "https://tienda.acme.com/auth/backchannel-logout", createdAt: "2026-12-20T10:00:00Z", version: 4, connectionVersion: 9, ...changes
+    backchannelLogoutUri: "https://tienda.acme.com/auth/backchannel-logout", createdAt: "2026-12-20T10:00:00Z", productionAt: null, productionProblems: [], version: 4, connectionVersion: 9, ...changes
   };
 }
 

@@ -1,11 +1,11 @@
 import { ApiError } from "../../api/client";
 import type { OrganizationApplication } from "../../api/types";
-import { applicationState, describeApplicationError, isStored, limitReached, nobodyEnters, whoEntered } from "./applications";
+import { applicationState, describeApplicationError, describePromotionError, isStored, limitReached, nobodyEnters, whoEntered } from "./applications";
 
 const application: OrganizationApplication = {
   id: "5f0f5a3c-6a0e-4a53-9a55-0d8f4f4f4f4f", name: "Tienda web", type: "Web", isActive: true, inTesting: true, people: 3, clientId: "app-1", authority: "https://authcenter.example",
   scopes: ["openid", "email"], entry: "Open", redirectUris: ["https://tienda.acme.com/entrar", "https://acme.com/entrar"], postLogoutRedirectUris: [], allowedOrigins: [],
-  backchannelLogoutUri: null, maxPeopleInTesting: 25, createdAt: "2026-12-20T10:00:00Z", version: 4, connectionVersion: 9
+  backchannelLogoutUri: null, maxPeopleInTesting: 25, createdAt: "2026-12-20T10:00:00Z", productionAt: null, productionProblems: [], version: 4, connectionVersion: 9
 };
 
 describe("what the list says of an application", () => {
@@ -46,10 +46,19 @@ it("recognizes what was sent in what is stored", () => {
 });
 
 it("explains the refusals of an application in its own words", () => {
-  for (const code of ["APPLICATION_LIMIT_REACHED", "CONCURRENCY_CONFLICT", "IDEMPOTENCY_KEY_IN_PROGRESS", "APPLICATION_NOT_FOUND"]) {
+  for (const code of ["APPLICATION_LIMIT_REACHED", "CONCURRENCY_CONFLICT", "IDEMPOTENCY_KEY_IN_PROGRESS", "APPLICATION_NOT_FOUND", "APPLICATION_INACTIVE"]) {
     const text = describeApplicationError(new ApiError(409, code, "An English message.", [], "trace-9"));
     expect(text).toContain("aplicaci");
     expect(text).not.toMatch(/English|equipo|trace-9/);
   }
   expect(describeApplicationError(new TypeError("Failed to fetch"))).toContain("conexión");
+});
+
+it("does not speak of saving when it did not go to production", () => {
+  for (const code of ["CONCURRENCY_CONFLICT", "APPLICATION_NOT_READY", "APPLICATION_INACTIVE"]) {
+    const text = describePromotionError(new ApiError(409, code, "An English message.", ["'https://a.com' must use HTTPS."], "trace-9"));
+    expect(text).toMatch(/^No pasó a producción: /);
+    expect(text).not.toMatch(/English|must|guardar|trace-9/);
+  }
+  expect(describePromotionError(new ApiError(404, "APPLICATION_NOT_FOUND", ""))).toContain("ya no está en esta empresa");
 });

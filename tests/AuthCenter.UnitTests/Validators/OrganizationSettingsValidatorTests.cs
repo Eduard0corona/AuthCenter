@@ -5,6 +5,7 @@ namespace AuthCenter.UnitTests.Validators;
 public sealed class OrganizationSettingsValidatorTests
 {
     private const string Https = "https://authcenter.example.com/terms";
+    private const string Administrator = "administrator@example.com";
 
     [Fact]
     public void SwitchedOff_ByDefault_NeedsNoTerms()
@@ -18,7 +19,7 @@ public sealed class OrganizationSettingsValidatorTests
 
     [Fact]
     public void SwitchedOn_WithItsTerms_IsValid() =>
-        Assert.True(Validate(new OrganizationSettings { Enabled = true, TermsVersion = "1", TermsUrl = Https, DataProcessingUrl = Https }).Succeeded);
+        Assert.True(Validate(new OrganizationSettings { Enabled = true, TermsVersion = "1", TermsUrl = Https, DataProcessingUrl = Https, AdministratorEmail = Administrator }).Succeeded);
 
     [Theory]
     [InlineData(null, Https, Https, "Organizations:TermsVersion")]
@@ -31,10 +32,32 @@ public sealed class OrganizationSettingsValidatorTests
     [InlineData("1", Https, "javascript:alert(1)", "Organizations:DataProcessingUrl")]
     public void SwitchedOn_WithoutItsTerms_IsRejected(string? version, string? terms, string? dataProcessing, string setting)
     {
-        var result = Validate(new OrganizationSettings { Enabled = true, TermsVersion = version, TermsUrl = terms, DataProcessingUrl = dataProcessing });
+        var result = Validate(new OrganizationSettings { Enabled = true, TermsVersion = version, TermsUrl = terms, DataProcessingUrl = dataProcessing, AdministratorEmail = Administrator });
 
         Assert.True(result.Failed);
         Assert.Contains(setting, result.FailureMessage);
+    }
+
+    /// <summary>Who hears of what the organizations do: self-service does not start without them.</summary>
+    [Theory]
+    [InlineData(null, false, true)]
+    [InlineData("  ", false, true)]
+    [InlineData(null, true, false)]
+    [InlineData("  ", true, false)]
+    [InlineData("administrator", false, false)]
+    [InlineData("administrator", true, false)]
+    [InlineData("Ana <administrator@example.com>", false, false)]
+    [InlineData("administrator@example.com, other@example.com", true, false)]
+    [InlineData(" administrator@example.com", true, false)]
+    [InlineData(Administrator, false, true)]
+    [InlineData(Administrator, true, true)]
+    public void AdministratorEmail_IsAnAddress_AndRequiredWhenSwitchedOn(string? email, bool enabled, bool valid)
+    {
+        var result = Validate(new OrganizationSettings { Enabled = enabled, TermsVersion = "1", TermsUrl = Https, DataProcessingUrl = Https, AdministratorEmail = email });
+
+        Assert.Equal(valid, result.Succeeded);
+        if (!valid)
+            Assert.Contains("Organizations:AdministratorEmail", result.FailureMessage);
     }
 
     /// <summary>Longer than its column, every creation would fail.</summary>
@@ -43,7 +66,7 @@ public sealed class OrganizationSettingsValidatorTests
     [InlineData(false)]
     public void TermsVersion_FitsWhereItIsStored(bool enabled)
     {
-        OrganizationSettings Settings(int length) => new() { Enabled = enabled, TermsVersion = new string('1', length), TermsUrl = Https, DataProcessingUrl = Https };
+        OrganizationSettings Settings(int length) => new() { Enabled = enabled, TermsVersion = new string('1', length), TermsUrl = Https, DataProcessingUrl = Https, AdministratorEmail = Administrator };
 
         Assert.True(Validate(Settings(50)).Succeeded);
         var result = Validate(Settings(51));
@@ -81,6 +104,51 @@ public sealed class OrganizationSettingsValidatorTests
         {
             Assert.Contains("Organizations:MaxApplications", applications.FailureMessage);
             Assert.Contains("Organizations:MaxPeopleInTesting", people.FailureMessage);
+        }
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(1000, true)]
+    [InlineData(1001, false)]
+    public void Domains_StayWithinTheirLimits(int limit, bool valid)
+    {
+        Assert.Equal(20, new OrganizationSettings().MaxDomains);
+        var result = Validate(new OrganizationSettings { MaxDomains = limit });
+
+        Assert.Equal(valid, result.Succeeded);
+        if (!valid)
+            Assert.Contains("Organizations:MaxDomains", result.FailureMessage);
+    }
+
+    [Theory]
+    [InlineData("192.0.2.53", true)]
+    [InlineData("192.0.2.53:5353", true)]
+    [InlineData("2001:db8::53", true)]
+    [InlineData("[2001:db8::53]:5353", true)]
+    [InlineData("", false)]
+    [InlineData(" 192.0.2.53", false)]
+    [InlineData("dns.example.com", false)]
+    [InlineData("192.0.2.53:", false)]
+    [InlineData("192.0.2.53:70000", false)]
+    [InlineData("192.0.2.53,192.0.2.54", false)]
+    // .NET reads them as 0.0.0.53, 192.0.0.2 and 8.0.2.53.
+    [InlineData("53", false)]
+    [InlineData("192.2", false)]
+    [InlineData("010.0.2.53", false)]
+    [InlineData("0.0.0.0", false)]
+    [InlineData("::", false)]
+    public void DnsServers_AreAddresses(string server, bool valid)
+    {
+        Assert.Empty(new OrganizationSettings().DnsServers);
+        var result = Validate(new OrganizationSettings { DnsServers = ["192.0.2.1", server] });
+
+        Assert.Equal(valid, result.Succeeded);
+        if (!valid)
+        {
+            Assert.Contains("Organizations:DnsServers", result.FailureMessage);
+            Assert.Contains($"'{server}'", result.FailureMessage);
         }
     }
 

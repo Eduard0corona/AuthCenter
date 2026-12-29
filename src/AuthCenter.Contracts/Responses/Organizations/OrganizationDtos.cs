@@ -86,7 +86,21 @@ public sealed class OrganizationDetailDto : OrganizationListItemDto
     public DateTime? StatusChangedAt { get; init; }
     public string AcceptedTermsVersion { get; init; } = string.Empty;
     public IReadOnlyList<OrganizationMemberDto> Members { get; init; } = [];
+    public IReadOnlyList<OrganizationDetailDomainDto> Domains { get; init; } = [];
     public IReadOnlyList<OrganizationDetailApplicationDto> Applications { get; init; } = [];
+}
+
+public sealed class OrganizationDetailDomainDto
+{
+    public string Name { get; init; } = string.Empty;
+
+    /// <summary>Pending, Verified or Lost.</summary>
+    public string State { get; init; } = string.Empty;
+    public DateTime? VerifiedAt { get; init; }
+    public DateTime? LostAt { get; init; }
+
+    /// <summary>As in <see cref="OrganizationDomainDto.LosesOn"/>.</summary>
+    public DateTime? LosesOn { get; init; }
 }
 
 public sealed class OrganizationDetailApplicationDto
@@ -95,4 +109,7 @@ public sealed class OrganizationDetailApplicationDto
     public string Code { get; init; } = string.Empty;
     public string Name { get; init; } = string.Empty;
     public bool IsActive { get; init; }
+
+    /// <summary>Null while it is in testing.</summary>
+    public DateTime? ProductionAt { get; init; }
 }

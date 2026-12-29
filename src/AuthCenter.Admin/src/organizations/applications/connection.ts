@@ -1,4 +1,5 @@
-import type { ApplicationType, OrganizationApplication } from "../../api/types";
+import type { ApplicationAddressProblem, ApplicationType, OrganizationApplication } from "../../api/types";
+import { withBrowserHost } from "./applications";
 
 /** The addresses of a connection as they are written: one per line. */
 export interface AddressTexts {
@@ -45,13 +46,16 @@ function siteOf(address: string): string {
   return pathname === "/" && !search && !hash ? origin : address;
 }
 
+const ON_THE_COMPUTER = /^(localhost|127(\.\d+){3}|\[::1\])$/;
+const isOnTheComputer = (address: string) => URL.canParse(address) && ON_THE_COMPUTER.test(new URL(address).hostname);
+
 /** Why an address would be refused; to be read after it. */
 export function addressProblem(address: string): string | null {
   if (!/^https?:\/\//i.test(address)) return "debe empezar por https://. Sólo localhost puede usar http://.";
   if (/\s/.test(address)) return "tiene un espacio en medio.";
   if (!URL.canParse(address)) return "no está bien escrita.";
   const url = new URL(address);
-  if (url.protocol === "http:" && !/^(localhost|127(\.\d+){3}|\[::1\])$/.test(url.hostname)) return "debe empezar por https://. Sólo localhost puede usar http://.";
+  if (url.protocol === "http:" && !ON_THE_COMPUTER.test(url.hostname)) return "debe empezar por https://. Sólo localhost puede usar http://.";
   if (address.includes("#")) return "no puede llevar # ni lo que va detrás.";
   if (url.username || url.password) return "no puede llevar usuario ni contraseña.";
   return null;
@@ -94,15 +98,29 @@ const PROBLEM_OF: Record<keyof AddressTexts, (address: string) => string | null>
   redirectUris: addressProblem, postLogoutRedirectUris: addressProblem, allowedOrigins: originProblem, backchannelLogoutUri: noticeProblem
 };
 
+/** What production refuses besides. Which domains are proven, only the server knows. */
+function productionProblem(address: string): string | null {
+  if (isOnTheComputer(address)) return "es de tu equipo, y en producción sólo valen las de internet.";
+  return /^https:\/\//i.test(address) ? null : "debe empezar por https://.";
+}
+
+const DOMAIN_NOT_VERIFIED = "su dominio no está comprobado";
+
+/** Why an address keeps the application in testing; to be read after it. */
+export function productionReason({ address, reason }: ApplicationAddressProblem): string {
+  if (isOnTheComputer(address)) return "es de tu equipo; quítala, en producción no vale";
+  return reason === "NotHttps" ? "usa https" : DOMAIN_NOT_VERIFIED;
+}
+
 const quoted = (address: string, problem: string) => `«${address}»: ${problem}`;
 
 /** What is wrong in each field, one address per line. */
-export function connectionProblems(texts: AddressTexts): AddressProblems {
+export function connectionProblems(texts: AddressTexts, inProduction = false): AddressProblems {
   const problems: AddressProblems = {};
   for (const field of ADDRESS_FIELDS) {
     const addresses = addressList(texts[field]);
     const wrong = addresses.flatMap((address) => {
-      const problem = PROBLEM_OF[field](address);
+      const problem = (inProduction && productionProblem(address)) || PROBLEM_OF[field](address);
       return problem ? [quoted(address, problem)] : [];
     });
     if (wrong.length) problems[field] = wrong.join("\n");
@@ -123,12 +141,19 @@ const LIST_NAMES: [RegExp, keyof AddressTexts, string][] = [
   [/back-channel logout URI/, "backchannelLogoutUri", REFUSED]
 ];
 
-/** The same of a connection that the server refused for a reason that is not checked here. */
-export function refusedAddresses(details: string[], texts: AddressTexts): AddressProblems {
+/**
+ * The same of a connection that the server refused for a reason that is not checked here. In
+ * production it refuses only what a field did not have stored, without saying which field it was.
+ */
+export function refusedAddresses(details: string[], texts: AddressTexts, stored?: AddressTexts): AddressProblems {
   const problems: AddressProblems = {};
   for (const field of ADDRESS_FIELDS) {
-    const wrong = addressList(texts[field]).filter((address) => details.some((detail) => detail.startsWith(`'${address}' `)));
-    if (wrong.length) problems[field] = wrong.map((address) => quoted(address, REFUSED)).join("\n");
+    const kept = stored ? addressList(stored[field]) : [];
+    const wrong = addressList(texts[field]).filter((address) => {
+      const names = [address, withBrowserHost(field === "allowedOrigins" ? siteOf(address) : address)];
+      return !names.some((name) => kept.includes(name)) && details.some((detail) => names.some((name) => detail.startsWith(`'${name}' `)));
+    });
+    if (wrong.length) problems[field] = wrong.map((address) => quoted(address, stored ? `${DOMAIN_NOT_VERIFIED}.` : REFUSED)).join("\n");
   }
   for (const [name, field, problem] of LIST_NAMES)
     if (details.some((detail) => !detail.startsWith("'") && name.test(detail))) problems[field] ??= problem;

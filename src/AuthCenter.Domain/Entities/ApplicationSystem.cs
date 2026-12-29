@@ -19,6 +19,9 @@ public class ApplicationSystem : IVersionedEntity
     /// <summary>Turned off by the organization's suspension or closure, so restoring it turns it back on.</summary>
     public bool DeactivatedWithOrganization { get; set; }
 
+    /// <summary>When an organization's application stopped being in testing; null while it is.</summary>
+    public DateTime? ProductionAt { get; set; }
+
     public ICollection<Permission> Permissions { get; set; } = new List<Permission>();
     public ICollection<UserApplicationAccess> UserApplicationAccesses { get; set; } = new List<UserApplicationAccess>();
     public ApplicationRegistrationSettings? RegistrationSettings { get; set; }

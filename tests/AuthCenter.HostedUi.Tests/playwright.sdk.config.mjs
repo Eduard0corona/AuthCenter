@@ -8,8 +8,10 @@ import { defineConfig } from "@playwright/test";
 // it, with the sample of the .NET SDK. The same server as playwright.config.mjs, on HTTPS, which the
 // SDK requires, with a certificate of its own that only the sample is told to trust.
 process.env.HOSTED_UI_BASE_URL = "https://localhost:5073";
+process.env.HOSTED_UI_DNS_PORT ??= "5075";
 process.env.HOSTED_UI_CERTIFICATE_DIR ??= certificateDirectory();
 const { default: hosted } = await import("./playwright.config.mjs");
+const [dns, server] = hosted.webServer;
 
 /** The certificate of localhost and its key, made with OpenSSL by the runner and deleted when it ends. */
 function certificateDirectory() {
@@ -28,13 +30,13 @@ export default defineConfig({
   timeout: 120_000,
   // No trace: it would keep the secret of the application.
   use: { ...hosted.use, ignoreHTTPSErrors: true, trace: "off", actionTimeout: 15_000, navigationTimeout: 30_000 },
-  webServer: {
-    ...hosted.webServer,
+  webServer: [dns, {
+    ...server,
     ignoreHTTPSErrors: true,
     env: {
-      ...hosted.webServer.env,
+      ...server.env,
       Kestrel__Certificates__Default__Path: path.join(process.env.HOSTED_UI_CERTIFICATE_DIR, "certificate.pem"),
       Kestrel__Certificates__Default__KeyPath: path.join(process.env.HOSTED_UI_CERTIFICATE_DIR, "key.pem")
     }
-  }
+  }]
 });

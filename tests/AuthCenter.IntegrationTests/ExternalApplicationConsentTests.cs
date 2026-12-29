@@ -236,6 +236,71 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
         Assert.NotEmpty(Answer(await AuthorizeAsync(browser, app, prompt: "none"))["code"].ToString());
     }
 
+    // --- Whose the application is ---------------------------------------------------------------
+
+    [Fact]
+    public async Task InProduction_TheDomainShown_CoversWhereThePersonGoesBack()
+    {
+        const string Another = "https://tienda.acme.example/callback";
+        var app = await RegisterExternalAsync(On);
+        await ConnectAsync(app, RedirectUri, Another);
+        await SetProductionAsync(app);
+        await SetDomainsAsync(app, OrganizationDomainState.Verified, "example.test", "acme.example");
+        // More specific, but one was never proven and the other no longer is.
+        await SetDomainsAsync(app, OrganizationDomainState.Pending, "tienda.acme.example");
+        await SetDomainsAsync(app, OrganizationDomainState.Lost, "app.example.test");
+        using var browser = await SignedInElsewhereAsync(await CreatePersonAsync(On));
+
+        Assert.Equal((false, "example.test", "app.example.test"), await ShownAsync(browser, app, RedirectUri));
+        Assert.Equal((false, "acme.example", "tienda.acme.example"), await ShownAsync(browser, app, Another));
+
+        await SetDomainsAsync(app, OrganizationDomainState.Verified, "tienda.acme.example");
+        Assert.Equal((false, "tienda.acme.example", "tienda.acme.example"), await ShownAsync(browser, app, Another));
+    }
+
+    [Fact]
+    public async Task InTesting_NoDomainIsShown()
+    {
+        var app = await RegisterExternalAsync(On);
+        await SetDomainsAsync(app, OrganizationDomainState.Verified, "example.test");
+        using var browser = await SignedInElsewhereAsync(await CreatePersonAsync(On));
+
+        Assert.Equal((true, null, "app.example.test"), await ShownAsync(browser, app, RedirectUri));
+    }
+
+    /// <summary>And whoever proves the same domain in another organization says nothing of this one.</summary>
+    [Fact]
+    public async Task InProduction_WithoutItsDomain_NoneIsShown_AndPeopleEnter()
+    {
+        var app = await RegisterExternalAsync(On);
+        await SetProductionAsync(app);
+        await SetDomainsAsync(app, OrganizationDomainState.Lost, "example.test");
+        await SetDomainsAsync(app, OrganizationDomainState.Verified, "acme.example");
+        await SetDomainsAsync(await RegisterExternalAsync(On), OrganizationDomainState.Verified, "example.test");
+        using var browser = await SignedInElsewhereAsync(await CreatePersonAsync(On));
+
+        Assert.Equal((false, null, "app.example.test"), await ShownAsync(browser, app, RedirectUri));
+
+        var completed = await CompleteAsync(browser, InteractionId(await AuthorizeAsync(browser, app)));
+        Assert.NotEmpty((await AnswerAsync(completed))["code"].ToString());
+    }
+
+    [Fact]
+    public async Task AnInternalApplication_IsToldNothingNew()
+    {
+        var app = await CreateInternalClientAsync(On, autoConsent: false);
+        var person = await CreatePersonAsync(On);
+        await GiveAccessAsync(person, app);
+        using var browser = await SignedInElsewhereAsync(person);
+
+        var details = await DetailsAsync(browser, InteractionId(await AuthorizeAsync(browser, app)));
+
+        Assert.Equal(
+            ["clientId", "clientDisplayName", "applicationCode", "applicationName", "scopes", "requiresConsent", "requiresReauthentication", "external", "expiresAt"],
+            details.EnumerateObject().Select(property => property.Name));
+        Assert.Equal(JsonValueKind.Null, details.GetProperty("external").ValueKind);
+    }
+
     // --- Who cannot enter ----------------------------------------------------------------------
 
     [Fact]
@@ -1004,7 +1069,43 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
         return await scope.ServiceProvider.GetRequiredService<ExternalApplicationEntry>().EnterAsync(person.Id, client, ["openid"], CancellationToken.None);
     }
 
+    /// <summary>What the page is told of whose the application is, when it asks to go back to this address.</summary>
+    private static async Task<(bool InTesting, string? VerifiedDomain, string? RedirectHost)> ShownAsync(HttpClient browser, ExternalApp app, string redirectUri)
+    {
+        var external = (await DetailsAsync(browser, InteractionId(await AuthorizeAsync(browser, app, redirectUri: redirectUri)))).GetProperty("external");
+        return (external.GetProperty("inTesting").GetBoolean(), external.GetProperty("verifiedDomain").GetString(), external.GetProperty("redirectHost").GetString());
+    }
+
     // --- Data ----------------------------------------------------------------------------------
+
+    private static Task ConnectAsync(ExternalApp app, params string[] redirectUris) => InDatabaseAsync(app.Host, async db =>
+    {
+        (await db.OAuthClients.SingleAsync(item => item.ApplicationSystemId == app.Id)).RedirectUrisJson = JsonSerializer.Serialize(redirectUris);
+        return await db.SaveChangesAsync();
+    });
+
+    private static Task SetProductionAsync(ExternalApp app) => InDatabaseAsync(app.Host, async db =>
+    {
+        (await db.ApplicationSystems.SingleAsync(item => item.Id == app.Id)).ProductionAt = DateTime.UtcNow;
+        return await db.SaveChangesAsync();
+    });
+
+    /// <summary>Leaves the domains of the application's organization in this state, adding those it did not have.</summary>
+    private static async Task SetDomainsAsync(ExternalApp app, OrganizationDomainState state, params string[] names)
+    {
+        var organization = await OrganizationOfAsync(app, item => item.Id);
+        await InDatabaseAsync(app.Host, async db =>
+        {
+            foreach (var name in names)
+            {
+                var domain = await db.OrganizationDomains.SingleOrDefaultAsync(item => item.OrganizationId == organization && item.Name == name)
+                    ?? db.OrganizationDomains.Add(new OrganizationDomain { Id = Guid.NewGuid(), OrganizationId = organization, Name = name, Token = "unused", CreatedAt = DateTime.UtcNow }).Entity;
+                domain.VerifiedAt = state == OrganizationDomainState.Pending ? null : DateTime.UtcNow;
+                domain.LostAt = state == OrganizationDomainState.Lost ? DateTime.UtcNow : null;
+            }
+            return await db.SaveChangesAsync();
+        });
+    }
 
     private static async Task WithdrawAsync(OrganizationPerson person, ExternalApp app) => await InDatabaseAsync(app.Host, async db =>
     {

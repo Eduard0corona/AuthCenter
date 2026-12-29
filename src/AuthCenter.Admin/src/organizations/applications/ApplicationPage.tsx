@@ -16,6 +16,7 @@ import { ConnectionForm } from "./ConnectionForm";
 import { Instructions } from "./Instructions";
 import { LeaveQuestion } from "./LeaveQuestion";
 import { NewSecretDialog } from "./NewSecretDialog";
+import { ProductionSection, UnprovenNotice } from "./ProductionSection";
 import { useApplicationChanges, useGone } from "./useApplications";
 
 export default function ApplicationPage() {
@@ -47,6 +48,7 @@ function OpenApplication({ application }: { application: OrganizationApplication
   const { change, rotateSecret, refusal } = useApplicationChanges(application.id);
   const [deactivating, setDeactivating] = useState(false);
   const [activating, setActivating] = useState(false);
+  const [unsavedAddresses, setUnsavedAddresses] = useState(false);
   const [failure, setFailure] = useState("");
   /** What it was turned to here. */
   const [turned, setTurned] = useState<boolean | null>(null);
@@ -89,16 +91,18 @@ function OpenApplication({ application }: { application: OrganizationApplication
             {canManage ? <button className="button button--small" type="button" disabled={activating} onClick={() => void activate()}>{activating ? "Reactivando…" : "Reactivar"}</button> : null}
           </div>
         )}
+      {!application.inTesting && application.productionProblems.length ? <UnprovenNotice application={application} /> : null}
       {canManage && nobodyEnters(application) ? (
         <div className="alert alert--warning save-error panel-closed">
-          <p>Todavía no puede entrar nadie. Las invitaciones aún no están disponibles: para probarla, elige «Cualquiera con cuenta» y guarda.</p>
+          <p>Todavía no puede entrar nadie. Las invitaciones aún no están disponibles: para {application.inTesting ? "probarla" : "que entre gente"}, elige «Cualquiera con cuenta» y guarda.</p>
           <button className="button button--small button--secondary" type="button" onClick={() => entryChoice.current?.focus()}>Ir a «Quién entra»</button>
         </div>
       ) : null}
       <div className="panel-sections">
         <Instructions application={application} />
         <AccessForm application={application} entryChoice={entryChoice} />
-        <ConnectionForm application={application} />
+        <ConnectionForm application={application} onUnsaved={setUnsavedAddresses} />
+        <ProductionSection application={application} unsavedAddresses={unsavedAddresses} />
         {application.type === "Web" && canManage ? <SecretSection application={application} rotateSecret={rotateSecret} /> : null}
         {canManage && application.isActive ? (
           <section className="settings-panel panel-close" aria-labelledby="deactivate-title">

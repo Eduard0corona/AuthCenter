@@ -32,7 +32,8 @@ export function isStored(application: OrganizationApplication, change: Partial<O
   return Object.entries(change).every(([field, value]) => JSON.stringify(stored(value)) === JSON.stringify(stored(application[field as keyof OrganizationApplication])));
 }
 
-function withBrowserHost(value: string): string {
+/** The address with its host in ASCII, as the server stores it and names it. */
+export function withBrowserHost(value: string): string {
   return value.replace(/^(https?:\/\/)([^/?#]*[^\x20-\x7e/?#][^/?#]*)/i, (address, scheme: string) => URL.canParse(address) ? scheme + new URL(address).host : address);
 }
 
@@ -43,6 +44,7 @@ export function limitReached(applications: OrganizationApplicationSummary[]): st
 
 const MESSAGES: Record<string, string> = {
   APPLICATION_NOT_FOUND: "La aplicación ya no está en esta empresa.",
+  APPLICATION_INACTIVE: "La aplicación está desactivada. Reactívala antes.",
   APPLICATION_LIMIT_REACHED: "No se hizo el cambio: la empresa ya tiene el máximo de aplicaciones activas. Desactiva antes otra.",
   CONCURRENCY_CONFLICT: "Alguien cambió la aplicación mientras tanto. Revisa cómo quedó y vuelve a guardar.",
   IDEMPOTENCY_KEY_IN_PROGRESS: "La aplicación todavía se está creando. Espera un momento y vuelve a intentarlo."
@@ -51,4 +53,14 @@ const MESSAGES: Record<string, string> = {
 /** The panel's words for a failure, with those of the applications. */
 export function describeApplicationError(error: unknown): string {
   return (error instanceof ApiError && MESSAGES[error.code]) || describeError(error);
+}
+
+const PROMOTION_MESSAGES: Record<string, string> = {
+  APPLICATION_INACTIVE: "No pasó a producción: la aplicación está desactivada. Reactívala antes.",
+  APPLICATION_NOT_READY: "No pasó a producción: alguna de sus direcciones ya no vale. Aquí ves cuáles.",
+  CONCURRENCY_CONFLICT: "No pasó a producción: alguien cambió la aplicación mientras tanto. Revisa cómo quedó y vuelve a intentarlo."
+};
+
+export function describePromotionError(error: unknown): string {
+  return (error instanceof ApiError && PROMOTION_MESSAGES[error.code]) || describeApplicationError(error);
 }

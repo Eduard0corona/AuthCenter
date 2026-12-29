@@ -10,7 +10,8 @@ const notice = "Esta aplicación es de Acme. Sólo su equipo la cambia; tú pued
 
 type Status = "Active" | "Suspended" | "Closed";
 interface MockMember { userId: string; fullName: string; email: string; role: "Administrator" | "Reader"; isActive: boolean; canOpenPanel: boolean; joinedAt: string; version: number }
-interface MockOrganization { id: string; name: string; status: Status; statusReason: string | null; members: MockMember[]; applications: { id: string; code: string; name: string; isActive: boolean }[] }
+interface MockDomain { name: string; state: "Pending" | "Verified" | "Lost"; verifiedAt: string | null; lostAt: string | null; losesOn: string | null }
+interface MockOrganization { id: string; name: string; status: Status; statusReason: string | null; members: MockMember[]; domains: MockDomain[]; applications: { id: string; code: string; name: string; isActive: boolean; productionAt: string | null }[] }
 
 function member(fullName: string, role: MockMember["role"], isActive = true, canOpenPanel = isActive): MockMember {
   const first = fullName.split(" ")[0]!.toLowerCase();
@@ -38,9 +39,9 @@ function refusal(errorCode: string) {
 /** The administration API over three organizations, as the server answers it. */
 class AdministrationApi {
   readonly organizations: MockOrganization[] = [
-    { id: acmeId, name: "Acme", status: "Active", statusReason: null, members: [member("Ana Ruiz", "Administrator"), member("Leo Paz", "Reader")], applications: [{ id: externalId, code: "ACME-SHOP", name: "Tienda Acme", isActive: true }] },
-    { id: birchId, name: "Birch", status: "Suspended", statusReason: "Correos engañosos.", members: [member("Eva Soto", "Administrator", false)], applications: [] },
-    { id: cedarId, name: "Cedar", status: "Closed", statusReason: null, members: [member("Iris Vega", "Administrator")], applications: [{ id: "44444444-4444-4444-8444-444444444444", code: "CEDAR-CRM", name: "CRM Cedar", isActive: false }] }
+    { id: acmeId, name: "Acme", status: "Active", statusReason: null, members: [member("Ana Ruiz", "Administrator"), member("Leo Paz", "Reader")], domains: [], applications: [{ id: externalId, code: "ACME-SHOP", name: "Tienda Acme", isActive: true, productionAt: null }] },
+    { id: birchId, name: "Birch", status: "Suspended", statusReason: "Correos engañosos.", members: [member("Eva Soto", "Administrator", false)], domains: [], applications: [] },
+    { id: cedarId, name: "Cedar", status: "Closed", statusReason: null, members: [member("Iris Vega", "Administrator")], domains: [], applications: [{ id: "44444444-4444-4444-8444-444444444444", code: "CEDAR-CRM", name: "CRM Cedar", isActive: false, productionAt: null }] }
   ];
   readonly purposes: string[] = [];
   readonly changes: { action: string; body: unknown; proof: string | undefined }[] = [];
@@ -116,7 +117,7 @@ class AdministrationApi {
   }
 
   private describe(item: MockOrganization) {
-    return { ...this.summarize(item), statusReason: item.statusReason, statusChangedAt: item.status === "Active" ? null : "2026-12-22T10:00:00Z", acceptedTermsVersion: "2026-12", members: item.members, applications: item.applications };
+    return { ...this.summarize(item), statusReason: item.statusReason, statusChangedAt: item.status === "Active" ? null : "2026-12-22T10:00:00Z", acceptedTermsVersion: "2026-12", members: item.members, domains: item.domains, applications: item.applications };
   }
 }
 
@@ -713,6 +714,57 @@ test("an organization without applications has no section for them", async ({ pa
   await expect(page.getByRole("heading", { name: "Equipo" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Sus aplicaciones" })).toHaveCount(0);
   await expect(page.getByText("No tiene aplicaciones")).toHaveCount(0);
+});
+
+test("shows the domains of an organization and which applications are in production, only to be read", async ({ page }) => {
+  const api = await openConsole(page, "/");
+  const [acme] = api.organizations;
+  acme!.domains = [
+    { name: "acme.test", state: "Verified", verifiedAt: "2026-12-20T18:00:00Z", lostAt: null, losesOn: null },
+    { name: "dudoso.test", state: "Verified", verifiedAt: "2026-12-10T18:00:00Z", lostAt: null, losesOn: "2027-01-07T18:00:00Z" },
+    { name: "nuevo.test", state: "Pending", verifiedAt: null, lostAt: null, losesOn: null },
+    { name: "viejo.test", state: "Lost", verifiedAt: "2026-10-01T18:00:00Z", lostAt: "2026-12-24T18:00:00Z", losesOn: null }
+  ];
+  acme!.applications.push({ id: "44444444-4444-4444-8444-444444444444", code: "ACME-CRM", name: "CRM Acme", isActive: true, productionAt: "2026-12-21T18:00:00Z" });
+  await page.goto(`/admin-v2/organizations/${acmeId}`);
+
+  const domains = page.getByRole("table", { name: "Dominios" }).getByRole("row");
+  await expect(domains).toHaveCount(5);
+  await expect(domains.nth(1)).toHaveText(/^acme\.testComprobado20 dic 2026/);
+  // As the company sees it, and until when.
+  await expect(domains.nth(2)).toHaveText(/^dudoso\.testPor revisarDejará de estar comprobado el 7 ene 2027 si no vemos su registro10 dic 2026/);
+  await expect(domains.nth(3)).toHaveText("nuevo.testSin comprobar—");
+  await expect(domains.nth(4)).toHaveText(/^viejo\.testYa no está comprobado24 dic 2026/);
+  // Ordinary names leave the state in view, on a phone too.
+  const table = (await page.getByRole("region", { name: "Dominios, desplazamiento horizontal" }).boundingBox())!;
+  for (const state of [domains.nth(4).getByText("Ya no está comprobado"), domains.nth(2).getByText("Dejará de estar comprobado")]) {
+    const { x, width } = (await state.boundingBox())!;
+    expect(x + width).toBeLessThanOrEqual(table.x + table.width);
+  }
+  const applications = page.getByRole("table", { name: "Aplicaciones" }).getByRole("row");
+  await expect(applications.filter({ hasText: "CRM Acme" })).toContainText("En producciónDesde 21 dic 2026");
+  await expect(applications.filter({ hasText: "Tienda Acme" })).toContainText("En pruebas");
+  await expect(page.getByRole("region", { name: "Dominios", exact: true }).getByRole("button")).toHaveCount(0);
+  await expectAccessible(page);
+
+  await page.goto(`/admin-v2/organizations/${birchId}`);
+  await expect(page.getByRole("heading", { level: 1, name: "Birch" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Dominios" })).toHaveCount(0);
+});
+
+test("a very long domain wraps, and leaves its state in view", async ({ page }, testInfo) => {
+  const api = await openConsole(page, "/");
+  const long = `${[63, 63, 54].map((length) => "w".repeat(length)).join(".")}.test`;
+  api.organizations[0]!.domains = [{ name: long, state: "Lost", verifiedAt: "2026-10-01T18:00:00Z", lostAt: "2026-12-24T18:00:00Z", losesOn: null }, { name: "sucursal.acme.com.mx", state: "Verified", verifiedAt: "2026-12-20T18:00:00Z", lostAt: null, losesOn: null }];
+  await page.goto(`/admin-v2/organizations/${acmeId}`);
+  const table = page.getByRole("region", { name: "Dominios, desplazamiento horizontal" });
+  const { x, width } = (await table.boundingBox())!;
+  // On a phone the domain alone: the state, which does not wrap, takes half of the screen.
+  const inView = (await table.getByText(testInfo.project.name === "chromium-mobile" ? long : "Ya no está comprobado").boundingBox())!;
+  expect(inView.x + inView.width).toBeLessThanOrEqual(x + width);
+  // An ordinary one is not broken in pieces to make room.
+  expect((await table.getByText("sucursal.acme.com.mx").boundingBox())!.height).toBeLessThan(30);
+  await expectAccessible(page);
 });
 
 test("the reviews and incompatible roles of an external application are read-only", async ({ page }) => {

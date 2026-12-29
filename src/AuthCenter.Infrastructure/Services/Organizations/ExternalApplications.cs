@@ -9,8 +9,8 @@ namespace AuthCenter.Infrastructure.Services.Organizations;
 /// <summary>The rules that every application of an organization shares.</summary>
 public static class ExternalApplications
 {
-    /// <summary>The only place that decides it: every application of an organization, for now.</summary>
-    public static bool IsInTesting(ApplicationSystem application) => application.OrganizationId is not null;
+    /// <summary>The only place that decides it: an application of an organization, until it goes to production.</summary>
+    public static bool IsInTesting(ApplicationSystem application) => application is { OrganizationId: not null, ProductionAt: null };
 
     /// <summary>
     /// The access of the people who are in the applications: what the organization reads and the limit

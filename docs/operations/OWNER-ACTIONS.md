@@ -20,7 +20,7 @@ de cambio quién lo hizo y cuándo (UTC); nunca pegues secretos, cadenas de cone
 | OPS-16 | Alta de Paquetenvia (aplicación, cliente OAuth y secreto) | Administrador de AuthCenter con MFA; Azure CLI con acceso al Key Vault de Paquetenvia |
 | OPS-17 | Correo saliente de AuthCenter (hecho el 2026-12-23: Azure Communication Services) | Cuenta del proveedor de correo, DNS de `authcenter.info`, operador de App Service |
 | OPS-18 | Activar la revisión automática con Claude (hecho el 2026-12-22) | Administrador del repositorio con suscripción de Claude |
-| OPS-19 | Autoservicio para empresas: aplicar su migración y, más adelante, encenderlo | Administrador Microsoft Entra de la base, operador de App Service, revisión legal de los términos |
+| OPS-19 | Autoservicio para empresas (`AddOrganizations`, hecho el 2026-12-28): aplicar `AddOrganizationDomains` y, más adelante, encenderlo | Administrador Microsoft Entra de la base, operador de App Service, revisión legal de los términos |
 | UI-07 | Revisión manual con lectores de pantalla | Persona con NVDA/JAWS/VoiceOver |
 
 ## OPS-01 · GitHub Actions no ejecuta
@@ -349,38 +349,27 @@ El panel `/empresas/` deja que una empresa se registre, administre a su equipo y
 aplicaciones. Viene **apagado**: nadie nuevo puede registrarse ni crear empresas, y las que ya existan
 siguen funcionando.
 
-**Al desplegar el código, con el autoservicio apagado:**
+**Hecho:** el 2026-12-28 se aplicó `AddOrganizations` en producción y se desplegó el PR #91, con el
+autoservicio apagado. En otra base, aplícala en una ventana con poco uso si `AuditLogs` es grande (`EXEC
+sp_spaceused 'AuditLogs';`): mientras crea un índice en ella los inicios de sesión esperan. Despliega
+**enseguida**, porque la versión anterior deja que cualquiera se registre en el panel.
 
-1. Antes de desplegar, mira el tamaño de la tabla de auditoría: `EXEC sp_spaceused 'AuditLogs';`. La
-   migración `AddOrganizations` crea en ella el índice `IX_AuditLogs_OrganizationId_CreatedAt` sin
-   `ONLINE`: mientras se construye, AuthCenter no puede escribir auditoría y las operaciones que la
-   escriben, como iniciar sesión, esperan. Si la tabla es grande, elige una ventana con poco uso.
-2. Aplica `AddOrganizations` como indica OPS-03. La migración también registra la aplicación del panel
-   (`AUTHCENTER_ORGANIZATIONS`) y da a SuperAdmin los permisos de la sección «Empresas».
-3. Despliega **enseguida**. La versión anterior no sabe que esa aplicación es el panel: la trata como
-   una cualquiera, abierta al registro. Después del primer despliegue abre a mano
-   `https://authcenter.info/empresas/`.
-4. Si vuelves a una versión anterior del código, apaga el panel en la base por el mismo motivo:
+**Falta, para los dominios y el paso a producción:**
 
-   ```sql
-   UPDATE ApplicationSystems SET IsActive = 0 WHERE Code = 'AUTHCENTER_ORGANIZATIONS';
-   ```
-
-   Al desplegar otra vez la versión nueva, enciéndelo:
-
-   ```sql
-   UPDATE ApplicationSystems SET IsActive = 1 WHERE Code = 'AUTHCENTER_ORGANIZATIONS';
-   ```
-
-   Si ya hay aplicaciones de empresas, apágalas también antes, guardando cuáles estaban encendidas:
-   [«Despliegue con migraciones»](RUNBOOKS.md#despliegue-con-migraciones), paso 3.
-- **Comprobación:** esa dirección lleva a un inicio de sesión de «AuthCenter para empresas» que no
+1. Aplica `AddOrganizationDomains` **antes** de desplegar, como indica OPS-03. Sólo crea una tabla vacía y
+   una columna.
+2. Despliega, con el autoservicio todavía apagado.
+- **Comprobación:** `/health/ready` responde 200 con `database-schema: Healthy`,
+  `https://authcenter.info/empresas/` lleva a un inicio de sesión de «AuthCenter para empresas» que no
   ofrece crear cuenta, y la consola muestra «Empresas» a un SuperAdmin.
+
+Antes de volver a una versión anterior del código, mira qué hay que apagar en
+[«Volver a una versión anterior»](RUNBOOKS.md#volver-a-una-versión-anterior).
 
 **Antes de encenderlo.** No conviene hacerlo antes de la entrega 5 del
 [diseño](../superpowers/specs/2026-12-27-organization-self-service-design.md): hasta entonces una empresa
-puede registrarse y conectar una aplicación de prueba, pero no tiene todo lo que necesita para trabajar
-sola: por ejemplo, todavía no puede invitar a nadie. Antes también hay que cambiar el código de
+puede registrarse, conectar una aplicación y pasarla a producción, pero no tiene todo lo que necesita para
+trabajar sola: por ejemplo, todavía no puede invitar a nadie. Antes también hay que cambiar el código de
 `GET /api/admin-metadata`: hoy responde a cualquier cuenta con sesión, así que lo vería la gente de las
 empresas. Da nombres de permisos y códigos de error, ningún dato de clientes, pero debería exigir una
 sesión de la consola.
@@ -390,9 +379,10 @@ sesión de la consola.
 - `Organizations__MaxPerPerson`: 3 empresas por persona. Quien ya administra tres, sin contar las
   cerradas, no puede crear otra.
 - `Organizations__MaxApplications`: 10 aplicaciones encendidas por empresa. Las que apaga no cuentan.
-- `Organizations__MaxPeopleInTesting`: 25 personas en cada aplicación mientras esté en pruebas. Por ahora
-  todas lo están. Una persona entra, y ocupa plaza, cuando acepta qué datos recibe la empresa. Hasta
-  entonces la empresa no la ve.
+- `Organizations__MaxPeopleInTesting`: 25 personas en cada aplicación mientras esté en pruebas. El
+  límite desaparece cuando la empresa demuestra que el dominio es suyo y la pasa a producción. Una persona
+  entra, y ocupa plaza, cuando acepta qué datos recibe la empresa. Hasta entonces la empresa no la ve.
+- `Organizations__MaxDomains`: 20 dominios por empresa, comprobados o no.
 
 **Para encenderlo:**
 
@@ -406,12 +396,38 @@ sesión de la consola.
    | `Organizations__TermsUrl` | dirección `https` de los términos |
    | `Organizations__DataProcessingUrl` | dirección `https` de las condiciones de tratamiento de datos |
    | `Organizations__TermsVersion` | versión publicada, por ejemplo `2027-03` (hasta 50 caracteres) |
+   | `Organizations__AdministratorEmail` | un correo que alguien lea: avisa de cada aplicación que pasa a producción y de cada empresa que pierde un dominio |
    | `Organizations__Enabled` | `true` |
 
-   Si falta alguna de las tres primeras, AuthCenter no arranca. Cuando cambies los textos, cambia
-   también la versión: se guarda cuál aceptó cada empresa.
+   Si falta alguna de las cuatro primeras, AuthCenter no arranca. Un `Organizations__AdministratorEmail` mal
+   escrito, con un nombre delante o con varios correos, tampoco lo deja arrancar, **ni con el autoservicio
+   apagado**. Cuando cambies los textos, cambia también la versión: se guarda cuál aceptó cada empresa.
 - **Comprobación:** `/empresas/` ofrece «Crear cuenta» y el formulario de empresa enlaza los dos
   documentos. Para apagarlo, pon `Organizations__Enabled` en `false`.
+
+**Comprueba que este servidor puede preguntar al DNS.** Lo necesita para saber si un dominio es de una
+empresa, y nadie se lo pide hasta que hay una. Hazlo nada más encenderlo:
+
+1. En `/empresas/`, crea una empresa de prueba, añade un dominio que exista, como `authcenter.info`, y pulsa
+   «Comprobar» sin poner el registro.
+2. «Todavía no vemos el registro» es lo correcto: el DNS contestó. Quita el dominio y cierra la empresa.
+3. «No pudimos buscar el registro: el DNS del dominio no contestó», también al repetirlo, es que el servidor
+   no llega al DNS. Pon `Organizations__DnsServers__0` en `168.63.129.16`, que es el de Azure, y repite. Sólo
+   vale una dirección IP: con otra cosa AuthCenter no arranca, ni con el autoservicio apagado.
+
+La causa exacta sale en el registro de la aplicación, en un aviso que empieza por `The DNS server` o por
+`There is no DNS server to ask`.
+
+**Ver el registro de la aplicación.** App Service no lo guarda si no se le pide:
+
+1. En *Advanced Tools → Go*, abre `site/wwwroot/web.config`, pon `stdoutLogEnabled="true"` y guarda. Vuelve a
+   abrirlo para ver que el cambio está. Si no se puede guardar, el sitio corre desde un paquete de sólo
+   lectura (`WEBSITE_RUN_FROM_PACKAGE` en *Environment variables*) y por aquí no se puede: no quites esa
+   variable. Para lo del DNS no hace falta la causa: basta probar con `168.63.129.16`.
+2. Repite lo que fallaba y lee el archivo nuevo de `site/wwwroot/logs`.
+3. Vuelve a ponerlo en `false`. El siguiente despliegue también lo hace.
+
+Cada cambio reinicia AuthCenter.
 
 ## UI-07 · Revisión manual con lectores de pantalla
 

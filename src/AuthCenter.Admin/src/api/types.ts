@@ -818,6 +818,12 @@ export interface OrganizationApplicationList {
 /** Who enters: whoever has an account, or only those who are invited. */
 export type ApplicationEntry = "Open" | "InviteOnly";
 
+/** An address that production does not admit: without HTTPS, or in no proven domain of the organization. */
+export interface ApplicationAddressProblem {
+  address: string;
+  reason: "NotHttps" | "DomainNotVerified";
+}
+
 export interface OrganizationApplication extends OrganizationApplicationSummary {
   clientId: string;
   /** Null when AuthCenter has no public address configured. */
@@ -830,6 +836,10 @@ export interface OrganizationApplication extends OrganizationApplicationSummary 
   backchannelLogoutUri: string | null;
   maxPeopleInTesting: number;
   createdAt: string;
+  /** Null while it is in testing. */
+  productionAt: string | null;
+  /** In testing, what is missing to go to production; in production, what a lost domain left behind, which keeps working. */
+  productionProblems: ApplicationAddressProblem[];
   /** Sent back with the name and who enters. */
   version: number;
   /** Sent back with the addresses. A new name and a new secret change it too. */
@@ -840,6 +850,32 @@ export interface CreatedOrganizationApplication {
   application: OrganizationApplication;
   /** Shown only here; null for an application in the browser. */
   clientSecret: string | null;
+}
+
+/** Lost: it was proven, and its record is no longer found. */
+export type OrganizationDomainState = "Pending" | "Verified" | "Lost";
+
+export interface OrganizationDomain {
+  id: string;
+  /** As browsers send it: in ASCII and lower case. */
+  name: string;
+  /** The TXT record that proves it. */
+  recordName: string;
+  recordValue: string;
+  state: OrganizationDomainState;
+  verifiedAt: string | null;
+  lostAt: string | null;
+  /** How many reviews in a row did not find the record of a proven domain, or were not made while the organization was stopped for long. */
+  failedChecks: number;
+  nextCheckAt: string | null;
+  /** When a proven domain with failed reviews stops being so if nothing changes. */
+  losesOn: string | null;
+}
+
+export interface OrganizationDomainList {
+  domains: OrganizationDomain[];
+  /** Of whoever asks: also false for a reader and in a suspended organization. */
+  canAdd: boolean;
 }
 
 export type OrganizationStatus = "Active" | "Suspended" | "Closed";
@@ -862,5 +898,6 @@ export interface OrganizationDetail extends OrganizationListItem {
   statusChangedAt: string | null;
   acceptedTermsVersion: string;
   members: OrganizationMember[];
-  applications: { id: string; code: string; name: string; isActive: boolean }[];
+  domains: Pick<OrganizationDomain, "name" | "state" | "verifiedAt" | "lostAt" | "losesOn">[];
+  applications: (Pick<OrganizationApplication, "id" | "name" | "isActive" | "productionAt"> & { code: string })[];
 }

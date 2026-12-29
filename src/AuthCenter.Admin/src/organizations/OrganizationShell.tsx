@@ -45,8 +45,11 @@ function OpenOrganization({ organizationId, onDepart }: { organizationId: string
   return (
     <>
       <nav className="panel-nav" aria-label="Empresa">
-        <NavLink to={`/${organizationId}`} end className={({ isActive }) => isActive || pathname.startsWith(`/${organizationId}/aplicaciones`) ? "active" : ""}>Aplicaciones</NavLink>
-        <NavLink to={`/${organizationId}/equipo`}>Equipo</NavLink>
+        <div>
+          <NavLink to={`/${organizationId}`} end className={({ isActive }) => isActive || pathname.startsWith(`/${organizationId}/aplicaciones`) ? "active" : ""}>Aplicaciones</NavLink>
+          <NavLink to={`/${organizationId}/equipo`}>Equipo</NavLink>
+          <NavLink to={`/${organizationId}/dominios`}>Dominios</NavLink>
+        </div>
         <Link to={ORGANIZATION_LIST}>Cambiar de empresa</Link>
       </nav>
       {active ? null : (

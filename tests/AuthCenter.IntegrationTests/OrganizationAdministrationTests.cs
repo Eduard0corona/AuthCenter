@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Reflection;
@@ -52,6 +53,7 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
     [Fact] public Task EachChange_NeedsReasonProofAndPermission() => RequirementsAsync(InMemory);
     [Fact] public Task EachChange_IsAudited() => AuditAsync(InMemory);
     [Fact] public Task ApplicationAndClientLists_FilterByOrganization() => FilterListsAsync(InMemory);
+    [Fact] public Task Detail_ShowsItsDomains_AndWhichApplicationsAreInProduction() => DomainsAndProductionAsync(InMemory);
 
     [RelationalFact]
     public async Task TheseScenarios_RunOnSqlServer()
@@ -70,6 +72,7 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
         await RequirementsAsync(SqlServer);
         await AuditAsync(SqlServer);
         await FilterListsAsync(SqlServer);
+        await DomainsAndProductionAsync(SqlServer);
     }
 
     // --- Suspending and reactivating --------------------------------------------------------------
@@ -591,6 +594,54 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
             var page = await DataAsync(await console.GetAsync(path));
             Assert.Equal(1, page.GetProperty("totalCount").GetInt32());
             return Assert.Single(page.GetProperty("items").EnumerateArray());
+        }
+    }
+
+    private static async Task DomainsAndProductionAsync(Host host)
+    {
+        var factory = host.Factory;
+        var person = await CreatePersonAsync(factory);
+        var organization = await CreateOrganizationAsync(factory, person);
+        var stranger = await CreateOrganizationAsync(factory, person);
+        var (promoted, testing) = (await CreateApplicationAsync(factory, organization), await CreateApplicationAsync(factory, organization));
+        var now = DateTime.UtcNow;
+        var (proven, lost, missedAt, production) = (now.AddDays(-30), now.AddDays(-2), now.AddDays(-1), now.AddDays(-20));
+        await InDatabaseAsync(factory, async db =>
+        {
+            db.OrganizationDomains.AddRange(
+                Domain(organization, "waiting.example", null, null),
+                Domain(organization, "lost.example", proven, lost),
+                Domain(organization, "proven.example", proven, null),
+                Domain(organization, "missed.example", proven, null, missedAt),
+                Domain(stranger, "stranger.example", proven, null));
+            (await db.ApplicationSystems.SingleAsync(item => item.Id == promoted.Id)).ProductionAt = production;
+            return await db.SaveChangesAsync();
+        });
+        using var console = await ConsoleAsync(host);
+
+        var detail = await DataAsync(await console.GetAsync($"{Api}/{organization}"));
+
+        Assert.Equal(
+            [("lost.example", "Lost", proven, lost, null), ("missed.example", "Verified", proven, null, missedAt.AddDays(14)), ("proven.example", "Verified", proven, null, null), ("waiting.example", "Pending", null, null, null)],
+            detail.GetProperty("domains").EnumerateArray().Select(domain =>
+                (domain.GetProperty("name").GetString()!, domain.GetProperty("state").GetString()!, DateOf(domain, "verifiedAt"), DateOf(domain, "lostAt"), DateOf(domain, "losesOn"))));
+        Assert.Equal(
+            new[] { (promoted.Id, (DateTime?)production), (testing.Id, null) }.OrderBy(item => item.Item1),
+            detail.GetProperty("applications").EnumerateArray().Select(application => (application.GetProperty("id").GetGuid(), DateOf(application, "productionAt"))).OrderBy(item => item.Item1));
+
+        static OrganizationDomain Domain(Guid organization, string name, DateTime? verifiedAt, DateTime? lostAt, DateTime? missedAt = null) => new()
+        {
+            Id = Guid.NewGuid(), OrganizationId = organization, Name = name, Token = Guid.NewGuid().ToString("N"), CreatedAt = DateTime.UtcNow, VerifiedAt = verifiedAt, LostAt = lostAt,
+            FailedChecks = missedAt is null ? 0 : 1, AnsweredAt = missedAt, NextCheckAt = missedAt?.AddDays(7)
+        };
+
+        // Without the "Z", browsers would take it for local time.
+        static DateTime? DateOf(JsonElement item, string property)
+        {
+            if (item.GetProperty(property).GetString() is not { } text)
+                return null;
+            Assert.EndsWith("Z", text);
+            return DateTimeOffset.Parse(text, CultureInfo.InvariantCulture).UtcDateTime;
         }
     }
 

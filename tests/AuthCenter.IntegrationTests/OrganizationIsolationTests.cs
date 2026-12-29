@@ -4,18 +4,31 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using AuthCenter.Api.Authorization;
+using AuthCenter.Application.Interfaces;
 using AuthCenter.Application.Models;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using static AuthCenter.IntegrationTests.OrganizationTestClients;
 
 namespace AuthCenter.IntegrationTests;
+
+/// <summary>AuthCenter where every domain has its record published.</summary>
+public sealed class OrganizationIsolationFactory : AuthCenterWebApplicationFactory
+{
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureTestServices(services => services.AddSingleton<IDomainRecords>(new TestDomainRecords { Otherwise = DomainRecordResult.Found }));
+    }
+}
 
 /// <summary>
 /// No organization reaches another. The routes come from the running application, so a new one is
@@ -23,7 +36,7 @@ namespace AuthCenter.IntegrationTests;
 /// say, in <see cref="NestedResources"/>, how to ask for it, and it fails until it does. A new kind
 /// of resource is added to <see cref="CreateOrganizationWithEverythingAsync"/>.
 /// </summary>
-public sealed partial class OrganizationIsolationTests(AuthCenterWebApplicationFactory factory) : IClassFixture<AuthCenterWebApplicationFactory>
+public sealed partial class OrganizationIsolationTests(OrganizationIsolationFactory factory) : IClassFixture<OrganizationIsolationFactory>
 {
     /// <summary>
     /// A valid request for a resource of an organization: its other route values, its body and the
@@ -51,10 +64,15 @@ public sealed partial class OrganizationIsolationTests(AuthCenterWebApplicationF
             new(ActiveInRoute, DescribeApplicationsAsync, new { redirectUris = new[] { "https://other.example.test/callback" }, postLogoutRedirectUris = Array.Empty<string>(), allowedOrigins = Array.Empty<string>() }),
         [$"POST {Application}/activate"] = new(InactiveInRoute, DescribeApplicationsAsync),
         [$"POST {Application}/rotate-secret"] = new(ActiveInRoute, DescribeApplicationsAsync, ProofPurpose: "organization.application.rotate-secret"),
-        [$"POST {Application}/deactivate"] = new(ActiveInRoute, DescribeApplicationsAsync, ProofPurpose: DeactivatePurpose)
+        [$"POST {Application}/deactivate"] = new(ActiveInRoute, DescribeApplicationsAsync, ProofPurpose: DeactivatePurpose),
+        // The connection of an application that never changed is the version 0.
+        [$"POST {Application}/promote"] = new(ActiveInRoute, DescribeApplicationsAsync, new { connectionVersion = 0 }, "organization.application.promote"),
+        [$"POST {Domain}/check"] = new(DomainInRoute, DescribeDomainAsync),
+        [$"DELETE {Domain}"] = new(DomainInRoute, DescribeDomainAsync)
     };
 
     private const string Application = "api/organizations/{organizationId:guid}/applications/{applicationId:guid}";
+    private const string Domain = "api/organizations/{organizationId:guid}/domains/{domainId:guid}";
     private const string DeactivatePurpose = "organization.application.deactivate";
 
     private static Dictionary<string, string> ReaderInRoute(TestOrganization organization) => new() { ["userId"] = organization.Reader.Id.ToString() };
@@ -72,11 +90,17 @@ public sealed partial class OrganizationIsolationTests(AuthCenterWebApplicationF
         return await db.OAuthClients.AsNoTracking().Where(client => ids.Contains(client.ApplicationSystemId)).OrderBy(client => client.Id)
             .Select(client => new
             {
-                client.ApplicationSystemId, client.ApplicationSystem.OrganizationId, client.ApplicationSystem.Name, client.ApplicationSystem.IsActive, client.ApplicationSystem.Version,
+                client.ApplicationSystemId, client.ApplicationSystem.OrganizationId, client.ApplicationSystem.Name, client.ApplicationSystem.IsActive, client.ApplicationSystem.ProductionAt, client.ApplicationSystem.Version,
                 client.ApplicationSystem.RegistrationSettings!.RegistrationMode, client.ClientId, client.HashedClientSecret, client.RedirectUrisJson, client.PostLogoutRedirectUrisJson,
                 client.AllowedCorsOriginsJson, client.BackchannelLogoutUri, ConnectionVersion = client.Version
             }).ToListAsync();
     }
+
+    private static Dictionary<string, string> DomainInRoute(TestOrganization organization) => new() { ["domainId"] = organization.Domain.Id.ToString() };
+
+    private static async Task<object?> DescribeDomainAsync(AuthCenterDbContext db, TestOrganization organization) =>
+        await db.OrganizationDomains.AsNoTracking().Where(item => item.Id == organization.Domain.Id)
+            .Select(item => new { item.OrganizationId, item.Name, item.Token, item.VerifiedAt, item.LostAt, item.AnsweredAt, item.NextCheckAt, item.FailedChecks, item.Version }).SingleOrDefaultAsync();
 
     /// <summary>What the access attribute answers; none of them may reach someone who is allowed in.</summary>
     private static readonly string[] AccessCodes =
@@ -319,7 +343,10 @@ public sealed partial class OrganizationIsolationTests(AuthCenterWebApplicationF
 
     private sealed record TestApplication(Guid Id, string Name, string ClientId, string RedirectUri);
 
-    private sealed record TestOrganization(Guid Id, string Name, OrganizationPerson Administrator, OrganizationPerson Reader, TestApplication Active, TestApplication Inactive)
+    private sealed record TestDomain(Guid Id, string Name, string RecordValue);
+
+    private sealed record TestOrganization(
+        Guid Id, string Name, OrganizationPerson Administrator, OrganizationPerson Reader, TestApplication Active, TestApplication Inactive, TestDomain Domain, TestDomain Proven)
     {
         /// <summary>
         /// What identifies it and everything in it, wherever it is shown. Its own administrator sees
@@ -331,13 +358,15 @@ public sealed partial class OrganizationIsolationTests(AuthCenterWebApplicationF
             Administrator.Id.ToString(), Administrator.FullName, Administrator.Email,
             Reader.Id.ToString(), Reader.FullName, Reader.Email,
             Active.Id.ToString(), Active.Name, Active.ClientId, Active.RedirectUri,
-            Inactive.Id.ToString(), Inactive.Name, Inactive.ClientId, Inactive.RedirectUri
+            Inactive.Id.ToString(), Inactive.Name, Inactive.ClientId, Inactive.RedirectUri,
+            Domain.Id.ToString(), Domain.Name, Domain.RecordValue,
+            Proven.Id.ToString(), Proven.Name, Proven.RecordValue
         ];
     }
 
     /// <summary>
     /// An organization with one of each thing an organization has. Whoever adds a kind of resource
-    /// (domains, invitations...) creates one here and adds what identifies it to
+    /// (invitations...) creates one here and adds what identifies it to
     /// <see cref="TestOrganization.Identifiers"/>: that is how the reads are checked for leaks.
     /// </summary>
     private async Task<TestOrganization> CreateOrganizationWithEverythingAsync()
@@ -351,7 +380,17 @@ public sealed partial class OrganizationIsolationTests(AuthCenterWebApplicationF
         var inactive = await RegisterAsync();
         await panel.AddReauthenticationProofAsync(administrator.Password, DeactivatePurpose);
         await DataAsync(await panel.PostAsync($"/api/organizations/{id}/applications/{inactive.Id}/deactivate", null));
-        return new TestOrganization(id, name, administrator, reader, active, inactive);
+        var domain = await AddDomainAsync($"{Guid.NewGuid():N}.example");
+        // Where the active application is, which could go to production.
+        var proven = await AddDomainAsync(new Uri(active.RedirectUri).Host);
+        await DataAsync(await panel.PostAsync($"/api/organizations/{id}/domains/{proven.Id}/check", null));
+        return new TestOrganization(id, name, administrator, reader, active, inactive, domain, proven);
+
+        async Task<TestDomain> AddDomainAsync(string name)
+        {
+            var added = await DataAsync(await panel.PostAsJsonAsync($"/api/organizations/{id}/domains", new { name }));
+            return new(added.GetProperty("id").GetGuid(), added.GetProperty("name").GetString()!, added.GetProperty("recordValue").GetString()!);
+        }
 
         async Task<TestApplication> RegisterAsync()
         {

@@ -222,10 +222,18 @@ Signing in towards one of them only proves who the person is. The access is born
 
 ```
 GET  /oauth/interactions/{interactionId}
-     -> external: { organizationName, personId, email, inTesting, isFirstEntry, blockedCode }
+     -> external: { organizationName, personId, email, inTesting, verifiedDomain, redirectHost,
+                    isFirstEntry, blockedCode }
 POST /oauth/authorize/complete  { interactionId, consent, personId }
      -> access, default role and consent in one transaction, then the code
 ```
+
+The page says whose the application is. With `inTesting`, that AuthCenter has not checked it yet. In
+production, `verifiedDomain` is the proven domain of the organization that covers the address the person
+goes back to, the most specific one if there are several: AuthCenter checked that the organization
+controls it. It is null in testing, and in production once that domain is lost: the page then says that
+AuthCenter can no longer check that `redirectHost`, the host of that address in ASCII, is the
+organization's. It is only a notice: whoever could enter still can.
 
 1. They are entered only from the hosted login. The JSON API (`/api/auth/*`) never gives a session towards
    them, not even to somebody with access: signing in answers `ACCESS_DENIED`, or `EMAIL_NOT_CONFIRMED`

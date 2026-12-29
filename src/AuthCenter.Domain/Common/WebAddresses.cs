@@ -8,12 +8,19 @@ namespace AuthCenter.Domain.Common;
 public static class WebAddresses
 {
     /// <summary>
+    /// The longest address that is read: writing a Unicode host in ASCII costs the square of its labels.
+    /// The columns of an OAuth client that keep them are not longer, not even those that keep several.
+    /// </summary>
+    public const int MaxLength = 4000;
+
+    /// <summary>
     /// Whether it is an absolute address, "scheme://...", without surrounding whitespace or control
-    /// characters, whose host browsers can send. .NET accepts others: it fails when the host of "ñ-.com"
-    /// is read, leaves the one of "_ñ.com" in Unicode, and takes "https:\\" for "https://".
+    /// characters nor more than <see cref="MaxLength"/>, whose host browsers can send. .NET accepts
+    /// others: it fails when the host of "ñ-.com" is read, leaves the one of "_ñ.com" in Unicode, and
+    /// takes "https:\\" for "https://".
     /// </summary>
     public static bool IsWellFormed([NotNullWhen(true)] string? address) =>
-        address is not null && address == address.Trim() && !address.Any(char.IsControl) &&
+        address is { Length: <= MaxLength } && address == address.Trim() && !address.Any(char.IsControl) &&
         Uri.TryCreate(address, UriKind.Absolute, out var uri) && HasReadableHost(uri) &&
         Ascii.IsValid(uri.IdnHost) && address.StartsWith($"{uri.Scheme}://", StringComparison.OrdinalIgnoreCase);
 
@@ -34,11 +41,12 @@ public static class WebAddresses
 
     /// <summary>
     /// Whether the host may be on the public internet: neither localhost nor an address that
-    /// <see cref="IsPublic"/> refuses. What a name resolves to is only known when connecting.
+    /// <see cref="IsPublic"/> refuses. What a name resolves to is only known when connecting. An address
+    /// longer than <see cref="MaxLength"/> is not read, and is not public.
     /// </summary>
     public static bool MayBePublic(Uri uri)
     {
-        if (uri.IsLoopback || !HasReadableHost(uri))
+        if (uri.OriginalString.Length > MaxLength || uri.IsLoopback || !HasReadableHost(uri))
             return false;
         var host = (uri.HostNameType == UriHostNameType.IPv6 ? uri.Host : uri.IdnHost).TrimEnd('.');
         if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))

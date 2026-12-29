@@ -95,6 +95,21 @@ public sealed class UpdateApplicationConnectionRequestValidator : AbstractValida
     private static string ListRule(string values) => $"At most {MaxAddresses} {values}, without repeating any nor being too long together.";
 }
 
+public sealed class PromoteApplicationRequestValidator : AbstractValidator<PromoteApplicationRequest>
+{
+    public PromoteApplicationRequestValidator() => RuleFor(request => request.ConnectionVersion).NotNull();
+}
+
+public sealed class AddOrganizationDomainRequestValidator : AbstractValidator<AddOrganizationDomainRequest>
+{
+    public AddOrganizationDomainRequestValidator()
+    {
+        RuleFor(request => request.Name)
+            .Must(name => DomainNames.Normalize(name) is not null)
+            .WithMessage($"The name must be a domain such as acme.com, without scheme, port or path, and have at most {DomainNames.MaxLength} characters.");
+    }
+}
+
 public sealed class ChangeOrganizationStatusRequestValidator : AbstractValidator<ChangeOrganizationStatusRequest>
 {
     public ChangeOrganizationStatusRequestValidator() => RuleFor(request => request.Reason).IsReason();

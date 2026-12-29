@@ -62,6 +62,7 @@ public class AuthCenterDbContext : IdentityDbContext<ApplicationUser, Applicatio
     public DbSet<OAuthConsentGrant> OAuthConsentGrants => Set<OAuthConsentGrant>();
     public DbSet<Organization> Organizations => Set<Organization>();
     public DbSet<OrganizationMember> OrganizationMembers => Set<OrganizationMember>();
+    public DbSet<OrganizationDomain> OrganizationDomains => Set<OrganizationDomain>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

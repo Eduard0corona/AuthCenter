@@ -2,12 +2,13 @@ import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import {
-  adminToken, baseURL, changeInConsole, createApplication, createOrganization, enrollSecondFactor, fillCredentials, linkIn, newEmail, newPassword,
-  openInConsole, registerUser, required, signUp, statusOf, waitForMail
+  adminToken, authorizeUrl, baseURL, changeInConsole, createApplication, createOrganization, enrollSecondFactor, fillCredentials, linkIn, newEmail, newPassword,
+  openInConsole, publishRecord, registerUser, required, signUp, statusOf, waitForMail
 } from "./support.mjs";
 
 // The organizations panel (/empresas) and its section of the console, against the real API: people
-// create an organization on their own, and AuthCenter's administrator suspends and staffs it.
+// create an organization on their own, prove their domain in the DNS of the tests to go to production,
+// and AuthCenter's administrator suspends and staffs it.
 
 const PANEL = "AUTHCENTER_ORGANIZATIONS";
 let otherApp;
@@ -251,4 +252,88 @@ test("the only administrator of an organization cannot delete their account unti
   await expect(page.getByRole("status")).toHaveText(`${owner.organization} quedó cerrada.`);
   await deleteAccount();
   await expect(page).toHaveURL(url => url.pathname === "/login");
+});
+
+/** What the page gives to copy under that name. */
+const shownValue = (scope, label) => scope.locator("dl > div").filter({ hasText: label }).locator("code").textContent();
+
+test("a company proves its domain and takes its application to production, whoever enters reads it, and the administrator sees it", async ({ page, browser }) => {
+  const domain = "acme.test";
+  const appName = "Tienda Acme";
+  const owner = await openOwnOrganization(page);
+  let client;
+
+  await test.step("the application is in testing, and the panel says what it is missing", async () => {
+    await page.getByRole("link", { name: "Nueva aplicación" }).click();
+    await page.getByLabel("Nombre de la aplicación").fill(appName);
+    await page.getByRole("radio", { name: /Es sólo JavaScript/ }).check();
+    await page.getByLabel("Dirección de la aplicación").fill(`https://tienda.${domain}`);
+    await page.getByRole("button", { name: "Crear aplicación" }).click();
+    await page.getByRole("radio", { name: /Cualquiera con cuenta/ }).check();
+    await page.getByRole("button", { name: "Guardar cambios" }).click();
+    await expect(page.getByText("Guardado.")).toBeVisible();
+    client = {
+      clientId: await shownValue(page.getByRole("region", { name: "Conecta tu aplicación" }), "Identificador"),
+      redirectUri: await page.getByLabel("Direcciones de regreso").inputValue()
+    };
+
+    const production = page.getByRole("region", { name: "Pasar a producción" });
+    await expect(production.getByRole("listitem").filter({ hasText: client.redirectUri })).toBeVisible();
+    await expect(production.getByRole("button", { name: "Pasar a producción" })).toHaveCount(0);
+    await production.getByRole("link", { name: "Ir a Dominios" }).click();
+  });
+
+  await test.step("the company adds its domain and proves it, after publishing the record with a wrong name", async () => {
+    await page.getByRole("textbox", { name: "Dominio" }).fill(domain);
+    await page.getByRole("button", { name: "Añadir dominio" }).click();
+    const card = page.getByRole("list", { name: "Dominios" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: domain, exact: true }) });
+    const check = card.getByRole("button", { name: `Comprobar ${domain}` });
+    const problem = card.getByRole("alert");
+    await expect(card.getByText("Sin comprobar")).toBeVisible();
+
+    await check.click();
+    await expect(problem).toContainText("Todavía no vemos el registro.");
+
+    // At a provider that adds the domain to every name by itself.
+    const [name, value] = [await shownValue(card, "Nombre completo"), await shownValue(card, "Valor")];
+    await publishRecord(`${name}.${domain}`, value);
+    await check.click();
+    await expect(problem).toContainText("con el dominio repetido en el nombre");
+    await expectAccessible(page);
+    await publishRecord(`${await shownValue(card.locator(".panel-failure"), "Nombre")}.${domain}`, value);
+    await check.click();
+    await expect(card.getByRole("status")).toContainText(`${domain} quedó comprobado.`);
+    await expect(card.getByText("Comprobado", { exact: true })).toBeVisible();
+    await expectAccessible(page);
+    await card.getByRole("link", { name: "Ver las aplicaciones" }).click();
+  });
+
+  await test.step("the application goes to production", async () => {
+    await page.getByRole("link", { name: appName }).click();
+    await page.getByRole("button", { name: "Pasar a producción" }).click();
+    await confirmInPanel(page, "Pasar a producción", owner);
+    await expect(page.getByRole("status")).toContainText(`${appName} ya está en producción.`);
+    await expectAccessible(page);
+  });
+
+  await test.step("somebody else reads whose it is, accepts and enters", async () => {
+    const customer = await newBrowserPage(browser);
+    const person = await registerConfirmed(customer, otherApp.code, "Luis Cliente");
+    // The application itself: only what it receives matters here.
+    await customer.route(url => url.hostname === `tienda.${domain}`, route => route.fulfill({ contentType: "text/plain", body: "callback" }));
+    await customer.goto(authorizeUrl(client));
+    await fillCredentials(customer, person);
+    await expect(customer.getByRole("heading", { name: `Entrar a ${appName}`, exact: true })).toBeVisible();
+    await expect(customer.getByText(`AuthCenter comprobó que ${owner.organization} controla ${domain}.`)).toBeVisible();
+    await customer.getByRole("button", { name: "Aceptar y entrar" }).click();
+    await customer.waitForURL(url => url.href.startsWith(client.redirectUri));
+    expect(new URL(customer.url()).searchParams.get("code")).toBeTruthy();
+  });
+
+  await test.step("the administrator sees the domain and the stage in the console", async () => {
+    const consolePage = await openInConsole(await newBrowserPage(browser), owner.organization);
+    await expect(consolePage.getByRole("table", { name: "Dominios" }).getByRole("row", { name: domain })).toContainText("Comprobado");
+    await expect(consolePage.getByRole("table", { name: "Aplicaciones" }).getByRole("row", { name: appName })).toContainText("En producción");
+    await expectAccessible(consolePage);
+  });
 });

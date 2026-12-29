@@ -1,6 +1,6 @@
 import { ApiError } from "../../api/client";
 import { errorMessage } from "../../api/errors";
-import type { OrganizationStatus } from "../../api/types";
+import type { OrganizationDetail, OrganizationDomainState, OrganizationStatus } from "../../api/types";
 
 export type OrganizationAction = "suspend" | "reactivate" | "reopen" | "appoint";
 
@@ -15,6 +15,18 @@ const STATUSES: Record<OrganizationStatus, { label: string; tone: "active" | "wa
 
 export function organizationStatus(status: OrganizationStatus) {
   return STATUSES[status] ?? { label: status, tone: "inactive" as const };
+}
+
+const DOMAIN_STATES: Record<OrganizationDomainState, { label: string; tone: "active" | "warning" | "inactive" }> = {
+  Pending: { label: "Sin comprobar", tone: "inactive" },
+  Verified: { label: "Comprobado", tone: "active" },
+  Lost: { label: "Ya no está comprobado", tone: "warning" }
+};
+
+/** With the words of the organizations panel. */
+export function domainState({ state, losesOn }: Pick<OrganizationDetail["domains"][number], "state" | "losesOn">) {
+  if (losesOn) return { label: "Por revisar", tone: "warning" as const };
+  return DOMAIN_STATES[state] ?? { label: state, tone: "inactive" as const };
 }
 
 const ACTIONS: Record<OrganizationStatus, OrganizationAction[]> = {

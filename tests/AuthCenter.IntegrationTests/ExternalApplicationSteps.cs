@@ -38,16 +38,16 @@ internal static class ExternalApplicationSteps
     }
 
     /// <summary>Where the browser is sent when the application asks for its person.</summary>
-    public static async Task<string> AuthorizeAsync(HttpClient browser, ExternalApp app, string scope = "openid profile email", string? prompt = null, string? acr = null) =>
-        (await AuthorizeWithVerifierAsync(browser, app, scope, prompt, acr)).Location;
+    public static async Task<string> AuthorizeAsync(HttpClient browser, ExternalApp app, string scope = "openid profile email", string? prompt = null, string? acr = null, string redirectUri = RedirectUri) =>
+        (await AuthorizeWithVerifierAsync(browser, app, scope, prompt, acr, redirectUri: redirectUri)).Location;
 
     public static async Task<(string Location, string Verifier)> AuthorizeWithVerifierAsync(
-        HttpClient browser, ExternalApp app, string scope = "openid profile email", string? prompt = null, string? acr = null, int? maxAge = null)
+        HttpClient browser, ExternalApp app, string scope = "openid profile email", string? prompt = null, string? acr = null, int? maxAge = null, string redirectUri = RedirectUri)
     {
         var verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var answer = await browser.GetAsync(QueryHelpers.AddQueryString("/oauth/authorize", new Dictionary<string, string?>
         {
-            ["response_type"] = "code", ["client_id"] = app.ClientId, ["redirect_uri"] = RedirectUri, ["scope"] = scope, ["state"] = "state", ["nonce"] = "nonce",
+            ["response_type"] = "code", ["client_id"] = app.ClientId, ["redirect_uri"] = redirectUri, ["scope"] = scope, ["state"] = "state", ["nonce"] = "nonce",
             ["code_challenge"] = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))), ["code_challenge_method"] = "S256",
             ["prompt"] = prompt, ["acr_values"] = acr, ["max_age"] = maxAge?.ToString(CultureInfo.InvariantCulture)
         }));
