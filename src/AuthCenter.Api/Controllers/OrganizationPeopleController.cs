@@ -21,7 +21,7 @@ public sealed class OrganizationPeopleController(IOrganizationPeopleService peop
     public async Task<IActionResult> Get(Guid applicationId, [FromQuery] string? search, [FromQuery] int page, CancellationToken ct) =>
         Shown(await people.GetAsync(HttpContext.GetOrganizationAccess(), applicationId, search, page, ct));
 
-    [EnableRateLimiting(RateLimitingExtensions.OrganizationApplicationChange)]
+    [EnableRateLimiting(RateLimitingExtensions.OrganizationPeopleChange)]
     [HttpDelete("people/{userId:guid}")]
     [OrganizationAccess(OrganizationAccessLevel.Administrator)]
     public async Task<IActionResult> Remove(Guid applicationId, Guid userId, CancellationToken ct)
@@ -30,7 +30,7 @@ public sealed class OrganizationPeopleController(IOrganizationPeopleService peop
         return result.IsSuccess ? Ok(ApiResponse.Ok()) : OrganizationResponses.Failure(result.ErrorCode, result.Message);
     }
 
-    [EnableRateLimiting(RateLimitingExtensions.OrganizationApplicationChange)]
+    [EnableRateLimiting(RateLimitingExtensions.OrganizationPeopleChange)]
     [HttpPut("people/{userId:guid}/roles")]
     [OrganizationAccess(OrganizationAccessLevel.Administrator)]
     public async Task<IActionResult> SetRoles(Guid applicationId, Guid userId, [FromBody] SetPersonRolesRequest request, CancellationToken ct)

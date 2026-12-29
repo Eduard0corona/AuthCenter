@@ -295,6 +295,9 @@ API -> POST /oauth/introspect token=<token>   (client_secret_basic or client_sec
 5. active is true only for the token's client or the APIs of the caller's application, and only
    while the user is active and until the single sign-on session (sid) behind the token is signed
    out or revoked. Its expiry alone does not count, as in /oauth/userinfo and token exchange.
+   When the caller is a client of an organization, the user must also still be in its application:
+   whoever left it or was withdrawn is inactive at once. An internal client is not told of that
+   here, but when it renews or exchanges the token.
 ```
 
 ## OpenID Connect logout

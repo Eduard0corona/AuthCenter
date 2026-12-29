@@ -20,7 +20,7 @@ public sealed class OrganizationPersonDto
     public IReadOnlyList<PersonRoleDto> Roles { get; init; } = [];
     public DateTime JoinedAt { get; init; }
 
-    /// <summary>To this application; null if they have not entered it yet.</summary>
+    /// <summary>To this application; null if none is known: they have not entered it yet, or not since it is recorded.</summary>
     public DateTime? LastEntryAt { get; init; }
 }
 

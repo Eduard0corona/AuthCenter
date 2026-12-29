@@ -127,6 +127,19 @@ internal static class ExternalApplicationSteps
         return await backend.PostAsync("/oauth/token", new FormUrlEncodedContent(form));
     }
 
+    /// <summary>What the application's own server is told of a token that it received.</summary>
+    public static async Task<JsonElement> IntrospectAsync(ExternalApp app, string token)
+    {
+        using var backend = app.Host.CreateClient();
+        var response = await backend.PostAsync("/oauth/introspect", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["client_id"] = app.ClientId, ["client_secret"] = app.Secret!, ["token"] = token
+        }));
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.True(response.IsSuccessStatusCode, body);
+        return JsonDocument.Parse(body).RootElement.Clone();
+    }
+
     public static async Task<string?> TokenErrorAsync(HttpResponseMessage response)
     {
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);

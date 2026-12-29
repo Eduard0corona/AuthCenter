@@ -5,7 +5,7 @@ namespace AuthCenter.Domain.Common;
 
 /// <summary>
 /// The name of a role of an organization's application, which receives it in the tokens: only what no
-/// application, nor the list of a token, could read as something else.
+/// application, nor the list of a token, could read as something else, and nobody could take for another one by its spaces.
 /// </summary>
 public static partial class OrganizationRoleNames
 {
@@ -19,12 +19,13 @@ public static partial class OrganizationRoleNames
         if (name?.Trim() is not { } trimmed || !Characters().IsMatch(trimmed))
             return null;
         var composed = trimmed.Normalize(NormalizationForm.FormC);
-        return composed.Length <= MaxLength && !Marks().IsMatch(composed) ? composed : null;
+        return composed.Length <= MaxLength && !Unreadable().IsMatch(composed) ? composed : null;
     }
 
     [GeneratedRegex(@"\A[\p{L}\p{M}\p{Nd} _-]+\z", RegexOptions.CultureInvariant)]
     private static partial Regex Characters();
 
-    [GeneratedRegex(@"\p{M}", RegexOptions.CultureInvariant)]
-    private static partial Regex Marks();
+    /// <summary>A mark without its letter, the letters of Unicode that show nothing, and repeated spaces, which a page shows as one.</summary>
+    [GeneratedRegex(@"\p{M}|[\u115F\u1160\u3164\uFFA0]|  ", RegexOptions.CultureInvariant)]
+    private static partial Regex Unreadable();
 }

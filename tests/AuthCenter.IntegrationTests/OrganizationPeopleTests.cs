@@ -252,6 +252,7 @@ public sealed class OrganizationPeopleTests(ApplicationJoinHosts hosts) : IClass
         var (tokens, otherTokens, ofColleague) = (await ExchangeNextAsync(browser, company.App), await ExchangeNextAsync(browser, other.App), await EnterAndExchangeAsync(another, company.App));
         var (location, verifier) = await AuthorizeWithVerifierAsync(browser, company.App);
         Assert.Equal(HttpStatusCode.OK, await UserInfoAsync(company.App, tokens));
+        Assert.True(await IsActiveAsync(company.App, tokens));
         var (notices, otherNotices) = ((await NoticesAsync(person, company.App)).Count, (await NoticesAsync(person, other.App)).Count);
 
         await AssertDoneAsync(await RemoveAsync(company, person));
@@ -259,6 +260,10 @@ public sealed class OrganizationPeopleTests(ApplicationJoinHosts hosts) : IClass
         Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(company.App, tokens)));
         Assert.Equal("code_already_used", await TokenErrorAsync(await RedeemAsync(company.App, Answer(location)["code"], verifier)));
         Assert.Equal(HttpStatusCode.Unauthorized, await UserInfoAsync(company.App, tokens));
+        // Its server is told that the token is over, although it has minutes left.
+        Assert.False(await IsActiveAsync(company.App, tokens));
+        Assert.True(await IsActiveAsync(other.App, otherTokens));
+        Assert.True(await IsActiveAsync(company.App, ofColleague));
         // Told of the person and not of a session, because theirs goes on.
         Assert.Equal([null], (await NoticesAsync(person, company.App)).Skip(notices));
         await AssertHoldsNothingAsync(company.App, person);
@@ -368,6 +373,26 @@ public sealed class OrganizationPeopleTests(ApplicationJoinHosts hosts) : IClass
         await AssertDoneAsync(await removing!);
         Assert.Equal("code_already_used", await TokenErrorAsync(await RedeemAsync(company.App, Answer(location)["code"], verifier)));
         await AssertHoldsNothingAsync(company.App, person);
+    }
+
+    /// <summary>Tidying up a long list does not stop halfway, nor use up what setting up the applications has.</summary>
+    [Fact]
+    public async Task PeopleHaveALimitOfTheirOwn()
+    {
+        using var host = On.WithWebHostBuilder(builder => builder.UseSetting("RateLimiting:Enabled", "true"));
+        using var company = await CompanyAsync(host);
+        var person = await CreatePersonAsync(host);
+
+        for (var change = 0; change < 600; change++)
+            await AssertRefusedAsync(await (change % 2 == 0 ? RemoveAsync(company, person) : SetRolesAsync(company, person)), HttpStatusCode.NotFound, PersonNotFound);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await RemoveAsync(company, person)).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await SetRolesAsync(company, person)).StatusCode);
+        // Roles count with the rest of the application.
+        var role = await CreateRoleAsync(company, "Ventas");
+        for (var change = 1; change < 60; change++)
+            await AssertRefusedAsync(await DeleteRoleAsync(company, Guid.NewGuid()), HttpStatusCode.NotFound, RoleNotFound);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await DeleteRoleAsync(company, role)).StatusCode);
     }
 
     /// <summary>
@@ -502,6 +527,13 @@ public sealed class OrganizationPeopleTests(ApplicationJoinHosts hosts) : IClass
     [InlineData("a\u202eb")]
     [InlineData("a\ufffeb")]
     [InlineData("\u0301")]
+    // They are letters, and nothing is seen.
+    [InlineData("\u3164")]
+    [InlineData("a\u115fb")]
+    [InlineData("a\u1160b")]
+    [InlineData("Ventas\uffa0")]
+    // On a page it is the same as with one space.
+    [InlineData("Jefe  A")]
     [InlineData("\U0001F600")]
     [InlineData("aaaaaaaaaabbbbbbbbbbccccccccccddddddddddeeeeeeeeeef")]
     public async Task RoleName_HasOnlyLettersDigitsSpacesAndDashes(string name)
@@ -720,6 +752,8 @@ public sealed class OrganizationPeopleTests(ApplicationJoinHosts hosts) : IClass
         api.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.GetProperty("access_token").GetString());
         return (await api.GetAsync("/oauth/userinfo")).StatusCode;
     }
+
+    private static async Task<bool> IsActiveAsync(ExternalApp app, JsonElement tokens) => Is(await IntrospectAsync(app, tokens.GetProperty("access_token").GetString()!), "active");
 
     private static IEnumerable<string> RolesIn(JsonElement tokens) => new JwtSecurityTokenHandler().ReadJwtToken(tokens.GetProperty("access_token").GetString()).Claims
         .Where(claim => claim.Type == DomainConstants.Claims.Role).Select(claim => claim.Value).Order(StringComparer.Ordinal);

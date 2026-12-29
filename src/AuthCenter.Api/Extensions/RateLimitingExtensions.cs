@@ -42,6 +42,7 @@ public static class RateLimitingExtensions
     public const string OrganizationCreate = "organization-create";
     public const string OrganizationApplicationCreate = "organization-application-create";
     public const string OrganizationApplicationChange = "organization-application-change";
+    public const string OrganizationPeopleChange = "organization-people-change";
     public const string OrganizationDomainChange = "organization-domain-change";
     public const string OrganizationInvitation = "organization-invitation";
 
@@ -94,6 +95,8 @@ public static class RateLimitingExtensions
             // One a minute for a whole hour: more than anybody needs to set up the ten applications of an
             // organization, and little for a script, whose every change writes the audit and may queue notices.
             [OrganizationApplicationChange] = [new(RateLimitDimension.Person, 60, TimeSpan.FromHours(1))],
+            // Each is one small change to one person, and somebody may tidy up a list of hundreds.
+            [OrganizationPeopleChange] = [new(RateLimitDimension.Person, 600, TimeSpan.FromHours(1))],
             // Enough to check again and again while a record reaches the internet. Each check asks the DNS.
             [OrganizationDomainChange] = [new(RateLimitDimension.Person, 60, TimeSpan.FromHours(1))],
             // More than the invitations of a day, which are what limits the email that is sent.

@@ -50,7 +50,7 @@ public sealed class CreateOrganizationRoleRequestValidator : AbstractValidator<C
 {
     public CreateOrganizationRoleRequestValidator() => RuleFor(request => request.Name)
         .Must(name => OrganizationRoleNames.Normalize(name) is not null)
-        .WithMessage($"The name must have 1 to {OrganizationRoleNames.MaxLength} letters, digits, spaces, - or _.");
+        .WithMessage($"The name must have 1 to {OrganizationRoleNames.MaxLength} letters, digits, spaces, - or _, without repeated spaces.");
 }
 
 public sealed class CreateOrganizationApplicationRequestValidator : AbstractValidator<CreateOrganizationApplicationRequest>

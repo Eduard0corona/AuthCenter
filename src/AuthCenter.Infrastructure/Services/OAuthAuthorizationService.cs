@@ -1346,8 +1346,11 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
                 .ToListAsync(ct);
             var entitled = accessToken.ClientId == client.ClientId ||
                 accessToken.Audiences.Any(audience => audience == client.ClientId || callerApis.Contains(audience, StringComparer.Ordinal));
-            if (!entitled || !await IsSubjectActiveAsync(accessToken, ct))
+            if (!entitled || !await IsSubjectActiveAsync(accessToken, ct) ||
+                (Guid.TryParse(accessToken.Subject, out var userId) && !await IsInTheApplicationOfAsync(client, userId, ct)))
+            {
                 return OperationResult<OAuthIntrospectionResponse>.Success(OAuthIntrospectionResponse.Inactive);
+            }
 
             return OperationResult<OAuthIntrospectionResponse>.Success(new OAuthIntrospectionResponse
             {
@@ -1371,7 +1374,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             .Where(token => token.TokenHash == hash && token.OAuthClientId == client.ClientId)
             .Select(token => new { token.UserId, token.GrantedScopes, token.CreatedAt, token.ExpiresAt, token.RevokedAt, UserActive = token.User.IsActive })
             .FirstOrDefaultAsync(ct);
-        if (refresh is null || refresh.RevokedAt is not null || refresh.ExpiresAt <= now || !refresh.UserActive)
+        if (refresh is null || refresh.RevokedAt is not null || refresh.ExpiresAt <= now || !refresh.UserActive || !await IsInTheApplicationOfAsync(client, refresh.UserId, ct))
             return OperationResult<OAuthIntrospectionResponse>.Success(OAuthIntrospectionResponse.Inactive);
         return OperationResult<OAuthIntrospectionResponse>.Success(new OAuthIntrospectionResponse
         {
@@ -1403,6 +1406,13 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             return new ClientAuthentication(null, new ProtocolError("INVALID_CLIENT_CREDENTIALS", "Invalid client_id or client_secret."));
         return new ClientAuthentication(client, null);
     }
+
+    /// <summary>
+    /// For an organization, whoever left its application or was withdrawn has no token that is good, although
+    /// it has minutes left. A client of an internal application is not told: it learns of it when it renews.
+    /// </summary>
+    private async Task<bool> IsInTheApplicationOfAsync(OAuthClient client, Guid userId, CancellationToken ct) =>
+        client.ApplicationSystem.OrganizationId is null || await _userAccessService.HasActiveAccessAsync(userId, client.ApplicationSystemId, ct);
 
     /// <summary>A user token stays active only while its user does and until its session is ended.</summary>
     private async Task<bool> IsSubjectActiveAsync(ValidatedAccessToken token, CancellationToken ct)

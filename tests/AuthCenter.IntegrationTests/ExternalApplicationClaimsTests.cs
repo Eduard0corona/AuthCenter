@@ -220,15 +220,6 @@ public sealed class ExternalApplicationClaimsTests(ApplicationJoinHosts hosts) :
         string? Of(string type) => claims.FirstOrDefault(claim => claim.Type == type)?.Value;
     }
 
-    private static async Task<JsonElement> IntrospectAsync(ExternalApp app, string token)
-    {
-        using var backend = app.Host.CreateClient();
-        return await JsonAsync(await backend.PostAsync("/oauth/introspect", new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["client_id"] = app.ClientId, ["client_secret"] = app.Secret!, ["token"] = token
-        })));
-    }
-
     private static async Task<JsonElement> JsonAsync(HttpResponseMessage response)
     {
         var body = await response.Content.ReadAsStringAsync();
