@@ -128,7 +128,10 @@ No layer may reference a layer above it. Infrastructure must not reference Api.
 - **Observability and reliability**: OpenTelemetry emits ASP.NET Core, outbound HTTP, runtime and
   bounded platform metrics to Azure Monitor when its Key Vault connection reference is present.
   Custom dimensions are a fixed low-cardinality allowlist and never contain identity, credentials,
-  raw URLs or network values. The DbContext attaches the current W3C trace ID to every new audit
+  raw URLs or network values. Serilog writes the log to the console and hands warnings and errors to
+  `LogExportSink`, which exports them through the same pipeline, with the resource and trace of the
+  operation, even when that trace is not sampled. Only the values that a message names leave the
+  process, and `LogRedaction` takes credentials and email addresses out of them. The DbContext attaches the current W3C trace ID to every new audit
   entry, including event-hook envelopes, so operators can move between a request trace and System
   Log without widening the log payload. SLOs, multi-window burn alerts, k6 profiles and guarded
   restart/restore/failover scripts are versioned under `ops/` and `scripts/ops/`.

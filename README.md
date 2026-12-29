@@ -347,7 +347,9 @@ request. TypeScript 7 waits until typescript-eslint supports it. The
 `Directory scale` workflow runs the large-directory capacity test weekly
 ([docs/operations/CAPACITY.md](docs/operations/CAPACITY.md#directorio-grande)).
 
-OpenTelemetry exports traces, metrics and bounded custom SLI dimensions to Azure Monitor. System
+OpenTelemetry exports traces, metrics and bounded custom SLI dimensions to Azure Monitor, and the
+application's log from `Warning` up, without credentials or email addresses: production keeps no other
+copy of it ([where to look](docs/operations/RUNBOOKS.md#registro-de-la-aplicación)). System
 Log entries contain only the W3C `traceId` correlation key, not telemetry payloads. SLOs and burn-
 rate rules live in `ops/slo/` and `ops/alerts/`; load/DR tooling and incident procedures are in
 `ops/load/`, `scripts/ops/` and [docs/operations](docs/operations/): support procedures with the

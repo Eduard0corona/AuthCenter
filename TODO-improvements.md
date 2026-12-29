@@ -43,7 +43,7 @@ doing first.
 - [x] `RetentionCleanupService` prunes refresh tokens, authorization codes, trusted devices,
       audit logs, outbox records, transient state and distributed rate-limit buckets in batches.
 - [x] User search uses indexable prefixes over `FullName` and `NormalizedEmail`.
-- [x] Serilog writes to console only; there is no production file sink.
+- [x] Serilog writes to the console and, from `Warning` up, to Azure Monitor; there is no production file sink.
 - [x] Split the health endpoint into `/health/live`, which carries no dependencies, and
       `/health/ready`, which reports SQL Server and, since the remediation's F15, whether the
       database has every migration of the build (`database-schema`). `/health` is unchanged.

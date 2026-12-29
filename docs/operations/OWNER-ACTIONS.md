@@ -21,6 +21,7 @@ de cambio quién lo hizo y cuándo (UTC); nunca pegues secretos, cadenas de cone
 | OPS-17 | Correo saliente de AuthCenter (hecho el 2026-12-23: Azure Communication Services) | Cuenta del proveedor de correo, DNS de `authcenter.info`, operador de App Service |
 | OPS-18 | Activar la revisión automática con Claude (hecho el 2026-12-22) | Administrador del repositorio con suscripción de Claude |
 | OPS-19 | Autoservicio para empresas (`AddOrganizations`, hecho el 2026-12-28): aplicar `AddOrganizationDomains` y, más adelante, encenderlo | Administrador Microsoft Entra de la base, operador de App Service, revisión legal de los términos |
+| OPS-20 | Comprobar que el registro llega a Azure Monitor, tras el despliegue que lo añade | Operador con acceso a App Service y Application Insights |
 | UI-07 | Revisión manual con lectores de pantalla | Persona con NVDA/JAWS/VoiceOver |
 
 ## OPS-01 · GitHub Actions no ejecuta
@@ -79,15 +80,15 @@ Service no enruta tráfico a una instancia con el esquema atrasado.
 
 1. En App Service agrega `Database__SeedOnStartup=true` y, como referencias de Key Vault de un solo
    uso, `Seed__AdminEmail`, `Seed__AdminPassword` (generada, 24+ caracteres) y `Seed__AdminFullName`.
-2. Con la aplicación escalada temporalmente a una instancia, reiníciala y verifica en el log de
-   arranque `Admin user ... created and assigned SuperAdmin role`.
+2. Con la aplicación escalada temporalmente a una instancia, reiníciala. El
+   [registro](RUNBOOKS.md#registro-de-la-aplicación) sólo guarda lo que falla: busca `Failed to create admin
+   user` o `skipping admin user creation`; que no estén es lo correcto.
 3. **Quita** las cuatro variables, reinicia, restablece el número de instancias y borra los secretos
    de Key Vault.
 4. Inicia sesión en `/login`, cambia la contraseña, activa MFA (app de autenticación y códigos de
    respaldo) y registra una passkey. Crea un segundo SuperAdmin nominal para no depender de una sola cuenta.
-5. **Comprobación:** el log de arranque del paso 2 muestra la creación (el seed no escribe en System
-   Log), System Log registra el primer `LOGIN_SUCCESS` del administrador y ningún `Seed__*` queda en
-   la configuración.
+5. **Comprobación:** System Log registra el primer `LOGIN_SUCCESS` del administrador (la creación no
+   queda ahí) y ningún `Seed__*` queda en la configuración.
 
 ## OPS-05 · Primera rotación de la llave de firma
 
@@ -326,8 +327,9 @@ trae servidor. Para configurar otro proveedor:
    rol `Communication and Email Service Owner` sobre el recurso.
 4. Espera a que la app se reinicie y a que la referencia de Key Vault indique `Resolved`.
 - **Comprobación:** en `https://authcenter.info/login`, "¿Olvidaste tu contraseña?" con tu cuenta
-  entrega el correo, y su enlace abre `https://authcenter.info`. El log registra
-  `Password reset email sent` y no aparecen dead letters nuevos en el outbox.
+  entrega el correo, y su enlace abre `https://authcenter.info`. En el
+  [registro](RUNBOOKS.md#registro-de-la-aplicación) no aparece `Failed to send`, ni dead letters nuevos en el
+  outbox.
 
 ## OPS-18 · Revisión automática con Claude
 
@@ -415,19 +417,47 @@ empresa, y nadie se lo pide hasta que hay una. Hazlo nada más encenderlo:
    no llega al DNS. Pon `Organizations__DnsServers__0` en `168.63.129.16`, que es el de Azure, y repite. Sólo
    vale una dirección IP: con otra cosa AuthCenter no arranca, ni con el autoservicio apagado.
 
-La causa exacta sale en el registro de la aplicación, en un aviso que empieza por `The DNS server` o por
-`There is no DNS server to ask`.
+La causa exacta sale en el [registro de la aplicación](RUNBOOKS.md#registro-de-la-aplicación), en un aviso que
+empieza por `The DNS server` o por `There is no DNS server to ask`.
 
-**Ver el registro de la aplicación.** App Service no lo guarda si no se le pide:
+## OPS-20 · El registro de la aplicación en Azure Monitor
 
-1. En *Advanced Tools → Go*, abre `site/wwwroot/web.config`, pon `stdoutLogEnabled="true"` y guarda. Vuelve a
-   abrirlo para ver que el cambio está. Si no se puede guardar, el sitio corre desde un paquete de sólo
-   lectura (`WEBSITE_RUN_FROM_PACKAGE` en *Environment variables*) y por aquí no se puede: no quites esa
-   variable. Para lo del DNS no hace falta la causa: basta probar con `168.63.129.16`.
-2. Repite lo que fallaba y lee el archivo nuevo de `site/wwwroot/logs`.
-3. Vuelve a ponerlo en `false`. El siguiente despliegue también lo hace.
+Hasta ahora el registro sólo iba a la consola, que App Service descarta. Desde el despliegue que añade esto,
+los avisos y errores van a Application Insights con la misma `AzureMonitor__ConnectionString` de las trazas:
+no hay nada que configurar. **Compruébalo una vez**, unos diez minutos después de desplegar:
 
-Cada cambio reinicia AuthCenter.
+1. En App Service → *Environment variables*, busca `Serilog__`. No debería haber ninguna. Un
+   `Serilog__MinimumLevel__...` por encima de `Warning` callaría avisos, y un `Serilog__WriteTo__...` sería
+   otro destino que el repositorio no conoce: anótalo y decide si sigue haciendo falta.
+2. Provoca un aviso inofensivo, desde PowerShell. Que responda con un error 4xx es lo correcto:
+
+   ```powershell
+   Invoke-WebRequest -Method Post -Uri https://authcenter.info/api/auth/google -ContentType application/json -Body '{"idToken":"prueba","applicationCode":"AUTHCENTER"}'
+   ```
+
+3. A los cinco minutos, en Application Insights → *Logs*:
+
+   ```kusto
+   traces
+   | where timestamp > ago(1h) and message == "Invalid Google ID token"
+   | project timestamp, cloud_RoleName, operation_Id, error = tostring(customDimensions["exception.message"])
+   ```
+
+- **Comprobación:** sale una fila por intento, con `AuthCenter.Api` y su `operation_Id`. Si no sale ninguna y
+  `requests` sí tiene datos recientes, revisa el paso 1.
+- **Coste:** se paga por volumen. En marcha normal son pocos avisos, de 1 a 8 KB cada uno. Lo caro es una
+  avería larga: con la base caída, cada instancia puede escribir unos 0.4 GB al día. A la semana, míralo en el
+  área de trabajo de Log Analytics:
+
+  ```kusto
+  AppTraces
+  | where TimeGenerated > ago(7d)
+  | summarize MB = sum(_BilledSize) / 1e6, avisos = count() by bin(TimeGenerated, 1d), tostring(Properties.CategoryName)
+  | order by MB desc
+  ```
+
+  Si quieres un tope, *Usage and estimated costs → Daily cap* lo pone, pero al alcanzarlo se pierden también
+  las trazas y métricas hasta el día siguiente.
 
 ## UI-07 · Revisión manual con lectores de pantalla
 

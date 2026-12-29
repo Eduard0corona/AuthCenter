@@ -112,7 +112,7 @@ public class StartupConfigurationTests
         Assert.Contains("Email:DevelopmentPickupDirectory", exception.ToString());
     }
 
-    private static WebApplicationFactory<Program> CreateProductionFactory(
+    internal static WebApplicationFactory<Program> CreateProductionFactory(
         IDictionary<string, string?>? overrides = null)
     {
         var databaseName = "AuthCenterStartup_" + Guid.NewGuid();

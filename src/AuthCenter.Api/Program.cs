@@ -5,6 +5,7 @@ using AuthCenter.Api.Extensions;
 using AuthCenter.Api.Filters;
 using AuthCenter.Api.Middleware;
 using AuthCenter.Api.Services;
+using AuthCenter.Api.Telemetry;
 using AuthCenter.Application.Extensions;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Domain.Constants;
@@ -39,10 +40,17 @@ try
 {
     var builder = WebApplication.CreateBuilder(args);
 
+    // Serilog replaces the default providers; the only one left is OpenTelemetry's, which LogExportSink feeds.
+    // Production keeps no other copy: behind IIS nobody reads the console.
+    builder.Logging.ClearProviders();
     builder.Host.UseSerilog((ctx, services, config) =>
+    {
         config.ReadFrom.Configuration(ctx.Configuration)
               .ReadFrom.Services(services)
-              .Enrich.FromLogContext());
+              .Enrich.FromLogContext();
+        foreach (var provider in services.GetServices<ILoggerProvider>())
+            config.WriteTo.Sink(new LogExportSink(provider), LogExportSink.MinimumLevel);
+    });
 
     // IIS names itself unless web.config says otherwise.
     builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
