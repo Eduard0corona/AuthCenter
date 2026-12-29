@@ -21,7 +21,7 @@ de cambio quién lo hizo y cuándo (UTC); nunca pegues secretos, cadenas de cone
 | OPS-17 | Correo saliente de AuthCenter (hecho el 2026-12-23: Azure Communication Services) | Cuenta del proveedor de correo, DNS de `authcenter.info`, operador de App Service |
 | OPS-18 | Activar la revisión automática con Claude (hecho el 2026-12-22) | Administrador del repositorio con suscripción de Claude |
 | OPS-19 | Autoservicio para empresas (`AddOrganizations`, hecho el 2026-12-28): aplicar `AddOrganizationDomains` y, más adelante, encenderlo | Administrador Microsoft Entra de la base, operador de App Service, revisión legal de los términos |
-| OPS-20 | Comprobar que el registro llega a Azure Monitor, tras el despliegue que lo añade | Operador con acceso a App Service y Application Insights |
+| OPS-20 | Comprobar que el registro llega a Azure Monitor (hecho el 2026-12-29) | Operador con acceso a App Service y Application Insights |
 | UI-07 | Revisión manual con lectores de pantalla | Persona con NVDA/JAWS/VoiceOver |
 
 ## OPS-01 · GitHub Actions no ejecuta
@@ -424,20 +424,24 @@ empieza por `The DNS server` o por `There is no DNS server to ask`.
 
 ## OPS-20 · El registro de la aplicación en Azure Monitor
 
-Hasta ahora el registro sólo iba a la consola, que App Service descarta. Desde el despliegue que añade esto,
-los avisos y errores van a Application Insights con la misma `AzureMonitor__ConnectionString` de las trazas:
-no hay nada que configurar. **Compruébalo una vez**, unos diez minutos después de desplegar:
+**Hecho:** el 2026-12-29 un aviso de producción llegó a Application Insights con su `operation_Id`. Antes
+hubo que poner en `AzureMonitor__ConnectionString` la cadena de ese recurso: con la anterior no le llegaba
+nada, tampoco trazas ni métricas. AuthCenter no lo nota: sin cadena no arranca, pero con la de otro sí.
+**Repite esta comprobación** cuando cambies la cadena o el recurso:
 
-1. En App Service → *Environment variables*, busca `Serilog__`. No debería haber ninguna. Un
+1. En Application Insights → *Overview*, copia la *Connection String*. Tiene que ser la de
+   `AzureMonitor__ConnectionString`, en App Service → *Environment variables* o en el secreto de Key Vault al
+   que apunte. AuthCenter no lee `APPLICATIONINSIGHTS_CONNECTION_STRING`, que suele añadir Azure.
+2. En App Service → *Environment variables*, busca `Serilog__`. No debería haber ninguna. Un
    `Serilog__MinimumLevel__...` por encima de `Warning` callaría avisos, y un `Serilog__WriteTo__...` sería
    otro destino que el repositorio no conoce: anótalo y decide si sigue haciendo falta.
-2. Provoca un aviso inofensivo, desde PowerShell. Que responda con un error 4xx es lo correcto:
+3. Provoca un aviso inofensivo, desde PowerShell. Que responda con un error 4xx es lo correcto:
 
    ```powershell
    Invoke-WebRequest -Method Post -Uri https://authcenter.info/api/auth/google -ContentType application/json -Body '{"idToken":"prueba","applicationCode":"AUTHCENTER"}'
    ```
 
-3. A los cinco minutos, en Application Insights → *Logs*:
+4. A los diez minutos, en Application Insights → *Logs* («Registros»):
 
    ```kusto
    traces
@@ -445,8 +449,9 @@ no hay nada que configurar. **Compruébalo una vez**, unos diez minutos después
    | project timestamp, cloud_RoleName, operation_Id, error = tostring(customDimensions["exception.message"])
    ```
 
-- **Comprobación:** sale una fila por intento, con `AuthCenter.Api` y su `operation_Id`. Si no sale ninguna y
-  `requests` sí tiene datos recientes, revisa el paso 1.
+- **Comprobación:** sale una fila por intento, con `AuthCenter.Api` y su `operation_Id`. Si no sale
+  ninguna, mira si `requests` tiene datos recientes. Si los tiene, espera un poco más y revisa el paso 2; si
+  tampoco, revisa el paso 1.
 - **Coste:** se paga por volumen. En marcha normal son pocos avisos, de 1 a 8 KB cada uno. Lo caro es una
   avería larga: con la base caída, cada instancia puede escribir unos 0.4 GB al día. A la semana, míralo en el
   área de trabajo de Log Analytics:
