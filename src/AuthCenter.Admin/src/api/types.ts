@@ -824,12 +824,36 @@ export interface ApplicationAddressProblem {
   reason: "NotHttps" | "DomainNotVerified";
 }
 
+/** How people sign in. A passkey is always admitted. */
+export interface ApplicationAccess {
+  entry: ApplicationEntry;
+  allowPassword: boolean;
+  allowEmailLink: boolean;
+  requireMfa: boolean;
+  /** In ASCII, as browsers send them; empty when any address may enter. */
+  emailDomains: string[];
+  /** For whoever enters without another one. */
+  defaultRoleId: string | null;
+}
+
+/** How the sign-in looks. The logo is here even in testing, when whoever signs in is not shown it. */
+export interface ApplicationAppearance {
+  name: string;
+  primaryColor: string;
+  backgroundColor: string;
+  logoUrl: string | null;
+  supportUrl: string | null;
+  privacyUrl: string | null;
+  termsUrl: string | null;
+}
+
 export interface OrganizationApplication extends OrganizationApplicationSummary {
   clientId: string;
   /** Null when AuthCenter has no public address configured. */
   authority: string | null;
   scopes: string[];
-  entry: ApplicationEntry;
+  access: ApplicationAccess;
+  appearance: ApplicationAppearance;
   redirectUris: string[];
   postLogoutRedirectUris: string[];
   allowedOrigins: string[];
@@ -840,7 +864,7 @@ export interface OrganizationApplication extends OrganizationApplicationSummary 
   productionAt: string | null;
   /** In testing, what is missing to go to production; in production, what a lost domain left behind, which keeps working. */
   productionProblems: ApplicationAddressProblem[];
-  /** Sent back with the name and who enters. */
+  /** Sent back with how people sign in and with how it looks: both changes move it. */
   version: number;
   /** Sent back with the addresses. A new name and a new secret change it too. */
   connectionVersion: number;
@@ -897,6 +921,35 @@ export interface ApplicationRole extends ApplicationPersonRole {
   people: number;
   /** Whoever enters without an invitation that gives another one gets it. */
   isDefault: boolean;
+}
+
+/** Somebody, as far as the organization may know who they are. Whoever is out has a name and no address. */
+export interface ActivityPerson {
+  kind: "Person" | "Gone" | "AuthCenter";
+  name: string | null;
+  email: string | null;
+}
+
+export interface ActivityEvent {
+  id: string;
+  at: string;
+  /** One of a list that may grow. */
+  kind: string;
+  succeeded: boolean;
+  /** As it is called now; null when it is not of one application. */
+  applicationName: string | null;
+  /** Null when it was the person, or when nobody knows who was signing in as them. */
+  actor: ActivityPerson | null;
+  person: ActivityPerson | null;
+  /** A role, several or a domain. In the team, an OrganizationRole. */
+  detail: string | null;
+}
+
+/** The newest first. */
+export interface OrganizationActivity {
+  events: ActivityEvent[];
+  /** What to ask for to get the ones before; null if there are none. */
+  before: string | null;
 }
 
 /** Lost: it was proven, and its record is no longer found. */

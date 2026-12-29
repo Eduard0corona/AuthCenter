@@ -33,8 +33,6 @@ public sealed class OrganizationApplicationDto : OrganizationApplicationSummaryD
     public string? Authority { get; init; }
     public IReadOnlyList<string> Scopes { get; init; } = [];
 
-    /// <summary>Who enters: Open or InviteOnly.</summary>
-    public string Entry { get; init; } = string.Empty;
     public ApplicationAccessDto Access { get; init; } = new();
     public ApplicationAppearanceDto Appearance { get; init; } = new();
     public IReadOnlyList<string> RedirectUris { get; init; } = [];

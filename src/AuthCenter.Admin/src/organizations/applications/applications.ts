@@ -22,14 +22,14 @@ export function whoEntered({ inTesting, people, maxPeopleInTesting }: Organizati
 }
 
 /** Only those who are invited, and nobody accepted yet: unless an invitation is pending, what whoever has just registered it has to know. */
-export function nobodyEnters({ isActive, entry, people }: OrganizationApplication): boolean {
-  return isActive && entry === "InviteOnly" && people === 0;
+export function nobodyEnters({ isActive, access, people }: OrganizationApplication): boolean {
+  return isActive && access.entry === "InviteOnly" && people === 0;
 }
 
-/** Whether the application is already as a change asked. The server stores the hosts of the addresses as browsers send them. */
-export function isStored(application: OrganizationApplication, change: Partial<OrganizationApplication>): boolean {
+/** Whether the application, or a part of it, is already as a change asked. The server stores the hosts of the addresses as browsers send them. */
+export function isStored(current: object, change: object): boolean {
   const stored = (value: unknown): unknown => Array.isArray(value) ? value.map(stored) : typeof value === "string" ? withBrowserHost(value) : value;
-  return Object.entries(change).every(([field, value]) => JSON.stringify(stored(value)) === JSON.stringify(stored(application[field as keyof OrganizationApplication])));
+  return Object.entries(change).every(([field, value]) => JSON.stringify(stored(value)) === JSON.stringify(stored((current as Record<string, unknown>)[field])));
 }
 
 /** The address with its host in ASCII, as the server stores it and names it. */
@@ -45,6 +45,7 @@ export function limitReached(applications: OrganizationApplicationSummary[]): st
 const MESSAGES: Record<string, string> = {
   APPLICATION_NOT_FOUND: "La aplicación ya no está en esta empresa.",
   APPLICATION_INACTIVE: "La aplicación está desactivada. Reactívala antes.",
+  ROLE_NOT_FOUND: "No se guardó: alguien borró ese rol mientras tanto. Elige otro.",
   APPLICATION_LIMIT_REACHED: "No se hizo el cambio: la empresa ya tiene el máximo de aplicaciones activas. Desactiva antes otra.",
   CONCURRENCY_CONFLICT: "Alguien cambió la aplicación mientras tanto. Revisa cómo quedó y vuelve a guardar.",
   IDEMPOTENCY_KEY_IN_PROGRESS: "La aplicación todavía se está creando. Espera un momento y vuelve a intentarlo."

@@ -136,7 +136,7 @@ internal static class InvitationSteps
         var (application, secret) = await RegisterApplicationAsync(client, organization);
         var id = application.GetProperty("id").GetGuid();
         if (entry != "InviteOnly")
-            await DataAsync(await client.PutAsJsonAsync($"/api/organizations/{organization}/applications/{id}", new { name = $"App {Guid.NewGuid():N}", entry }));
+            await DataAsync(await client.PutAsJsonAsync($"/api/organizations/{organization}/applications/{id}/access", new { entry, allowPassword = true }));
         var code = await InDatabaseAsync(host, db => db.ApplicationSystems.Where(item => item.Id == id).Select(item => item.Code).SingleAsync());
         return new Company(new ExternalApp(id, code, Text(application, "clientId"), secret, host), organization, administrator, client);
     }

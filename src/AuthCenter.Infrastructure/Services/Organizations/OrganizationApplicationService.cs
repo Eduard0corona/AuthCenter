@@ -91,29 +91,6 @@ public sealed class OrganizationApplicationService(
         }
     }
 
-    public Task<OperationResult<OrganizationApplicationDto>> UpdateAsync(
-        OrganizationAccess access, Guid applicationId, UpdateOrganizationApplicationRequest request, CancellationToken ct = default) =>
-        ChangeApplicationAsync(access, applicationId, async client =>
-        {
-            var application = client.ApplicationSystem;
-            if (!application.TryAdvance(request.Version))
-                return OperationResult<OrganizationApplicationDto>.Failure(VersionedUpdates.ConflictCode, "The application changed after it was loaded.");
-
-            var name = request.Name.Trim();
-            var settings = application.RegistrationSettings!;
-            Audit("ORGANIZATION_APPLICATION_UPDATED", access, client, new
-            {
-                from = new { application.Name, entry = settings.RegistrationMode.ToString() },
-                to = new { name, entry = request.Entry }
-            });
-            Rename(client, name);
-            application.UpdatedAt = clock.UtcNow;
-            settings.RegistrationMode = Enum.Parse<ApplicationRegistrationMode>(request.Entry);
-            settings.UpdatedAt = clock.UtcNow;
-            await db.SaveChangesAsync(ct);
-            return OperationResult<OrganizationApplicationDto>.Success(await ToDtoAsync(client, ct));
-        }, ct);
-
     public Task<OperationResult<OrganizationApplicationDto>> UpdateAccessAsync(
         OrganizationAccess access, Guid applicationId, UpdateApplicationAccessRequest request, CancellationToken ct = default) =>
         ChangeApplicationAsync(access, applicationId, async client =>
@@ -276,8 +253,8 @@ public sealed class OrganizationApplicationService(
             promotion = null;
             if (!application.IsActive)
                 return OperationResult<OrganizationApplicationDto>.Failure("APPLICATION_INACTIVE", "The application is off. Activate it first.");
-            if (client.Version != request.ConnectionVersion)
-                return OperationResult<OrganizationApplicationDto>.Failure(VersionedUpdates.ConflictCode, "The connection changed after it was loaded.");
+            if (client.Version != request.ConnectionVersion || application.Version != request.Version)
+                return OperationResult<OrganizationApplicationDto>.Failure(VersionedUpdates.ConflictCode, "The application or its connection changed after it was loaded.");
             var verified = await OrganizationDomains.VerifiedAsync(db, access.OrganizationId, ct);
             if (ProductionRules.Problems(client, application.BrandingSettings, verified) is { Count: > 0 } problems)
                 return AddressesRefused("APPLICATION_NOT_READY", "The application has addresses that production does not admit.", problems);
@@ -437,8 +414,7 @@ public sealed class OrganizationApplicationService(
             ClientId = client.ClientId,
             Authority = oidc.Value.NormalizedPublicOrigin,
             Scopes = Values(client.AllowedScopesJson),
-            Entry = application.RegistrationSettings!.RegistrationMode.ToString(),
-            Access = AccessOf(application.RegistrationSettings),
+            Access = AccessOf(application.RegistrationSettings!),
             Appearance = AppearanceOf(application),
             RedirectUris = Values(client.RedirectUrisJson),
             PostLogoutRedirectUris = Values(client.PostLogoutRedirectUrisJson),

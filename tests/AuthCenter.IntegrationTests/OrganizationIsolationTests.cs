@@ -63,7 +63,6 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
         ["DELETE api/organizations/{organizationId:guid}/members/{userId:guid}"] =
             new(ReaderInRoute, DescribeReaderAsync, ProofPurpose: MemberChangePurpose),
         [$"GET {Application}"] = new(ActiveInRoute, DescribeApplicationsAsync, AlsoRead: InactiveInRoute),
-        [$"PUT {Application}"] = new(ActiveInRoute, DescribeApplicationsAsync, new { name = "Renamed", entry = "Open" }),
         [$"PUT {Application}/access"] = new(ActiveInRoute, DescribeApplicationsAsync, new { entry = "Open", allowPassword = true }),
         [$"PUT {Application}/appearance"] = new(ActiveInRoute, DescribeApplicationsAsync, new { name = "Renamed", primaryColor = "#2563EB", backgroundColor = "#F8FAFC" }),
         [$"PUT {Application}/connection"] =
@@ -71,8 +70,8 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
         [$"POST {Application}/activate"] = new(InactiveInRoute, DescribeApplicationsAsync),
         [$"POST {Application}/rotate-secret"] = new(ActiveInRoute, DescribeApplicationsAsync, ProofPurpose: "organization.application.rotate-secret"),
         [$"POST {Application}/deactivate"] = new(ActiveInRoute, DescribeApplicationsAsync, ProofPurpose: DeactivatePurpose),
-        // The connection of an application that never changed is the version 0.
-        [$"POST {Application}/promote"] = new(ActiveInRoute, DescribeApplicationsAsync, new { connectionVersion = 0 }, "organization.application.promote"),
+        // An application that never changed is the version 0, and so is its connection.
+        [$"POST {Application}/promote"] = new(ActiveInRoute, DescribeApplicationsAsync, new { connectionVersion = 0, version = 0 }, "organization.application.promote"),
         [$"POST {Domain}/check"] = new(DomainInRoute, DescribeDomainAsync),
         [$"DELETE {Domain}"] = new(DomainInRoute, DescribeDomainAsync),
         [$"GET {Application}/invitations"] = new(ActiveInRoute, DescribeInvitationsAsync),

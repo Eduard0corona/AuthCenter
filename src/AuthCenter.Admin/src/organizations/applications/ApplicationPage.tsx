@@ -8,7 +8,6 @@ import { useInvitationList } from "../invitations/useInvitations";
 import { mayHaveBeenCreated } from "../organizations";
 import { Result } from "../Result";
 import { useOrganization } from "../useOrganization";
-import { AccessForm } from "./AccessForm";
 import { nobodyEnters } from "./applications";
 import { ConnectionForm } from "./ConnectionForm";
 import { Instructions } from "./Instructions";
@@ -17,12 +16,11 @@ import { NewSecretDialog } from "./NewSecretDialog";
 import { ProductionSection } from "./ProductionSection";
 import { useApplicationChanges, useGone, useOpenApplication } from "./useApplications";
 
-/** «Conexión»: how to connect the application, who enters it and taking it to production. */
+/** «Conexión»: how to connect the application and taking it to production. */
 export default function ApplicationPage() {
   const { application, canManage, secret, showSecret, onTurnedOff } = useOpenApplication();
   const { change, rotateSecret, refusal } = useApplicationChanges(application.id);
   const [deactivating, setDeactivating] = useState(false);
-  const [unsavedAddresses, setUnsavedAddresses] = useState(false);
 
   async function deactivate(proofToken: string): Promise<void> {
     if (await change("/deactivate", { method: "POST", headers: { "X-AuthCenter-Reauthentication": proofToken } })) onTurnedOff();
@@ -35,9 +33,8 @@ export default function ApplicationPage() {
       <NobodyEntersNotice />
       <div className="panel-sections">
         <Instructions application={application} />
-        <AccessForm application={application} />
-        <ConnectionForm application={application} onUnsaved={setUnsavedAddresses} />
-        <ProductionSection application={application} unsavedAddresses={unsavedAddresses} />
+        <ConnectionForm />
+        <ProductionSection />
         {application.type === "Web" && canManage ? <SecretSection application={application} rotateSecret={rotateSecret} /> : null}
         {canManage && application.isActive ? (
           <section className="settings-panel panel-close" aria-labelledby="deactivate-title">
@@ -64,10 +61,11 @@ function NobodyEntersNotice() {
   const closed = canManage && nobodyEnters(application);
   const invitations = useInvitationList(application.id, closed);
   if (!closed || !invitations.data || pendingCount(invitations.data)) return null;
+  const base = `/${organization.id}/aplicaciones/${application.id}`;
   return (
     <div className="alert alert--warning save-error panel-closed">
-      <p>Todavía no puede entrar nadie. Invita a la primera persona o, más abajo, elige «Cualquiera con cuenta».</p>
-      <Link className="button button--small button--secondary" to={`/${organization.id}/aplicaciones/${application.id}/personas`}>Invitar a alguien</Link>
+      <p>Todavía no puede entrar nadie. Invita a la primera persona o, en <Link to={`${base}/acceso`}>Acceso</Link>, elige «Cualquiera con cuenta» y guarda.</p>
+      <Link className="button button--small button--secondary" to={`${base}/personas`}>Invitar a alguien</Link>
     </div>
   );
 }

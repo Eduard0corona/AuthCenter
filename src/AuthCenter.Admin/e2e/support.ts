@@ -21,6 +21,12 @@ export function paged<T>(items: T[], page = 1, pageSize = 20) {
   return { items, totalCount: items.length, page, pageSize, totalPages: Math.max(1, Math.ceil(items.length / pageSize)) };
 }
 
+/** How people sign in to the application of an organization, and how it looks, as it is created. */
+export const signInSettings = (name: string, entry: "Open" | "InviteOnly") => ({
+  access: { entry, allowPassword: true, allowEmailLink: false, requireMfa: false, emailDomains: [] as string[], defaultRoleId: null as string | null },
+  appearance: { name, primaryColor: "#2563EB", backgroundColor: "#F8FAFC", logoUrl: null as string | null, supportUrl: null as string | null, privacyUrl: null as string | null, termsUrl: null as string | null }
+});
+
 /** The console's own calls: session, metadata, version and the overview metrics. */
 export async function mockShell(page: Page, permissions: string[] = allPermissions, environmentName = "Production") {
   await page.route("**/ui-api/session", (route) => json(route, {

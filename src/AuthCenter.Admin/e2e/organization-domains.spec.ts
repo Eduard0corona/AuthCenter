@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { json, mockStepUp } from "./support";
+import { json, mockStepUp, signInSettings } from "./support";
 
 // The organizations panel is its own build, served by its own development server.
 test.use({ baseURL: "http://127.0.0.1:5175" });
@@ -28,13 +28,13 @@ const verified = (name: string, changes: Partial<MockDomain> = {}) => domain(nam
 const lost = (name: string) => domain(name, { state: "Lost", verifiedAt: "2026-11-02T10:00:00Z", lostAt: "2026-12-20T15:00:00Z", failedChecks: 3 });
 
 interface MockApplication {
-  id: string; name: string; type: "Web" | "Browser"; isActive: boolean; productionAt: string | null; people: number; entry: "Open" | "InviteOnly";
+  id: string; name: string; type: "Web" | "Browser"; isActive: boolean; productionAt: string | null; people: number; entry: "Open" | "InviteOnly"; logoUrl: string | null;
   redirectUris: string[]; postLogoutRedirectUris: string[]; allowedOrigins: string[]; backchannelLogoutUri: string | null; version: number; connectionVersion: number;
 }
 
 function shop(changes: Partial<MockApplication> = {}): MockApplication {
   return {
-    id: shopId, name: "Tienda web", type: "Web", isActive: true, productionAt: null, people: 3, entry: "Open", redirectUris: ["https://tienda.acme.com/signin-authcenter"],
+    id: shopId, name: "Tienda web", type: "Web", isActive: true, productionAt: null, people: 3, entry: "Open", logoUrl: null, redirectUris: ["https://tienda.acme.com/signin-authcenter"],
     postLogoutRedirectUris: ["https://tienda.acme.com/signout-callback-authcenter"], allowedOrigins: [], backchannelLogoutUri: null, version: 4, connectionVersion: 9, ...changes
   };
 }
@@ -127,25 +127,26 @@ class DomainsApi {
       if (request.headers()["x-authcenter-reauthentication"] !== "single-use-proof") return json(route, refusal("REAUTHENTICATION_REQUIRED"), 403);
       if (application.productionAt) return json(route, this.describe());
       if (!application.isActive) return json(route, refusal("APPLICATION_INACTIVE"), 409);
-      if ((request.postDataJSON() as { connectionVersion: number }).connectionVersion !== application.connectionVersion) return json(route, refusal("CONCURRENCY_CONFLICT"), 409);
+      const seen = request.postDataJSON() as { connectionVersion: number; version: number };
+      if (seen.connectionVersion !== application.connectionVersion || seen.version !== application.version) return json(route, refusal("CONCURRENCY_CONFLICT"), 409);
       const problems = this.problems(this.addresses());
       if (problems.length) return json(route, refusal("APPLICATION_NOT_READY", problems.map(detailOf)), 409);
       application.productionAt = "2026-12-28T10:00:00Z";
       return json(route, this.describe());
     }
     const { version, ...values } = request.postDataJSON() as Partial<MockApplication>;
-    if (version !== (action ? application.connectionVersion : application.version)) return json(route, refusal("CONCURRENCY_CONFLICT"), 409);
-    if (action === "connection" && application.productionAt) {
+    if (version !== application.connectionVersion) return json(route, refusal("CONCURRENCY_CONFLICT"), 409);
+    if (application.productionAt) {
       const problems = this.problems([...values.redirectUris!, ...values.postLogoutRedirectUris!, ...values.allowedOrigins!].filter((address) => !this.addresses().includes(address)));
       if (problems.length) return json(route, refusal("ADDRESS_NOT_IN_VERIFIED_DOMAIN", problems.map(detailOf)), 400);
     }
-    Object.assign(application, values, { connectionVersion: application.connectionVersion + 1, ...(action ? {} : { version: application.version + 1 }) });
+    Object.assign(application, values, { connectionVersion: application.connectionVersion + 1 });
     return json(route, this.describe());
   }
 
   private addresses() {
-    const { redirectUris, postLogoutRedirectUris, allowedOrigins, backchannelLogoutUri } = this.application;
-    return [...new Set([...redirectUris, ...postLogoutRedirectUris, ...allowedOrigins, ...(backchannelLogoutUri ? [backchannelLogoutUri] : [])])];
+    const { redirectUris, postLogoutRedirectUris, allowedOrigins, backchannelLogoutUri, logoUrl } = this.application;
+    return [...new Set([...redirectUris, ...postLogoutRedirectUris, ...allowedOrigins, backchannelLogoutUri, logoUrl].filter((address) => address !== null))];
   }
 
   private problems(addresses: string[]) {
@@ -157,8 +158,10 @@ class DomainsApi {
   }
 
   private describe() {
+    const { entry, logoUrl, ...application } = this.application;
+    const { access, appearance } = signInSettings(application.name, entry);
     return {
-      ...this.application, inTesting: !this.application.productionAt, clientId: "app-example", authority: "https://authcenter.example", scopes: ["openid", "email"],
+      ...application, access, appearance: { ...appearance, logoUrl }, inTesting: !this.application.productionAt, clientId: "app-example", authority: "https://authcenter.example", scopes: ["openid", "email"],
       maxPeopleInTesting: 25, createdAt: "2026-12-20T10:00:00Z", productionProblems: this.problems(this.addresses())
     };
   }
@@ -211,7 +214,7 @@ test("adds a domain from a pasted address and gives its record to copy", async (
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: "http://127.0.0.1:5175" });
   const api = await open(page, new DomainsApi(), "/equipo");
   // After the team.
-  await expect(page.getByRole("navigation", { name: "Empresa" }).getByRole("link")).toHaveText(["Aplicaciones", "Equipo", "Dominios", "Cambiar de empresa"]);
+  await expect(page.getByRole("navigation", { name: "Empresa" }).getByRole("link")).toHaveText(["Aplicaciones", "Equipo", "Dominios", "Actividad", "Cambiar de empresa"]);
   await page.getByRole("link", { name: "Dominios" }).click();
   await expect(page).toHaveURL(`/empresas/${acmeId}/dominios`);
   await expect(heading(page, "Dominios")).toBeFocused();
@@ -666,7 +669,7 @@ test("says what an application is missing, and takes it to production without a 
   await expect(production).toHaveCount(0);
   await expect(page.locator(".page-description")).toHaveText("Web con servidor · En producción");
   expect(api.purposes).toEqual(["organization.application.promote"]);
-  expect(api.changes.at(-1)).toMatchObject({ method: "POST", path: `/api/organizations/${acmeId}/applications/${shopId}/promote`, body: { connectionVersion: 10 }, proof: "single-use-proof" });
+  expect(api.changes.at(-1)).toMatchObject({ method: "POST", path: `/api/organizations/${acmeId}/applications/${shopId}/promote`, body: { connectionVersion: 10, version: 4 }, proof: "single-use-proof" });
 
   // Nothing on the page speaks of trying it any more.
   await expect(page.locator("main")).not.toContainText(/en pruebas|25 personas|dotnet run|user-secrets|[Ee]n tu equipo, con|añade también las de localhost|mientras trabajas/);
@@ -695,6 +698,20 @@ test("does not promote what changed while the question was open", async ({ page 
   expect(api.application.productionAt).toBeNull();
   await expect(page.getByLabel("Direcciones de regreso")).toHaveValue(suffix);
   await expectAccessible(page);
+
+  // How it looks is also what was seen.
+  await ask.click();
+  Object.assign(api.application, { logoUrl: "https://tienda.acme.com/logo.png", version: 5 });
+  const seen = api.reads.length;
+  await page.clock.fastForward(60_000);
+  await comeBack(page);
+  await expect.poll(() => api.reads.length).toBeGreaterThan(seen);
+  await expect(production).toContainText("y se ve su logo.");
+  await confirmIdentity(page, "Pasar Tienda web a producción", "Pasar a producción");
+  await expect(production.getByRole("alert")).toContainText("alguien cambió la aplicación mientras tanto");
+  expect(api.application.productionAt).toBeNull();
+  await expect(production).toContainText("En producción no hay límite ni aviso, y se ve su logo.");
+  Object.assign(api.application, { logoUrl: null });
 
   // The domain was lost meanwhile.
   await ask.click();
@@ -771,7 +788,7 @@ test("a promotion whose answer was lost is asked for again without harm", async 
 
 test("refuses in its field an address that production does not admit", async ({ page }) => {
   const api = await open(page, new DomainsApi([verified("acme.com")], shop({ productionAt: "2026-12-21T10:00:00Z", entry: "InviteOnly", people: 0 })), shopPath);
-  await expect(page.getByText("Todavía no puede entrar nadie. Invita a la primera persona o, más abajo, elige «Cualquiera con cuenta».")).toBeVisible();
+  await expect(page.getByText("Todavía no puede entrar nadie. Invita a la primera persona o, en Acceso, elige «Cualquiera con cuenta» y guarda.")).toBeVisible();
   const connection = section(page, "Direcciones");
   const returns = page.getByLabel("Direcciones de regreso");
   const save = page.getByRole("button", { name: "Guardar direcciones" });
@@ -792,6 +809,7 @@ test("refuses in its field an address that production does not admit", async ({ 
   await expect(page.locator("main")).not.toContainText(/must|English/);
   await expectAccessible(page);
   await connection.getByRole("link", { name: "dominio comprobado" }).click();
+  await page.getByRole("button", { name: "Salir sin guardar" }).click();
   await expect(heading(page, "Dominios")).toBeVisible();
 });
 
@@ -841,5 +859,24 @@ test("names the addresses of an application in production that never were in a p
   await expect(notice.getByRole("listitem")).toHaveText(["http://localhost:5000/entrar", "https://nueva.mx/entrar", long]);
   await expect(notice).not.toContainText("dejó de estar");
   await expect(notice.getByRole("link", { name: "Ir a Dominios" })).toBeVisible();
+  await expectAccessible(page);
+});
+
+test("sends to «Apariencia» for the addresses that are changed there", async ({ page }) => {
+  const logoUrl = "https://imagenes.example/logo.png";
+  const api = await open(page, new DomainsApi([verified("acme.com")], shop({ logoUrl })), shopPath);
+  const production = section(page, "Pasar a producción");
+  await expect(production.getByRole("listitem")).toHaveText([`${logoUrl} (el logo, en «Apariencia»): su dominio no está comprobado`]);
+  await expect(production.getByRole("link", { name: "Ir a Dominios" })).toBeVisible();
+  await expectAccessible(page);
+  await production.getByRole("link", { name: "Ir a Apariencia" }).click();
+  await expect(page.getByLabel("Dirección del logo")).toHaveValue(logoUrl);
+
+  api.application.productionAt = "2026-12-28T10:00:00Z";
+  api.application.redirectUris = ["https://tienda.acme.com/entrar", "https://otra.example/entrar"];
+  await page.reload();
+  const notice = page.locator(".alert--warning").filter({ hasText: "no están en un dominio comprobado" });
+  await expect(notice.getByRole("listitem")).toHaveText(["https://otra.example/entrar", `${logoUrl} (el logo, en «Apariencia»)`]);
+  await expect(notice.getByRole("link", { name: "Ir a Apariencia" })).toBeVisible();
   await expectAccessible(page);
 });

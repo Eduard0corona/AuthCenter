@@ -126,7 +126,7 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
 
         var (application, _) = await RegisterApplicationAsync(panel.Client, panel.Organization, "Tienda");
 
-        Assert.Equal("InviteOnly", Text(application, "entry"));
+        Assert.Equal("InviteOnly", Text(application.GetProperty("access"), "entry"));
         var stored = (await StoredAsync(Id(application))).Application;
         Assert.Equal((panel.Organization, "Tienda"), (stored.OrganizationId, stored.BrandingSettings!.DisplayName));
         var settings = stored.RegistrationSettings!;
@@ -241,7 +241,7 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
         using var colleague = await PanelClientAsync(limited, await CreatePersonAsync(limited));
         var application = $"/api/organizations/{Guid.NewGuid()}/applications/{Guid.NewGuid()}";
         (HttpMethod Method, string Path)[] changes =
-            [(HttpMethod.Put, ""), (HttpMethod.Put, "/connection"), (HttpMethod.Put, "/access"), (HttpMethod.Put, "/appearance"), (HttpMethod.Post, "/rotate-secret"), (HttpMethod.Post, "/activate"), (HttpMethod.Post, "/deactivate")];
+            [(HttpMethod.Put, "/connection"), (HttpMethod.Put, "/access"), (HttpMethod.Put, "/appearance"), (HttpMethod.Post, "/rotate-secret"), (HttpMethod.Post, "/activate"), (HttpMethod.Post, "/deactivate")];
 
         for (var attempt = 0; attempt < 60; attempt++)
             await AssertRefusedAsync(await ChangeAsync(busy, changes[attempt % changes.Length]), HttpStatusCode.NotFound, "ORGANIZATION_NOT_FOUND");
@@ -254,34 +254,6 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
 
         Task<HttpResponseMessage> ChangeAsync(HttpClient client, (HttpMethod Method, string Path) change) =>
             client.SendAsync(new HttpRequestMessage(change.Method, application + change.Path) { Content = JsonContent.Create(new { }) });
-    }
-
-    // --- Name and who enters -------------------------------------------------------------------
-
-    [Fact]
-    public async Task Update_ChangesTheNameWhereverItIsShown_AndWhoEnters()
-    {
-        using var panel = await PanelAsync();
-        var (application, _) = await RegisterApplicationAsync(panel.Client, panel.Organization, "Tienda");
-        var id = Id(application);
-        var version = application.GetProperty("version").GetInt64();
-        Assert.Equal(ApplicationRegistrationMode.InviteOnly, await SignInModeAsync(id));
-
-        var updated = await DataAsync(await UpdateAsync("  Tienda nueva ", "Open", version));
-
-        Assert.Equal(("Tienda nueva", "Open"), (Text(updated, "name"), Text(updated, "entry")));
-        Assert.True(updated.GetProperty("version").GetInt64() > version);
-        var stored = await StoredAsync(id);
-        Assert.Equal(("Tienda nueva", "Tienda nueva", "Tienda nueva"), (stored.Application.Name, stored.Application.BrandingSettings!.DisplayName, stored.Client.DisplayName));
-        Assert.Equal(ApplicationRegistrationMode.Open, await SignInModeAsync(id));
-
-        await AssertRefusedAsync(await UpdateAsync("Otra", "InviteOnly", version), HttpStatusCode.Conflict, "CONCURRENCY_CONFLICT");
-        foreach (var (name, entry) in new[] { ("Tienda", "Closed"), ("Tienda", "1"), ("Tienda", ""), ("AuthCenter", "Open") })
-            await AssertRefusedAsync(await UpdateAsync(name, entry), HttpStatusCode.BadRequest, "VALIDATION_FAILED");
-        stored = await StoredAsync(id);
-        Assert.Equal(("Tienda nueva", ApplicationRegistrationMode.Open), (stored.Application.Name, stored.Application.RegistrationSettings!.RegistrationMode));
-
-        Task<HttpResponseMessage> UpdateAsync(string name, string entry, long? version = null) => panel.Client.PutAsJsonAsync($"{panel.Route}/{id}", new { name, entry, version });
     }
 
     // --- How people sign in --------------------------------------------------------------------
@@ -300,7 +272,7 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
 
         Assert.Equal(ApplicationRegistrationMode.Open, await SignInModeAsync(id));
         Assert.Equal($$"""{"entry":"Open","allowPassword":false,"allowEmailLink":true,"requireMfa":true,"emailDomains":["acme.example","xn--peafiel-5za.example"],"defaultRoleId":"{{role}}"}""", changed.GetProperty("access").GetRawText());
-        Assert.Equal((version + 1, "Open"), (changed.GetProperty("version").GetInt64(), Text(changed, "entry")));
+        Assert.Equal(version + 1, changed.GetProperty("version").GetInt64());
         var stored = (await StoredAsync(id)).Application.RegistrationSettings!;
         Assert.Equal((false, true, true, "acme.example,xn--peafiel-5za.example", role),
             (stored.AllowPasswordLogin, stored.AllowMagicLink, stored.RequireMfa, stored.AllowedEmailDomains, stored.DefaultRoleId!.Value));
@@ -723,7 +695,6 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
         var id = Id(application);
         var path = $"{panel.Route}/{id}";
         var firstHash = (await ClientAsync(id)).HashedClientSecret!;
-        await DataAsync(await panel.Client.PutAsJsonAsync(path, new { name = "Tienda", entry = "Open" }));
         await DataAsync(await panel.Client.PutAsJsonAsync($"{path}/connection", Connection(["https://nueva.acme.example/callback"])));
         var second = Text(await DataAsync(await WithProofAsync(panel, RotateSecret, $"{path}/rotate-secret")), "clientSecret")!;
         await DataAsync(await WithProofAsync(panel, Deactivate, $"{path}/deactivate"));
@@ -735,13 +706,12 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
 
         Assert.Equal(
         [
-            "ORGANIZATION_APPLICATION_CREATED", "ORGANIZATION_APPLICATION_UPDATED", "ORGANIZATION_APPLICATION_CONNECTION_CHANGED",
+            "ORGANIZATION_APPLICATION_CREATED", "ORGANIZATION_APPLICATION_CONNECTION_CHANGED",
             "ORGANIZATION_APPLICATION_SECRET_ROTATED", "ORGANIZATION_APPLICATION_DEACTIVATED", "ORGANIZATION_APPLICATION_ACTIVATED",
             "ORGANIZATION_APPLICATION_ACCESS_CHANGED", "ORGANIZATION_APPLICATION_APPEARANCE_CHANGED"
         ], audits.Select(audit => audit.Action));
         Assert.All(audits, audit => Assert.Equal((panel.Administrator.Id, nameof(ApplicationSystem), id.ToString()), (audit.UserId!.Value, audit.EntityName, audit.EntityId)));
-        Assert.Contains("\"Open\"", audits[1].MetadataJson);
-        Assert.Contains("https://nueva.acme.example/callback", audits[2].MetadataJson);
+        Assert.Contains("https://nueva.acme.example/callback", audits[1].MetadataJson);
         var recorded = JsonSerializer.Serialize(await InDatabaseAsync(Factory, db => db.AuditLogs.AsNoTracking().Where(item => item.UserId == panel.Administrator.Id).ToListAsync()));
         AssertHasNoSecret(recorded, first!, firstHash, second, (await ClientAsync(id)).HashedClientSecret!);
     }

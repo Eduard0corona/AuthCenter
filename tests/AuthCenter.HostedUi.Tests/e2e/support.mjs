@@ -159,8 +159,8 @@ export async function createExternalApplication(playwright, token, { name = `Tie
     const { csrfToken } = await step("/ui-api/session/mfa/enrollment/complete", { enrollmentToken, totpCode: await totp(secretBase32) });
     const { id } = await step("/api/organizations", { name: organization, acceptedTermsVersion: "e2e-1" }, csrfToken);
     const { application } = await step(`/api/organizations/${id}/applications`, { name, type: "Browser", url }, csrfToken);
-    await required(panel, "PUT", `/api/organizations/${id}/applications/${application.id}`, {
-      data: { name, entry, version: application.version }, headers: { "X-AuthCenter-CSRF": csrfToken }
+    await required(panel, "PUT", `/api/organizations/${id}/applications/${application.id}/access`, {
+      data: { entry, allowPassword: true, version: application.version }, headers: { "X-AuthCenter-CSRF": csrfToken }
     });
     return {
       id: application.id, name, organization, clientId: application.clientId, redirectUri: application.redirectUris[0],
@@ -186,9 +186,9 @@ export async function promote(playwright, { id, panel: { organizationId, passwor
     const added = await step("POST", `${organization}/domains`, { name: domain });
     await publishRecord(added.recordName, added.recordValue);
     await step("POST", `${organization}/domains/${added.id}/check`);
-    const { connectionVersion } = await step("GET", `${organization}/applications/${id}`);
+    const { connectionVersion, version } = await step("GET", `${organization}/applications/${id}`);
     const { proofToken } = await step("POST", "/api/auth/reauth/password", { password, purpose: "organization.application.promote" });
-    await step("POST", `${organization}/applications/${id}/promote`, { connectionVersion }, { "X-AuthCenter-Reauthentication": proofToken });
+    await step("POST", `${organization}/applications/${id}/promote`, { connectionVersion, version }, { "X-AuthCenter-Reauthentication": proofToken });
   } finally { await panel.dispose(); }
 }
 

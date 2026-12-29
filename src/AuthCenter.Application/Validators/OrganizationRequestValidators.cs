@@ -76,15 +76,6 @@ public sealed class CreateOrganizationApplicationRequestValidator : AbstractVali
     }
 }
 
-public sealed class UpdateOrganizationApplicationRequestValidator : AbstractValidator<UpdateOrganizationApplicationRequest>
-{
-    public UpdateOrganizationApplicationRequestValidator()
-    {
-        RuleFor(request => request.Name).IsAllowedName();
-        RuleFor(request => request.Entry).IsEntry();
-    }
-}
-
 public sealed class UpdateApplicationAccessRequestValidator : AbstractValidator<UpdateApplicationAccessRequest>
 {
     private const int MaxDomains = 20;
@@ -171,7 +162,11 @@ public sealed class UpdateApplicationConnectionRequestValidator : AbstractValida
 
 public sealed class PromoteApplicationRequestValidator : AbstractValidator<PromoteApplicationRequest>
 {
-    public PromoteApplicationRequestValidator() => RuleFor(request => request.ConnectionVersion).NotNull();
+    public PromoteApplicationRequestValidator()
+    {
+        RuleFor(request => request.ConnectionVersion).NotNull();
+        RuleFor(request => request.Version).NotNull();
+    }
 }
 
 public sealed class AddOrganizationDomainRequestValidator : AbstractValidator<AddOrganizationDomainRequest>

@@ -207,7 +207,7 @@ public sealed class OrganizationPeopleTests(ApplicationJoinHosts hosts) : IClass
     {
         using var company = await CompanyAsync(On, "Open");
         using var other = await AnotherApplicationAsync(company);
-        await DataAsync(await company.Client.PutAsJsonAsync(Application(other), new { name = $"App {Guid.NewGuid():N}", entry = "Open" }));
+        await DataAsync(await company.Client.PutAsJsonAsync($"{Application(other)}/access", new { entry = "Open", allowPassword = true }));
         var internalApp = await CreateInternalClientAsync(On);
         var person = await CreatePersonAsync(On);
         await GiveAccessAsync(person, internalApp);
@@ -267,7 +267,7 @@ public sealed class OrganizationPeopleTests(ApplicationJoinHosts hosts) : IClass
     {
         using var company = await CompanyAsync(host, "Open");
         using var other = await AnotherApplicationAsync(company);
-        await DataAsync(await company.Client.PutAsJsonAsync(Application(other), new { name = $"App {Guid.NewGuid():N}", entry = "Open" }));
+        await DataAsync(await company.Client.PutAsJsonAsync($"{Application(other)}/access", new { entry = "Open", allowPassword = true }));
         var (role, kept) = (await CreateRoleAsync(company, "Ventas"), await CreateRoleAsync(other, "Ventas"));
         var internalApp = await InternalAsync(host);
         var (person, colleague) = (await CreatePersonAsync(host), await CreatePersonAsync(host));

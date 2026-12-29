@@ -269,9 +269,22 @@ test("a company proves its domain and takes its application to production, whoev
     await page.getByRole("radio", { name: /Es sólo JavaScript/ }).check();
     await page.getByLabel("Dirección de la aplicación").fill(`https://tienda.${domain}`);
     await page.getByRole("button", { name: "Crear aplicación" }).click();
+    await page.getByRole("link", { name: "Acceso", exact: true }).first().click();
     await page.getByRole("radio", { name: /Cualquiera con cuenta/ }).check();
-    await page.getByRole("button", { name: "Guardar cambios" }).click();
+    await page.getByRole("button", { name: "Guardar acceso" }).click();
     await expect(page.getByText("Guardado.")).toBeVisible();
+    // The preview gives its colours with a script: the policy of the page admits no styles written in it.
+    const refused = [];
+    page.on("console", message => { if (message.text().includes("Content Security Policy")) refused.push(message.text()); });
+    await page.getByRole("link", { name: "Apariencia" }).click();
+    await page.getByRole("textbox", { name: /^Color de los botones/ }).fill("#0b5d3b");
+    await expect(page.locator(".panel-preview__button")).toHaveCSS("background-color", "rgb(11, 93, 59)");
+    await page.getByRole("button", { name: "Guardar apariencia" }).click();
+    await expect(page.getByText("Guardado.")).toBeVisible();
+    await expectAccessible(page);
+    expect(refused).toEqual([]);
+    await page.getByRole("link", { name: "Conexión" }).click();
+    await expect(page.getByLabel("Direcciones de regreso")).toBeVisible();
     client = {
       clientId: await shownValue(page.getByRole("region", { name: "Conecta tu aplicación" }), "Identificador"),
       redirectUri: await page.getByLabel("Direcciones de regreso").inputValue()
@@ -322,12 +335,17 @@ test("a company proves its domain and takes its application to production, whoev
     // The application itself: only what it receives matters here.
     await customer.route(url => url.hostname === `tienda.${domain}`, route => route.fulfill({ contentType: "text/plain", body: "callback" }));
     await customer.goto(authorizeUrl(client));
+    await expect(customer.locator("#login-form [type=submit]")).toHaveCSS("background-color", "rgb(11, 93, 59)");
     await fillCredentials(customer, person);
     await expect(customer.getByRole("heading", { name: `Entrar a ${appName}`, exact: true })).toBeVisible();
     await expect(customer.getByText(`AuthCenter comprobó que ${owner.organization} controla ${domain}.`)).toBeVisible();
     await customer.getByRole("button", { name: "Aceptar y entrar" }).click();
     await customer.waitForURL(url => url.href.startsWith(client.redirectUri));
     expect(new URL(customer.url()).searchParams.get("code")).toBeTruthy();
+
+    await page.getByRole("link", { name: "Actividad" }).click();
+    for (const text of [`Luis Cliente entró en ${appName}.`, `Ana Fundadora pasó ${appName} a producción.`, `Ana Fundadora cambió la apariencia de ${appName}.`]) await expect(page.getByRole("listitem").filter({ hasText: text })).toBeVisible();
+    await expectAccessible(page);
   });
 
   await test.step("the administrator sees the domain and the stage in the console", async () => {

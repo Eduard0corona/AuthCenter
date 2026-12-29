@@ -677,12 +677,13 @@ did not exist.
 | GET | `/api/organizations/{id}/applications` | List its applications, with how many people are in each |
 | POST | `/api/organizations/{id}/applications` | Register one (`name`, `type` `Web` or `Browser`, `url`) with its addresses proposed. The secret of a `Web` one comes only in this answer; repeating the request with its `Idempotency-Key` gives it again. 20 an hour per address (`organization-application-create`) |
 | GET | `/api/organizations/{id}/applications/{applicationId}` | Read one, with what its code needs to connect |
-| PUT | `/api/organizations/{id}/applications/{applicationId}` | Change its name and who enters: `InviteOnly`, as it is created, or `Open` |
+| PUT | `/api/organizations/{id}/applications/{applicationId}/access` | Replace who enters (`InviteOnly`, as it is created, or `Open`) and how people sign in |
+| PUT | `/api/organizations/{id}/applications/{applicationId}/appearance` | Replace its name and how its sign-in looks |
 | PUT | `/api/organizations/{id}/applications/{applicationId}/connection` | Replace its addresses |
 | POST | `/api/organizations/{id}/applications/{applicationId}/rotate-secret` | Replace its secret (`organization.application.rotate-secret` proof) |
 | POST | `/api/organizations/{id}/applications/{applicationId}/activate` | Turn it on again |
 | POST | `/api/organizations/{id}/applications/{applicationId}/deactivate` | Turn it off: its grants end and nobody enters (`organization.application.deactivate` proof) |
-| POST | `/api/organizations/{id}/applications/{applicationId}/promote` | Move it to production, for good (`connectionVersion`; `organization.application.promote` proof) |
+| POST | `/api/organizations/{id}/applications/{applicationId}/promote` | Move it to production, for good (`connectionVersion` and `version`; `organization.application.promote` proof) |
 | GET | `/api/organizations/{id}/domains` | List its domains: `state` (`Pending`, `Verified` or `Lost`), the TXT record that proves each one (`recordName`, `recordValue`) and, if its record is missing, when it will be lost (`losesOn`) |
 | POST | `/api/organizations/{id}/domains` | Add one (`name`, such as `acme.com`, without scheme or path). It serves for everything below it |
 | POST | `/api/organizations/{id}/domains/{domainId}/check` | Look for its record now, which may take up to 12 seconds. Finding it proves the domain, or recovers a lost one; not finding it changes nothing |

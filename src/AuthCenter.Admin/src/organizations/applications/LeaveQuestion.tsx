@@ -9,6 +9,9 @@ function positionOf(state: unknown): number | undefined {
   return typeof position === "number" ? position : undefined;
 }
 
+/** Those that are active: only the last one asks. */
+const asking: object[] = [];
+
 /** How long a step takes at most; the next one, or a question of the browser, can make it be forgotten. */
 const STEP_MS = 150;
 
@@ -25,7 +28,7 @@ interface LeaveQuestionProps {
 }
 
 /**
- * Nobody loses a secret, or a creation under way, without being asked: by the page before the back
+ * Nobody loses a secret, a creation under way or what they wrote without being asked: by the page before the back
  * button or a link of the panel, and by the browser before reloading or another site.
  */
 export function LeaveQuestion({ active, secretOnScreen = false, title, detail, leaveLabel, stayLabel, onLeave }: LeaveQuestionProps) {
@@ -35,6 +38,7 @@ export function LeaveQuestion({ active, secretOnScreen = false, title, detail, l
   useEffect(() => {
     if (!active) return;
     allowed.current = false;
+    asking.push(allowed);
     const position = positionOf(window.history.state);
     let coming: number | undefined;
 
@@ -64,7 +68,9 @@ export function LeaveQuestion({ active, secretOnScreen = false, title, detail, l
 
     function askToFollow(event: MouseEvent): void {
       const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
-      if (allowed.current || !link || link.getAttribute("href")!.startsWith("#") || link.target === "_blank" || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      if (allowed.current || asking.at(-1) !== allowed || !link || link.getAttribute("href")!.startsWith("#") || link.target === "_blank" || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      // To the page that is open, which goes on as it is.
+      if (link.origin === window.location.origin && link.pathname === window.location.pathname) return;
       event.preventDefault();
       event.stopPropagation();
       setNext(() => () => link.click());
@@ -75,6 +81,7 @@ export function LeaveQuestion({ active, secretOnScreen = false, title, detail, l
     document.addEventListener("click", askToFollow, { capture: true });
     return () => {
       window.clearTimeout(coming);
+      asking.splice(asking.indexOf(allowed), 1);
       window.removeEventListener("beforeunload", askToUnload);
       release();
       document.removeEventListener("click", askToFollow, { capture: true });
@@ -84,6 +91,7 @@ export function LeaveQuestion({ active, secretOnScreen = false, title, detail, l
 
   function leave(): void {
     allowed.current = true;
+    setNext(null);
     next?.();
     onLeave?.();
   }

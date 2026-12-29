@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
-import { json, mockStepUp } from "./support";
+import { json, mockStepUp, signInSettings } from "./support";
 
 // The organizations panel is its own build, served by its own development server.
 test.use({ baseURL: "http://127.0.0.1:5175", timezoneId: "America/Mexico_City" });
@@ -40,7 +40,7 @@ class PeopleApi {
   member = true;
   organizationName = "Acme";
   maxMembers = 20;
-  application = { name: "Tienda web", isActive: true, productionAt: null as string | null, entry: "InviteOnly" };
+  application = { name: "Tienda web", isActive: true, productionAt: null as string | null, entry: "InviteOnly" as "InviteOnly" | "Open" };
   members = [{ userId: me, fullName: "Ana Ruiz", email: "ana@acme.test", role: "Administrator" as Role, isActive: true, canOpenPanel: true, joinedAt: "2026-12-20T18:00:00Z", version: 7 }];
   people: MockPerson[] = [];
   roles: MockRole[] = [];
@@ -182,9 +182,10 @@ class PeopleApi {
   }
 
   private describe() {
+    const { entry, ...application } = this.application;
     return {
       id: shopId, type: "Web", clientId: "app-example", authority: "https://authcenter.example", scopes: ["openid", "email"], redirectUris: ["https://tienda.acme.com/signin-authcenter"],
-      postLogoutRedirectUris: [], allowedOrigins: [], backchannelLogoutUri: null, ...this.application, inTesting: !this.application.productionAt, people: this.people.length, maxPeopleInTesting: 25,
+      postLogoutRedirectUris: [], allowedOrigins: [], backchannelLogoutUri: null, ...application, ...signInSettings(application.name, entry), inTesting: !this.application.productionAt, people: this.people.length, maxPeopleInTesting: 25,
       createdAt: "2026-12-20T18:00:00Z", productionProblems: [], version: 4, connectionVersion: 9
     };
   }
@@ -260,7 +261,7 @@ test("invites somebody to an application, sends it again and cancels it", async 
   await expect(page).toHaveURL(`/empresas/${acmeId}${peoplePath}`);
   // The link is gone with its page.
   await expect(page.getByRole("heading", { level: 2, name: "Personas" })).toBeFocused();
-  await expect(page.getByRole("navigation", { name: "Aplicación" }).getByRole("link")).toHaveText(["Conexión", "Personas"]);
+  await expect(page.getByRole("navigation", { name: "Aplicación" }).getByRole("link")).toHaveText(["Conexión", "Personas", "Acceso", "Apariencia"]);
   await expect(page.getByRole("link", { name: "Personas" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("link", { name: "Conexión" })).not.toHaveAttribute("aria-current", "page");
   await expect(section(page, "Personas")).toContainText("Ahora no hay nadie");

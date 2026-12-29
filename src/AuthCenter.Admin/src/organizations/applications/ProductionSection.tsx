@@ -5,26 +5,22 @@ import { unproven } from "../domains/domains";
 import { useDomainList } from "../domains/useDomains";
 import { IdentityDialog } from "../IdentityDialog";
 import { useOrganization } from "../useOrganization";
+import { addressPlace } from "./appearance";
 import { describePromotionError } from "./applications";
 import { productionReason } from "./connection";
-import { useApplicationChanges, useGone } from "./useApplications";
-
-interface ProductionSectionProps {
-  application: OrganizationApplication;
-  /** What would go to production are the stored ones. */
-  unsavedAddresses: boolean;
-}
+import { useApplicationChanges, useGone, useOpenApplication } from "./useApplications";
 
 /** What a refusal to go to production speaks of. */
 const situationOf = ({ productionProblems, isActive }: OrganizationApplication) => JSON.stringify([productionProblems, isActive]);
 
 /** What an application in testing is missing to go to production, and going there; then, that it went. */
-export function ProductionSection({ application, unsavedAddresses }: ProductionSectionProps) {
-  const { organization, canManage } = useOrganization();
+export function ProductionSection() {
+  // What would go to production is what is stored.
+  const { organization, canManage, application, unsaved } = useOpenApplication();
   const { change, latest, reread, refusal, clearRefusal } = useApplicationChanges(application.id, describePromotionError);
   const gone = useGone();
-  /** The connection that was on screen when it was asked: the page behind the dialog may be read again, and nobody has seen that one. */
-  const [asked, setAsked] = useState<number | null>(null);
+  /** What it was when it was asked: the page behind the dialog may be read again, and nobody has seen that one. */
+  const [asked, setAsked] = useState<{ connectionVersion: number; version: number } | null>(null);
   const [sent, setSent] = useState(false);
   const situation = situationOf(application);
   const [seen, setSeen] = useState(situation);
@@ -44,7 +40,7 @@ export function ProductionSection({ application, unsavedAddresses }: ProductionS
     // There is no way back: not for whoever left while their password was being checked.
     if (gone.current) return;
     setSent(true);
-    const promotedNow = await change("/promote", { method: "POST", headers: { "X-AuthCenter-Reauthentication": proofToken }, body: JSON.stringify({ connectionVersion: asked }) });
+    const promotedNow = await change("/promote", { method: "POST", headers: { "X-AuthCenter-Reauthentication": proofToken }, body: JSON.stringify(asked) });
     if (!promotedNow) setRefusedIn(situationOf(latest() ?? application));
     setAsked(null);
   }
@@ -62,22 +58,27 @@ export function ProductionSection({ application, unsavedAddresses }: ProductionS
     <section className="settings-panel" aria-labelledby="production-title">
       <div>
         <h2 className="panel-form-title" id="production-title">Pasar a producción</h2>
-        <p className="panel-text">En pruebas entran hasta {application.maxPeopleInTesting} personas y se avisa a quien entra de que es una prueba. En producción no hay límite ni aviso.</p>
+        <p className="panel-text">En pruebas entran hasta {application.maxPeopleInTesting} personas y se avisa a quien entra de que es una prueba. En producción no hay límite ni aviso{application.appearance.logoUrl ? ", y se ve su logo" : ""}.</p>
       </div>
       {refusal ? <p className="alert alert--error panel-notice panel-focus" role="alert" ref={result} tabIndex={-1}>{refusal}</p> : null}
       {problems.length ? (
         <div>
           <p className="panel-text">Antes hay que arreglar estas direcciones:</p>
           <ul className="panel-missing">
-            {problems.map((problem) => <li key={problem.address}><code>{problem.address}</code>: {productionReason(problem)}</li>)}
+            {problems.map((problem) => <li key={problem.address}><code>{problem.address}</code><Place application={application} address={problem.address} />: {productionReason(problem)}</li>)}
           </ul>
         </div>
       ) : <p className="panel-text">Todas sus direcciones usan https y están en un dominio comprobado.{isActive ? "" : " Reactívala antes de pasarla a producción."}</p>}
-      {canManage && domainMissing ? <div className="form-footer"><Link className="button button--secondary" to={`/${organization.id}/dominios`}>Ir a Dominios</Link></div> : null}
+      {canManage && domainMissing ? (
+        <div className="form-footer">
+          <AppearanceLink application={application} addresses={problems.map(({ address }) => address)} />
+          <Link className="button button--secondary" to={`/${organization.id}/dominios`}>Ir a Dominios</Link>
+        </div>
+      ) : null}
       {canManage && isActive && !problems.length ? (
         <div className="form-footer panel-beside">
-          {unsavedAddresses ? <p className="panel-text" id="production-unsaved">Guarda antes las direcciones.</p> : null}
-          <button className="button" type="button" disabled={unsavedAddresses} aria-describedby={unsavedAddresses ? "production-unsaved" : undefined} onClick={() => setAsked(application.connectionVersion)}>Pasar a producción</button>
+          {unsaved ? <p className="panel-text" id="production-unsaved">Guarda antes las direcciones.</p> : null}
+          <button className="button" type="button" disabled={unsaved} aria-describedby={unsaved ? "production-unsaved" : undefined} onClick={() => setAsked({ connectionVersion: application.connectionVersion, version: application.version })}>Pasar a producción</button>
         </div>
       ) : null}
       {asked !== null ? (
@@ -89,6 +90,20 @@ export function ProductionSection({ application, unsavedAddresses }: ProductionS
       ) : null}
     </section>
   );
+}
+
+/** Which address it is, of one that is not in «Direcciones». */
+function Place({ application, address }: { application: OrganizationApplication; address: string }) {
+  const { page, field } = addressPlace(application, address);
+  return field ? ` (${field}, en «${page}»)` : null;
+}
+
+/** To where they are changed, when some of them is there. */
+function AppearanceLink({ application, addresses }: { application: OrganizationApplication; addresses: string[] }) {
+  const { organization } = useOrganization();
+  return addresses.some((address) => addressPlace(application, address).field)
+    ? <Link className="button button--small button--secondary" to={`/${organization.id}/aplicaciones/${application.id}/apariencia`}>Ir a Apariencia</Link>
+    : null;
 }
 
 const names = new Intl.ListFormat("es", { type: "conjunction" });
@@ -108,10 +123,11 @@ export function UnprovenNotice({ application }: { application: OrganizationAppli
         {uncovered.length ? (
           <div>
             <p>{uncovered.length > 1 ? "Estas direcciones no están en un dominio comprobado: quítalas o comprueba sus dominios." : "Esta dirección no está en un dominio comprobado: quítala o comprueba su dominio."}</p>
-            <ul className="panel-missing">{uncovered.map((address) => <li key={address}><code>{address}</code></li>)}</ul>
+            <ul className="panel-missing">{uncovered.map((address) => <li key={address}><code>{address}</code><Place application={application} address={address} /></li>)}</ul>
           </div>
         ) : null}
       </div>
+      {canManage ? <AppearanceLink application={application} addresses={uncovered} /> : null}
       {canManage ? <Link className="button button--small button--secondary" to={`/${organization.id}/dominios`}>Ir a Dominios</Link> : null}
     </div>
   );

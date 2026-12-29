@@ -47,7 +47,7 @@ function isPublicEnding(name: string): boolean {
 }
 
 /** The host as browsers send it, of a domain or of a whole address; empty when there is none. */
-function hostOf(typed: string): string {
+export function hostOf(typed: string): string {
   const address = `https://${typed.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")}`;
   return URL.canParse(address) ? new URL(address).hostname.replace(/\.$/, "") : "";
 }

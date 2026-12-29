@@ -3,7 +3,9 @@ import { addressProblem, addressTexts, browserCode, connectionProblems, connecti
 
 const application: OrganizationApplication = {
   id: "5f0f5a3c-6a0e-4a53-9a55-0d8f4f4f4f4f", name: "Tienda web", type: "Web", isActive: true, inTesting: true, people: 3, clientId: "app-1", authority: "https://authcenter.example",
-  scopes: ["openid", "email"], entry: "Open", redirectUris: ["https://tienda.acme.com/entrar", "https://acme.com/entrar"], postLogoutRedirectUris: [], allowedOrigins: [],
+  scopes: ["openid", "email"], access: { entry: "Open", allowPassword: true, allowEmailLink: false, requireMfa: false, emailDomains: [], defaultRoleId: null },
+  appearance: { name: "Tienda web", primaryColor: "#2563EB", backgroundColor: "#F8FAFC", logoUrl: null, supportUrl: null, privacyUrl: null, termsUrl: null },
+  redirectUris: ["https://tienda.acme.com/entrar", "https://acme.com/entrar"], postLogoutRedirectUris: [], allowedOrigins: [],
   backchannelLogoutUri: null, maxPeopleInTesting: 25, createdAt: "2026-12-20T10:00:00Z", productionAt: null, productionProblems: [], version: 4, connectionVersion: 9
 };
 

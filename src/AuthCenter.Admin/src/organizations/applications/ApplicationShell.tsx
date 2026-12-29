@@ -10,6 +10,7 @@ import { LoadError } from "../LoadError";
 import { isIdentifier } from "../organizations";
 import { useMembershipLoss, useOrganization } from "../useOrganization";
 import { applicationKey, applicationState, applicationsUrl, describeApplicationError, typeLabel } from "./applications";
+import { LeaveQuestion } from "./LeaveQuestion";
 import { UnprovenNotice } from "./ProductionSection";
 import { type ApplicationContext, useApplicationChanges } from "./useApplications";
 
@@ -46,6 +47,7 @@ function OpenApplication({ application }: { application: OrganizationApplication
   const [failure, setFailure] = useState("");
   /** What it was turned to here. */
   const [turned, setTurned] = useState<boolean | null>(null);
+  const [unsaved, setUnsaved] = useState(false);
   const state = useRef<HTMLDivElement>(null);
   const problem = useRef<HTMLParagraphElement>(null);
   const problemText = refusal || failure;
@@ -85,11 +87,17 @@ function OpenApplication({ application }: { application: OrganizationApplication
         <div>
           <NavLink to={base} end>Conexión</NavLink>
           <NavLink to={`${base}/personas`}>Personas</NavLink>
+          <NavLink to={`${base}/acceso`}>Acceso</NavLink>
+          <NavLink to={`${base}/apariencia`}>Apariencia</NavLink>
         </div>
       </nav>
       <Suspense fallback={<PageState title="Abriendo la página" busy />}>
-        <Outlet context={{ ...context, application, onTurnedOff: () => setTurned(false) } satisfies ApplicationContext} />
+        <Outlet context={{ ...context, application, unsaved, onUnsaved: setUnsaved, onTurnedOff: () => setTurned(false) } satisfies ApplicationContext} />
       </Suspense>
+      <LeaveQuestion
+        active={unsaved && canManage} title="¿Salir sin guardar?" detail="Se perderá lo que cambiaste en esta página."
+        leaveLabel="Salir sin guardar" stayLabel="Seguir aquí"
+      />
     </>
   );
 }

@@ -78,8 +78,9 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
         await DoneAsync(company.Client.PostAsync($"{application}/activate", null));
         var domainId = (await DataAsync(await company.Client.PostAsJsonAsync($"{organization}/domains", new { name = domain }))).GetProperty("id").GetGuid();
         await DoneAsync(company.Client.PostAsync($"{organization}/domains/{domainId}/check", null));
-        var version = (await DataAsync(await company.Client.GetAsync(application))).GetProperty("connectionVersion").GetInt64();
-        await ProvedAsync("organization.application.promote", () => company.Client.PostAsJsonAsync($"{application}/promote", new { connectionVersion = version }));
+        var seen = await DataAsync(await company.Client.GetAsync(application));
+        var (connectionVersion, version) = (seen.GetProperty("connectionVersion").GetInt64(), seen.GetProperty("version").GetInt64());
+        await ProvedAsync("organization.application.promote", () => company.Client.PostAsJsonAsync($"{application}/promote", new { connectionVersion, version }));
         var (sales, shopping) = (await CreateRoleAsync(company, "Ventas"), await CreateRoleAsync(company, "Compras"));
         await DoneAsync(SetRolesAsync(company, person, sales, shopping));
         await DoneAsync(SetRolesAsync(company, person));
@@ -391,7 +392,7 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
         Assert.Equal("INVALID_CREDENTIALS", await ErrorCodeAsync(await browser.PostAsJsonAsync("/ui-api/session/login", Login(person, company.App))));
 
         Assert.Null(before.Next);
-        Assert.Equal(isIn ? ["SignInFailed", "ApplicationUpdated", "ApplicationCreated"] : ["ApplicationUpdated", "ApplicationCreated"], Kinds(await ActivityAsync(company)));
+        Assert.Equal(isIn ? ["SignInFailed", "ApplicationAccessChanged", "ApplicationCreated"] : ["ApplicationAccessChanged", "ApplicationCreated"], Kinds(await ActivityAsync(company)));
     }
 
     /// <summary>One look at who is in the application, the same for everybody, so that the time does not tell them apart.</summary>
@@ -490,7 +491,7 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
     {
         using var company = await CompanyAsync(host, "Open");
         using var other = await AnotherApplicationAsync(company);
-        await DoneAsync(other.Client.PutAsJsonAsync(Application(other), new { name = "Otra", entry = "Open" }));
+        await DoneAsync(other.Client.PutAsJsonAsync($"{Application(other)}/access", new { entry = "Open", allowPassword = true }));
         var role = await CreateRoleAsync(company, "Ventas");
         // They work there too, and manage the application as any other member.
         var person = await CreatePersonAsync(host);
@@ -708,7 +709,7 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
 
         Assert.Equal(["before", "events"], Names(activity));
         var events = activity.GetProperty("events").EnumerateArray().ToList();
-        Assert.Equal(["SignInFailed", "InvitationCanceled", "InvitationSent", "InvitationSent", "ApplicationCreated", "ApplicationUpdated", "ApplicationCreated"], Kinds(activity));
+        Assert.Equal(["SignInFailed", "InvitationCanceled", "InvitationSent", "InvitationSent", "ApplicationCreated", "ApplicationAccessChanged", "ApplicationCreated"], Kinds(activity));
         Assert.All(events, item =>
         {
             Assert.Equal(["actor", "applicationName", "at", "detail", "id", "kind", "person", "succeeded"], Names(item));
@@ -745,9 +746,9 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
         });
         var (_, name) = await NamesAsync(company);
 
-        Assert.Equal(["InvitationSent", "RoleCreated", "ApplicationCreated", "ApplicationUpdated", "ApplicationCreated"], Kinds(await ActivityAsync(company)));
+        Assert.Equal(["InvitationSent", "RoleCreated", "ApplicationCreated", "ApplicationAccessChanged", "ApplicationCreated"], Kinds(await ActivityAsync(company)));
         var ofOne = await SeenAsync(company, $"?applicationId={company.App.Id}");
-        Assert.Equal([("RoleCreated", name), ("ApplicationUpdated", name), ("ApplicationCreated", name)], ofOne.Select(item => (item.Kind, item.Application)));
+        Assert.Equal([("RoleCreated", name), ("ApplicationAccessChanged", name), ("ApplicationCreated", name)], ofOne.Select(item => (item.Kind, item.Application)));
         Assert.Equal(["ApplicationCreated"], Kinds(await ActivityAsync(company, $"?applicationId={other.App.Id}")));
         await AssertRefusedAsync(await company.Client.GetAsync($"{Activity(company)}?applicationId={Guid.NewGuid()}"), HttpStatusCode.NotFound, "APPLICATION_NOT_FOUND");
     }
@@ -809,6 +810,8 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
         var (all, filtered) = (await ReadAllAsync("?"), await ReadAllAsync($"?applicationId={company.App.Id}&"));
 
         Assert.Equal(141, filtered.Count);
+        // Nothing records it any more, but what was recorded is still told.
+        Assert.Contains("ApplicationUpdated", Kinds(await ActivityAsync(company)));
         Assert.Equal(all, filtered);
 
         async Task<List<Guid>> ReadAllAsync(string query)

@@ -74,7 +74,7 @@ export function PeopleList({ application, roles, changes, isInviteOpen, onTurnPa
               ) : (
                 <>
                   <strong>Ahora no hay nadie</strong>
-                  <p>{application.entry === "Open" ? "Aquí verás a quien entre en la aplicación." : "Aquí verás a quien acepte su invitación."}</p>
+                  <p>{application.access.entry === "Open" ? "Aquí verás a quien entre en la aplicación." : "Aquí verás a quien acepte su invitación."}</p>
                 </>
               )}
             </div>
