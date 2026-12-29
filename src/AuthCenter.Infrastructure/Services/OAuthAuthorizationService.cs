@@ -1350,8 +1350,8 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             Scope = refresh.GrantedScopes,
             ClientId = client.ClientId,
             TokenType = "refresh_token",
-            ExpiresAt = new DateTimeOffset(DateTime.SpecifyKind(refresh.ExpiresAt, DateTimeKind.Utc)).ToUnixTimeSeconds(),
-            IssuedAt = new DateTimeOffset(DateTime.SpecifyKind(refresh.CreatedAt, DateTimeKind.Utc)).ToUnixTimeSeconds(),
+            ExpiresAt = new DateTimeOffset(refresh.ExpiresAt).ToUnixTimeSeconds(),
+            IssuedAt = new DateTimeOffset(refresh.CreatedAt).ToUnixTimeSeconds(),
             Subject = refresh.UserId.ToString(),
             Issuer = _jwtSettings.Issuer
         });
