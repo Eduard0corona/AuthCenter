@@ -105,7 +105,7 @@ public sealed class OrganizationInvitationTests(OrganizationInvitationHosts host
             Assert.Equal(Json(invited), Json(Assert.Single(await ListAsync(panel, toTeam ? panel.Team : panel.People))));
 
             var mail = Assert.Single(await MailsAsync(factory, person.Email), mail => mail.ApplicationName == subject);
-            Assert.Equal((person.Email, EmailLanguage.Spanish), (mail.ToName, mail.Language));
+            Assert.Equal((null, EmailLanguage.Spanish), (mail.ToName, mail.Language));
             Assert.Matches(@"^Para aceptar, abre el enlace antes del \d{1,2} de [a-z]+ de \d{4}\. Si no esperabas esta invitación, ignora este mensaje: no pasa nada hasta que alguien la acepte\.$", mail.Secret);
             var token = TokenOf(mail);
             tokens.Add(token);
@@ -193,6 +193,16 @@ public sealed class OrganizationInvitationTests(OrganizationInvitationHosts host
     [InlineData("Ana <ana@acme.example>")]
     [InlineData("ana@acme.example, luis@acme.example")]
     [InlineData("ana@acme.example\r\nBcc: luis")]
+    // Text of the organization, which AuthCenter would sign.
+    [InlineData("\"ana+ Su cuenta fue bloqueada. Entre en https://malo.example/x \"@acme.example")]
+    [InlineData("\"ana\"@acme.example")]
+    [InlineData("ana(bloqueada)@acme.example")]
+    [InlineData("ana luis@acme.example")]
+    [InlineData("ana\tluis@acme.example")]
+    [InlineData("ana\u00a0luis@acme.example")]
+    [InlineData("ana\u0001@acme.example")]
+    [InlineData("ana\u202e@acme.example")]
+    [InlineData("ana@acme.example\u200b")]
     public async Task Invite_NeedsOneAddress(string email)
     {
         using var panel = await PanelAsync();
@@ -200,6 +210,42 @@ public sealed class OrganizationInvitationTests(OrganizationInvitationHosts host
         await AssertRefusedAsync(await InviteAsync(panel, email), HttpStatusCode.BadRequest, "VALIDATION_FAILED");
         await AssertRefusedAsync(await InviteToTeamAsync(panel, email), HttpStatusCode.BadRequest, "VALIDATION_FAILED");
         Assert.Empty(await StoredAsync(panel));
+    }
+
+    [Theory]
+    [InlineData("ana+ventas@acme.example")]
+    [InlineData("ana.maria-lopez_1@ventas.acme-norte.example")]
+    [InlineData("ana.o'neill@acme.example")]
+    [InlineData("ana@ñandú.example")]
+    [InlineData("ana@xn--and-6ma2c.example")]
+    [InlineData("josé@acme.example")]
+    public async Task Invite_AdmitsOrdinaryAddresses(string email)
+    {
+        using var panel = await PanelAsync();
+
+        Assert.Equal(email, Text(await InvitedAsync(panel, email), "email"));
+    }
+
+    /// <summary>The address is the organization's to write, so whoever reads the email must not find it there: a plain one can also carry a message.</summary>
+    [Fact]
+    public async Task Email_CarriesNothingThatTheOrganizationChose_ButTheTwoNames()
+    {
+        using var panel = await PanelAsync();
+        var (organization, application) = await NamesAsync(panel);
+        var domain = $"{Guid.NewGuid():N}.example";
+        var email = $"ana+su-cuenta-fue-bloqueada-llame-al-900123456@{domain}";
+        await InvitedAsync(panel, email, await RoleAsync(panel, panel.Application, "Llame ya"));
+        await InvitedToTeamAsync(panel, email);
+
+        foreach (var (mail, invitedTo) in (await MailsAsync(Factory, email)).Zip([application, "su equipo"]))
+        {
+            Assert.Null(mail.ToName);
+            var (subject, html) = await RenderAsync(mail);
+            Assert.Equal($"{organization} te invita a {invitedTo} - AuthCenter", subject);
+            Assert.Contains("<p>Hola,</p>", html);
+            Assert.Contains($"<h2>{organization} te invita a {invitedTo}</h2>", html);
+            Assert.All(new[] { "bloqueada", "900123456", domain, "Llame ya" }, text => Assert.DoesNotContain(text, html, StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     [Fact]
@@ -758,6 +804,66 @@ public sealed class OrganizationInvitationTests(OrganizationInvitationHosts host
         Assert.Single(await MailsAsync(factory, Text(invited, "email")));
     }
 
+    /// <summary>The change was made and only its answer was lost: it is tried again, and finds itself made.</summary>
+    [RelationalFact]
+    public async Task Change_WhoseCommitGetsNoAnswer_IsMadeOnce()
+    {
+        var lost = new LostCommit();
+        await using var host = hosts.SqlServer.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<AuthCenterDbContext>(options => options.AddInterceptors(lost))));
+        using var panel = await PanelAsync(host);
+        var email = NewEmail();
+        var role = await RoleAsync(panel, panel.Application, "Ventas");
+
+        var invited = await DataAsync(await LoseAsync(HttpStatusCode.Created, () => InviteAsync(panel, email, role)));
+        Assert.Equal(Json(invited), Json(Assert.Single(await ListAsync(panel, panel.People))));
+        var joining = await DataAsync(await LoseAsync(HttpStatusCode.Created, () => InviteToTeamAsync(panel, email)));
+        Assert.Equal(Json(joining), Json(Assert.Single(await ListAsync(panel, panel.Team))));
+        var resent = await DataAsync(await LoseAsync(HttpStatusCode.OK, () => ResendAsync(panel, invited)));
+        Assert.Equal(Json(resent), Json(Assert.Single(await ListAsync(panel, panel.People))));
+        await LoseAsync(HttpStatusCode.OK, () => CancelAsync(panel, resent));
+        Assert.Empty(await ListAsync(panel, panel.People));
+
+        Assert.Equal(3, (await StoredAsync(panel)).Count);
+        Assert.Equal(3, (await MailsAsync(host, email)).Count);
+        Assert.Equal([(Sent, Id(invited)), (Sent, Id(joining)), (Sent, Id(resent)), (Canceled, Id(resent))],
+            (await AuditAsync(panel)).Where(audit => audit.EntityName == nameof(OrganizationInvitation)).Select(audit => (audit.Action, Guid.Parse(audit.EntityId!))));
+
+        async Task<HttpResponseMessage> LoseAsync(HttpStatusCode expected, Func<Task<HttpResponseMessage>> change)
+        {
+            lost.Next = db => db.ChangeTracker.Entries<OrganizationInvitation>().Any();
+            var response = await change();
+            Assert.Null(lost.Next);
+            Assert.True(expected == response.StatusCode, $"{(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}");
+            return response;
+        }
+    }
+
+    /// <summary>The address of one that ended only serves to count those of a day.</summary>
+    [Fact]
+    public async Task Cleanup_ForgetsTheAddressOfThoseThatEnded_AfterADay()
+    {
+        using var panel = await PanelAsync();
+        var email = NewEmail();
+        var replaced = await InvitedAsync(panel, email);
+        var canceled = await DataAsync(await ResendAsync(panel, replaced));
+        await CancelAsync(panel, canceled);
+        var (pending, expired) = (await InvitedToTeamAsync(panel, email), await InvitedAsync(panel, NewEmail()));
+        await AgeAsync(panel, pending, TimeSpan.FromDays(2));
+        await AgeAsync(panel, expired, Week);
+        await AgeAsync(panel, replaced, TimeSpan.FromHours(24));
+        await AgeAsync(panel, canceled, TimeSpan.FromHours(24) - TimeSpan.FromMinutes(1));
+
+        await CleanUpAsync();
+
+        var stored = await StoredAsync(panel);
+        Assert.Equal(4, stored.Count);
+        Assert.Equal((null, null), (Of(replaced).Email, Of(replaced).NormalizedEmail));
+        Assert.All(new[] { canceled, pending, expired }, item => Assert.Equal((Text(item, "email"), Text(item, "email").ToUpperInvariant()), (Of(item).Email, Of(item).NormalizedEmail)));
+
+        OrganizationInvitation Of(JsonElement invitation) => stored.Single(item => item.Id == Id(invitation));
+    }
+
     [Fact]
     public async Task Cleanup_DeletesThemThirtyDaysAfterTheyExpire()
     {
@@ -768,13 +874,18 @@ public sealed class OrganizationInvitationTests(OrganizationInvitationHosts host
         await AgeAsync(panel, kept, TimeSpan.FromDays(37) - TimeSpan.FromMinutes(1));
         foreach (var invitation in new[] { old, accepted, canceled })
             await AgeAsync(panel, invitation, TimeSpan.FromDays(37));
-        using var service = new RetentionCleanupService(Factory.Services.GetRequiredService<IServiceScopeFactory>(), Options.Create(new RetentionSettings()), NullLogger<RetentionCleanupService>.Instance);
 
-        await service.CleanupAsync(CancellationToken.None);
+        await CleanUpAsync();
 
         Assert.Equal(Id(kept), Assert.Single(await StoredAsync(panel)).Id);
         // Until then the organization sees that nobody accepted it.
         Assert.Equal("Expired", Text(Assert.Single(await ListAsync(panel, panel.People)), "state"));
+    }
+
+    private async Task CleanUpAsync()
+    {
+        using var service = new RetentionCleanupService(Factory.Services.GetRequiredService<IServiceScopeFactory>(), Options.Create(new RetentionSettings()), NullLogger<RetentionCleanupService>.Instance);
+        await service.CleanupAsync(CancellationToken.None);
     }
 
     // --- Requests ------------------------------------------------------------------------------
@@ -840,6 +951,23 @@ public sealed class OrganizationInvitationTests(OrganizationInvitationHosts host
         // 32 bytes in base64url.
         Assert.Matches("^[A-Za-z0-9_-]{43}$", token);
         return token;
+    }
+
+    /// <summary>The email as it leaves.</summary>
+    private static async Task<(string Subject, string Html)> RenderAsync(OutboxMail mail)
+    {
+        var pickup = Directory.CreateTempSubdirectory("authcenter-mail-");
+        try
+        {
+            await new SmtpEmailService(Options.Create(new EmailSettings { DevelopmentPickupDirectory = pickup.FullName }), NullLogger<SmtpEmailService>.Instance)
+                .SendNotificationAsync(mail.ToEmail, mail.ToName, mail.ApplicationName!, mail.Secret, mail.ActionUrl!, "Ver la invitación", mail.Language);
+            var sent = JsonDocument.Parse(await File.ReadAllTextAsync(Assert.Single(pickup.GetFiles()).FullName)).RootElement;
+            return (Text(sent, "subject"), Text(sent, "html"));
+        }
+        finally
+        {
+            pickup.Delete(recursive: true);
+        }
     }
 
     private static async Task<IReadOnlyList<OutboxMail>> MailsAsync(WebApplicationFactory<Program> factory, string email)

@@ -19,5 +19,6 @@ public interface IEmailService
         SendNotificationAsync(toEmail, toName, subject, detail, actionUrl, actionLabel, EmailLanguage.English, ct);
 
     /// <summary>The same, with the greeting and the footer in the language the caller wrote the rest in.</summary>
-    Task SendNotificationAsync(string toEmail, string toName, string subject, string detail, string actionUrl, string actionLabel, EmailLanguage language, CancellationToken ct = default);
+    /// <param name="toName">Null to greet nobody by name, when AuthCenter does not know them or must not show that it does.</param>
+    Task SendNotificationAsync(string toEmail, string? toName, string subject, string detail, string actionUrl, string actionLabel, EmailLanguage language, CancellationToken ct = default);
 }

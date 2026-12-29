@@ -89,15 +89,16 @@ public class SmtpEmailService : IEmailService
         await SendAsync(toEmail, toName, $"{subject} - AuthCenter", body, "Security notice", ct);
     }
 
-    public async Task SendNotificationAsync(string toEmail, string toName, string subject, string detail, string actionUrl, string actionLabel, EmailLanguage language, CancellationToken ct = default)
+    public async Task SendNotificationAsync(string toEmail, string? toName, string subject, string detail, string actionUrl, string actionLabel, EmailLanguage language, CancellationToken ct = default)
     {
         var encoder = HtmlEncoder.Default;
         var (greeting, footer) = FixedText(language);
+        var name = toName is null ? "" : $" <strong>{encoder.Encode(toName)}</strong>";
         var safeLink = encoder.Encode(actionUrl);
         var body = $"""
         <html><body style="font-family:sans-serif;max-width:600px;margin:auto">
           <h2>{encoder.Encode(subject)}</h2>
-          <p>{greeting} <strong>{encoder.Encode(toName)}</strong>,</p>
+          <p>{greeting}{name},</p>
           <p>{encoder.Encode(detail)}</p>
           <p><a href="{safeLink}" style="background:#0066cc;color:white;padding:12px 20px;border-radius:4px;text-decoration:none">
             {encoder.Encode(actionLabel)}
@@ -118,7 +119,7 @@ public class SmtpEmailService : IEmailService
 
     private async Task SendAsync(
         string toEmail,
-        string toName,
+        string? toName,
         string subject,
         string body,
         string purpose,

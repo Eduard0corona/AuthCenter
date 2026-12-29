@@ -1,5 +1,6 @@
 using System.Net.Mail;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using AuthCenter.Contracts.Requests.Organizations;
 using AuthCenter.Domain.Common;
 using AuthCenter.Domain.Entities;
@@ -137,17 +138,24 @@ public sealed class AppointOrganizationAdministratorRequestValidator : AbstractV
     }
 }
 
-internal static class OrganizationMemberRules
+internal static partial class OrganizationMemberRules
 {
     /// <summary>By name: a number that parses as the enum is not a role.</summary>
     public static void IsMemberRole<T>(this IRuleBuilder<T, string> rule) => rule
         .Must(role => Enum.GetNames<OrganizationMemberRole>().Contains(role, StringComparer.Ordinal))
         .WithMessage("The role must be Administrator or Reader.");
 
-    /// <summary>AuthCenter writes to it: only the address, neither with a name before it nor several.</summary>
+    /// <summary>AuthCenter writes to it: one address, without a name before it and with nothing in it that could be read as something else.</summary>
     public static void IsInvitedAddress<T>(this IRuleBuilder<T, string> rule) => rule
-        .Must(email => email?.Trim() is { Length: <= OrganizationInvitation.EmailMaxLength } trimmed && MailAddress.TryCreate(trimmed, out var address) && address.Address == trimmed)
-        .WithMessage($"The email must be one address, such as ana@acme.com, and have at most {OrganizationInvitation.EmailMaxLength} characters.");
+        .Must(email => email?.Trim() is { Length: <= OrganizationInvitation.EmailMaxLength } address && PlainAddress().IsMatch(address) && MailAddress.TryCreate(address, out _))
+        .WithMessage($"The email must be one address, such as ana@acme.com, without quotes or spaces, and have at most {OrganizationInvitation.EmailMaxLength} characters.");
+
+    /// <summary>
+    /// What a mailbox may have without quotes, and a domain. Letters of any alphabet, but no character
+    /// that is not seen: neither spaces nor those of control or format.
+    /// </summary>
+    [GeneratedRegex(@"\A[\p{L}\p{M}\p{N}!#$%&'*+/=?^_`{|}~.-]+@[\p{L}\p{M}\p{N}.-]+\z", RegexOptions.CultureInvariant)]
+    private static partial Regex PlainAddress();
 }
 
 internal static class OrganizationAddressRules

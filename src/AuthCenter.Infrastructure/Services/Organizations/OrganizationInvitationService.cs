@@ -27,10 +27,12 @@ public sealed class OrganizationInvitationService(
     IOptions<OrganizationSettings> options,
     IOptions<OidcSettings> oidc) : IOrganizationInvitationService
 {
-    /// <summary>Whatever the organization may send in a day, nobody has to receive more than this from it.</summary>
+    /// <summary>
+    /// Whatever the organization may send in a day, nobody has to receive more than this from it. Counted by
+    /// the address as it is written, not by mailbox: ana+1@ and ana+2@ are two, wherever they arrive.
+    /// </summary>
     private const int MaxPerRecipientPerDay = 3;
 
-    private static readonly TimeSpan Day = TimeSpan.FromHours(24);
     private static readonly CultureInfo Spanish = CultureInfo.GetCultureInfo("es");
     private static readonly (string Code, string Message) NotFound = ("INVITATION_NOT_FOUND", "Invitation not found in this organization.");
 
@@ -48,27 +50,47 @@ public sealed class OrganizationInvitationService(
             : null;
 
     public Task<OperationResult<OrganizationInvitationDto>> InviteToTeamAsync(OrganizationAccess access, InviteToTeamRequest request, CancellationToken ct = default) =>
-        changes.RunAsync(access, () => InviteAsync(access, new(null, null, Enum.Parse<OrganizationMemberRole>(request.Role)), request.Email.Trim(), replaced: null, ct), ct);
+        SendOnceAsync(access, id => InviteAsync(access, id, new(null, null, Enum.Parse<OrganizationMemberRole>(request.Role)), request.Email.Trim(), replaced: null, ct), ct);
 
     public Task<OperationResult<OrganizationInvitationDto>> InviteToApplicationAsync(
         OrganizationAccess access, Guid applicationId, InviteToApplicationRequest request, CancellationToken ct = default) =>
-        changes.RunAsync(access, () => InviteAsync(access, new(applicationId, request.RoleId, null), request.Email.Trim(), replaced: null, ct), ct);
+        SendOnceAsync(access, id => InviteAsync(access, id, new(applicationId, request.RoleId, null), request.Email.Trim(), replaced: null, ct), ct);
 
     public Task<OperationResult<OrganizationInvitationDto>> ResendAsync(OrganizationAccess access, Guid invitationId, CancellationToken ct = default) =>
-        ChangeAsync(access, invitationId, invitation =>
-            InviteAsync(access, new(invitation.ApplicationSystemId, invitation.RoleId, invitation.MemberRole), invitation.Email!, invitation, ct), ct);
+        SendOnceAsync(access, id => ChangeAsync(access, invitationId, invitation =>
+            InviteAsync(access, id, new(invitation.ApplicationSystemId, invitation.RoleId, invitation.MemberRole), invitation.Email!, invitation, ct), ct), ct);
 
     public async Task<OperationResult> CancelAsync(OrganizationAccess access, Guid invitationId, CancellationToken ct = default)
     {
-        var result = await ChangeAsync(access, invitationId, async invitation =>
-        {
-            var now = clock.UtcNow;
-            invitation.EndedAt = now;
-            Audit("ORGANIZATION_INVITATION_CANCELED", access, invitation, invitation.ApplicationSystem?.Code, invitation.Role?.DisplayName, replaced: null, now);
-            await db.SaveChangesAsync(ct);
-            return OperationResult<OrganizationInvitationDto>.Success(ToDto(invitation, invitation.Email!, invitation.Role?.DisplayName, now));
-        }, ct);
+        // Chosen here, so that a second attempt knows whether it was the first one that canceled it.
+        var now = clock.UtcNow;
+        var result = await changes.RunAsync(access, async () =>
+            await db.OrganizationInvitations.AnyAsync(item => item.Id == invitationId && item.OrganizationId == access.OrganizationId && item.EndedAt == now, ct)
+                ? OperationResult<bool>.Success(true)
+                : await ChangeAsync(access, invitationId, async invitation =>
+                {
+                    invitation.EndedAt = now;
+                    Audit("ORGANIZATION_INVITATION_CANCELED", access, invitation, invitation.ApplicationSystem?.Code, invitation.Role?.DisplayName, replaced: null, now);
+                    await db.SaveChangesAsync(ct);
+                    return OperationResult<bool>.Success(true);
+                }, ct), ct);
         return result.IsSuccess ? OperationResult.Success() : OperationResult.Failure(result.ErrorCode, result.Message, result.Details);
+    }
+
+    /// <summary>
+    /// Sends one invitation, whose id is chosen before the attempts: if the answer to the commit is lost, the
+    /// next attempt finds it made, and it is the success that it was.
+    /// </summary>
+    private Task<OperationResult<OrganizationInvitationDto>> SendOnceAsync(
+        OrganizationAccess access, Func<Guid, Task<OperationResult<OrganizationInvitationDto>>> send, CancellationToken ct)
+    {
+        var id = Guid.NewGuid();
+        return changes.RunAsync(access, async () =>
+        {
+            var made = await db.OrganizationInvitations.AsNoTracking().Include(item => item.Role)
+                .SingleOrDefaultAsync(item => item.Id == id && item.OrganizationId == access.OrganizationId, ct);
+            return made is null ? await send(id) : OperationResult<OrganizationInvitationDto>.Success(ToDto(made, made.Email, made.Role?.DisplayName, clock.UtcNow));
+        }, ct);
     }
 
     /// <summary>
@@ -77,7 +99,7 @@ public sealed class OrganizationInvitationService(
     /// </summary>
     /// <param name="replaced">The one whose place it takes, when it is sent again.</param>
     private async Task<OperationResult<OrganizationInvitationDto>> InviteAsync(
-        OrganizationAccess access, Destination to, string address, OrganizationInvitation? replaced, CancellationToken ct)
+        OrganizationAccess access, Guid id, Destination to, string address, OrganizationInvitation? replaced, CancellationToken ct)
     {
         var normalized = normalizer.NormalizeEmail(address);
         ApplicationSystem? application = null;
@@ -100,12 +122,14 @@ public sealed class OrganizationInvitationService(
             }
             if (!EmailDomains.IsAllowed(address, application.RegistrationSettings?.AllowedEmailDomains))
                 return Failure("EMAIL_DOMAIN_NOT_ALLOWED", "The application does not accept addresses of this domain.");
-            if (await ExternalApplications.People(db).AnyAsync(person => person.ApplicationSystemId == applicationId && person.User.NormalizedEmail == normalized, ct))
-                return AlreadyIn(to.ApplicationId);
         }
-        else if (await db.OrganizationMembers.AnyAsync(member => member.OrganizationId == access.OrganizationId && member.User.NormalizedEmail == normalized, ct))
+        var isIn = to.ApplicationId is null
+            ? await db.OrganizationMembers.AnyAsync(member => member.OrganizationId == access.OrganizationId && member.User.NormalizedEmail == normalized, ct)
+            : await ExternalApplications.People(db).AnyAsync(person => person.ApplicationSystemId == to.ApplicationId && person.User.NormalizedEmail == normalized, ct);
+        if (isIn)
         {
-            return AlreadyIn(to.ApplicationId);
+            var (code, message) = AlreadyIn(to.ApplicationId);
+            return Failure(code, message);
         }
 
         var now = clock.UtcNow;
@@ -119,7 +143,7 @@ public sealed class OrganizationInvitationService(
         if (to.ApplicationId is null && await TeamSizeAsync(access, replacedId, now, ct) >= _settings.MaxMembers)
             return Failure("MEMBER_LIMIT_REACHED", $"A team can have at most {_settings.MaxMembers} people, those who are invited included.");
 
-        var since = now - Day;
+        var since = now - OrganizationInvitations.CountedFor;
         var today = db.OrganizationInvitations.Where(invitation => invitation.OrganizationId == access.OrganizationId && invitation.CreatedAt > since);
         if (await today.CountAsync(invitation => invitation.NormalizedEmail == normalized, ct) >= MaxPerRecipientPerDay)
             return Failure("INVITATION_RECIPIENT_LIMIT", $"The same address can be sent at most {MaxPerRecipientPerDay} invitations a day.");
@@ -134,7 +158,7 @@ public sealed class OrganizationInvitationService(
         var token = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var invitation = new OrganizationInvitation
         {
-            Id = Guid.NewGuid(),
+            Id = id,
             OrganizationId = access.OrganizationId,
             ApplicationSystemId = to.ApplicationId,
             RoleId = to.RoleId,
@@ -160,8 +184,9 @@ public sealed class OrganizationInvitationService(
         var day = invitation.ExpiresAt.AddHours(-12).ToString("d 'de' MMMM 'de' yyyy", Spanish);
         await email.SendNotificationAsync(
             address,
-            // Not a name: AuthCenter must not let it be seen that it knows the person.
-            address,
+            // AuthCenter must not let it be seen that it knows the person, and the address is the
+            // organization's to write: it could carry a message that the email would sign.
+            toName: null,
             $"{organization} te invita a {applicationName ?? "su equipo"}",
             $"Para aceptar, abre el enlace antes del {day}. Si no esperabas esta invitación, ignora este mensaje: no pasa nada hasta que alguien la acepte.",
             $"{oidc.Value.NormalizedPublicOrigin}/invitacion?token={token}",
@@ -178,16 +203,17 @@ public sealed class OrganizationInvitationService(
 
     // --- Changes -------------------------------------------------------------------------------
 
-    /// <summary>Changes one that nobody accepted, pending or expired.</summary>
-    private Task<OperationResult<OrganizationInvitationDto>> ChangeAsync(
-        OrganizationAccess access, Guid invitationId, Func<OrganizationInvitation, Task<OperationResult<OrganizationInvitationDto>>> change, CancellationToken ct) =>
-        changes.RunAsync(access, async () =>
-        {
-            var invitation = await Shown(access).Include(item => item.ApplicationSystem).Include(item => item.Role).SingleOrDefaultAsync(item => item.Id == invitationId, ct);
-            if (invitation is null)
-                return Failure(NotFound.Code, NotFound.Message);
-            return invitation.AcceptedAt is null ? await change(invitation) : AlreadyIn(invitation.ApplicationSystemId);
-        }, ct);
+    /// <summary>Changes one that nobody accepted, pending or expired. The organization is already locked.</summary>
+    private async Task<OperationResult<T>> ChangeAsync<T>(OrganizationAccess access, Guid invitationId, Func<OrganizationInvitation, Task<OperationResult<T>>> change, CancellationToken ct)
+    {
+        var invitation = await Shown(access).Include(item => item.ApplicationSystem).Include(item => item.Role).SingleOrDefaultAsync(item => item.Id == invitationId, ct);
+        if (invitation is null)
+            return OperationResult<T>.Failure(NotFound.Code, NotFound.Message);
+        if (invitation.AcceptedAt is null)
+            return await change(invitation);
+        var (code, message) = AlreadyIn(invitation.ApplicationSystemId);
+        return OperationResult<T>.Failure(code, message);
+    }
 
     /// <param name="replaced">The invitation whose place it takes.</param>
     private void Audit(string action, OrganizationAccess access, OrganizationInvitation invitation, string? applicationCode, string? roleName, Guid? replaced, DateTime now) =>
@@ -196,9 +222,9 @@ public sealed class OrganizationInvitationService(
 
     private static OperationResult<OrganizationInvitationDto> Failure(string code, string message) => OperationResult<OrganizationInvitationDto>.Failure(code, message);
 
-    private static OperationResult<OrganizationInvitationDto> AlreadyIn(Guid? applicationId) => applicationId is null
-        ? Failure("ALREADY_A_MEMBER", "This person is already in the team.")
-        : Failure("ALREADY_IN_APPLICATION", "This person is already in the application.");
+    private static (string Code, string Message) AlreadyIn(Guid? applicationId) => applicationId is null
+        ? ("ALREADY_A_MEMBER", "This person is already in the team.")
+        : ("ALREADY_IN_APPLICATION", "This person is already in the application.");
 
     // --- Data ----------------------------------------------------------------------------------
 

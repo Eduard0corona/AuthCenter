@@ -69,6 +69,9 @@ public sealed class NotificationEmailTests : IDisposable
             await outbox.SendNotificationAsync(
                 "spanish@example.com", "Ana <b>", "Nuevo administrador de <i>Acme</i>", "Se nombró a <script>", "https://authcenter.test/empresas/", "Abrir el panel", EmailLanguage.Spanish);
             await outbox.SendNotificationAsync("default@example.com", "Ana <b>", "Request & review", "Someone \"asked\"", "https://authcenter.test/portal?a=1&b=2", "Open <it>");
+            await outbox.SendNotificationAsync("nameless@example.com", null, "Acme te invita", "Abre el enlace", "https://authcenter.test/", "Ver", EmailLanguage.Spanish);
+            // An account without a name is still somebody with a name to print.
+            await outbox.SendNotificationAsync("empty@example.com", "", "Acme te invita", "Abre el enlace", "https://authcenter.test/", "Ver", EmailLanguage.Spanish);
             // As an earlier version queued it.
             var earlier = JsonSerializer.Serialize(new
             {
@@ -92,7 +95,10 @@ public sealed class NotificationEmailTests : IDisposable
             await dispatcher.DispatchBatchAsync(CancellationToken.None);
 
             var sent = (await SentAsync()).ToDictionary(mail => mail.To, mail => mail.Html);
-            Assert.Equal(3, sent.Count);
+            Assert.Equal(5, sent.Count);
+            Assert.Contains("<p>Hola,</p>", sent["nameless@example.com"]);
+            Assert.DoesNotContain("nameless", sent["nameless@example.com"]);
+            Assert.Contains("<p>Hola <strong></strong>,</p>", sent["empty@example.com"]);
             AssertSpanish(sent["spanish@example.com"]);
             Assert.Equal(EnglishHtml, sent["default@example.com"]);
             Assert.Equal(EnglishHtml, sent["earlier@example.com"]);

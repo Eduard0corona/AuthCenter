@@ -21,7 +21,10 @@ public class OrganizationInvitation
     /// <summary>What they will be in the team, when it is for the team.</summary>
     public OrganizationMemberRole? MemberRole { get; set; }
 
-    /// <summary>As the organization wrote it. Empty once accepted: from then on the address is the person's, not the organization's.</summary>
+    /// <summary>
+    /// As the organization wrote it. Empty once accepted, when the address is the person's and not the
+    /// organization's, and in those that ended once they no longer count for the limits of a day.
+    /// </summary>
     public string? Email { get; set; }
     public string? NormalizedEmail { get; set; }
 

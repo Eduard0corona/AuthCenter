@@ -41,7 +41,7 @@ public sealed class OutboxEmailService : IEmailService
     public Task SendSecurityNoticeAsync(string toEmail, string toName, string subject, string detail, CancellationToken ct = default) =>
         EnqueueAsync(new EmailPayload("security-notice", toEmail, toName, detail, null, subject), ct);
 
-    public Task SendNotificationAsync(string toEmail, string toName, string subject, string detail, string actionUrl, string actionLabel, EmailLanguage language, CancellationToken ct = default) =>
+    public Task SendNotificationAsync(string toEmail, string? toName, string subject, string detail, string actionUrl, string actionLabel, EmailLanguage language, CancellationToken ct = default) =>
         EnqueueAsync(new EmailPayload("notification", toEmail, toName, detail, actionUrl, subject, actionLabel, language), ct);
 
     private async Task EnqueueAsync(EmailPayload payload, CancellationToken ct)
@@ -61,7 +61,8 @@ public sealed class OutboxEmailService : IEmailService
     internal sealed record EmailPayload(
         string Kind,
         string ToEmail,
-        string ToName,
+        // Only a notification may have none.
+        string? ToName,
         string Secret,
         string? ActionUrl,
         string? ApplicationName,
