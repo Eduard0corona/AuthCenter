@@ -137,6 +137,7 @@ public sealed class FederationController : ControllerBase
     /// </summary>
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitingExtensions.FederationCallback)]
+    [RefusesPageResources]
     [HttpGet("oidc/callback")]
     public async Task<IActionResult> OidcCallback([FromQuery] string? state, [FromQuery] string? code, [FromQuery] string? error, CancellationToken ct)
     {

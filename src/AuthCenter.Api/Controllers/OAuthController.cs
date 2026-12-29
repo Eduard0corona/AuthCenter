@@ -209,6 +209,7 @@ public class OAuthController : ControllerBase
     }
 
     [AllowAnonymous]
+    [RefusesPageResources]
     [HttpGet("authorize/response/{responseId}")]
     public async Task<IActionResult> AuthorizationResponsePage(string responseId, CancellationToken ct)
     {

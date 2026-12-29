@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using AuthCenter.Api.Authorization;
 using AuthCenter.Api.Extensions;
+using AuthCenter.Api.Filters;
 using AuthCenter.Api.Middleware;
 using AuthCenter.Application.Common;
 using AuthCenter.Application.Interfaces;
@@ -406,7 +407,9 @@ public sealed class UiSessionController : ControllerBase
         return await CompleteInteractiveStepAsync(await _auth.VerifyMfaAsync(request, IpAddress(), Request.Headers.UserAgent.ToString(), ct));
     }
 
+    // It renews the CSRF token.
     [Authorize]
+    [RefusesPageResources]
     [HttpGet]
     public IActionResult Current()
     {
