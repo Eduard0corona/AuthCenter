@@ -1,5 +1,5 @@
 import { INVITATION_PATH, keepInvitation } from "./invitation.js";
-import { api, appendTheme, passwordProblem, setCsrf, status } from "./shared.js";
+import { api, appendTheme, passwordProblem, readPendingSignIn, setCsrf, status } from "./shared.js";
 
 // Pages opened from the links AuthCenter emails: set a password (reset or invitation) and
 // confirm an email address or an email change. The single-use token leaves the address bar
@@ -102,17 +102,9 @@ function finish(text, type, nextPath = null, nextLabel = "Continuar e iniciar se
   next.hidden = false;
 }
 
-/** What the hosted login saved in this browser to be continued from an email, within the minutes that it lasts. */
-function pendingSignIn() {
-  try {
-    const pending = JSON.parse(localStorage.getItem("authcenter.pendingSignIn") || "null");
-    return pending?.expiresAt > Date.now() ? pending : null;
-  } catch { return null; }
-}
-
 // Whoever changed the password because the page of an invitation asked for it goes back there.
 function pendingInvitationPath() {
-  const token = pendingSignIn()?.invitation;
+  const token = readPendingSignIn()?.invitation;
   if (!token) return null;
   keepInvitation(token);
   return INVITATION_PATH;
@@ -121,7 +113,7 @@ function pendingInvitationPath() {
 // A new account confirmed in the browser that created it continues the sign-in that was under way
 // there (the hosted login saved it), within the minutes that request lasts.
 function pendingSignInPath() {
-  const pending = pendingSignIn();
+  const pending = readPendingSignIn();
   if (!pending) return null;
   if (pending.interactionId)
     return `/login?${pending.saml ? "saml_interaction" : "interaction_id"}=${encodeURIComponent(pending.interactionId)}`;

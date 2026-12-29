@@ -1,6 +1,6 @@
 import {
-  api, appendTheme, copyText, createPasskey, downloadText, getPasskey, groupSecret, isolated, passkeyErrorMessage,
-  passwordProblem, safeLocalPath, serializeCredential, setCsrf, status
+  api, appendTheme, clearPendingSignIn, copyText, createPasskey, downloadText, getPasskey, groupSecret, isolated, passkeyErrorMessage,
+  passwordProblem, readPendingSignIn, safeLocalPath, savePendingSignIn, serializeCredential, setCsrf, status
 } from "./shared.js";
 import { createInvitation, INVITATION_PATH, keepInvitation, keptInvitation } from "./invitation.js";
 import { qrSvg } from "./qr.js";
@@ -22,7 +22,6 @@ const consentView = document.querySelector("#consent");
 const entryView = document.querySelector("#entry-view");
 const registerForm = document.querySelector("#register-form");
 const registerSentView = document.querySelector("#register-sent-view");
-const PENDING_KEY = "authcenter.pendingSignIn";
 
 const params = new URLSearchParams(location.search);
 const magicLinkPage = location.pathname === "/magic-link";
@@ -32,9 +31,11 @@ const invitationPage = location.pathname.replace(/\/$/, "") === INVITATION_PATH;
 const federationResult = params.get("federation_result");
 const federationError = params.get("federation_error");
 const magicToken = magicLinkPage ? params.get("token") : null;
-if (invitationPage) {
-  if (params.has("token")) keepInvitation(params.get("token"));
-  history.replaceState(null, "", INVITATION_PATH);
+// An invitation lives for days. Replacing only the address would leave its link among the visits that
+// the browser lists, for whoever comes next: going to the page without it takes its place there too.
+if (invitationPage && params.has("token") && keepInvitation(params.get("token"))) {
+  location.replace(INVITATION_PATH);
+  await new Promise(() => { /* This page is over. */ });
 }
 if (federationResult || federationError || magicLinkPage) {
   for (const name of ["federation_result", "federation_error", "token", "email"]) params.delete(name);
@@ -63,9 +64,10 @@ let signedInId = null;
 let pendingAnswer = null;
 
 // The sign-in continues where the emailed link was requested, when it is opened in the same browser.
-if (magicLinkPage) {
+{
+  // Read whatever the page is, so that one that expired does not stay.
   const pending = readPendingSignIn();
-  if (pending) {
+  if (magicLinkPage && pending) {
     interactionId = pending.interactionId || null;
     samlInteraction = pending.saml === true && Boolean(interactionId);
     returnUrl = pending.returnUrl || null;
@@ -73,8 +75,12 @@ if (magicLinkPage) {
     if (pending.invitation) keepInvitation(pending.invitation);
   }
 }
-// Whatever takes the sign-in to another page, it comes back to the invitation.
-if (invitationPage) [interactionId, samlInteraction, returnUrl] = [null, false, INVITATION_PATH];
+// Whatever took the sign-in of an invitation to another page, it goes on in the invitation's.
+const hasInvitation = invitationPage || (!interactionId && returnUrl === INVITATION_PATH && Boolean(keptInvitation()));
+if (hasInvitation) {
+  [interactionId, samlInteraction, returnUrl] = [null, false, INVITATION_PATH];
+  history.replaceState(null, "", INVITATION_PATH);
+}
 
 // Filled by initialize(); the handlers below are registered first and wait for it, so an early
 // click or submit is never lost (nor submitted natively).
@@ -238,12 +244,21 @@ document.querySelector("#join-continue").addEventListener("click", async event =
     joinToken = "";
     await continueSignIn(result);
   } catch (error) {
+    if (refusedWithInvitation(error)) return;
     // The server's answer spent the offer, except when the limit of attempts stopped the request before it.
     if (error.code && error.status !== 429) return backToLogin(signInMessages[error.code] ?? error.message, "error");
     accept.disabled = false;
     handleSignInError(error);
   }
 });
+
+// An invitation that ends takes away the entry that it gave: the page says so instead of inviting still.
+function refusedWithInvitation({ code }) {
+  if (!invitation || !["ACCESS_DENIED", "APP_NOT_FOUND", "APP_INACTIVE"].includes(code)) return false;
+  password.value = "";
+  invitation.open(signInMessages[code], "error");
+  return true;
+}
 
 const signInMessages = {
   INVALID_CREDENTIALS: "El correo o la contraseña no son correctos.",
@@ -281,6 +296,7 @@ const signInMessages = {
 };
 
 function handleSignInError(error) {
+  if (refusedWithInvitation(error)) return;
   if (error.status === 429) return status(message, "Demasiados intentos. Espera un momento e inténtalo de nuevo.", "error");
   if (["INVALID_MFA_TOKEN", "TOKEN_ALREADY_USED", "INVALID_ENROLLMENT", "INVALID_FORCED_CHANGE_TOKEN", "INVALID_JOIN_TOKEN", "MFA_ALREADY_ENABLED", "CREDENTIALS_CHANGED"].includes(error.code))
     return backToLogin(signInMessages[error.code], "error");
@@ -305,7 +321,7 @@ forgotForm.addEventListener("submit", async event => {
   try {
     await api("/api/auth/forgot-password", { method: "POST", anyUser: true, body: JSON.stringify({ email: address.value, applicationCode: application.value }) });
     email.value = address.value;
-    if (invitation) savePendingSignIn();
+    if (invitation) saveSignIn();
     backToLogin("Si el correo corresponde a una cuenta con contraseña, te enviamos un enlace para restablecerla. Revisa tu bandeja de entrada.", "success");
   } catch (error) { handleSignInError(error); }
 });
@@ -316,14 +332,16 @@ document.querySelector("#magic-link").addEventListener("click", async () => {
 });
 
 async function requestMagicLink() {
+  if (invitation && !await invitation.isStillOpen()) return;
   if (!email.validity.valid || !email.value) {
     email.focus();
     return status(message, "Introduce tu correo para enviarte un enlace de acceso.", "error");
   }
   try {
     await api("/api/auth/magic-link/request", { method: "POST", anyUser: true, body: JSON.stringify({ email: email.value, applicationCode: application.value }) });
-    savePendingSignIn();
-    status(message, "Si el correo tiene acceso a esta aplicación, te enviamos un enlace. Ábrelo en este navegador para continuar aquí.", "success");
+    saveSignIn();
+    const next = invitation ? "continuar aquí, o vuelve a abrir la invitación desde su correo." : "continuar aquí.";
+    status(message, `Si el correo tiene acceso a esta aplicación, te enviamos un enlace. Ábrelo en este navegador para ${next}`, "success");
   } catch (error) { handleSignInError(error); }
 }
 
@@ -336,6 +354,7 @@ async function redeemMagicLink(token) {
     await continueSignIn(result);
   } catch (error) {
     clearPendingSignIn();
+    if (refusedWithInvitation(error)) return;
     if (["INVALID_MAGIC_LINK_TOKEN", "TOKEN_ALREADY_USED", "APP_NOT_FOUND"].includes(error.code))
       return backToLogin(error.code === "TOKEN_ALREADY_USED" ? "Este enlace de acceso ya se usó. Pide uno nuevo." : signInMessages.INVALID_MAGIC_LINK_TOKEN, "error");
     handleSignInError(error);
@@ -343,29 +362,15 @@ async function redeemMagicLink(token) {
 }
 
 // Remembers, in this browser only, which request the emailed link should continue.
-function savePendingSignIn() {
-  try {
-    localStorage.setItem(PENDING_KEY, JSON.stringify({
-      interactionId,
-      saml: samlInteraction,
-      application: application.value,
-      returnUrl: interactionId ? null : returnUrl,
-      // A link of the email opens in another tab, which does not have it.
-      invitation: returnUrl === INVITATION_PATH ? keptInvitation() : null,
-      expiresAt: Date.now() + 15 * 60 * 1000
-    }));
-  } catch { /* Storage may be disabled: the link then signs in without continuing the request. */ }
-}
-
-function readPendingSignIn() {
-  try {
-    const value = JSON.parse(localStorage.getItem(PENDING_KEY) || "null");
-    return value && value.expiresAt > Date.now() ? value : null;
-  } catch { return null; }
-}
-
-function clearPendingSignIn() {
-  try { localStorage.removeItem(PENDING_KEY); } catch { /* Nothing stored. */ }
+function saveSignIn() {
+  savePendingSignIn({
+    interactionId,
+    saml: samlInteraction,
+    application: application.value,
+    returnUrl: interactionId ? null : returnUrl,
+    // The tab that the link opens does not have it.
+    invitation: invitation ? keptInvitation() : null
+  });
 }
 
 // --- Creating an account ------------------------------------------------------------------
@@ -412,6 +417,10 @@ registerForm.addEventListener("submit", async event => {
     });
     if (!result) return;
     email.value = address.value;
+    if (invitation) {
+      await continueSignIn(result);
+      return invitation.registered();
+    }
     registerForm.reset();
     if (result.confirmationRequired) return showRegistrationSent(email.value);
     if (result.approvalRequired)
@@ -424,7 +433,7 @@ registerForm.addEventListener("submit", async event => {
 // The same answer whether the address is new or already has an account: the email tells which.
 function showRegistrationSent(address) {
   registeredEmail = address;
-  savePendingSignIn();
+  saveSignIn();
   document.querySelector("#register-sent-description").textContent =
     `Te enviamos un mensaje a ${address}. Ábrelo en este navegador para confirmar tu correo y continuar. Si ya tenías una cuenta, el mensaje te dice cómo entrar.`;
   showView(registerSentView, document.querySelector("#register-resend"));
@@ -762,6 +771,7 @@ const federationMessages = {
 };
 
 function showFederationError(code, fallback) {
+  if (refusedWithInvitation({ code })) return;
   const text = federationMessages[code]
     ?? (fallback && !/^(OIDC|SAML|INVALID_SAML|INVALID_OIDC|FEDERATION_UPSTREAM)/.test(code ?? "") ? fallback : "Tu organización no pudo completar el inicio de sesión. Si continúa, contacta a soporte.");
   backToLogin(text, "error");
@@ -957,41 +967,55 @@ async function loadBranding() {
   } catch { document.querySelector("#brand-name").textContent = "AuthCenter"; }
 }
 
-// The sign-in to an application as it admits it.
+// The sign-in to an application as it admits it. False if that could not be read.
 async function useApplication(code = application.value) {
-  if (options && code === application.value) return;
+  if (options && code === application.value) return true;
   application.value = code;
   options = interaction ?? await loadLoginOptions();
   await loadBranding();
   if (interaction?.loginHint) email.value = interaction.loginHint;
-  passwordAllowed = options?.allowPasswordLogin ?? true;
   magicLinkAllowed = options?.allowMagicLink === true;
   federationAvailable = options?.federationAvailable === true;
   selfRegistrationAllowed = options?.allowSelfRegistration === true;
-  // An application that only allows federated sign-in keeps the email step for home realm
-  // discovery but never asks for a password.
-  document.querySelector("#password-field").hidden = !passwordAllowed;
-  password.required = passwordAllowed;
-  document.querySelector("#forgot-link").hidden = !passwordAllowed;
+  showPassword();
   document.querySelector("#magic-link").hidden = !magicLinkAllowed;
   document.querySelector("#federation-hint").hidden = !federationAvailable;
-  document.querySelector("#register-prompt").hidden = !selfRegistrationAllowed || invitationPage;
+  document.querySelector("#register-prompt").hidden = !selfRegistrationAllowed || hasInvitation;
   if (options?.isExternal) document.querySelector("#page-subtitle").textContent = "Usa tu cuenta de AuthCenter. La aplicación nunca verá tu contraseña.";
   document.querySelector("#testing-notice").hidden = options?.inTesting !== true;
   document.querySelector("#passkey").hidden = !window.PublicKeyCredential;
+  return options !== null;
 }
 
-// What opened this page, when it was the email of an invitation.
-const invitation = invitationPage
-  ? createInvitation({ loginForm, registerForm, showView, useApplication, currentSession, savePendingSignIn, originOf, dataOf })
+// An application that only allows federated sign-in keeps the email step for home realm discovery
+// but never asks for a password; neither is an account asked for one that it does not have.
+// Answers whether there is something else to continue with than a passkey.
+function showPassword(accountHasOne = true) {
+  passwordAllowed = (options?.allowPasswordLogin ?? true) && accountHasOne;
+  document.querySelector("#password-field").hidden = !passwordAllowed;
+  password.required = passwordAllowed;
+  document.querySelector("#forgot-link").hidden = !passwordAllowed;
+  const canContinue = accountHasOne || magicLinkAllowed || federationAvailable;
+  for (const part of loginForm.querySelectorAll("[type=submit], .link-row, .divider")) part.hidden = !canContinue;
+  return canContinue;
+}
+
+// The page of an invitation, when that is what this one is for.
+const invitation = hasInvitation
+  ? createInvitation({ loginForm, registerForm, showView, showPassword, useApplication, currentSession, saveSignIn, originOf, dataOf, canSendLink: () => magicLinkAllowed })
   : null;
 
 // An authorization request names its application: the page signs the user in to that
 // application (its policies, branding and hint) instead of asking the user for a code.
 async function initialize() {
   if (invitation) {
-    await invitation.open();
-    return markReady();
+    const comesBack = magicLinkPage || Boolean(federationResult || federationError);
+    const account = comesBack ? await invitation.comeBack() : await invitation.open();
+    markReady();
+    // Otherwise the page already says what there is instead of a sign-in.
+    if (!comesBack || account !== "Ready") return;
+    if (magicLinkPage) return redeemMagicLink(magicToken);
+    return federationResult ? completeFederation(federationResult) : showFederationError(federationError);
   }
   if (params.has("application_unavailable")) {
     showApplicationUnavailable();

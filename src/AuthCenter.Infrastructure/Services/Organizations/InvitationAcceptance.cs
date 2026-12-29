@@ -287,6 +287,7 @@ public sealed class InvitationAcceptance(
                 : ProductionRules.DomainOf(address, await OrganizationDomains.VerifiedAsync(db, offer.Invitation.OrganizationId, ct)),
             RedirectHost = address is null ? string.Empty : new Uri(address).IdnHost,
             Account = offer.State.ToString(),
+            HasPassword = offer is { State: InvitedAccountState.Ready, Account.HasLocalPassword: true },
             AsksPassword = offer.State == InvitedAccountState.Unconfirmed ||
                 (offer.State == InvitedAccountState.None && offer.Application.RegistrationSettings!.AllowPasswordLogin),
             IsSignedIn = signedInUserId is not null && offer.Account?.Id == signedInUserId,

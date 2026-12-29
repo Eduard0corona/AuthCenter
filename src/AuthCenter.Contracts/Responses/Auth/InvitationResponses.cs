@@ -37,6 +37,12 @@ public sealed class InvitationOfferDto
     /// </summary>
     public string Account { get; init; } = string.Empty;
 
+    /// <summary>
+    /// Whether a <c>Ready</c> account has a password to sign in with. One that a company's provider or directory
+    /// created may have none.
+    /// </summary>
+    public bool HasPassword { get; init; }
+
     /// <summary>Whether registering takes a password.</summary>
     public bool AsksPassword { get; init; }
 

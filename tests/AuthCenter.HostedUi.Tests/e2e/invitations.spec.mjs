@@ -1,10 +1,15 @@
 import { randomBytes } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { chromium, expect, test } from "@playwright/test";
 import {
-  adminToken, baseURL, call, createApplication, createExternalApplication, createPerson, enrollSecondFactor, expectAccessible, expectInOrder, fillCredentials,
-  invite, linkIn, LONG_NAME, LONG_ORGANIZATION, newEmail, newPassword, openPanel, promote, registerUser, required, signInInSecondTab, signInWithPassword,
-  signOutInSecondTab, statusOf, waitForMail
+  addVirtualAuthenticator, adminToken, baseURL, call, createApplication, createExternalApplication, createPerson, enrollSecondFactor, expectAccessible, expectInOrder,
+  invite, linkIn, logoutUrl, LONG_NAME, LONG_ORGANIZATION, newEmail, newPassword, openPanel, promote, registerUser, required, signInInSecondTab, signInWithPassword,
+  signOut, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
+import { totp } from "./totp.mjs";
 
 // The page that the email of an invitation opens: who invites and to what, how to say who one is, and
 // what accepting gives. Until then nothing changes, whoever opens the link and however many times.
@@ -30,6 +35,32 @@ test.afterAll(() => panel?.dispose());
 
 const inviteToShop = email => invite(panel, shop.panel.organizationId, { applicationId: shop.id, email });
 const inviteToTeam = (email, role) => invite(panel, shop.panel.organizationId, { email, role, password: shop.panel.password });
+
+/** Whoever reads it is told that it ended, however they got to know. */
+const ENDED = "Esta invitación ya no sirve. Puede que te enviaran otra más reciente o que la cancelaran.";
+
+async function cancel(email, applicationId) {
+  const { csrfToken } = await required(panel, "GET", "/ui-api/session");
+  const organization = `/api/organizations/${shop.panel.organizationId}`;
+  const invitations = await required(panel, "GET", `${organization}${applicationId ? `/applications/${applicationId}` : ""}/invitations`);
+  const { id } = invitations.find(invitation => invitation.email === email);
+  await required(panel, "DELETE", `${organization}/invitations/${id}`, { headers: { "X-AuthCenter-CSRF": csrfToken } });
+}
+
+async function expectEnded(page) {
+  await expect(heading(page)).toHaveText("Invitación no disponible");
+  await expect(heading(page)).toBeFocused();
+  await expect(step(page)).toContainText(ENDED);
+  await expect(statusOf(page)).toBeEmpty();
+}
+
+/** Keeps the answers of the server until it is called, so that what the page says meanwhile can be read. */
+async function hold(page, action) {
+  let release;
+  const released = new Promise(resolve => { release = resolve; });
+  await page.route(`**/ui-api/session/invitation/${action}`, async route => { await released; await route.fallback(); }, { times: 1 });
+  return release;
+}
 
 const heading = page => page.getByRole("heading", { level: 1 });
 const step = page => page.locator("#invitation-view");
@@ -81,6 +112,63 @@ const describing = (page, change, options) => page.route("**/ui-api/session/invi
   const body = await response.json();
   await route.fulfill({ response, json: { ...body, data: { ...body.data, ...change } } });
 }, options);
+
+// --- What the link leaves behind -------------------------------------------------------------------
+
+test("the link is not among the visits that the browser lists for whoever comes next", async ({ request }) => {
+  const person = await createPerson(request, token);
+  const link = await inviteToShop(person.email);
+  const profile = await mkdtemp(path.join(tmpdir(), "authcenter-profile-"));
+  // The complete browser: the one of the other tests has no history of visits.
+  const browser = await chromium.launchPersistentContext(profile, process.env.HOSTED_UI_CHROMIUM ? { executablePath: process.env.HOSTED_UI_CHROMIUM } : { channel: "chromium" });
+  try {
+    const page = await browser.newPage();
+    await page.goto(link);
+    await expectInvited(page);
+  } finally { await browser.close(); }
+
+  try {
+    const history = new DatabaseSync(path.join(profile, "Default", "History"), { readOnly: true });
+    // The last page of each chain of redirects, which is the one that chrome://history lists.
+    const listed = history.prepare("SELECT urls.url FROM visits JOIN urls ON urls.id = visits.url WHERE visits.transition & 0x20000000").all().map(({ url }) => url);
+    history.close();
+    expect(listed).toContain(`${baseURL}/invitacion`);
+    expect(listed.filter(url => url.includes("token="))).toEqual([]);
+  } finally { await rm(profile, { recursive: true, force: true }); }
+});
+
+test("whoever signs out leaves nothing of the invitation to the next person", async ({ page, request }) => {
+  const person = await createPerson(request, token);
+  const link = await inviteToShop(person.email);
+  await page.goto(link);
+  await signIn(page, person.password);
+  await button(page, "Ahora no").click();
+  await page.goto("/portal");
+  // Asked for from the invitation, for a link that was never opened.
+  const save = expiresIn => page.evaluate(ms => localStorage.setItem("authcenter.pendingSignIn", JSON.stringify({ invitation: "unused", expiresAt: Date.now() + ms })), expiresIn);
+  const saved = () => page.evaluate(() => localStorage.getItem("authcenter.pendingSignIn"));
+  await save(60_000);
+  await signOut(page);
+  expect(await saved()).toBeNull();
+  await page.goto("/invitacion");
+  await expect(heading(page)).toHaveText("Enlace incompleto");
+
+  // Nor whoever does it from an application.
+  await page.goto(link);
+  await signIn(page, person.password);
+  await expect(accept(page)).toBeVisible();
+  await page.goto(logoutUrl(shop));
+  await button(page, "Cerrar también AuthCenter").click();
+  await page.waitForURL(url => url.pathname !== "/logout");
+  await page.goto("/invitacion");
+  await expect(heading(page)).toHaveText("Enlace incompleto");
+
+  // Nor what nobody came back for.
+  await save(-1);
+  await page.goto("/login");
+  await expect(button(page, "Continuar")).toBeVisible();
+  await expect.poll(saved).toBeNull();
+});
 
 // --- Who they are ----------------------------------------------------------------------------------
 
@@ -164,7 +252,15 @@ test("somebody new creates the account and accepts", async ({ page }) => {
   await register(page, { password: "Password1" });
   await expect(statusOf(page)).toContainText("Esa contraseña no es segura");
   await expect(page.locator("#register-email")).toHaveValue(email);
+  // Nothing changes on the screen until there is something else to see.
+  const release = await hold(page, "describe");
+  const registered = page.waitForResponse("**/invitation/register");
   const password = await register(page);
+  await registered;
+  await expect(statusOf(page)).toHaveText("Creando tu cuenta…");
+  await expect(page.locator("#page-subtitle")).toContainText("Para verla, crea tu cuenta de AuthCenter");
+  await expect(page.getByLabel("Nombre completo")).toHaveValue("Eva Invitada");
+  release();
 
   await expect(step(page).getByRole("listitem")).toHaveText(["Tu nombre", `Tu correo, ${email}`]);
   // Leaving it for later loses nothing.
@@ -220,6 +316,13 @@ test("an unconfirmed account that is in use is recovered from here, and the invi
   await button(page, "Enviarme un correo para elegirla").click();
   await expect(statusOf(page)).toHaveText("Te enviamos un correo. Abre su enlace para elegir la contraseña y vuelve aquí.");
   await expect(step(page).getByRole("button")).toHaveText(["Ya la elegí", "Enviar otro correo"]);
+  await expect(button(page, "Enviar otro correo")).toBeFocused();
+  await button(page, "Ya la elegí").click();
+  await expect(statusOf(page)).toHaveText("Todavía no has elegido la contraseña nueva. Abre el enlace del correo.");
+  await expect(step(page).getByRole("button")).toHaveText(["Ya la elegí", "Enviar otro correo"]);
+  await page.route("**/api/auth/forgot-password", route => route.fulfill({ status: 429, json: { message: "In English." } }), { times: 1 });
+  await button(page, "Enviar otro correo").click();
+  await expect(statusOf(page)).toHaveText("Por ahora no podemos enviar más correos. Inténtalo más tarde.");
   await expectAccessible(page);
 
   // In another tab of the same browser, which has nothing of this one.
@@ -270,6 +373,10 @@ test("whoever is signed in with another account changes it here", async ({ page,
   await expectAccessible(page);
   await button(page, "Cambiar de cuenta").click();
   await expectInvited(page);
+  await expectAccessible(page);
+  await button(page, "Volver").click();
+  await expect(step(page)).toContainText(`y ahora usas ${other.email}.`);
+  await button(page, "Cambiar de cuenta").click();
   // They have not lost the session that they had, in case they think better of it.
   expect((await required(page.request, "GET", "/ui-api/session")).user.email).toBe(other.email);
   await button(page, "Continuar").click();
@@ -289,6 +396,8 @@ test("somebody new who is signed in with another account creates the invited one
   await page.waitForURL("**/portal");
   await page.goto(await inviteToShop(email));
 
+  await button(page, "Cambiar de cuenta").click();
+  await button(page, "Volver").click();
   await button(page, "Cambiar de cuenta").click();
   await register(page);
   await accept(page).click();
@@ -357,10 +466,32 @@ test("somebody new joins the team, with the second factor that the panel asks fo
   await expectAccessible(page);
   await accept(page).click();
   await expect(heading(page)).toHaveText(`Ya estás en el equipo de ${shop.organization}`);
+  await expect(step(page)).toHaveText(`Ir a ${shop.organization}`);
   await expectAccessible(page);
   await step(page).getByRole("link", { name: `Ir a ${shop.organization}` }).click();
   await expect(page).toHaveURL(url => url.pathname === `/empresas/${shop.panel.organizationId}`);
   await expect(page.getByRole("heading", { level: 1, name: shop.organization })).toBeVisible();
+
+  // The panel leaves nothing behind either.
+  await button(page, "Cerrar sesión").click();
+  await page.waitForURL(url => !url.pathname.startsWith("/empresas/"));
+  await page.goto("/invitacion");
+  await expect(heading(page)).toHaveText("Enlace incompleto");
+});
+
+test("whoever joins the team from another application is told that the panel asks to sign in", async ({ page, request }) => {
+  const person = await createPerson(request, token);
+  await page.goto(await inviteToShop(person.email));
+  await signIn(page, person.password);
+  await expect(accept(page)).toBeVisible();
+
+  await page.goto(await inviteToTeam(person.email));
+  await accept(page).click();
+  await expect(heading(page)).toHaveText(`Ya estás en el equipo de ${shop.organization}`);
+  await expect(step(page)).toContainText("Al entrar, te pediremos iniciar sesión otra vez con la verificación en dos pasos.");
+  await expectAccessible(page);
+  await step(page).getByRole("link").click();
+  await expect(page).toHaveURL(url => url.pathname === "/login");
 });
 
 test("the emailed sign-in link goes on to the invitation in another tab", async ({ page, request }) => {
@@ -368,7 +499,7 @@ test("the emailed sign-in link goes on to the invitation in another tab", async 
   await page.goto(await inviteToTeam(person.email));
   await expectInvited(page, TEAM);
   await button(page, "Envíame un enlace de acceso").click();
-  await expect(statusOf(page)).toContainText("te enviamos un enlace");
+  await expect(statusOf(page)).toHaveText("Si el correo tiene acceso a esta aplicación, te enviamos un enlace. Ábrelo en este navegador para continuar aquí, o vuelve a abrir la invitación desde su correo.");
 
   const another = await page.context().newPage();
   await another.goto(linkIn(await waitForMail(person.email, "Magic link")));
@@ -382,14 +513,48 @@ test("the emailed sign-in link goes on to the invitation in another tab", async 
   await expect(heading(another)).toHaveText(`Ya estás en el equipo de ${shop.organization}`);
 });
 
+test("an account without a password is told how to get in", async ({ page, request }) => {
+  // Those that a company's provider or directory created, which cannot be prepared from here.
+  const person = await createPerson(request, token);
+  await describing(page, { hasPassword: false });
+  await page.goto(await inviteToShop(person.email));
+  await expectInvited(page);
+  await expect(page.locator("#page-subtitle")).toHaveText(`Inicia sesión con ${person.email} para verla. Tu cuenta no tiene contraseña: usa una passkey, o inicia sesión donde siempre lo haces y vuelve a abrir esta invitación.`);
+  await expect(page.locator("#login-form").getByRole("button").filter({ visible: true })).toHaveText(["Usar una passkey"]);
+  await expect(page.locator("#password")).toBeHidden();
+  await expectAccessible(page);
+
+  // The panel admits the emailed link.
+  await page.goto(await inviteToTeam(person.email));
+  await expectInvited(page, TEAM);
+  await expect(page.locator("#page-subtitle")).toHaveText(`Inicia sesión con ${person.email} para verla. Tu cuenta no tiene contraseña: pulsa «Continuar» y te enviaremos un enlace.`);
+  await expectAccessible(page);
+  await button(page, "Continuar").click();
+  await expect(statusOf(page)).toContainText("te enviamos un enlace");
+  await waitForMail(person.email, "Magic link");
+});
+
+test("without knowing how the application is entered, the page offers to try again", async ({ page, request }) => {
+  const person = await createPerson(request, token);
+  await page.route("**/ui-api/session/login-options?*", route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  await page.goto(await inviteToShop(person.email));
+  await expect(heading(page)).toHaveText("No pudimos abrir tu invitación");
+  await button(page, "Volver a intentarlo").click();
+  await expectInvited(page);
+  await expect(page.locator("#password")).toBeVisible();
+});
+
 test("a sign-in that comes back through the login page goes on to the invitation", async ({ page, request }) => {
   const person = await createPerson(request, token);
   await page.goto(await inviteToTeam(person.email));
   await expectInvited(page, TEAM);
 
-  // Where the answer of an organization's identity provider arrives.
+  // Where the answer of an organization's identity provider arrives, without one.
   await page.goto("/login?application=AUTHCENTER_ORGANIZATIONS&return_url=%2Finvitacion");
-  await fillCredentials(page, person);
+  await expectInvited(page, TEAM);
+  await page.goto("/login?application=AUTHCENTER_ORGANIZATIONS&return_url=%2Finvitacion&federation_error=FEDERATION_CANCELLED");
+  await expect(statusOf(page)).toHaveText("Cancelaste el inicio de sesión en tu organización.");
+  await signIn(page, person.password);
   await button(page.locator("#join-view"), "Continuar").click();
   await enrollSecondFactor(page, /\/invitacion$/);
 
@@ -448,13 +613,12 @@ test("an invitation that ended says what to do", async ({ page, request }) => {
   // Sent again while they read it.
   await required(panel, "POST", `/api/organizations/${shop.panel.organizationId}/invitations/${id}/resend`, { headers });
   await accept(page).click();
-  const ended = "Esta invitación ya no sirve. Puede que te enviaran otra más reciente o que la cancelaran.";
   await expect(heading(page)).toHaveText("Invitación no disponible");
-  await expect(heading(page)).toHaveAccessibleDescription(ended);
-  await expect(step(page)).toContainText("Si ya la aceptaste, no la necesitas: entra directamente donde te invitaron.");
+  await expect(heading(page)).toHaveAccessibleDescription(ENDED);
+  await expect(step(page)).toContainText("Si ya la aceptaste, entra directamente donde te invitaron. Si no puedes entrar, pide otra a quien te invitó.");
   await expectAccessible(page);
   await page.reload();
-  await expect(step(page)).toContainText(ended);
+  await expectEnded(page);
 
   // The new one works, in the same tab too.
   const again = linkIn(await waitForMail(person.email, "Access governance"));
@@ -464,7 +628,7 @@ test("an invitation that ended says what to do", async ({ page, request }) => {
   // And tells nobody else that it was accepted.
   await page.context().clearCookies();
   await page.reload();
-  await expect(step(page)).toContainText(ended);
+  await expectEnded(page);
 
   await refusing(page, "describe", 410, "INVITATION_EXPIRED");
   await page.reload();
@@ -476,6 +640,63 @@ test("an invitation that ended says what to do", async ({ page, request }) => {
   await expect(heading(another)).toHaveText("Enlace incompleto");
   await expect(step(another)).toHaveText("A este enlace le falta una parte. Abre la invitación con el botón del correo que recibiste.");
   await expectAccessible(another);
+});
+
+test("an invitation canceled while they sign in says so, whatever way they do", async ({ page, request }) => {
+  const person = await registerUser(request, lenient.code);
+  await addVirtualAuthenticator(page);
+  await signInWithPassword(page, person, `/login?application=${lenient.code}&return_url=/portal%23security`);
+  page.once("dialog", dialog => dialog.accept("Portátil de prueba"));
+  await button(page, "Agregar passkey").click();
+  await page.locator("#reauth-password").fill(person.password);
+  await button(page, "Confirmar").click();
+  await expect(statusOf(page)).toHaveText("Passkey registrada.");
+  await page.context().clearCookies();
+  // Confirmed, or they would be asked to register.
+  const confirmed = await createPerson(request, token);
+
+  await page.goto(await inviteToShop(confirmed.email));
+  await expectInvited(page);
+  await cancel(confirmed.email, shop.id);
+  await signIn(page, confirmed.password);
+  await expectEnded(page);
+  await expectAccessible(page);
+
+  // The passkey of the other account, which the invitation does not let in either.
+  await page.goto(await inviteToShop(confirmed.email));
+  await expectInvited(page);
+  await cancel(confirmed.email, shop.id);
+  await page.locator("#email").evaluate((input, value) => { input.value = value; }, person.email);
+  await button(page, "Usar una passkey").click();
+  await expectEnded(page);
+});
+
+test("an invitation canceled during the second factor or the emailed link says so", async ({ page, request }) => {
+  const person = await createPerson(request, token);
+  const strict = await createApplication(request, token, { requireMfa: true });
+  await required(request, "POST", `/api/users/${person.id}/applications/${strict.id}`, { token });
+  await signInWithPassword(page, person, `/login?application=${strict.code}&return_url=/portal`);
+  const secret = await enrollSecondFactor(page, /\/portal$/);
+  await page.context().clearCookies();
+
+  await page.goto(await inviteToShop(person.email));
+  await signIn(page, person.password);
+  await expect(page.getByRole("heading", { name: "Verificación en dos pasos" })).toBeVisible();
+  await cancel(person.email, shop.id);
+  await page.locator("#mfa-code").fill(await totp(secret));
+  await button(page, "Verificar").click();
+  await expectEnded(page);
+
+  await page.goto(await inviteToTeam(person.email));
+  await button(page, "Envíame un enlace de acceso").click();
+  await expect(statusOf(page)).toContainText("te enviamos un enlace");
+  await cancel(person.email);
+  const another = await page.context().newPage();
+  await another.goto(linkIn(await waitForMail(person.email, "Magic link")));
+  await expectEnded(another);
+  // Nor is another one sent, which would never arrive.
+  await button(page, "Envíame un enlace de acceso").click();
+  await expectEnded(page);
 });
 
 test("an account that appears while the page is open is not registered twice", async ({ page, request }) => {
@@ -531,7 +752,11 @@ test("too many attempts say so, and it goes on from where it was", async ({ page
   await signIn(page, person.password);
 
   await refusing(page, "accept", 429, "RATE_LIMITED", { times: 1 });
+  const release = await hold(page, "accept");
   await accept(page).click();
+  await expect(statusOf(page)).toHaveText("Aceptando…");
+  await expect(accept(page)).toBeFocused();
+  release();
   await expect(statusOf(page)).toHaveText(limited);
   await expect(accept(page)).toBeFocused();
   await expectAccessible(page);

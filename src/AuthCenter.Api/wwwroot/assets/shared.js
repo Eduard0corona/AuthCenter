@@ -117,8 +117,39 @@ export function textCell(value) {
   return cell;
 }
 
+// --- What an unfinished sign-in leaves in the browser ------------------------------------
+
+const PENDING_KEY = "authcenter.pendingSignIn";
+export const INVITATION_KEY = "authcenter.invitation";
+
+/** What a link of the emails continues: they open in another tab of this browser, within some minutes. */
+export function savePendingSignIn(pending) {
+  try { localStorage.setItem(PENDING_KEY, JSON.stringify({ ...pending, expiresAt: Date.now() + 15 * 60 * 1000 })); }
+  catch { /* Storage may be disabled: the link then signs in without continuing the request. */ }
+}
+
+export function readPendingSignIn() {
+  try {
+    const pending = JSON.parse(localStorage.getItem(PENDING_KEY) || "null");
+    if (pending?.expiresAt > Date.now()) return pending;
+  } catch { /* Not readable: the same as nothing. */ }
+  clearPendingSignIn();
+  return null;
+}
+
+export function clearPendingSignIn() {
+  try { localStorage.removeItem(PENDING_KEY); } catch { /* Nothing stored. */ }
+}
+
+/** Whoever signs out leaves nothing to the next person at this browser. The console does the same (session.tsx). */
+export function forgetSignIns() {
+  clearPendingSignIn();
+  try { sessionStorage.removeItem(INVITATION_KEY); } catch { /* Nothing stored. */ }
+}
+
 export async function signOut() {
   await api("/ui-api/session/logout", { method: "POST" });
+  forgetSignIns();
   location.replace("/login");
 }
 

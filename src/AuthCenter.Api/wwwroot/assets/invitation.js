@@ -1,29 +1,31 @@
-import { api, isolated, status } from "./shared.js";
+import { api, INVITATION_KEY, isolated, status } from "./shared.js";
 
 // The step of the hosted sign-in that the email of an invitation opens. Opening it changes nothing:
 // mail scanners do it too. The names of the organization and of its application are only ever written
 // as text, and isolated: one written from right to left must not disorder what is around it.
 
 export const INVITATION_PATH = "/invitacion";
-const KEPT_KEY = "authcenter.invitation";
 let kept = null;
 
-// The token leaves the address bar, so this tab remembers it: a reload, or coming back from the
-// identity provider of an organization, goes on with the same invitation.
+/**
+ * The token leaves the address bar, so this tab remembers it: a reload, or coming back from the identity
+ * provider of an organization, goes on with the same invitation. False if only this page could keep it.
+ */
 export function keepInvitation(token) {
   kept = token;
-  try { sessionStorage.setItem(KEPT_KEY, token); } catch { /* Storage may be disabled: after a reload they open the email again. */ }
+  try { sessionStorage.setItem(INVITATION_KEY, token); return true; }
+  catch { return false; /* Storage may be disabled: after a reload they open the email again. */ }
 }
 
 export function keptInvitation() {
-  try { return kept ?? sessionStorage.getItem(KEPT_KEY); } catch { return kept; }
+  try { return kept ?? sessionStorage.getItem(INVITATION_KEY); } catch { return kept; }
 }
 
 const ended = {
   INVITATION_EXPIRED: ["Esta invitación caducó. Pide otra a quien te invitó."],
   INVITATION_NOT_AVAILABLE: [
     "Esta invitación ya no sirve. Puede que te enviaran otra más reciente o que la cancelaran.",
-    "Si ya la aceptaste, no la necesitas: entra directamente donde te invitaron."
+    "Si ya la aceptaste, entra directamente donde te invitaron. Si no puedes entrar, pide otra a quien te invitó."
   ]
 };
 
@@ -47,7 +49,10 @@ export function createInvitation(page) {
   const subtitle = document.querySelector("#page-subtitle");
   const view = document.querySelector("#invitation-view");
   let offer = null;
+  let session = null;
   let isChangingAccount = false;
+  let isRecoverySent = false;
+  let isBusy = false;
 
   // --- What the page shows ---------------------------------------------------------------
 
@@ -87,12 +92,24 @@ export function createInvitation(page) {
     return node;
   }
 
-  function button(label, run, className = "") {
+  /** While it runs no other of the step does, and it says what is going on. It is not disabled: that would lose the focus. */
+  function button(label, run, { className = "", progress = "" } = {}) {
     const node = document.createElement("button");
     node.type = "button";
     node.className = className;
     node.textContent = label;
-    node.addEventListener("click", run);
+    node.addEventListener("click", async () => {
+      if (isBusy) return;
+      const buttons = [...node.parentElement.querySelectorAll("button")];
+      isBusy = true;
+      for (const item of buttons) item.setAttribute("aria-disabled", "true");
+      status(message, progress);
+      try { await run(); }
+      finally {
+        isBusy = false;
+        for (const item of buttons) item.removeAttribute("aria-disabled");
+      }
+    });
     return node;
   }
 
@@ -113,28 +130,56 @@ export function createInvitation(page) {
 
   // --- Opening it ------------------------------------------------------------------------
 
-  /** Shows what the invitation is now for whoever is signed in now. The text is for whoever has to sign in. */
+  /**
+   * Shows what the invitation is now for whoever is signed in now. The text is for whoever has to sign in,
+   * and then it answers what they have to sign in to: the state of the account.
+   */
   async function open(text = "", type = "") {
     if (!keptInvitation()) {
       await page.useApplication();
-      return show(["Enlace incompleto"], [paragraph("A este enlace le falta una parte. Abre la invitación con el botón del correo que recibiste.")]);
+      show(["Enlace incompleto"], [paragraph("A este enlace le falta una parte. Abre la invitación con el botón del correo que recibiste.")]);
+      return null;
     }
-    const session = await page.currentSession();
+    session = await page.currentSession();
     try { offer = await ask("describe", { anyUser: true }); }
     catch (error) {
       await page.useApplication();
-      if (ended[error.code]) return showEnded(error.code);
-      return show(["No pudimos abrir tu invitación"], [paragraph(failureText(error))], [button("Volver a intentarlo", () => open())]);
+      if (ended[error.code]) showEnded(error.code);
+      else showFailure(error);
+      return null;
     }
-    await page.useApplication(offer.applicationCode);
-    if (offer.isAccepted) return showAccepted(offer.accepted);
-    if (offer.isSignedIn) return showOffer();
-    if (session && !isChangingAccount) return showAnotherAccount(session.user.email);
-    showAccount(text, type);
+    const isRead = await page.useApplication(offer.applicationCode);
+    if (offer.isAccepted) showAccepted(offer.accepted);
+    else if (offer.isSignedIn) showOffer();
+    else if (session && !isChangingAccount) showAnotherAccount();
+    // Without them the page would offer ways of signing in that may not be those of the application.
+    else if (!isRead) showFailure({});
+    else {
+      showAccount(text, type);
+      return offer.account;
+    }
+    return null;
+  }
+
+  /** Before asking for an email that the server would not send, and would not say so. */
+  async function isStillOpen() {
+    try { await ask("describe", { anyUser: true }); }
+    catch (error) {
+      if (!ended[error.code]) return true;
+      showEnded(error.code);
+      return false;
+    }
+    return true;
   }
 
   function ask(action, { anyUser = false, ...body } = {}) {
     return api(`/ui-api/session/invitation/${action}`, { method: "POST", anyUser, body: JSON.stringify({ token: keptInvitation(), ...body }) });
+  }
+
+  const OPENING = { progress: "Abriendo tu invitación…" };
+
+  function showFailure(error) {
+    show(["No pudimos abrir tu invitación"], [paragraph(failureText(error))], [button("Volver a intentarlo", () => open(), OPENING)]);
   }
 
   function showEnded(code) {
@@ -143,9 +188,14 @@ export function createInvitation(page) {
 
   // --- Who they are ----------------------------------------------------------------------
 
-  function showAnotherAccount(address) {
+  const back = button("Volver", () => {
+    isChangingAccount = false;
+    return open();
+  }, { className: "secondary", ...OPENING });
+
+  function showAnotherAccount() {
     show(whoInvites(), [
-      paragraph(["Esta invitación es para ", isolated(offer.email), " y ahora usas ", isolated(address), "."]),
+      paragraph(["Esta invitación es para ", isolated(offer.email), " y ahora usas ", isolated(session.user.email), "."]),
       paragraph("¿Prefieres usar esta cuenta? Pide a quien te invitó que te envíe otra invitación a ese correo.", "muted")
     ], [button("Cambiar de cuenta", () => {
       // The session of now ends when the other one begins, so whoever thinks better of it loses nothing.
@@ -155,9 +205,10 @@ export function createInvitation(page) {
   }
 
   function showAccount(text = "", type = "") {
-    if (offer.account === "NeedsRecovery") return showRecovery();
+    const ways = isChangingAccount && session ? [back] : [];
+    if (offer.account === "NeedsRecovery") return showRecovery(ways);
     if (offer.account === "NeedsAdministrator") {
-      return show(whoInvites(), [paragraph("Ya tienes una cuenta con este correo, pero no podemos confirmarla aquí. Pide ayuda a quien administra tu cuenta de AuthCenter.")]);
+      return show(whoInvites(), [paragraph("Ya tienes una cuenta con este correo, pero no podemos confirmarla aquí. Pide ayuda a quien administra tu cuenta de AuthCenter.")], ways);
     }
     for (const id of ["#email", "#register-email", "#forgot-email"]) {
       const address = document.querySelector(id);
@@ -165,14 +216,24 @@ export function createInvitation(page) {
       address.readOnly = true;
     }
     if (offer.account === "Ready") {
-      setSignInHeading();
+      showSignIn();
       page.showView(page.loginForm, focusHeading("page-subtitle"));
     } else showRegistration();
+    back.remove();
+    (offer.account === "Ready" ? page.loginForm : page.registerForm).append(...ways);
     status(message, text, type);
   }
 
-  function setSignInHeading() {
-    setHeading(whoInvites(), ["Inicia sesión con ", isolated(offer.email), " para verla. Es tu cuenta de AuthCenter: la empresa no verá tu contraseña."]);
+  function showSignIn() {
+    const canContinue = page.showPassword(offer.hasPassword);
+    const how = offer.hasPassword
+      ? "Es tu cuenta de AuthCenter: la empresa no verá tu contraseña."
+      : page.canSendLink()
+        ? "Tu cuenta no tiene contraseña: pulsa «Continuar» y te enviaremos un enlace."
+        : canContinue
+          ? "Tu cuenta no tiene contraseña: pulsa «Continuar» para entrar con tu organización, o usa una passkey."
+          : "Tu cuenta no tiene contraseña: usa una passkey, o inicia sesión donde siempre lo haces y vuelve a abrir esta invitación.";
+    setHeading(whoInvites(), ["Inicia sesión con ", isolated(offer.email), ` para verla. ${how}`]);
   }
 
   function showRegistration() {
@@ -209,31 +270,40 @@ export function createInvitation(page) {
       else throw error;
       return null;
     }
-    // The account is there, even if they stop halfway through what comes next.
-    offer.account = "Ready";
-    setSignInHeading();
     return result;
   }
 
-  function showRecovery() {
-    const send = button("Enviarme un correo para elegirla", async () => {
-      send.disabled = true;
+  /** The step after registering is on the screen. The account is there, even if they stop halfway through it. */
+  function registered() {
+    if (!page.registerForm.hidden) return;
+    page.registerForm.reset();
+    if (!view.hidden) return;
+    [offer.account, offer.hasPassword] = ["Ready", offer.asksPassword];
+    showSignIn();
+  }
+
+  function showRecovery(ways) {
+    const send = button(isRecoverySent ? "Enviar otro correo" : "Enviarme un correo para elegirla", async () => {
       try {
         await api("/api/auth/forgot-password", { method: "POST", anyUser: true, body: JSON.stringify({ email: offer.email, applicationCode: offer.applicationCode }) });
-        page.savePendingSignIn();
+        page.saveSignIn();
+        isRecoverySent = true;
         send.textContent = "Enviar otro correo";
         send.className = "secondary";
         if (!again.isConnected) send.before(again);
         status(message, "Te enviamos un correo. Abre su enlace para elegir la contraseña y vuelve aquí.", "success");
-      } catch (error) { status(message, failureText(error), "error"); }
-      send.disabled = false;
-      send.focus();
-    });
-    const again = button("Ya la elegí", () => open());
+      } catch (error) {
+        // Their limit lasts for up to an hour.
+        status(message, error.status === 429 ? "Por ahora no podemos enviar más correos. Inténtalo más tarde." : failureText(error), "error");
+      }
+    }, { className: isRecoverySent ? "secondary" : "", progress: "Enviando el correo…" });
+    const again = button("Ya la elegí", async () => {
+      if (await open() === "NeedsRecovery") status(message, "Todavía no has elegido la contraseña nueva. Abre el enlace del correo.", "error");
+    }, { progress: "Comprobándolo…" });
     show(whoInvites(), [
       paragraph("Ya tienes una cuenta con este correo, pero falta confirmarlo. Elige una contraseña nueva y vuelve a abrir esta invitación."),
       paragraph("Después, revisa en tu portal que las passkeys y las cuentas vinculadas sean tuyas.")
-    ], [send]);
+    ], [...(isRecoverySent ? [again] : []), send, ...ways]);
   }
 
   // --- Accepting it ----------------------------------------------------------------------
@@ -241,22 +311,18 @@ export function createInvitation(page) {
   function showOffer() {
     const isToTeam = offer.applicationName === null;
     const accept = button("Aceptar", async () => {
-      accept.disabled = decline.disabled = true;
-      status(message, "");
       try { return showAccepted(await ask("accept")); }
       catch (error) {
         if (ended[error.code]) return showEnded(error.code);
         if (error.status === 401 || SESSION_LOST.includes(error.code)) return open("Tu sesión terminó. Inicia sesión otra vez para aceptar.", "error");
-        accept.disabled = decline.disabled = false;
-        accept.focus();
         status(message, failureText(error), "error");
       }
-    });
+    }, { progress: "Aceptando…" });
     const decline = button("Ahora no", () => show(
       ["No aceptaste la invitación"],
       [paragraph("No cambió nada. Si cambias de idea, abre otra vez el correo antes de que caduque.")],
-      [button("Volver a la invitación", () => open(), "secondary")]
-    ), "secondary");
+      [button("Volver a la invitación", () => open(), { className: "secondary", ...OPENING })]
+    ), { className: "secondary" });
     show(whoInvites(), isToTeam ? whatTheTeamDoes() : whatTheApplicationGets(), [accept, decline]);
   }
 
@@ -280,8 +346,13 @@ export function createInvitation(page) {
 
   // Without a full stop: many names of companies end in one.
   function showAccepted({ applicationUrl, organizationId }) {
-    if (organizationId)
-      return show(["Ya estás en el equipo de ", isolated(offer.organizationName)], [], [link(`/empresas/${organizationId}`, offer.organizationName)]);
+    if (organizationId) {
+      // The panel only takes a sign-in of its own.
+      const signsInAgain = !session?.user.applications.includes(offer.applicationCode);
+      return show(["Ya estás en el equipo de ", isolated(offer.organizationName)],
+        signsInAgain ? [paragraph("Al entrar, te pediremos iniciar sesión otra vez con la verificación en dos pasos.")] : [],
+        [link(`/empresas/${organizationId}`, offer.organizationName)]);
+    }
     // An address that the organization chose: it is shown, and only the person opens it.
     const address = /^https?:\/\//i.test(applicationUrl ?? "") ? new URL(applicationUrl) : null;
     show(["Ya tienes acceso a ", isolated(offer.applicationName)], [], address ? [link(address.href, address.host)] : []);
@@ -291,6 +362,13 @@ export function createInvitation(page) {
   return {
     open,
     register,
+    registered,
+    isStillOpen,
+    /** From another page, with a sign-in that is about to end: perhaps not of whoever is signed in now. */
+    comeBack() {
+      isChangingAccount = true;
+      return open();
+    },
     /** Somebody signed in from here: perhaps with the invited account, perhaps with another one. */
     signedIn() {
       isChangingAccount = false;

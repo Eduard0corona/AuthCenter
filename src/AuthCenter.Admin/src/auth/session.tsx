@@ -28,6 +28,14 @@ interface SessionProviderProps extends PropsWithChildren {
   signedOutUrl?: string;
 }
 
+/** What an unfinished sign-in left in the browser, as the hosted pages do when they sign out (shared.js). */
+function forgetSignIns() {
+  try {
+    localStorage.removeItem("authcenter.pendingSignIn");
+    sessionStorage.removeItem("authcenter.invitation");
+  } catch { /* Storage may be disabled: nothing is stored. */ }
+}
+
 export function SessionProvider({ applicationCode, texts, signedOutUrl = "/login", children }: SessionProviderProps) {
   const session = useQuery({
     queryKey: ["session"],
@@ -47,7 +55,10 @@ export function SessionProvider({ applicationCode, texts, signedOutUrl = "/login
   });
   const { mutate: mutateLogout, isPending: signingOut } = useMutation({
     mutationFn: () => apiRequest<void>("/ui-api/session/logout", { method: "POST" }),
-    onSettled: () => window.location.replace(signedOutUrl)
+    onSettled: () => {
+      forgetSignIns();
+      window.location.replace(signedOutUrl);
+    }
   });
   const value = useMemo<SessionContextValue | null>(() => {
     if (!session.data) return null;

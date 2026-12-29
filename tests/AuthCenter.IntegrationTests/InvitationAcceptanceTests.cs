@@ -252,6 +252,27 @@ public sealed class InvitationAcceptanceTests(ApplicationJoinHosts hosts) : ICla
         }
     }
 
+    /// <summary>The page offers a password only to whoever has one: those whom a company's provider created may not.</summary>
+    [Fact]
+    public async Task Describe_SaysWhetherTheAccountHasAPassword()
+    {
+        using var company = await CompanyAsync(On);
+        var (with, without) = (await CreatePersonAsync(On), await CreatePersonAsync(On));
+        await InDatabaseAsync(On, async db =>
+        {
+            var account = await db.Users.SingleAsync(user => user.Id == without.Id);
+            (account.HasLocalPassword, account.PasswordHash, account.IsExternalUser) = (false, null, true);
+            return await db.SaveChangesAsync();
+        });
+        using var browser = BrowserOf(On);
+
+        foreach (var (email, account, hasPassword) in new[] { (with.Email, "Ready", true), (without.Email, "Ready", false), (NewEmail(), "None", false) })
+        {
+            var offer = await OfferAsync(browser, await InviteAsync(company, email));
+            Assert.Equal((account, hasPassword), (Text(offer, "account"), Is(offer, "hasPassword")));
+        }
+    }
+
     /// <summary>The portal tells whoever is about to leave, who could not come back on their own.</summary>
     [Theory]
     [InlineData("InviteOnly", true)]
