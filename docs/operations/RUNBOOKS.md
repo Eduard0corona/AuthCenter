@@ -147,6 +147,9 @@ como si estuvieran en pruebas, hasta que despliegues otra vez la nueva:
   ya llegó al límite no entra nadie nuevo.
 - Se detiene la revisión semanal de los dominios. Al volver sigue sola, y ese tiempo no cuenta contra ninguna
   empresa.
+- No reactives ni reabras ninguna empresa hasta que vuelva la nueva. Esa versión no sabe cuánto llevan sus
+  dominios sin revisar: uno que nadie miró en meses seguiría comprobado tres semanas más, y otro que ya tenía
+  fallos podría perderse al primero.
 - Una empresa puede añadir a una aplicación en producción direcciones de un dominio que no comprobó, y al
   volver se quedan. Al volver, búscalas:
   1. En el System Log, mira los eventos `ORGANIZATION_APPLICATION_CONNECTION_CHANGED` de esos días. Cada uno
