@@ -67,7 +67,7 @@ export function PeopleList({ application, roles, changes, isInviteOpen, onTurnPa
               {last && last.index >= data.people.length ? farewell : null}
             </ul>
           ) : null}
-          {data.people.length || isOld || page > lastPage ? null : (
+          {data.total || isOld ? null : (
             <div className="panel-empty">
               {search ? (
                 <p>No encontramos a nadie con «{inSentence(search)}». Prueba a escribirlo con sus acentos, o con otra parte del nombre o del correo.{isInviteOpen ? " Si todavía no aceptó su invitación, está más abajo." : ""}</p>
@@ -127,10 +127,10 @@ function PersonRow({ person, application, roles, changes, onStart, onGone }: Per
     return true;
   }
 
-  /** Not found by that address: they are out, or have another one. */
+  /** They were out before anything was changed. */
   function lose(): void {
     setQuestion(null);
-    onGone(`No se cambió nada: ${name} ya no está en la aplicación o cambió de correo. Ya ves la lista actual.`, true);
+    onGone(`No se cambió nada: ${name} ya no está en «${app}».`, true);
   }
 
   return (

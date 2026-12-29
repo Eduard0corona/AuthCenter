@@ -31,8 +31,8 @@ export function RolesDialog({ name, application, roles, read, onSave, onLost, on
   const [chosen, setChosen] = useState<string[]>([]);
   const [busy, setBusy] = useState<"reading" | "saving" | null>("reading");
   const [failure, setFailure] = useState("");
-  /** How many times somebody else changed them while this was open. */
-  const [conflicts, setConflicts] = useState(0);
+  /** The last save was refused because somebody else had changed them. */
+  const [conflict, setConflict] = useState(false);
 
   function receive(now: ApplicationPerson | null): void {
     if (!now) return onLost();
@@ -56,9 +56,10 @@ export function RolesDialog({ name, application, roles, read, onSave, onLost, on
     if (busy) return;
     setFailure("");
     setBusy(shown ? "saving" : "reading");
+    if (shown) setConflict(false);
     try {
       if (shown && await onSave(shown, chosen)) return;
-      if (shown) setConflicts(conflicts + 1);
+      if (shown) setConflict(true);
       // What was on screen is not what they have: if it cannot be read, it is not offered.
       setShown(null);
       receive(await read());
@@ -76,7 +77,7 @@ export function RolesDialog({ name, application, roles, read, onSave, onLost, on
         <div className="dialog__content">
           <h2 className="panel-focus" id={titleId} ref={title} tabIndex={-1}>Roles de {name}</h2>
           <p id={detailId}>Los cambios valen desde la próxima vez que entre. Si ahora está dentro de {application}, saldrá en 15 minutos como mucho.</p>
-          {conflicts && shown ? <Result key={conflicts} text={`No se guardó: alguien cambió sus roles mientras tanto. ${held ? `Ahora tiene: ${held}.` : "Ahora no tiene ninguno."} Revísalos y vuelve a guardar.`} failed /> : null}
+          {conflict && shown ? <Result text={`No se guardó: alguien cambió sus roles mientras tanto. ${held ? `Ahora tiene: ${held}.` : "Ahora no tiene ninguno."} Revísalos y vuelve a guardar.`} failed /> : null}
           {shown ? (
             <div className="dialog__fields">
               {all.map((role) => (

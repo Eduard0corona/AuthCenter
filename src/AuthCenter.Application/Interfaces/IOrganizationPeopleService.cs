@@ -16,6 +16,9 @@ public interface IOrganizationPeopleService
     /// <param name="search">Part of the name or of the address; everybody if it is empty.</param>
     Task<OrganizationPeopleDto?> GetAsync(OrganizationAccess access, Guid applicationId, string? search, int page, CancellationToken ct = default);
 
+    /// <summary>One of those who are in the application, as the list has them.</summary>
+    Task<OperationResult<OrganizationPersonDto>> GetPersonAsync(OrganizationAccess access, Guid applicationId, Guid userId, CancellationToken ct = default);
+
     /// <summary>
     /// Takes the person out, with their roles, tokens and pending invitations to the application, and tells
     /// it. They do not enter again unless they are invited. Their session and other applications go on.

@@ -48,6 +48,15 @@ public sealed class OrganizationPeopleService(
         };
     }
 
+    public async Task<OperationResult<OrganizationPersonDto>> GetPersonAsync(OrganizationAccess access, Guid applicationId, Guid userId, CancellationToken ct = default)
+    {
+        if (!await IsOfTheOrganizationAsync(access, applicationId, ct))
+            return ApplicationNotFound<OrganizationPersonDto>();
+        return await ToDto(PeopleOf(applicationId).Where(person => person.UserId == userId)).SingleOrDefaultAsync(ct) is { } found
+            ? OperationResult<OrganizationPersonDto>.Success(found)
+            : PersonNotFound<OrganizationPersonDto>();
+    }
+
     public async Task<IReadOnlyList<OrganizationRoleDto>?> GetRolesAsync(OrganizationAccess access, Guid applicationId, CancellationToken ct = default)
     {
         if (!await IsOfTheOrganizationAsync(access, applicationId, ct))
@@ -191,7 +200,7 @@ public sealed class OrganizationPeopleService(
             var client = await db.OAuthClients.AsNoTracking().Include(item => item.ApplicationSystem)
                 .SingleOrDefaultAsync(item => item.ApplicationSystemId == applicationId && item.ApplicationSystem.OrganizationId == access.OrganizationId, ct);
             if (client is null)
-                return OperationResult<T>.Failure("APPLICATION_NOT_FOUND", "Application not found in this organization.");
+                return ApplicationNotFound<T>();
             await OrganizationLock.AcquireForPeopleOfApplicationAsync(db, applicationId, ct);
             return await change(client);
         }, ct);
@@ -208,6 +217,7 @@ public sealed class OrganizationPeopleService(
     private static OperationResult WithoutData(OperationResult<bool> result) =>
         result.IsSuccess ? OperationResult.Success() : OperationResult.Failure(result.ErrorCode, result.Message);
 
+    private static OperationResult<T> ApplicationNotFound<T>() => OperationResult<T>.Failure("APPLICATION_NOT_FOUND", "Application not found in this organization.");
     private static OperationResult<T> PersonNotFound<T>() => OperationResult<T>.Failure("PERSON_NOT_FOUND", "This person is not in the application.");
     private static OperationResult<T> RoleNotFound<T>() => OperationResult<T>.Failure("ROLE_NOT_FOUND", "Role not found in this application.");
 

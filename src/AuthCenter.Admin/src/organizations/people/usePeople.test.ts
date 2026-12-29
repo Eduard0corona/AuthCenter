@@ -7,13 +7,19 @@ import { usePeopleChanges, usePeopleList, useRoleList } from "./usePeople";
 const person = (userId: string, roles: ApplicationPerson["roles"] = []): ApplicationPerson => ({ userId, fullName: userId, email: `${userId}@acme.com`, roles, joinedAt: "2026-12-20T10:00:00Z", lastEntryAt: null });
 const role = (id: string, name: string): ApplicationRole => ({ id, name, people: 0, isDefault: false });
 
+function one(people: ApplicationPerson[], path: string): Answer {
+  const found = people.find(({ userId }) => path.endsWith(`/people/${userId}`));
+  return found ? { data: found } : { refusal: "PERSON_NOT_FOUND", status: 404 };
+}
+
 async function start(change: (method: string, path: string, body: unknown) => Answer) {
   const server = { people: [person("ana"), person("eva")], roles: [role("1", "Cajero")] };
   const { result } = renderOrganizationHook(() => {
     const page = useOrganizationChanges();
     return { people: usePeopleList("shop", "", 1), roles: useRoleList("shop"), refusal: page.refusal, changes: usePeopleChanges(page, "shop") };
   }, (method, path, body) => method !== "GET" ? change(method, path, body)
-    : path.includes("/roles") ? { data: server.roles } : { data: { people: server.people.filter(({ email }) => !path.includes("search=") || path.includes(encodeURIComponent(email))), total: server.people.length, page: 1, pageSize: 50 } });
+    : path.includes("/roles") ? { data: server.roles }
+    : path.includes("?") ? { data: { people: server.people, total: server.people.length, page: 1, pageSize: 50 } } : one(server.people, path));
   await waitFor(() => { expect(result.current.people.data).toBeDefined(); expect(result.current.roles.data).toBeDefined(); });
   return { result, server };
 }

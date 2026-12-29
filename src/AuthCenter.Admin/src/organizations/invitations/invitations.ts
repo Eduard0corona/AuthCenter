@@ -78,7 +78,7 @@ const MESSAGES: Record<string, string> = {
   ...ADDRESS_MESSAGES,
   ALREADY_INVITED: "Esta dirección ya tiene una invitación pendiente.",
   INVITATION_LIMIT_REACHED: "Tu empresa ya envió hoy todas las invitaciones que puede enviar en un día. Vuelve a intentarlo mañana.",
-  INVITATION_NOT_FOUND: "Esa invitación ya no está en la lista: alguien la canceló o la persona ya la aceptó.",
+  INVITATION_NOT_FOUND: "Esa invitación ya no vale: alguien la envió otra vez o la canceló, o la persona ya la aceptó.",
   ROLE_NOT_FOUND: "No se hizo el cambio: ese rol ya no existe. Aquí ves los que quedan."
 };
 

@@ -21,6 +21,14 @@ public sealed class OrganizationPeopleController(IOrganizationPeopleService peop
     public async Task<IActionResult> Get(Guid applicationId, [FromQuery] string? search, [FromQuery] int page, CancellationToken ct) =>
         Shown(await people.GetAsync(HttpContext.GetOrganizationAccess(), applicationId, search, page, ct));
 
+    [HttpGet("people/{userId:guid}")]
+    [OrganizationAccess(OrganizationAccessLevel.Member)]
+    public async Task<IActionResult> GetPerson(Guid applicationId, Guid userId, CancellationToken ct)
+    {
+        var result = await people.GetPersonAsync(HttpContext.GetOrganizationAccess(), applicationId, userId, ct);
+        return result.IsSuccess ? Ok(ApiResponse<object>.Ok(result.Data!)) : OrganizationResponses.Failure(result.ErrorCode, result.Message);
+    }
+
     [EnableRateLimiting(RateLimitingExtensions.OrganizationPeopleChange)]
     [HttpDelete("people/{userId:guid}")]
     [OrganizationAccess(OrganizationAccessLevel.Administrator)]

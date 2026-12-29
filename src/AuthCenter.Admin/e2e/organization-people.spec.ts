@@ -124,6 +124,10 @@ class PeopleApi {
 
   private answerPeople(route: Route, url: URL, userId: string | undefined) {
     const request = route.request();
+    if (request.method() === "GET" && userId) {
+      const found = this.people.find((item) => item.userId === userId);
+      return found ? json(route, this.describePerson(found)) : json(route, refusal("PERSON_NOT_FOUND"), 404);
+    }
     if (request.method() === "GET") {
       const [search, page] = [url.searchParams.get("search") ?? "", Number(url.searchParams.get("page") ?? 1)];
       this.searches.push(search);
@@ -526,7 +530,7 @@ test("the invitations say which ones wait, which expired and which were accepted
   await expect(row(page, "Invitaciones", "leo@cliente.test")).toBeVisible();
   api.invitations = [];
   await page.getByRole("button", { name: "Reenviar" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Esa invitación ya no está en la lista: alguien la canceló o la persona ya la aceptó.");
+  await expect(page.getByRole("alert")).toHaveText("Esa invitación ya no vale: alguien la envió otra vez o la canceló, o la persona ya la aceptó.");
   await expect(section(page, "Invitaciones")).toContainText("Ahora no hay ninguna.");
 });
 
@@ -675,7 +679,12 @@ test("the last person of the last page leaves the one before it on screen", asyn
   await open(page, peoplePath, { people: crowd(51), application: { name: "Tienda web", isActive: true, productionAt: "2026-12-21T18:00:00Z", entry: "Open" } });
   await page.getByRole("button", { name: "Siguiente" }).click();
   await page.getByRole("button", { name: "Quitar a Persona 0051" }).click();
+  // Until the list arrives, nobody can say that there is nobody.
+  const release = await hold(page, /\/people\?/, "GET");
   await page.getByRole("dialog").getByRole("button", { name: "Quitar" }).click();
+  await expect(section(page, "Personas").getByText("Persona 0051 ya no está en «Tienda web».")).toBeVisible();
+  await expect(page.getByText("Ahora no hay nadie")).toHaveCount(0);
+  await release();
   await expect(row(page, "Personas de la aplicación", "Persona 0050")).toBeVisible();
   await expect(section(page, "Personas").getByText("Persona 0051 ya no está en «Tienda web».")).toBeVisible();
 });
@@ -757,7 +766,7 @@ test("the roles that a colleague gave meanwhile are not taken away", async ({ pa
   const auditor = role("Auditora");
   api.roles.push(auditor);
   eva.roles = [cashier.id, auditor.id];
-  const release = await hold(page, /\/people\?/, "GET");
+  const release = await hold(page, /\/people\/[^/]+$/, "GET");
   await card.getByRole("button", { name: "Cambiar roles de Eva Soto" }).click();
   const dialog = page.getByRole("dialog", { name: "Roles de Eva Soto" });
   await expect(dialog.getByRole("status")).toHaveText("Mirando qué roles tiene ahora…");
@@ -777,13 +786,17 @@ test("the roles that a colleague gave meanwhile are not taken away", async ({ pa
   expect(eva.roles).toHaveLength(3);
   await expectAccessible(page);
   await dialog.getByRole("checkbox", { name: "Cajero" }).uncheck();
+  // What went wrong now is the only reason that is told.
+  await loseAnswer(page, /\/roles$/, "PUT");
+  await dialog.getByRole("button", { name: "Guardar" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText([/No pudimos conectar/]);
   await dialog.getByRole("button", { name: "Guardar" }).click();
   await expect(card.getByRole("status")).toHaveText("Los roles de Eva Soto ahora son: Auditora, Gerente.");
   expect(new Set(eva.roles)).toEqual(new Set([auditor.id, manager.id]));
 
   // A reading that fails can be tried again; and she may have left.
   let limited = true;
-  await page.route(/\/people\?search/, (route) => limited ? json(route, refusal("RATE_LIMIT_EXCEEDED"), 429) : route.fallback());
+  await page.route(/\/people\/[^/]+$/, (route) => limited && route.request().method() === "GET" ? json(route, refusal("RATE_LIMIT_EXCEEDED"), 429) : route.fallback());
   await card.getByRole("button", { name: "Cambiar roles de Eva Soto" }).click();
   await expect(dialog.getByRole("alert")).toHaveText("Llegaste al límite de intentos. Vuelve a intentarlo más tarde.");
   limited = false;
@@ -792,8 +805,22 @@ test("the roles that a colleague gave meanwhile are not taken away", async ({ pa
   await dialog.getByRole("button", { name: "Cancelar" }).click();
   api.people = [];
   await card.getByRole("button", { name: "Cambiar roles de Eva Soto" }).click();
-  await expect(section(page, "Personas").getByRole("alert")).toHaveText("No se cambió nada: Eva Soto ya no está en la aplicación o cambió de correo. Ya ves la lista actual.");
+  await expect(section(page, "Personas").getByRole("alert")).toHaveText("No se cambió nada: Eva Soto ya no está en «Tienda web».");
   await expect(card.getByRole("button")).toHaveCount(0);
+});
+
+test("the roles of a person open among many others whose address holds theirs", async ({ page }) => {
+  const others = Array.from({ length: 51 }, (_, index) => person(`Persona ${index + 100}`, { email: `p${index}ana@cliente.test` }));
+  const zoe = person("Zoe Mar", { email: "ana@cliente.test" });
+  await open(page, `${peoplePath}?pagina=2`, { people: [...others, zoe], roles: [role("Cajero")], application: { name: "Tienda web", isActive: true, productionAt: "2026-12-21T18:00:00Z", entry: "Open" } });
+  // Also with another address since the list was read.
+  for (const email of ["ana@cliente.test", "zoe@cliente.test"]) {
+    zoe.email = email;
+    await page.getByRole("button", { name: "Cambiar roles de Zoe Mar" }).click();
+    await expect(page.getByRole("dialog", { name: "Roles de Zoe Mar" }).getByRole("checkbox", { name: "Cajero" })).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
+  await expect(row(page, "Personas de la aplicación", "zoe@cliente.test")).toBeVisible();
 });
 
 test("takes a person out of the application", async ({ page }) => {

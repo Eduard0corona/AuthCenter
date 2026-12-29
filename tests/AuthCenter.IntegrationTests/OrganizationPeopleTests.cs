@@ -82,6 +82,37 @@ public sealed class OrganizationPeopleTests(ApplicationJoinHosts hosts) : IClass
         Assert.All(roleList, role => Assert.Equal(["id", "isDefault", "name", "people"], Names(role)));
     }
 
+    [Fact] public Task Person_IsFoundByIdentifier_OnlyWhileIn() => CheckPersonAsync(On);
+    [RelationalFact] public Task Person_IsFoundByIdentifier_OnlyWhileIn_OnSqlServer() => CheckPersonAsync(hosts.SqlServer);
+
+    private static async Task CheckPersonAsync(WebApplicationFactory<Program> host)
+    {
+        using var company = await CompanyAsync(host, "Open");
+        using var other = await AnotherApplicationAsync(company);
+        var (ana, elsewhere, invited, removed, deleted) = (await CreatePersonAsync(host), await CreatePersonAsync(host), await CreatePersonAsync(host), await CreatePersonAsync(host), await CreatePersonAsync(host));
+        await InviteAsync(company, invited.Email, await CreateRoleAsync(company, "Ventas"));
+        foreach (var person in new[] { ana, removed, deleted })
+            await GiveAccessAsync(person, company.App);
+        await GiveAccessAsync(elsewhere, other.App);
+        await DataAsync(await SetRolesAsync(company, ana, await CreateRoleAsync(company, "Compras")));
+
+        // The same as in the list, also with another address since.
+        await InDatabaseAsync(host, async db =>
+        {
+            var user = await db.Users.SingleAsync(item => item.Id == ana.Id);
+            (user.Email, user.NormalizedEmail) = ("another-" + user.Email, ("another-" + user.Email).ToUpperInvariant());
+            return await db.SaveChangesAsync();
+        });
+        var found = await DataAsync(await company.Client.GetAsync($"{People(company)}/{ana.Id}"));
+        Assert.Equal(Json(await PersonAsync(company, ana)), Json(found));
+        Assert.Equal(("another-" + ana.Email, "Compras"), (Text(found, "email"), Text(Assert.Single(found.GetProperty("roles").EnumerateArray()), "name")));
+
+        await AssertDoneAsync(await RemoveAsync(company, removed));
+        await DeleteAccountAsync(company.App, deleted);
+        foreach (var id in new[] { elsewhere.Id, invited.Id, removed.Id, deleted.Id, company.Administrator.Id, Guid.NewGuid() })
+            await AssertRefusedAsync(await company.Client.GetAsync($"{People(company)}/{id}"), HttpStatusCode.NotFound, PersonNotFound);
+    }
+
     [Fact] public Task Search_LooksOnlyInTheApplication() => CheckSearchAsync(On, ignoresCaseInNames: false);
     [RelationalFact] public Task Search_LooksOnlyInTheApplication_OnSqlServer() => CheckSearchAsync(hosts.SqlServer, ignoresCaseInNames: true);
 

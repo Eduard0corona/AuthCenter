@@ -14,11 +14,12 @@ function invitation(id: string, email: string, changes: Partial<OrganizationInvi
 
 /** The changes to the invitations of an application, whose list the server has in `stored`. */
 async function start(stored: OrganizationInvitation[], change: (method: string, path: string) => Answer) {
-  const server = { stored };
+  /** Null while the list cannot be read. */
+  const server: { stored: OrganizationInvitation[] | null } = { stored };
   const { result } = renderOrganizationHook(() => {
     const page = useOrganizationChanges();
     return { list: useInvitationList("shop"), refusal: page.refusal, changes: useInvitationChanges(page, "shop") };
-  }, (method, path) => method === "GET" ? { data: server.stored } : change(method, path));
+  }, (method, path) => method !== "GET" ? change(method, path) : server.stored ? { data: server.stored } : { refusal: "INTERNAL_ERROR", status: 500 });
   await waitFor(() => expect(result.current.list.data).toEqual(stored));
   async function run<T>(action: (changes: ReturnType<typeof useInvitationChanges>) => Promise<T>): Promise<T | "failed"> {
     let answer: T | "failed" = "failed";
@@ -111,4 +112,13 @@ it("one that is not there is canceled, unless it was sent again", async () => {
   server.stored = [];
   expect(await run((changes) => changes.cancel(invitation("2", "ana@acme.com")))).toBe("gone");
   await waitFor(() => expect(listed()).toEqual([]));
+});
+
+it("one that is not there is not said to be sent again, nor canceled, when the list cannot be read", async () => {
+  const { result, server, run } = await start([invitation("1", "ana@acme.com")], () => ({ refusal: "INVITATION_NOT_FOUND", status: 404 }));
+  server.stored = null;
+  for (const change of ["resend", "cancel"] as const) {
+    expect(await run<unknown>((changes) => changes[change](invitation("1", "ana@acme.com"))), change).toBeNull();
+    expect(result.current.refusal, change).not.toBe("");
+  }
 });

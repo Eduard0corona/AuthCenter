@@ -80,6 +80,7 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
         [$"POST {Invitation}/resend"] = new(ToApplicationInRoute, DescribeInvitationsAsync),
         [$"DELETE {Invitation}"] = new(ToTeamInRoute, DescribeInvitationsAsync),
         [$"GET {Application}/people"] = new(ActiveInRoute, DescribePeopleAsync),
+        [$"GET {Person}"] = new(CustomerInRoute, DescribePeopleAsync),
         [$"DELETE {Person}"] = new(CustomerInRoute, DescribePeopleAsync),
         [$"PUT {Person}/roles"] = new(CustomerInRoute, DescribePeopleAsync, BodyOf: organization => new { roleIds = Array.Empty<Guid>(), expectedRoleIds = new[] { organization.HeldRole.Id } }),
         [$"GET {Application}/roles"] = new(ActiveInRoute, DescribePeopleAsync),
@@ -307,6 +308,18 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
         }
         foreach (var page in new[] { 1, 2 })
             Assert.Empty(Shown(b, await (await administratorOfA.GetAsync($"{people}?page={page}")).Content.ReadAsStringAsync()));
+
+        // Nor by who they are, wherever they are looked for: in one's application, in theirs or in one of the platform.
+        var platform = await InDatabaseAsync(factory, db => db.ApplicationSystems.Where(application => application.OrganizationId == null).Select(application => application.Id).FirstAsync());
+        foreach (var (application, person, code) in new[]
+        {
+            (a.Active.Id, b.Customer.Id, "PERSON_NOT_FOUND"), (a.Inactive.Id, a.Customer.Id, "PERSON_NOT_FOUND"), (b.Active.Id, b.Customer.Id, "APPLICATION_NOT_FOUND"),
+            (platform, a.Administrator.Id, "APPLICATION_NOT_FOUND"), (platform, a.Customer.Id, "APPLICATION_NOT_FOUND")
+        })
+        {
+            var hidden = await administratorOfA.GetAsync($"/api/organizations/{a.Id}/applications/{application}/people/{person}");
+            Assert.Equal((HttpStatusCode.NotFound, code), (hidden.StatusCode, await ErrorCodeAsync(hidden)));
+        }
 
         // Nor is one's person given a role of theirs.
         var refused = await administratorOfA.PutAsJsonAsync($"{people}/{a.Customer.Id}/roles", new { roleIds = new[] { b.FreeRole.Id }, expectedRoleIds = new[] { a.HeldRole.Id } });

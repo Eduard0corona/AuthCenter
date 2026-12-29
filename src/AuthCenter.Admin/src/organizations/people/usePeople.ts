@@ -32,9 +32,13 @@ export function usePeopleChanges({ attempt, refresh }: ReturnType<typeof useOrga
   const people = peopleUrl(organization.id, applicationId);
   const roles = rolesUrl(organization.id, applicationId);
 
+  function change(people: (list: ApplicationPerson[]) => ApplicationPerson[]): void {
+    queryClient.setQueriesData<ApplicationPeople>({ queryKey: peopleKey(organization.id, applicationId) }, (page) => page && { ...page, people: people(page.people) });
+  }
+
   /** What the server answered is seen at once; the rest depends on it and is read again. */
-  function store(change: (list: ApplicationPerson[]) => ApplicationPerson[]): void {
-    queryClient.setQueriesData<ApplicationPeople>({ queryKey: peopleKey(organization.id, applicationId) }, (page) => page && { ...page, people: change(page.people) });
+  function store(people: (list: ApplicationPerson[]) => ApplicationPerson[]): void {
+    change(people);
     void refresh();
   }
 
@@ -46,15 +50,19 @@ export function usePeopleChanges({ attempt, refresh }: ReturnType<typeof useOrga
   const replace = (now: ApplicationPerson) => (list: ApplicationPerson[]) => list.map((person) => person.userId === now.userId ? now : person);
 
   return {
-    /** The person as they are now, whose roles somebody else may have changed; null when they are not found by their address any more. */
-    async read({ userId, email }: ApplicationPerson): Promise<ApplicationPerson | null> {
+    /** The person as they are now, whose roles somebody else may have changed; null when they are not in any more. */
+    async read({ userId }: ApplicationPerson): Promise<ApplicationPerson | null> {
       // A role that is new has to be in the list too.
       void queryClient.invalidateQueries({ queryKey: rolesKey(organization.id, applicationId) });
-      const found = await apiRequest<ApplicationPeople>(`${people}?${buildQuery({ search: email, page: 1 })}`);
-      const now = found.people.find((person) => person.userId === userId) ?? null;
-      if (now) queryClient.setQueriesData<ApplicationPeople>({ queryKey: peopleKey(organization.id, applicationId) }, (page) => page && { ...page, people: replace(now)(page.people) });
-      else void refresh();
-      return now;
+      try {
+        const now = await apiRequest<ApplicationPerson>(`${people}/${userId}`);
+        change(replace(now));
+        return now;
+      } catch (error) {
+        if (!refusedWith(error, "PERSON_NOT_FOUND")) throw error;
+        void refresh();
+        return null;
+      }
     },
 
     /** Whether they are out, also when they had left by themselves. */
