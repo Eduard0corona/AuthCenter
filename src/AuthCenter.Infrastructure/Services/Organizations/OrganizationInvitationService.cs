@@ -69,7 +69,8 @@ public sealed class OrganizationInvitationService(
                 ? OperationResult<bool>.Success(true)
                 : await ChangeAsync(access, invitationId, async invitation =>
                 {
-                    invitation.EndedAt = now;
+                    if (!await OrganizationInvitations.TryEndAsync(db, invitation.Id, now, ct))
+                        return AlreadyIn<bool>(invitation.ApplicationSystemId);
                     Audit("ORGANIZATION_INVITATION_CANCELED", access, invitation, invitation.ApplicationSystem?.Code, invitation.Role?.DisplayName, replaced: null, now);
                     await db.SaveChangesAsync(ct);
                     return OperationResult<bool>.Success(true);
@@ -127,10 +128,7 @@ public sealed class OrganizationInvitationService(
             ? await db.OrganizationMembers.AnyAsync(member => member.OrganizationId == access.OrganizationId && member.User.NormalizedEmail == normalized, ct)
             : await ExternalApplications.People(db).AnyAsync(person => person.ApplicationSystemId == to.ApplicationId && person.User.NormalizedEmail == normalized, ct);
         if (isIn)
-        {
-            var (code, message) = AlreadyIn(to.ApplicationId);
-            return Failure(code, message);
-        }
+            return AlreadyIn<OrganizationInvitationDto>(to.ApplicationId);
 
         var now = clock.UtcNow;
         var replacedId = replaced?.Id;
@@ -151,10 +149,11 @@ public sealed class OrganizationInvitationService(
             return Failure("INVITATION_LIMIT_REACHED", $"An organization can send at most {_settings.MaxInvitationsPerDay} invitations a day.");
 
         // Those that expired too: the new one is what the organization sees of this address.
-        foreach (var old in others)
-            old.EndedAt = now;
-        if (replaced is not null)
-            replaced.EndedAt = now;
+        foreach (var old in replaced is null ? others : others.Append(replaced))
+        {
+            if (!await OrganizationInvitations.TryEndAsync(db, old.Id, now, ct))
+                return AlreadyIn<OrganizationInvitationDto>(to.ApplicationId);
+        }
         var token = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var invitation = new OrganizationInvitation
         {
@@ -209,10 +208,7 @@ public sealed class OrganizationInvitationService(
         var invitation = await Shown(access).Include(item => item.ApplicationSystem).Include(item => item.Role).SingleOrDefaultAsync(item => item.Id == invitationId, ct);
         if (invitation is null)
             return OperationResult<T>.Failure(NotFound.Code, NotFound.Message);
-        if (invitation.AcceptedAt is null)
-            return await change(invitation);
-        var (code, message) = AlreadyIn(invitation.ApplicationSystemId);
-        return OperationResult<T>.Failure(code, message);
+        return invitation.AcceptedAt is null ? await change(invitation) : AlreadyIn<T>(invitation.ApplicationSystemId);
     }
 
     /// <param name="replaced">The invitation whose place it takes.</param>
@@ -222,9 +218,10 @@ public sealed class OrganizationInvitationService(
 
     private static OperationResult<OrganizationInvitationDto> Failure(string code, string message) => OperationResult<OrganizationInvitationDto>.Failure(code, message);
 
-    private static (string Code, string Message) AlreadyIn(Guid? applicationId) => applicationId is null
-        ? ("ALREADY_A_MEMBER", "This person is already in the team.")
-        : ("ALREADY_IN_APPLICATION", "This person is already in the application.");
+    /// <summary>They were in, or accepted while this was being decided.</summary>
+    private static OperationResult<T> AlreadyIn<T>(Guid? applicationId) => applicationId is null
+        ? OperationResult<T>.Failure("ALREADY_A_MEMBER", "This person is already in the team.")
+        : OperationResult<T>.Failure("ALREADY_IN_APPLICATION", "This person is already in the application.");
 
     // --- Data ----------------------------------------------------------------------------------
 

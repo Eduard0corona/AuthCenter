@@ -1,0 +1,39 @@
+namespace AuthCenter.Contracts.Responses.Auth;
+
+/// <summary>What an invitation offers to whoever holds its link, before anybody accepts it.</summary>
+public sealed class InvitationOfferDto
+{
+    public string OrganizationName { get; init; } = string.Empty;
+
+    /// <summary>Null when it is to the team of the organization.</summary>
+    public string? ApplicationName { get; init; }
+
+    /// <summary>The application to sign in to: that of the invitation or, for the team, the organizations panel.</summary>
+    public string ApplicationCode { get; init; } = string.Empty;
+
+    /// <summary><c>Administrator</c> or <c>Reader</c>, when it is to the team.</summary>
+    public string? MemberRole { get; init; }
+    public string Email { get; init; } = string.Empty;
+
+    /// <summary>What the application may ask for of the person, which accepting gives it.</summary>
+    public IReadOnlyList<string> Scopes { get; init; } = [];
+    public bool InTesting { get; init; }
+
+    /// <summary><c>None</c>, <c>Unconfirmed</c> (nobody proved that the address is theirs) or <c>Ready</c>.</summary>
+    public string Account { get; init; } = string.Empty;
+
+    /// <summary>Whether registering takes a password.</summary>
+    public bool AsksPassword { get; init; }
+
+    /// <summary>The person who is signed in accepted it already.</summary>
+    public bool IsAccepted { get; init; }
+}
+
+public sealed class AcceptedInvitationDto
+{
+    /// <summary>Where to go to use the application, when it was to one.</summary>
+    public string? ApplicationUrl { get; init; }
+
+    /// <summary>The organization whose team they joined, when it was to the team.</summary>
+    public Guid? OrganizationId { get; init; }
+}

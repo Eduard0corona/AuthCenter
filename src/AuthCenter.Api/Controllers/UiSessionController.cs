@@ -12,6 +12,7 @@ using AuthCenter.Contracts.Responses;
 using AuthCenter.Contracts.Responses.Auth;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Infrastructure.Services;
+using AuthCenter.Infrastructure.Services.Organizations;
 using AuthCenter.Infrastructure.Settings;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
@@ -36,6 +37,7 @@ public sealed class UiSessionController : ControllerBase
     private readonly ITokenService _tokens;
     private readonly IReauthenticationService _reauthentication;
     private readonly IApplicationJoinService _joins;
+    private readonly InvitationAcceptance _invitations;
     private readonly MfaSettings _mfa;
     private readonly SingleSignOnSettings _sso;
 
@@ -50,6 +52,7 @@ public sealed class UiSessionController : ControllerBase
         ITokenService tokens,
         IReauthenticationService reauthentication,
         IApplicationJoinService joins,
+        InvitationAcceptance invitations,
         SignInChannel channel,
         IOptions<MfaSettings> mfa,
         IOptions<SingleSignOnSettings> sso)
@@ -64,6 +67,7 @@ public sealed class UiSessionController : ControllerBase
         _tokens = tokens;
         _reauthentication = reauthentication;
         _joins = joins;
+        _invitations = invitations;
         _mfa = mfa.Value;
         _sso = sso.Value;
         // Every sign-in of this controller ends in the browser's cookie: it answers no token.
@@ -233,9 +237,13 @@ public sealed class UiSessionController : ControllerBase
 
     private FederationCaller FederationCaller(string? browserBinding) => new(
         browserBinding,
-        string.Equals(User.Identity?.AuthenticationType, AuthenticationSchemes.UiCookie, StringComparison.Ordinal) ? SessionClaims.UserId(User) : null,
+        SignedInUserId(),
         IpAddress(),
         Request.Headers.UserAgent.ToString());
+
+    /// <summary>Whoever is signed in to this browser.</summary>
+    private Guid? SignedInUserId() =>
+        string.Equals(User.Identity?.AuthenticationType, AuthenticationSchemes.UiCookie, StringComparison.Ordinal) ? SessionClaims.UserId(User) : null;
 
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitingExtensions.Login)]
@@ -294,6 +302,50 @@ public sealed class UiSessionController : ControllerBase
             default:
                 return await CompleteInteractiveStepAsync(result);
         }
+    }
+
+    // --- Invitations ---------------------------------------------------------------------------
+    // Whoever has the token received the email, so what it offers may say whether its address has an account.
+
+    /// <summary>What the link of an invitation offers. It changes nothing: mail scanners open it too.</summary>
+    [AllowAnonymous]
+    [EnableRateLimiting(RateLimitingExtensions.InvitationDescribe)]
+    [HttpPost("invitation/describe")]
+    public async Task<IActionResult> DescribeInvitation([FromBody] InvitationRequest request, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        var result = await _invitations.DescribeAsync(request.Token, SignedInUserId(), ct);
+        return result.IsSuccess ? Ok(ApiResponse<object>.Ok(result.Data!)) : OrganizationResponses.Failure(result.ErrorCode, result.Message);
+    }
+
+    /// <summary>Creates the account of the invited address, or gives it back to its owner, and signs in as any other sign-in does.</summary>
+    [AllowAnonymous]
+    [EnableRateLimiting(RateLimitingExtensions.InvitationRegister)]
+    [HttpPost("invitation/register")]
+    public async Task<IActionResult> RegisterInvited([FromBody] RegisterInvitedRequest request, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        var result = await _auth.RegisterInvitedAsync(request, IpAddress(), Request.Headers.UserAgent.ToString(), ct);
+        return result.ErrorCode switch
+        {
+            "INVITATION_NOT_AVAILABLE" or "INVITATION_EXPIRED" or "ACCOUNT_EXISTS" => OrganizationResponses.Failure(result.ErrorCode, result.Message),
+            "USER_CREATION_FAILED" => BadRequest(ApiResponse<object>.Fail("WEAK_PASSWORD", result.Message, result.Details)),
+            "EMAIL_NOT_SUPPORTED" => BadRequest(ApiResponse<object>.Fail(result.ErrorCode, result.Message)),
+            _ => await CompleteInteractiveStepAsync(result)
+        };
+    }
+
+    /// <summary>Accepts it, which only the person can do: not an application that holds one of their tokens.</summary>
+    [Authorize(AuthenticationSchemes = AuthenticationSchemes.UiCookie)]
+    [EnableRateLimiting(RateLimitingExtensions.InvitationAccept)]
+    [HttpPost("invitation/accept")]
+    public async Task<IActionResult> AcceptInvitation([FromBody] InvitationRequest request, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (SignedInUserId() is not { } userId)
+            return Unauthorized();
+        var result = await _invitations.AcceptAsync(request.Token, userId, ct);
+        return result.IsSuccess ? Ok(ApiResponse<object>.Ok(result.Data!)) : OrganizationResponses.Failure(result.ErrorCode, result.Message);
     }
 
     /// <summary>

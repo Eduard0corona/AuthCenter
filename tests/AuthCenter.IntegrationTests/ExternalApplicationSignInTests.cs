@@ -7,6 +7,7 @@ using AuthCenter.Contracts.Requests.Auth;
 using AuthCenter.Contracts.Requests.Federation;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
+using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Services;
 using AuthCenter.Infrastructure.Services.Organizations;
 using Microsoft.AspNetCore.Identity;
@@ -270,11 +271,25 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
     [InlineData("unconfirmed", EntryEligibility.EmailNotConfirmed)]
     [InlineData("24-people", EntryEligibility.Open)]
     [InlineData("25-people", EntryEligibility.Full)]
+    [InlineData("invited", EntryEligibility.Open)]
+    [InlineData("invited-withdrawn", EntryEligibility.Open)]
+    [InlineData("invited-already-in", EntryEligibility.NotOpen)]
+    [InlineData("invited-other-domain", EntryEligibility.NotOpen)]
+    [InlineData("invited-application-off", EntryEligibility.NotOpen)]
+    [InlineData("invited-person-off", EntryEligibility.NotOpen)]
+    [InlineData("invited-unconfirmed", EntryEligibility.NotOpen)]
+    [InlineData("invited-25-people", EntryEligibility.Full)]
+    [InlineData("invited-expired", EntryEligibility.NotOpen)]
+    [InlineData("invited-canceled", EntryEligibility.NotOpen)]
+    [InlineData("invited-to-another", EntryEligibility.NotOpen)]
+    [InlineData("invited-to-the-team", EntryEligibility.NotOpen)]
     public async Task Eligibility_SaysWhoCouldEnterByAccepting(string situation, EntryEligibility expected)
     {
-        var app = situation == "internal" ? await CreateInternalAsync(On) : await RegisterAsync(situation == "invite-only" ? "InviteOnly" : "Open");
-        var person = await CreatePersonAsync(On, emailConfirmed: situation != "unconfirmed");
-        await (situation switch
+        var app = situation == "internal" ? await CreateInternalAsync(On) : await RegisterAsync(situation.StartsWith("invite") ? "InviteOnly" : "Open");
+        var person = await CreatePersonAsync(On, emailConfirmed: !situation.EndsWith("unconfirmed"));
+        if (situation.StartsWith("invited"))
+            await InviteAsync(situation == "invited-to-another" ? await RegisterAsync("InviteOnly") : app, person, situation);
+        await (situation.Replace("invited-", "") switch
         {
             "allowed-domain" => ConfigureAsync(app, settings => settings.AllowedEmailDomains = "acme.example, @Example.com"),
             "other-domain" => ConfigureAsync(app, settings => settings.AllowedEmailDomains = "acme.example"),
@@ -298,6 +313,20 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
 
         Assert.Equal(expected, await scope.ServiceProvider.GetRequiredService<ExternalApplicationEntry>().CheckAsync(person.Id, app.Id, CancellationToken.None));
     }
+
+    private static Task InviteAsync(ExternalApp app, OrganizationPerson person, string situation) => InDatabaseAsync(app.Host, async db =>
+    {
+        var now = DateTime.UtcNow;
+        var isToTeam = situation == "invited-to-the-team";
+        db.OrganizationInvitations.Add(new OrganizationInvitation
+        {
+            Id = Guid.NewGuid(), OrganizationId = (await db.ApplicationSystems.SingleAsync(item => item.Id == app.Id)).OrganizationId!.Value,
+            ApplicationSystemId = isToTeam ? null : app.Id, MemberRole = isToTeam ? OrganizationMemberRole.Reader : null,
+            Email = person.Email, NormalizedEmail = person.Email.ToUpperInvariant(), TokenHash = $"{Guid.NewGuid():N}{Guid.NewGuid():N}", InvitedByUserId = Guid.NewGuid(),
+            CreatedAt = now.AddDays(-7), ExpiresAt = situation == "invited-expired" ? now : now.AddMinutes(1), EndedAt = situation == "invited-canceled" ? now : null
+        });
+        return await db.SaveChangesAsync();
+    });
 
     // --- An application that is off ------------------------------------------------------------
 

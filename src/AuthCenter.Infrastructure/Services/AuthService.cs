@@ -12,6 +12,7 @@ using AuthCenter.Infrastructure.Security;
 using AuthCenter.Infrastructure.Services.Organizations;
 using AuthCenter.Infrastructure.Settings;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.SqlClient;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.EntityFrameworkCore;
@@ -49,6 +50,7 @@ public class AuthService : IAuthService
     private readonly OrganizationSettings _organizations;
     private readonly ExternalApplicationEntry _entry;
     private readonly SignInChannel _channel;
+    private readonly InvitationAcceptance _invitations;
 
     public AuthService(
         UserManager<ApplicationUser> userManager,
@@ -77,7 +79,8 @@ public class AuthService : IAuthService
         IApplicationJoinService joins,
         IOptions<OrganizationSettings> organizations,
         ExternalApplicationEntry entry,
-        SignInChannel channel)
+        SignInChannel channel,
+        InvitationAcceptance invitations)
     {
         _userManager = userManager;
         _signInManager = signInManager;
@@ -106,6 +109,7 @@ public class AuthService : IAuthService
         _organizations = organizations.Value;
         _entry = entry;
         _channel = channel;
+        _invitations = invitations;
     }
 
     public async Task<OperationResult<AuthResponse>> RegisterAsync(RegisterRequest request, string? ipAddress, string? userAgent, CancellationToken ct = default)
@@ -165,14 +169,7 @@ public class AuthService : IAuthService
 
             var createResult = await _userManager.CreateAsync(user, request.Password);
             if (!createResult.Succeeded)
-            {
-                var errors = createResult.Errors.Select(error => error.Description).ToList();
-                // Identity accepts fewer characters in an address than its format does: not the password's fault.
-                var code = createResult.Errors.Any(error => error.Code is nameof(IdentityErrorDescriber.InvalidUserName) or nameof(IdentityErrorDescriber.InvalidEmail))
-                    ? "EMAIL_NOT_SUPPORTED"
-                    : "USER_CREATION_FAILED";
-                return (Failure: OperationResult<AuthResponse>.Failure(code, string.Join("; ", errors), errors), User: (ApplicationUser?)null);
-            }
+                return (Failure: CreationFailure(createResult.Errors.ToList()), User: (ApplicationUser?)null);
 
             // An organization's application gets the person when they accept, at consent.
             if (!isExternal)
@@ -217,6 +214,124 @@ public class AuthService : IAuthService
         // factor to enroll or denies the sign-in, the new account is kept.
         var policyResult = await RequireMfaIfNeededAsync(registered.Id, appSystem, null, ipAddress, userAgent, ct);
         return policyResult ?? await BuildAuthResponseAsync(registered, appSystem.Id, appSystem.Code, ipAddress, userAgent, ct);
+    }
+
+    private static OperationResult<AuthResponse> CreationFailure(IReadOnlyCollection<IdentityError> errors)
+    {
+        var descriptions = errors.Select(error => error.Description).ToList();
+        // Identity accepts fewer characters in an address than its format does: not the password's fault.
+        var code = errors.Any(error => error.Code is nameof(IdentityErrorDescriber.InvalidUserName) or nameof(IdentityErrorDescriber.InvalidEmail))
+            ? "EMAIL_NOT_SUPPORTED"
+            : "USER_CREATION_FAILED";
+        return OperationResult<AuthResponse>.Failure(code, string.Join("; ", descriptions), descriptions);
+    }
+
+    private sealed record InvitedAccount(Guid UserId, InvitationAcceptance.Offer Offer);
+
+    public async Task<OperationResult<AuthResponse>> RegisterInvitedAsync(RegisterInvitedRequest request, string? ipAddress, string? userAgent, CancellationToken ct = default)
+    {
+        OperationResult<InvitedAccount> registered;
+        // Chosen here, so that if the answer to the commit is lost the next attempt knows that it was this request.
+        var auditId = Guid.NewGuid();
+        try
+        {
+            registered = await _db.RunRetriableAsync(() => RegisterInvitedAccountAsync(request, auditId, ipAddress, userAgent, ct));
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is SqlException { Number: 2601 or 2627 })
+        {
+            registered = AccountExists();
+        }
+        if (!registered.IsSuccess)
+            return OperationResult<AuthResponse>.Failure(registered.ErrorCode, registered.Message, registered.Details);
+
+        var (userId, offer) = registered.Data!;
+        // Wrong codes of whoever had the account before are not the owner's.
+        if (offer.Account is not null)
+            await SecondFactorAttempts.ClearAsync(_transientState, userId, ct);
+        // They accept both on the page of the invitation: they are not asked first about the panel.
+        if (offer.IsToTeam)
+            await _joins.AcceptInvitedAsync(userId, offer.Application, ct);
+
+        var appSystem = offer.Application;
+        var user = (await _userManager.FindByIdAsync(userId.ToString()))!;
+        // Without a password, what proves who they are is the emailed link.
+        var authentication = user.HasLocalPassword ? AuthenticationContext.Password : AuthenticationContext.OneTimeLink;
+        if (await RequireAccessAsync(user, appSystem, authentication, ipAddress, userAgent, ct) is { } notAdmitted)
+            return notAdmitted;
+        if (await RequireMfaIfNeededAsync(userId, appSystem, null, ipAddress, userAgent, ct, authentication.Methods[0]) is { } gate)
+            return gate;
+
+        await _userManager.RecordSignInAsync(_db, user, _dateTimeProvider.UtcNow, ct);
+        await _auditService.LogAsync("LOGIN_SUCCESS", userId, appSystem.Code, null, null, ipAddress, userAgent, new { invited = true, amr = authentication.MethodsValue }, ct);
+        return await BuildAuthResponseAsync(user, appSystem.Id, appSystem.Code, ipAddress, userAgent, null, authentication, ct);
+    }
+
+    private static OperationResult<InvitedAccount> AccountExists() =>
+        OperationResult<InvitedAccount>.Failure("ACCOUNT_EXISTS", "This email address already has an account. Sign in to accept the invitation.");
+
+    private async Task<OperationResult<InvitedAccount>> RegisterInvitedAccountAsync(RegisterInvitedRequest request, Guid auditId, string? ipAddress, string? userAgent, CancellationToken ct)
+    {
+        _db.ChangeTracker.Clear();
+        await using var transaction = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
+        var found = await _invitations.FindOfferAsync(request.Token, ct);
+        if (!found.IsSuccess)
+            return OperationResult<InvitedAccount>.Failure(found.ErrorCode, found.Message);
+        var offer = found.Data!;
+        var now = _dateTimeProvider.UtcNow;
+        if (offer.Account is { EmailConfirmed: true } || (offer.Account is { } unconfirmed && !await UnconfirmedAccount.TryHoldAsync(_db, unconfirmed.Id, now, ct)))
+        {
+            return offer.Account is { } existing && await _db.AuditLogs.AnyAsync(audit => audit.Id == auditId, ct)
+                ? OperationResult<InvitedAccount>.Success(new(existing.Id, offer))
+                : AccountExists();
+        }
+
+        var password = offer.Application.RegistrationSettings!.AllowPasswordLogin ? request.Password ?? string.Empty : null;
+        var user = offer.Account is { } account
+            ? await _db.Users.SingleAsync(item => item.Id == account.Id, ct)
+            : new ApplicationUser { Id = Guid.NewGuid(), FullName = request.FullName, Email = offer.Invitation.Email, UserName = offer.Invitation.Email, EmailConfirmed = true, HasLocalPassword = password is not null, IsActive = true, CreatedAt = now };
+        if (offer.Account is null)
+        {
+            var created = password is null ? await _userManager.CreateAsync(user) : await _userManager.CreateAsync(user, password);
+            if (!created.Succeeded)
+                return NotCreated(created.Errors);
+        }
+        else
+        {
+            foreach (var validator in password is null ? [] : _userManager.PasswordValidators)
+            {
+                if (await validator.ValidateAsync(_userManager, user, password) is { Succeeded: false } weak)
+                    return NotCreated(weak.Errors);
+            }
+            await UnconfirmedAccount.TakeBackAsync(
+                _db, _userManager, _refreshTokenService, user, request.FullName, password is null ? null : _userManager.PasswordHasher.HashPassword(user, password), now, ct);
+        }
+
+        _db.AuditLogs.Add(new AuditLog
+        {
+            Id = auditId,
+            Action = offer.Account is null ? "USER_REGISTERED" : "ACCOUNT_TAKEN_BACK",
+            UserId = user.Id,
+            ApplicationCode = offer.Application.Code,
+            EntityName = nameof(ApplicationUser),
+            EntityId = user.Id.ToString(),
+            IpAddress = ipAddress,
+            UserAgent = userAgent,
+            MetadataJson = System.Text.Json.JsonSerializer.Serialize(new { invitationId = offer.Invitation.Id }),
+            CreatedAt = now
+        });
+        await _db.SaveChangesAsync(ct);
+        if (transaction is not null)
+            await transaction.CommitAsync(ct);
+        return OperationResult<InvitedAccount>.Success(new(user.Id, offer));
+
+        static OperationResult<InvitedAccount> NotCreated(IEnumerable<IdentityError> errors)
+        {
+            // Another request created it since this one looked, as when it reaches the unique index.
+            if (errors.Any(error => error.Code is nameof(IdentityErrorDescriber.DuplicateEmail) or nameof(IdentityErrorDescriber.DuplicateUserName)))
+                return AccountExists();
+            var failure = CreationFailure(errors.ToList());
+            return OperationResult<InvitedAccount>.Failure(failure.ErrorCode, failure.Message, failure.Details);
+        }
     }
 
     public async Task<string> NotifyRegistrationAttemptAsync(string email, string applicationCode, string? ipAddress, CancellationToken ct = default)
@@ -867,6 +982,9 @@ public class AuthService : IAuthService
 
         if (!user.HasLocalPassword)
             return OperationResult<AuthResponse>.Failure("NO_LOCAL_PASSWORD", "Account uses external login; password cannot be changed.");
+        // It was changed since, perhaps by the owner of an account that somebody else had begun to sign in to.
+        if (!user.MustChangePassword)
+            return OperationResult<AuthResponse>.Failure("INVALID_FORCED_CHANGE_TOKEN", "Password change token is invalid or expired.");
 
         var appSystem = await _applicationService.GetByCodeWithSettingsAsync(pending.ApplicationCode, ct);
         if (appSystem is null || !appSystem.IsActive)

@@ -12,6 +12,9 @@ public static class RateLimitingExtensions
 {
     public const string Login = "auth-login";
     public const string Register = "auth-register";
+    public const string InvitationDescribe = "auth-invitation-describe";
+    public const string InvitationRegister = "auth-invitation-register";
+    public const string InvitationAccept = "auth-invitation-accept";
     public const string Refresh = "auth-refresh";
     public const string ForgotPassword = "auth-forgot-password";
     public const string Google = "auth-google";
@@ -54,6 +57,10 @@ public static class RateLimitingExtensions
             // SAML requests arrive as browser navigations from service providers: generous, but bounded per address.
             [SamlIdentityProvider] = [PerIp(60, TimeSpan.FromMinutes(1))],
             [Register] = [PerIp(3, TimeSpan.FromMinutes(1)), PerAccount(3, TimeSpan.FromHours(1))],
+            // Those of Register, whose account is not in the request. Each on its own, because one person does the three in a minute.
+            [InvitationDescribe] = [PerIp(3, TimeSpan.FromMinutes(1))],
+            [InvitationRegister] = [PerIp(3, TimeSpan.FromMinutes(1))],
+            [InvitationAccept] = [PerIp(3, TimeSpan.FromMinutes(1))],
             [Refresh] = [PerIp(10, TimeSpan.FromMinutes(1))],
             // Per account these stop mail bombing a victim from many addresses.
             [ForgotPassword] = [PerIp(3, TimeSpan.FromMinutes(5)), PerAccount(3, TimeSpan.FromHours(1))],

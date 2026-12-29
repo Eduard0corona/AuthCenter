@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AuthCenter.Domain.Common;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
@@ -38,6 +39,18 @@ public static class ExternalApplications
             // AuthCenter cannot reach the computer or the network of whoever is developing.
             ? new([$"{address}/signin-authcenter"], [$"{address}/signout-callback-authcenter"], [], WebAddresses.MayBePublic(url) ? $"{address}/auth/backchannel-logout" : null)
             : new([$"{address}/callback"], [$"{address}/"], [origin], null);
+    }
+
+    /// <summary>
+    /// Where a person goes to use the application: its first return address without what the SDKs add to
+    /// it (see <see cref="Propose"/>), or only its server if it ends in something else.
+    /// </summary>
+    public static string? EntryAddress(OAuthClient client)
+    {
+        if (JsonSerializer.Deserialize<List<string>>(client.RedirectUrisJson)?.FirstOrDefault() is not { } returnAddress)
+            return null;
+        var added = new[] { "/signin-authcenter", "/callback" }.FirstOrDefault(ending => returnAddress.EndsWith(ending, StringComparison.Ordinal));
+        return added is null ? new Uri(returnAddress).GetLeftPart(UriPartial.Authority) : returnAddress[..^added.Length];
     }
 }
 

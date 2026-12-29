@@ -8,7 +8,8 @@ namespace AuthCenter.Infrastructure.Services.Organizations;
 /// until the caller's transaction ends. Whoever needs several takes <see cref="SuperAdminInvariantLock"/>
 /// first, then the person, then the organizations in order of id. Making someone a member of an
 /// organization needs two: theirs before the organization's, in the order that deleting their account
-/// takes them, or each would wait for the other. Entering an application, or leaving it, takes only that of its people.
+/// takes them, or each would wait for the other. Entering an application, or leaving it, takes only that of its people:
+/// which of accepting an invitation and ending it came first is decided on its row (<see cref="OrganizationInvitations.TryAcceptAsync"/>).
 /// </summary>
 public static class OrganizationLock
 {

@@ -21,6 +21,12 @@ public interface IApplicationJoinService
 
     Task<JoinOffer?> AcceptAsync(string joinToken, CancellationToken ct = default);
 
+    /// <summary>
+    /// Takes the join for accepted, without an offer, for a person who has just registered with an
+    /// invitation to the team of an organization. Does nothing for an application that is not joined.
+    /// </summary>
+    Task AcceptInvitedAsync(Guid userId, ApplicationSystem application, CancellationToken ct = default);
+
     /// <summary>Grants the access of an accepted offer. Does nothing without one.</summary>
     Task CompleteAsync(Guid userId, Guid applicationSystemId, CancellationToken ct = default);
 }

@@ -103,6 +103,12 @@ public sealed class ApplicationJoinService : IApplicationJoinService
         return new JoinOffer(offer.UserId, offer.ApplicationCode, offer.Authentication);
     }
 
+    public async Task AcceptInvitedAsync(Guid userId, ApplicationSystem application, CancellationToken ct = default)
+    {
+        if (application.Code == DomainConstants.SystemCodes.Organizations)
+            await _state.SetAsync(AcceptedPurpose, AcceptedKey(userId, application.Id), "accepted", Expiry(), ct);
+    }
+
     public async Task CompleteAsync(Guid userId, Guid applicationSystemId, CancellationToken ct = default)
     {
         if (await _state.TakeAsync(AcceptedPurpose, AcceptedKey(userId, applicationSystemId), ct) is null)
@@ -149,8 +155,8 @@ public sealed class ApplicationJoinService : IApplicationJoinService
 
     /// <summary>
     /// The panel only, while it is open; a person in good standing whom nobody gave or withdrew
-    /// access before; and already in an organization, or with self-service on and an email of the
-    /// domains that registering in the panel accepts.
+    /// access before; and already in an organization, invited to the team of one, or with self-service
+    /// on and an email of the domains that registering in the panel accepts.
     /// </summary>
     private async Task<bool> CanJoinAsync(AuthCenterDbContext db, Guid userId, Guid applicationSystemId, CancellationToken ct)
     {
@@ -171,7 +177,9 @@ public sealed class ApplicationJoinService : IApplicationJoinService
         if (email is null || await HasAccessRecordAsync(db, userId, applicationSystemId, ct))
             return false;
         return (_organizations.Enabled && EmailDomains.IsAllowed(email, panel.AllowedEmailDomains))
-            || await db.OrganizationMembers.AnyAsync(item => item.UserId == userId && item.Organization.Status != OrganizationStatus.Closed, ct);
+            || await db.OrganizationMembers.AnyAsync(item => item.UserId == userId && item.Organization.Status != OrganizationStatus.Closed, ct)
+            || await OrganizationInvitations.PendingFor(db, userId, _clock.UtcNow)
+                .AnyAsync(item => item.ApplicationSystemId == null && item.Organization.Status == OrganizationStatus.Active, ct);
     }
 
     // Any record counts: a revoked or pending one is a decision that joining must not undo.

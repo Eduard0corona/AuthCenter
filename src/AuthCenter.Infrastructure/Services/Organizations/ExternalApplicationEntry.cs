@@ -17,7 +17,10 @@ namespace AuthCenter.Infrastructure.Services.Organizations;
 /// <param name="NeedsConfirmedEmail">Not allowed, but only until they confirm their address.</param>
 public sealed record SignInCheck(bool IsAllowed, bool HasAccess, bool NeedsConfirmedEmail);
 
-/// <summary>Who may enter an organization's application by accepting to, the only place that lets them in, and the way out.</summary>
+/// <summary>
+/// Who may enter an organization's application by accepting to, because it is open or because they are
+/// invited, the only place that lets them in, and the way out.
+/// </summary>
 public sealed class ExternalApplicationEntry(
     AuthCenterDbContext db, IUserAccessService userAccess, IRefreshTokenService refreshTokens, IDateTimeProvider clock, IOptions<OrganizationSettings> settings)
 {
@@ -47,12 +50,18 @@ public sealed class ExternalApplicationEntry(
     {
         var application = await db.ApplicationSystems.AsNoTracking().Include(item => item.RegistrationSettings)
             .SingleOrDefaultAsync(item => item.Id == applicationSystemId, ct);
-        if (application is not { OrganizationId: not null, IsActive: true, RegistrationSettings: { RegistrationMode: ApplicationRegistrationMode.Open } registration })
+        if (application is not { OrganizationId: not null, IsActive: true, RegistrationSettings: { } registration })
+            return EntryEligibility.NotOpen;
+        // Only whoever proved the address is told that it is invited.
+        var isInvited = await OrganizationInvitations.PendingFor(db, userId, clock.UtcNow).AnyAsync(invitation => invitation.ApplicationSystemId == applicationSystemId, ct);
+        if (!isInvited && registration.RegistrationMode != ApplicationRegistrationMode.Open)
             return EntryEligibility.NotOpen;
 
-        // Any record of access counts: a withdrawn one is a decision that accepting must not undo.
+        // Any record of access counts: a withdrawn one is a decision that accepting must not undo, unless
+        // the organization, whose decision it was, invites them again.
         var person = await db.Users
-            .Where(user => user.Id == userId && user.IsActive && user.DeletedAt == null && !user.ApplicationAccesses.Any(access => access.ApplicationSystemId == applicationSystemId))
+            .Where(user => user.Id == userId && user.IsActive && user.DeletedAt == null &&
+                !user.ApplicationAccesses.Any(access => access.ApplicationSystemId == applicationSystemId && (access.IsActive || !isInvited)))
             .Select(user => new { user.Email, user.EmailConfirmed })
             .SingleOrDefaultAsync(ct);
         if (person?.Email is null || !EmailDomains.IsAllowed(person.Email, registration.AllowedEmailDomains))
@@ -75,44 +84,88 @@ public sealed class ExternalApplicationEntry(
     };
 
     /// <summary>
-    /// Grants the access and its default role, and records the consent, or tells why not. Does
-    /// nothing to somebody who already has access. Only for a person who has just accepted to give
-    /// the application these scopes.
+    /// Grants the access and its role, and records the consent, or tells why not. Does nothing to
+    /// somebody who already has access. Only for a person who has just accepted to give the application
+    /// these scopes. If they are invited, entering accepts the invitation too.
     /// </summary>
     public Task<OperationResult> EnterAsync(Guid userId, OAuthClient client, IReadOnlyCollection<string> scopes, CancellationToken ct) =>
+        EnterAsync(userId, client, scopes, invitationId: null, ct);
+
+    /// <summary>
+    /// The same for a person who has just accepted this invitation, and with it to give the application all
+    /// that it may ask for. Somebody who is already in only gets its role.
+    /// </summary>
+    internal Task<OperationResult> AcceptAsync(Guid userId, OAuthClient client, Guid invitationId, CancellationToken ct) =>
+        EnterAsync(userId, client, ExternalApplications.Scopes(client.ClientType), invitationId, ct);
+
+    private Task<OperationResult> EnterAsync(Guid userId, OAuthClient client, IReadOnlyCollection<string> scopes, Guid? invitationId, CancellationToken ct) =>
         db.RunRetriableAsync(async () =>
         {
             var applicationId = client.ApplicationSystemId;
             await using var transaction = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
             // One at a time from the count to the commit, or two people would take the last place.
             await OrganizationLock.AcquireForPeopleOfApplicationAsync(db, applicationId, ct);
-            if (await userAccess.HasActiveAccessAsync(userId, applicationId, ct))
+            var wasIn = await userAccess.HasActiveAccessAsync(userId, applicationId, ct);
+            if (wasIn && invitationId is null)
                 return OperationResult.Success();
-            switch (await CheckAsync(userId, applicationId, ct))
-            {
-                case EntryEligibility.Open:
-                    break;
-                case EntryEligibility.Full:
-                    return OperationResult.Failure(LimitReachedCode, "The application is in testing and has as many people as it may.");
-                case EntryEligibility.EmailNotConfirmed:
-                    return OperationResult.Failure(EmailNotConfirmedCode, "Confirm your email address to enter this application.");
-                default:
-                    return OperationResult.Failure(AccessDeniedCode, "You do not have access to this application.");
-            }
 
             var now = clock.UtcNow;
-            var entered = new UserApplicationAccess { Id = Guid.NewGuid(), UserId = userId, ApplicationSystemId = applicationId, IsActive = true, CreatedAt = now };
-            db.UserApplicationAccesses.Add(entered);
-            if (await DefaultRoleAsync(userId, applicationId, ct) is { } roleId)
-                db.UserRoles.Add(new IdentityUserRole<Guid> { UserId = userId, RoleId = roleId });
+            OrganizationInvitation? invitation;
+            do
+            {
+                invitation = await OrganizationInvitations.PendingFor(db, userId, now).AsNoTracking()
+                    .Where(item => item.ApplicationSystemId == applicationId && (invitationId == null || item.Id == invitationId))
+                    .OrderByDescending(item => item.CreatedAt).FirstOrDefaultAsync(ct);
+                if (invitationId is not null && invitation is null)
+                {
+                    // Accepted a moment ago with another click, or no longer theirs to accept.
+                    return wasIn && await db.OrganizationInvitations.AnyAsync(item => item.Id == invitationId && item.AcceptedByUserId == userId, ct)
+                        ? OperationResult.Success()
+                        : InvitationAcceptance.NotAvailable();
+                }
+                if (!wasIn && Refusal(await CheckAsync(userId, applicationId, ct)) is { } refusal)
+                    return refusal;
+            }
+            // It was canceled or sent again since it was read: without it, they may not be allowed in.
+            while (invitation is not null && !await OrganizationInvitations.TryAcceptAsync(db, invitation.Id, userId, now, ct));
+
+            var access = await db.UserApplicationAccesses.SingleOrDefaultAsync(item => item.UserId == userId && item.ApplicationSystemId == applicationId, ct);
+            var held = await db.UserRoles.Where(item => item.UserId == userId && db.Roles.Any(role => role.Id == item.RoleId && role.ApplicationSystemId == applicationId)).ToListAsync(ct);
+            var roleId = await RoleToGiveAsync(applicationId, invitation?.RoleId, orDefault: !wasIn, ct);
+            if (access is null)
+            {
+                db.UserApplicationAccesses.Add(access = new UserApplicationAccess { Id = Guid.NewGuid(), UserId = userId, ApplicationSystemId = applicationId, IsActive = true, CreatedAt = now });
+            }
+            else if (!wasIn)
+            {
+                // A withdrawn person begins again, with nothing of what they had.
+                (access.IsActive, access.CreatedAt, access.RevokedAt, access.LastEntryAt) = (true, now, null, null);
+                db.UserRoles.RemoveRange(held.Where(item => item.RoleId != roleId));
+            }
+            var isNewRole = roleId is not null && !held.Exists(item => item.RoleId == roleId);
+            if (isNewRole)
+                db.UserRoles.Add(new IdentityUserRole<Guid> { UserId = userId, RoleId = roleId!.Value });
             await ConsentAsync(userId, client.Id, scopes, now, ct);
-            db.AddAudit("APPLICATION_JOINED", client.ApplicationSystem.OrganizationId!.Value, userId, nameof(UserApplicationAccess), entered.Id,
-                new { applicationSystemId = applicationId, scopes }, now, client.ApplicationSystem.Code);
+            if (invitation is not null)
+                await OrganizationInvitations.EndAcceptedBeforeAsync(db, invitation, userId, now, ct);
+            db.AddAudit("APPLICATION_JOINED", client.ApplicationSystem.OrganizationId!.Value, userId, nameof(UserApplicationAccess), access.Id,
+                new { applicationSystemId = applicationId, scopes, invitationId = invitation?.Id, roleId, wasIn }, now, client.ApplicationSystem.Code);
             await db.SaveChangesAsync(ct);
+            // The tokens that the application holds do not have the role.
+            if (wasIn && isNewRole)
+                await refreshTokens.RevokeApplicationGrantsAsync(applicationId, userId, ct);
             if (transaction is not null)
                 await transaction.CommitAsync(ct);
             return OperationResult.Success();
         });
+
+    private static OperationResult? Refusal(EntryEligibility eligibility) => eligibility switch
+    {
+        EntryEligibility.Open => null,
+        EntryEligibility.Full => OperationResult.Failure(LimitReachedCode, "The application is in testing and has as many people as it may."),
+        EntryEligibility.EmailNotConfirmed => OperationResult.Failure(EmailNotConfirmedCode, "Confirm your email address to enter this application."),
+        _ => OperationResult.Failure(AccessDeniedCode, "You do not have access to this application.")
+    };
 
     /// <summary>
     /// Takes away everything of the person in the application, and what the application holds of them:
@@ -155,13 +208,17 @@ public sealed class ExternalApplicationEntry(
             return true;
         });
 
-    /// <summary>The role that the application gives to whoever enters, unless they hold it or it cannot be given.</summary>
-    private Task<Guid?> DefaultRoleAsync(Guid userId, Guid applicationId, CancellationToken ct) => db.Roles
-        .Where(role => role.ApplicationSystemId == applicationId && role.IsActive && !role.IsSystemRole
-            && db.ApplicationRegistrationSettings.Any(registration => registration.ApplicationSystemId == applicationId && registration.DefaultRoleId == role.Id)
-            && !db.UserRoles.Any(held => held.UserId == userId && held.RoleId == role.Id))
-        .Select(role => (Guid?)role.Id)
-        .SingleOrDefaultAsync(ct);
+    /// <summary>The role of the invitation or, for whoever enters without one, that of the application; none that cannot be given.</summary>
+    private async Task<Guid?> RoleToGiveAsync(Guid applicationId, Guid? invitedRoleId, bool orDefault, CancellationToken ct)
+    {
+        var defaultRoleId = orDefault
+            ? await db.ApplicationRegistrationSettings.Where(registration => registration.ApplicationSystemId == applicationId).Select(registration => registration.DefaultRoleId).SingleOrDefaultAsync(ct)
+            : null;
+        var given = await db.Roles
+            .Where(role => (role.Id == invitedRoleId || role.Id == defaultRoleId) && role.ApplicationSystemId == applicationId && role.IsActive && !role.IsSystemRole)
+            .Select(role => role.Id).ToListAsync(ct);
+        return new[] { invitedRoleId, defaultRoleId }.FirstOrDefault(roleId => roleId is { } id && given.Contains(id));
+    }
 
     /// <summary>Exactly what they accept now: a consent from an access they lost does not come back with the new one.</summary>
     private async Task ConsentAsync(Guid userId, Guid clientId, IReadOnlyCollection<string> scopes, DateTime now, CancellationToken ct)
