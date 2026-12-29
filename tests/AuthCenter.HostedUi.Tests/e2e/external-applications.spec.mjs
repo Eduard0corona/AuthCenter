@@ -7,7 +7,7 @@ import path from "node:path";
 import { expect, test } from "@playwright/test";
 import {
   addVirtualAuthenticator, adminToken, authorizationRequest, authorizeUrl, baseURL, call, changeAccess, changeAppearance, changeInConsole, createApplication, createClient, createExternalApplication, createPerson,
-  enterExternalApplication, exchangeForIdToken, expectAccessible, expectInOrder, expectPortal, fillCredentials, linkIn, logoutUrl, LONG_NAME, LONG_ORGANIZATION, newEmail, newPassword, openInConsole, openPanel, promote, registerUser, required, signInWithPassword, signOutInSecondTab, statusOf, waitForMail
+  enterExternalApplication, exchangeForIdToken, expectAccessible, expectInOrder, expectPortal, fillCredentials, invite, linkIn, logoutUrl, LONG_NAME, LONG_ORGANIZATION, newEmail, newPassword, openInConsole, openPanel, promote, registerUser, required, signInWithPassword, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
 
 // Entering the application of an organization: the hosted login says whose it is and what it would
@@ -637,6 +637,59 @@ test("whoever has the page open when passwords are turned off goes on with the e
     await expect(title(page, app.name)).toBeVisible();
   } finally { await panel.dispose(); }
 });
+
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+
+for (const [what, answer] of [
+  ["is not there", { status: 404, contentType: "text/html", body: "<h1>Not found</h1>" }],
+  ["is not an image", { contentType: "image/png", body: "This is not an image." }]
+])
+  test(`a logo that ${what} leaves the shield in its place on every page`, async ({ page, playwright, request }) => {
+    const domain = `shop-${randomBytes(4).toString("hex")}.test`;
+    const app = await createExternalApplication(playwright, token, { url: `https://${domain}` });
+    const panel = await openPanel(playwright, app);
+    try {
+      await changeAppearance(panel, app, { logoUrl: `https://${domain}/logo.png` });
+      await promote(playwright, app, domain);
+      const person = await createPerson(request, token);
+      const link = await invite(panel, app.panel.organizationId, { applicationId: app.id, email: person.email });
+      let loads = false;
+      await page.route(url => url.hostname === domain, route => route.fulfill(loads ? { contentType: "image/png", body: PIXEL } : answer));
+
+      const brand = page.locator(".brand");
+      const shield = brand.locator(".brand-mark");
+      const expectShield = async () => {
+        await expect(brand).toContainText(app.name);
+        await expect(shield).toBeVisible();
+        await expect(brand.getByRole("img")).toHaveCount(0);
+      };
+      await page.goto(authorizeUrl(app));
+      await expectShield();
+      const reset = `/reset-password?token=none&email=${encodeURIComponent(person.email)}&application=${await page.locator("#application").inputValue()}`;
+      for (const address of [reset, link]) {
+        await page.goto(address);
+        await expectShield();
+      }
+      await page.locator("#password").fill(person.password);
+      await page.getByRole("button", { name: "Continuar", exact: true }).click();
+      await page.getByRole("button", { name: "Aceptar", exact: true }).click();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Ya tienes acceso a ${app.name}`);
+      await expectShield();
+      await page.goto("/portal#applications");
+      const listed = page.locator("#applications-list .item", { hasText: app.name });
+      await expect(listed.locator(".brand-mark")).toBeVisible();
+      await expect(listed.locator("img")).toHaveCount(0);
+
+      // One that loads is the one that is seen.
+      loads = true;
+      await page.reload();
+      await expect(listed.locator("img")).toBeVisible();
+      await expect(listed.locator(".brand-mark")).toHaveCount(0);
+      await page.goto(reset);
+      await expect(brand.getByRole("img", { name: `Logo de ${app.name}` })).toBeVisible();
+      await expect(shield).toBeHidden();
+    } finally { await panel.dispose(); }
+  });
 
 /** The site of an organization, with HTTPS and its own logo, which answers with a redirect. */
 async function organizationSite(redirectOfTheLogo) {

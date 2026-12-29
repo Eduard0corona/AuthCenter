@@ -107,6 +107,16 @@ export function isolated(text) {
   return node;
 }
 
+/** The application's logo, whose address its company chose. The shield takes the place of one that does not load. */
+export function showLogo({ logoUrl, displayName }) {
+  const logo = document.querySelector("#brand-logo");
+  logo.hidden = !logoUrl;
+  if (!logoUrl) return logo.removeAttribute("src");
+  logo.onerror = () => { logo.hidden = true; };
+  logo.alt = `Logo de ${displayName}`;
+  logo.src = logoUrl;
+}
+
 export function formatDate(value) {
   return value ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "—";
 }

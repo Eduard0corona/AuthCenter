@@ -379,6 +379,8 @@ function renderList(containerId, items, describe, actions, emptyText, logo) {
     const logoUrl = logo?.(item);
     if (logoUrl) {
       const image = element("img", "app-logo");
+      // As on the sign-in: the shield, if it does not load.
+      image.onerror = () => image.replaceWith(document.querySelector(".brand-mark").cloneNode(true));
       image.src = logoUrl;
       image.alt = "";
       card.append(image);

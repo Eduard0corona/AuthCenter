@@ -259,6 +259,7 @@ html:has(.main > .status:not(:empty)) { scroll-padding-top: 7.5rem; }
 .item button.danger:hover { background: var(--danger-soft); }
 .item .actions a:not(.button) { font-size: .88rem; font-weight: 600; }
 .app-logo { flex: none; width: 2.5rem; height: 2.5rem; padding: .25rem; border: 1px solid var(--border); border-radius: .6rem; object-fit: contain; background: #fff; }
+.item .brand-mark { width: 2.5rem; height: 2.5rem; border-radius: .6rem; }
 
 .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 table { width: 100%; border-collapse: collapse; }

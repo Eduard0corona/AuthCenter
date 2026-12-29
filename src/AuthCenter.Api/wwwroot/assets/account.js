@@ -1,5 +1,5 @@
 import { INVITATION_PATH, keepInvitation } from "./invitation.js";
-import { api, appendTheme, passwordProblem, readPendingSignIn, setCsrf, status } from "./shared.js";
+import { api, appendTheme, passwordProblem, readPendingSignIn, setCsrf, showLogo, status } from "./shared.js";
 
 // Pages opened from the links AuthCenter emails: set a password (reset or invitation) and
 // confirm an email address or an email change. The single-use token leaves the address bar
@@ -131,8 +131,7 @@ async function loadBranding() {
   try {
     const branding = await api(`/api/applications/branding/${encodeURIComponent(code)}`);
     document.querySelector("#brand-name").textContent = branding.displayName;
-    const logo = document.querySelector("#brand-logo");
-    if (branding.logoUrl) { logo.src = branding.logoUrl; logo.alt = `Logo de ${branding.displayName}`; logo.hidden = false; }
+    showLogo(branding);
     const legal = document.querySelector("#legal");
     legal.replaceChildren(...[[branding.privacyUrl, "Privacidad"], [branding.termsUrl, "Términos"], [branding.supportUrl, "Soporte"]]
       .filter(([url]) => url).map(([url, label]) => { const link = document.createElement("a"); link.href = url; link.rel = "noopener noreferrer"; link.textContent = label; return link; }));

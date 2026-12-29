@@ -1,6 +1,6 @@
 import {
   api, appendTheme, clearPendingSignIn, copyText, createPasskey, downloadText, getPasskey, groupSecret, isolated, passkeyErrorMessage,
-  passwordProblem, readPendingSignIn, safeLocalPath, savePendingSignIn, serializeCredential, setCsrf, status
+  passwordProblem, readPendingSignIn, safeLocalPath, savePendingSignIn, serializeCredential, setCsrf, showLogo, status
 } from "./shared.js";
 import { createInvitation, INVITATION_PATH, keepInvitation, keptInvitation } from "./invitation.js";
 import { qrSvg } from "./qr.js";
@@ -1008,9 +1008,7 @@ async function loadBranding() {
     const branding = await api(`/api/applications/branding/${encodeURIComponent(code)}`);
     document.querySelector("#brand-name").textContent = branding.displayName;
     document.title = `Iniciar sesión · ${branding.displayName}`;
-    const logo = document.querySelector("#brand-logo");
-    if (branding.logoUrl) { logo.src = branding.logoUrl; logo.alt = `Logo de ${branding.displayName}`; logo.hidden = false; }
-    else { logo.hidden = true; logo.removeAttribute("src"); }
+    showLogo(branding);
     const legal = document.querySelector("#legal");
     legal.replaceChildren(...[[branding.privacyUrl, "Privacidad"], [branding.termsUrl, "Términos"], [branding.supportUrl, "Soporte"]]
       .filter(([url]) => url).map(([url, label]) => { const link = document.createElement("a"); link.href = url; link.rel = "noopener noreferrer"; link.textContent = label; return link; }));
