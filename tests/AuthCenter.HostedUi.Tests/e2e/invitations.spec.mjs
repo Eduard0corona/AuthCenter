@@ -708,9 +708,11 @@ test("the emailed link is used even if the invitation cannot be read", async ({ 
     await refuse(tab);
     await tab.goto(linkIn(await waitForMail(person.email, "Magic link")));
     await expect(tab.locator("#join-description")).toContainText(person.email);
-    // And going back from there reads it again.
+    // It was read again for that, so the page says whose it is, also going back from there.
+    await expect(heading(tab)).toHaveText(`${shop.organization} te invita a ${TEAM}`);
     await tab.locator("#join-view").getByRole("button", { name: "Cancelar" }).click();
-    await expectInvited(tab, TEAM);
+    await expect(heading(tab)).toHaveText(`${shop.organization} te invita a ${TEAM}`);
+    await expect(tab.locator("#password")).toBeFocused();
     await expect(tab.locator("#email")).toHaveValue(person.email);
     await page.reload();
   }
@@ -825,6 +827,43 @@ test("an invitation canceled while they sign in says so, whatever way they do", 
   await expectEnded(page);
 });
 
+const redeeming = page => page.waitForResponse(response => new URL(response.url()).pathname === "/ui-api/session/magic-link");
+
+test("no step of a sign-in goes under an invitation that ended", async ({ page, request }) => {
+  const person = await createPerson(request, token);
+  // With the password, on a page that was open: the panel would offer to join it.
+  await page.goto(await inviteToTeam(person.email));
+  await expectInvited(page, TEAM);
+  await cancel(person.email);
+  const signedIn = page.waitForResponse(response => new URL(response.url()).pathname === "/ui-api/session/login");
+  await signIn(page, person.password);
+  expect((await (await signedIn).json()).data.requiresJoin).toBe(true);
+  await expectEnded(page);
+  await expect(page.locator("[data-view]:visible")).toHaveCount(1);
+
+  // With the emailed link, whatever the server asks for next, which depends on what the person has.
+  const other = await createPerson(request, token);
+  await page.goto(await inviteToTeam(other.email));
+  await button(page, "Envíame un enlace de acceso").click();
+  await expect(statusOf(page)).toContainText("te enviamos un enlace");
+  await cancel(other.email);
+  const link = linkIn(await waitForMail(other.email, "Magic link"));
+  const kept = await page.evaluate(() => Object.entries(localStorage));
+  for (const asks of [
+    { requiresMfa: true, mfaPendingToken: "pending" }, { requiresMfaEnrollment: true, enrollmentToken: "pending" },
+    { requiresPasskeyEnrollment: true, enrollmentToken: "pending" }, { requiresPasswordChange: true, passwordChangeToken: "pending" }
+  ]) {
+    // What the page kept to go on with is for one link.
+    await page.evaluate(items => { for (const [key, value] of items) localStorage.setItem(key, value); }, kept);
+    const tab = await page.context().newPage();
+    await tab.route("**/ui-api/session/magic-link", route => route.fulfill({ json: { success: true, data: { ...asks, expiresIn: 300 } } }));
+    await Promise.all([redeeming(tab), tab.goto(link, { waitUntil: "networkidle" })]);
+    await expectEnded(tab);
+    await expect(tab.locator("[data-view]:visible"), Object.keys(asks)[0]).toHaveCount(1);
+    await tab.close();
+  }
+});
+
 test("an invitation canceled during the second factor or the emailed link says so", async ({ page, request }) => {
   const person = await createPerson(request, token);
   const strict = await createApplication(request, token, { requireMfa: true });
@@ -846,7 +885,9 @@ test("an invitation canceled during the second factor or the emailed link says s
   await expect(statusOf(page)).toContainText("te enviamos un enlace");
   await cancel(person.email);
   const another = await page.context().newPage();
-  await another.goto(linkIn(await waitForMail(person.email, "Magic link")));
+  // Anybody may join the panel, so the link is good and there would be a step after it: it is looked at once that is over.
+  const [redeemed] = await Promise.all([redeeming(another), another.goto(linkIn(await waitForMail(person.email, "Magic link")), { waitUntil: "networkidle" })]);
+  expect((await redeemed.json()).data.requiresJoin).toBe(true);
   await expectEnded(another);
   // Nor is another one sent, which would never arrive.
   await button(page, "Envíame un enlace de acceso").click();

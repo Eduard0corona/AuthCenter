@@ -220,10 +220,18 @@ passwordChangeForm.addEventListener("submit", async event => {
   } catch (error) { handleSignInError(error); }
 });
 
+const STEPS = ["requiresJoin", "requiresPasswordChange", "requiresMfa", "requiresMfaEnrollment", "requiresPasskeyEnrollment"];
+
 // Each interactive step either finishes the sign-in or asks for the next one (joining the
 // application, a second factor, enrolling the factor the application requires, or a mandatory
 // password change). Pending tokens only live in this page's memory.
 async function continueSignIn(result) {
+  // What it asks for next goes under the title of the invitation, and joining the panel is only for whom it still invites.
+  const asksForMore = STEPS.some(step => result[step]);
+  if (asksForMore && invitation && !await invitation.goesOn()) {
+    password.value = "";
+    return;
+  }
   if (result.requiresJoin) return showJoin(result);
   if (result.requiresPasswordChange) {
     passwordChangeToken = result.passwordChangeToken;

@@ -184,6 +184,12 @@ export function createInvitation(page) {
     return true;
   }
 
+  /** Before the next step of a sign-in: false if the page says, instead, what became of the invitation. */
+  async function goesOn() {
+    // Without anybody to sign in, it ended or could not be read: then it is read again, whole, for its title.
+    return asked ? isStillOpen() : await open() !== null;
+  }
+
   function ask(action, { anyUser = false, ...body } = {}) {
     return api(`/ui-api/session/invitation/${action}`, { method: "POST", anyUser, body: JSON.stringify({ token: keptInvitation(), ...body }) });
   }
@@ -381,6 +387,7 @@ export function createInvitation(page) {
     register,
     registered,
     isStillOpen,
+    goesOn,
     asksToSignIn: () => asked === "Ready",
     email: () => offer.email,
     /** From another page, with a sign-in that is about to end: perhaps not of whoever is signed in now. */
