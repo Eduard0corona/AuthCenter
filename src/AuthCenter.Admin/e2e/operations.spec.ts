@@ -126,6 +126,26 @@ test("filters the System Log with debounce, shows the actor and details, and exp
   await expect(page.getByRole("status").filter({ hasText: "Se exportaron 1 eventos." })).toBeVisible();
 });
 
+test("says in plain words what a company did, and opens what has a page", async ({ page }) => {
+  const roleId = "b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2";
+  await mockShell(page);
+  await page.route("**/api/audit-logs?**", (route) => json(route, paged([
+    { ...auditEntry, id: "invitation", action: "ORGANIZATION_INVITATION_SENT", entityName: "OrganizationInvitation", entityId: "invitation-1" },
+    { ...auditEntry, id: "role", action: "ORGANIZATION_ROLE_CREATED", entityName: "ApplicationRole", entityId: roleId }
+  ])));
+
+  await page.goto("/admin-v2/system-log");
+  const [invitation, role] = ["ORGANIZATION_INVITATION_SENT", "ORGANIZATION_ROLE_CREATED"].map((action) => page.getByRole("row", { name: new RegExp(action) }));
+  await expect(invitation!).toContainText("Una empresa envió una invitación");
+  await expect(invitation!).toContainText("Invitación de una empresa");
+  await expect(invitation!.getByRole("link")).toHaveCount(0);
+  await expect(role!).toContainText("Una empresa creó un rol en su aplicación");
+  await expect(role!.getByRole("link", { name: "Rol" })).toHaveAttribute("href", `/admin-v2/roles/${roleId}`);
+  await invitation!.getByRole("button", { name: /Detalle/ }).click();
+  await expect(page.getByRole("dialog")).toContainText("Una empresa envió una invitación");
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
 test("creates a hook from the event catalog and reveals its secret once", async ({ page }) => {
   let createPayload: Record<string, unknown> | null = null;
   await mockShell(page);

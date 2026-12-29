@@ -12,6 +12,7 @@ import { Pagination } from "../../components/Pagination";
 import { useModalDialog } from "../../hooks/useModalDialog";
 import { buildQuery, formatDate } from "../../utils/format";
 import { dayBoundary, entityLabel, entityPath, formatMetadata } from "./entities";
+import { eventName } from "./events";
 
 const TEXT_FILTERS = ["action", "application", "entity", "entityId", "user", "trace", "from", "to"] as const;
 type FilterName = (typeof TEXT_FILTERS)[number];
@@ -120,9 +121,10 @@ export default function SystemLogPage() {
             <thead><tr><th scope="col">Fecha</th><th scope="col">Acción</th><th scope="col">Actor</th><th scope="col">Aplicación</th><th scope="col">Entidad</th><th scope="col"><span className="sr-only">Detalle</span></th></tr></thead>
             <tbody>{log.data.items.map((entry) => {
               const target = entityPath(entry.entityName, entry.entityId, permissions);
+              const name = eventName(entry.action);
               return <tr key={entry.id}>
                 <td>{formatDate(entry.createdAt)}</td>
-                <td><code>{entry.action}</code></td>
+                <td><code>{entry.action}</code>{name ? <span className="cell-detail">{name}</span> : null}</td>
                 <td>{entry.userId ? <><span>{entry.userName ?? entry.userEmail ?? "Cuenta eliminada"}</span>{entry.userEmail && entry.userName ? <span className="cell-detail">{entry.userEmail}</span> : null}</> : <span className="muted">Sistema o anónimo</span>}</td>
                 <td>{entry.applicationCode ?? "—"}</td>
                 <td>{entry.entityName ? <>{target ? <Link to={target}>{entityLabel(entry.entityName)}</Link> : <span>{entityLabel(entry.entityName)}</span>}{entry.entityId ? <span className="cell-detail mono">{entry.entityId}</span> : null}</> : "—"}</td>
@@ -150,12 +152,14 @@ function EventDetailDialog({ entry, onClose, onShowOnly, canOpen, canOpenActor }
   const dialog = useModalDialog(entry !== null);
   const metadata = formatMetadata(entry?.metadataJson ?? null);
   const target = entry ? canOpen(entry) : null;
+  const name = entry && eventName(entry.action);
   return (
     <dialog ref={dialog} className="dialog dialog--wide" aria-labelledby="event-detail-title" onCancel={(event) => { event.preventDefault(); onClose(); }}>
       {entry ? <>
         <div className="dialog__content">
           <p className="eyebrow">Evento del System Log</p>
           <h2 id="event-detail-title"><code>{entry.action}</code></h2>
+          {name ? <p>{name}</p> : null}
           <dl className="detail-list">
             <div><dt>Fecha</dt><dd>{formatDate(entry.createdAt)} <span className="muted mono">{entry.createdAt}</span></dd></div>
             <div><dt>Actor</dt><dd>{entry.userId ? <>{entry.userName ?? entry.userEmail ?? "Cuenta eliminada"}{entry.userEmail ? <span className="cell-detail">{entry.userEmail}</span> : null}<span className="cell-detail mono">{entry.userId}</span></> : "Sistema o anónimo"}</dd></div>
