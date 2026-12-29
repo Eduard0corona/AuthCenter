@@ -14,7 +14,7 @@ public static class ExternalApplications
     public static bool IsInTesting(ApplicationSystem application) => application is { OrganizationId: not null, ProductionAt: null };
 
     /// <summary>
-    /// The logo of any application for whoever is not in the panel of its organization, and the only place
+    /// The logo of any application for whoever signs in to it or has it in their portal, and the only place
     /// that decides it: none in testing, when nobody has checked whose the application is.
     /// </summary>
     /// <param name="branding">Apart from the application, so that a query gives it without loading more.</param>

@@ -265,7 +265,6 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
         var (application, _) = await RegisterApplicationAsync(panel.Client, panel.Organization, "Tienda");
         var id = Id(application);
         var version = application.GetProperty("version").GetInt64();
-        // Read before, so that the answer in memory has to be renewed.
         Assert.Equal(ApplicationRegistrationMode.InviteOnly, await SignInModeAsync(id));
 
         var updated = await DataAsync(await UpdateAsync("  Tienda nueva ", "Open", version));
@@ -295,7 +294,6 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
         var (id, version) = (Id(application), application.GetProperty("version").GetInt64());
         var role = await RoleAsync(panel, id, "Ventas");
         Assert.Equal("""{"entry":"InviteOnly","allowPassword":true,"allowEmailLink":false,"requireMfa":false,"emailDomains":[],"defaultRoleId":null}""", application.GetProperty("access").GetRawText());
-        // Read before, so that the answer in memory has to be renewed.
         Assert.Equal(ApplicationRegistrationMode.InviteOnly, await SignInModeAsync(id));
 
         var changed = await DataAsync(await ChangeAsync(Access("Open", password: false, link: true, mfa: true, ["Acme.example", "peñafiel.example", "acme.example."], role, version)));
@@ -930,7 +928,7 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
         return (application, Assert.Single(application.OAuthClients));
     });
 
-    /// <summary>What signing in to the application reads, which is kept in memory for some minutes.</summary>
+    /// <summary>What signing in to the application reads.</summary>
     private async Task<ApplicationRegistrationMode> SignInModeAsync(Guid applicationId)
     {
         var code = (await StoredAsync(applicationId)).Application.Code;

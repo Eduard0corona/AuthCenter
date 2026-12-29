@@ -40,7 +40,7 @@ export async function adminToken(request) {
 }
 
 /** An application with open self-registration for the test's users, unless another mode is given. */
-export async function createApplication(request, token, { requireMfa = false, magicLink = false, confirmEmail = false, registrationMode = "Open" } = {}) {
+export async function createApplication(request, token, { requireMfa = false, magicLink = false, password = true, confirmEmail = false, registrationMode = "Open" } = {}) {
   const code = `E2E${randomBytes(4).toString("hex").toUpperCase()}`;
   const application = await required(request, "POST", "/api/applications", {
     token,
@@ -48,7 +48,7 @@ export async function createApplication(request, token, { requireMfa = false, ma
       code,
       name: `Aplicación ${code}`,
       registrationMode,
-      allowPasswordLogin: true,
+      allowPasswordLogin: password,
       allowMagicLink: magicLink,
       requireMfa,
       requireEmailConfirmation: confirmEmail
@@ -197,11 +197,17 @@ export function openPanel(playwright, { panel: { storageState } }) {
   return playwright.request.newContext({ baseURL, storageState });
 }
 
-/** How people sign in to the application from now on: what is left out is off. */
-export async function changeAccess(panel, { id, panel: { organizationId } }, access) {
+async function change(panel, { id, panel: { organizationId } }, what, data) {
   const { csrfToken } = await required(panel, "GET", "/ui-api/session");
-  await required(panel, "PUT", `/api/organizations/${organizationId}/applications/${id}/access`, { data: access, headers: { "X-AuthCenter-CSRF": csrfToken } });
+  await required(panel, "PUT", `/api/organizations/${organizationId}/applications/${id}/${what}`, { data, headers: { "X-AuthCenter-CSRF": csrfToken } });
 }
+
+/** How people sign in to the application from now on: what is left out is off. */
+export const changeAccess = (panel, app, access) => change(panel, app, "access", access);
+
+/** How its sign-in looks, with the colours that it is created with. */
+export const changeAppearance = (panel, app, appearance) =>
+  change(panel, app, "appearance", { name: app.name, primaryColor: "#2563EB", backgroundColor: "#F8FAFC", ...appearance });
 
 /**
  * Invites to an application, with a role of it or without one, or to the team, as Administrator or Reader,

@@ -380,6 +380,47 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
         }
     }
 
+    /// <summary>What another instance read before does not count there either.</summary>
+    [Fact]
+    public async Task Access_ReachesEveryInstanceAtOnce()
+    {
+        using var company = await InvitationSteps.CompanyAsync(On, "Open");
+        var person = await CreatePersonAsync(On);
+        using var another = Browser(hosts.SwitchedOff);
+        await DataAsync(await LoginAsync(another, person, company.App));
+
+        await ChangeAccessAsync(company, new { entry = "Open", allowEmailLink = true });
+
+        using var next = Browser(hosts.SwitchedOff);
+        await AssertRefusedAsync(await LoginAsync(next, person, company.App), "PASSWORD_LOGIN_DISABLED");
+    }
+
+    /// <summary>Only the password told them that their address is not confirmed.</summary>
+    [Fact]
+    public async Task WithoutPasswords_AnUnconfirmedAccount_GetsItsConfirmationAgain()
+    {
+        using var company = await InvitationSteps.CompanyAsync(On, "Open");
+        await ChangeAccessAsync(company, new { entry = "Open", allowPassword = true, allowEmailLink = true });
+        var person = await CreatePersonAsync(On, emailConfirmed: false);
+        using var browser = Browser();
+
+        // With passwords the page tells them.
+        await AskForTheLinkAsync();
+        Assert.Empty(await InvitationSteps.MailsAsync(On, person.Email));
+        await ChangeAccessAsync(company, new { entry = "Open", allowEmailLink = true });
+        await AskForTheLinkAsync();
+        var mail = Assert.Single(await InvitationSteps.MailsAsync(On, person.Email));
+        Assert.Equal("email-confirmation", mail.Kind);
+        Assert.Contains($"application={company.App.Code}", mail.ActionUrl);
+        Assert.True((await browser.PostAsJsonAsync("/api/auth/confirm-email", new ConfirmEmailRequest { Email = person.Email, Token = mail.Secret })).IsSuccessStatusCode);
+
+        await DataAsync(await browser.PostAsJsonAsync("/ui-api/session/magic-link", new { (await MagicLinkAsync(browser, person, company.App)).Token }));
+        await AssertSignedInWithoutAccessAsync(browser, person.Id, company.App);
+
+        async Task AskForTheLinkAsync() => Assert.True((await browser.PostAsJsonAsync(
+            "/api/auth/magic-link/request", new MagicLinkRequest { Email = person.Email, ApplicationCode = company.App.Code })).IsSuccessStatusCode);
+    }
+
     /// <summary>An invitation is one more way of entering: the link reaches whoever has it, if they have an account.</summary>
     [Fact]
     public async Task WithoutPasswords_SomebodyInvited_EntersWithTheEmailedLink()
@@ -511,6 +552,62 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
 
         async Task<string?> ErrorAsync(HttpClient browser, int? maxAge = null) =>
             ExternalApplicationSteps.Answer((await ExternalApplicationSteps.AuthorizeWithVerifierAsync(browser, app, prompt: "none", maxAge: maxAge)).Location)["error"];
+    }
+
+    /// <summary>
+    /// The logo of an application is in AuthCenter's own pages, and its server may answer with a redirect to
+    /// here: the request comes with the session, whatever its SameSite.
+    /// </summary>
+    [Theory]
+    [InlineData("image", false)]
+    [InlineData("style", false)]
+    [InlineData("script", false)]
+    [InlineData("font", false)]
+    [InlineData("audio", false)]
+    [InlineData("video", false)]
+    [InlineData("document", true)]
+    [InlineData("iframe", true)]
+    [InlineData("empty", true)]
+    [InlineData(null, true)]
+    public async Task WhatAPageLoads_NeitherSignsInNorOut(string? destination, bool isServed)
+    {
+        var (external, own) = (await RegisterAsync(), await CreateInternalClientAsync(On));
+        var person = await CreatePersonAsync(On);
+        await GiveAccessAsync(person, own);
+        using var browser = await ExternalApplicationSteps.SignedInAsync(person, external);
+        await ExternalApplicationSteps.EnterAndExchangeAsync(browser, external);
+        await InDatabaseAsync(On, async db =>
+        {
+            (await db.UserApplicationAccesses.SingleAsync(item => item.UserId == person.Id && item.ApplicationSystemId == external.Id)).LastEntryAt = null;
+            return await db.SaveChangesAsync();
+        });
+        var before = await RecordedAsync();
+        if (destination is not null)
+            browser.DefaultRequestHeaders.Add("Sec-Fetch-Dest", destination);
+
+        foreach (var app in new[] { external, own })
+        {
+            foreach (var post in new[] { false, true })
+            {
+                var answer = await AskAsync(browser, app.ClientId, accept: null, prompt: "none", post: post);
+                if (isServed)
+                {
+                    Assert.StartsWith(RedirectUri, answer.Headers.Location!.OriginalString);
+                    continue;
+                }
+                Assert.Equal((HttpStatusCode.BadRequest, "INVALID_REQUEST"), (answer.StatusCode, await ErrorCodeAsync(answer)));
+                Assert.Null(answer.Headers.Location);
+            }
+        }
+        var leaving = await browser.GetAsync($"/oauth/logout?client_id={external.ClientId}");
+        Assert.Equal(isServed ? HttpStatusCode.Redirect : HttpStatusCode.BadRequest, leaving.StatusCode);
+        if (!isServed)
+            Assert.Equal(before, await RecordedAsync());
+
+        Task<(int, int, int)> RecordedAsync() => InDatabaseAsync(On, async db => (
+            await db.AuditLogs.CountAsync(item => item.UserId == person.Id),
+            await db.OAuthAuthorizationCodes.CountAsync(item => item.UserId == person.Id),
+            await db.UserApplicationAccesses.CountAsync(item => item.UserId == person.Id && item.LastEntryAt != null)));
     }
 
     // --- An application that is off ------------------------------------------------------------

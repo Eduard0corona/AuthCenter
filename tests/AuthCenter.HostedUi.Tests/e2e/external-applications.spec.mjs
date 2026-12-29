@@ -1,7 +1,13 @@
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:https";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { expect, test } from "@playwright/test";
 import {
-  addVirtualAuthenticator, adminToken, authorizationRequest, authorizeUrl, baseURL, call, changeInConsole, createApplication, createClient, createExternalApplication, createPerson,
-  enterExternalApplication, exchangeForIdToken, expectAccessible, expectInOrder, expectPortal, fillCredentials, linkIn, logoutUrl, LONG_NAME, LONG_ORGANIZATION, newEmail, newPassword, openInConsole, promote, registerUser, required, signInWithPassword, signOutInSecondTab, statusOf, waitForMail
+  addVirtualAuthenticator, adminToken, authorizationRequest, authorizeUrl, baseURL, call, changeAccess, changeAppearance, changeInConsole, createApplication, createClient, createExternalApplication, createPerson,
+  enterExternalApplication, exchangeForIdToken, expectAccessible, expectInOrder, expectPortal, fillCredentials, linkIn, logoutUrl, LONG_NAME, LONG_ORGANIZATION, newEmail, newPassword, openInConsole, openPanel, promote, registerUser, required, signInWithPassword, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
 
 // Entering the application of an organization: the hosted login says whose it is and what it would
@@ -606,4 +612,90 @@ test("the console and an internal application keep their sign-in", async ({ page
   await expect(statusOf(page)).toBeEmpty();
   await page.getByRole("button", { name: "Permitir" }).click();
   expect((await answerOf(page, client)).get("code")).toBeTruthy();
+});
+
+// --- What its organization changes, and what it may not -------------------------------------------------
+
+test("whoever has the page open when passwords are turned off goes on with the emailed link", async ({ page, playwright, request }) => {
+  const app = await createExternalApplication(playwright, token);
+  const panel = await openPanel(playwright, app);
+  try {
+    const person = await createPerson(request, token);
+    await page.goto(authorizeUrl(app));
+    await expect(page.locator("#password")).toBeVisible();
+    await changeAccess(panel, app, { entry: "Open", allowEmailLink: true });
+
+    await fillCredentials(page, person);
+    await expect(statusOf(page)).toHaveText("Esta aplicación ya no usa contraseñas. Pulsa «Continuar» y te enviaremos un enlace.");
+    await expect(page.locator("#password")).toBeHidden();
+    await expect(page.locator("#register-prompt")).toBeHidden();
+    await expect(page.locator("#email")).toHaveValue(person.email);
+    await expectAccessible(page);
+    await page.getByRole("button", { name: "Continuar", exact: true }).click();
+    await expect(statusOf(page)).toContainText("te enviamos un enlace");
+    await page.goto(linkIn(await waitForMail(person.email, "Magic link")));
+    await expect(title(page, app.name)).toBeVisible();
+  } finally { await panel.dispose(); }
+});
+
+/** The site of an organization, with HTTPS and its own logo, which answers with a redirect. */
+async function organizationSite(redirectOfTheLogo) {
+  const directory = mkdtempSync(path.join(tmpdir(), "authcenter-site-"));
+  const [key, cert] = ["key.pem", "certificate.pem"].map(file => path.join(directory, file));
+  let options;
+  try {
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert, "-days", "2", "-subj", "/CN=An organization"], { stdio: "ignore" });
+    options = { key: readFileSync(key), cert: readFileSync(cert) };
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+  const visits = [];
+  const server = createServer(options, (request, response) => {
+    const url = new URL(request.url, "https://site.invalid");
+    visits.push({ path: url.pathname, code: url.searchParams.get("code"), error: url.searchParams.get("error") });
+    if (url.pathname === "/logo.png") return response.writeHead(302, { Location: redirectOfTheLogo(), "Cache-Control": "no-store" }).end();
+    return response.writeHead(200, { "Content-Type": "text/plain" }).end("site");
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  return { visits, port: server.address().port, close: () => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }) };
+}
+
+test("a logo that redirects to the sign-in tells its organization nothing of who opens the portal", async ({ browser, playwright, request }) => {
+  let app;
+  const site = await organizationSite(() => `${baseURL}${authorizeUrl(app)}&prompt=none`);
+  // Browsers take whatever ends in .localhost to this computer.
+  const domain = `shop-${randomBytes(4).toString("hex")}.localhost`;
+  const context = await browser.newContext({ baseURL, ignoreHTTPSErrors: true });
+  let panel;
+  try {
+    app = await createExternalApplication(playwright, token, { url: `https://${domain}:${site.port}` });
+    panel = await openPanel(playwright, app);
+    await changeAppearance(panel, app, { logoUrl: `https://${domain}:${site.port}/logo.png` });
+    await promote(playwright, app, domain);
+    const person = await createPerson(request, token);
+    const page = await context.newPage();
+    // Its logo is on the sign-in too, where nobody is signed in yet.
+    await signInWithPassword(page, person, authorizeUrl(app));
+    await page.locator("#entry-accept").click();
+    expect((await answerOf(page, app)).get("code")).toBeTruthy();
+    const lastEntry = async () => (await required(panel, "GET", `/api/organizations/${app.panel.organizationId}/applications/${app.id}/people`)).people[0].lastEntryAt;
+    const [entered, before] = [await lastEntry(), site.visits.length];
+    expect(entered).toBeTruthy();
+
+    const asked = page.waitForResponse(response => new URL(response.url()).pathname === "/oauth/authorize");
+    await page.goto("/portal");
+    const answer = await asked;
+
+    // It did come with the session, as an image.
+    const headers = await answer.request().allHeaders();
+    expect([headers["sec-fetch-dest"], Boolean(headers.cookie)]).toEqual(["image", true]);
+    expect(answer.status()).toBe(400);
+    expect(site.visits.slice(before).map(visit => visit.path)).toEqual(["/logo.png"]);
+    expect(await lastEntry()).toBe(entered);
+    // The same address still answers whoever goes to it.
+    await page.goto(`${authorizeUrl(app)}&prompt=none`);
+    expect((await answerOf(page, app)).get("code")).toBeTruthy();
+  } finally {
+    await panel?.dispose();
+    await context.close();
+    await site.close();
+  }
 });

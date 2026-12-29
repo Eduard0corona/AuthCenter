@@ -35,6 +35,18 @@ test("a wrong password is explained without leaving the form", async ({ page, re
   await expect(page.locator("#login-form")).toBeVisible();
 });
 
+test("an application of AuthCenter's own without passwords asks for the link with its button", async ({ page, request }) => {
+  const app = await createApplication(request, token, { magicLink: true, password: false });
+  await page.goto(`/login?application=${app.code}`);
+  await expect(page.locator("#password")).toBeHidden();
+  await page.locator("#email").fill("ana@e2e.test");
+
+  await page.getByRole("button", { name: "Continuar", exact: true }).click();
+  await expect(statusOf(page)).toHaveText("Esta aplicación no usa contraseñas. Pide un enlace de acceso a tu correo.");
+  await page.getByRole("button", { name: "Envíame un enlace de acceso" }).click();
+  await expect(statusOf(page)).toHaveText("Si el correo tiene acceso a esta aplicación, te enviamos un enlace. Ábrelo en este navegador para continuar aquí.");
+});
+
 test("a revealed password is hidden again when its step is left", async ({ page }) => {
   await page.goto(`/login?application=${openApp.code}`);
   await page.locator("#password").fill(newPassword());

@@ -106,7 +106,7 @@ public class ApplicationService : IApplicationService
             .AsNoTracking()
             .Include(item => item.BrandingSettings)
             .FirstOrDefaultAsync(item => item.Code == code && item.IsActive, ct);
-        return app is null ? null : MapBranding(app);
+        return app is null ? null : MapBranding(app, ExternalApplications.ShownLogo(app, app.BrandingSettings));
     }
 
     public async Task<OperationResult<ApplicationBrandingDto>> UpdateBrandingAsync(
@@ -146,7 +146,7 @@ public class ApplicationService : IApplicationService
         app.BrandingSettings.UpdatedAt = now;
         await _db.SaveChangesAsync(ct);
         await _audit.LogAsync("APPLICATION_BRANDING_UPDATED", applicationCode: app.Code, entityName: nameof(ApplicationBrandingSettings), entityId: app.BrandingSettings.Id.ToString(), metadata: new { result = "Success", applicationId, links = new { hasLogo = app.BrandingSettings.LogoUrl is not null, hasSupport = app.BrandingSettings.SupportUrl is not null, hasPrivacy = app.BrandingSettings.PrivacyUrl is not null, hasTerms = app.BrandingSettings.TermsUrl is not null } }, ct: ct);
-        return OperationResult<ApplicationBrandingDto>.Success(MapBranding(app));
+        return OperationResult<ApplicationBrandingDto>.Success(MapBranding(app, app.BrandingSettings.LogoUrl));
     }
 
     public async Task<ApplicationSystem?> GetByCodeWithSettingsAsync(string code, CancellationToken ct = default)
@@ -160,7 +160,9 @@ public class ApplicationService : IApplicationService
             .AsNoTracking()
             .FirstOrDefaultAsync(a => a.Code == code, ct);
 
-        if (app is not null)
+        // Not those of organizations: they change how people sign in by themselves, and every instance has to
+        // follow at once.
+        if (app is { OrganizationId: null })
             _cache.Set(cacheKey, app, AppCacheTtl);
 
         return app;
@@ -355,10 +357,11 @@ public class ApplicationService : IApplicationService
             AllowedEmailDomains = app.RegistrationSettings.AllowedEmailDomains,
             DefaultRoleId = app.RegistrationSettings.DefaultRoleId
         },
-        Branding = MapBranding(app)
+        // As it is stored, for whoever reviews the application in the console.
+        Branding = MapBranding(app, app.BrandingSettings?.LogoUrl)
     };
 
-    private static ApplicationBrandingDto MapBranding(ApplicationSystem app)
+    private static ApplicationBrandingDto MapBranding(ApplicationSystem app, string? logoUrl)
     {
         var branding = app.BrandingSettings;
         return new ApplicationBrandingDto
@@ -367,7 +370,7 @@ public class ApplicationService : IApplicationService
             DisplayName = branding?.DisplayName ?? app.Name,
             PrimaryColor = branding?.PrimaryColor ?? "#2563EB",
             BackgroundColor = branding?.BackgroundColor ?? "#F8FAFC",
-            LogoUrl = ExternalApplications.ShownLogo(app, branding),
+            LogoUrl = logoUrl,
             SupportUrl = branding?.SupportUrl,
             PrivacyUrl = branding?.PrivacyUrl,
             TermsUrl = branding?.TermsUrl

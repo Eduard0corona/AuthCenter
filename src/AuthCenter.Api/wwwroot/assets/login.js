@@ -178,8 +178,12 @@ loginForm.addEventListener("submit", async event => {
   if (!email.validity.valid) return status(message, "Introduce un correo válido.", "error");
   // Home realm discovery first: an email of a federated domain signs in at its organization.
   if (await federateEmail(email.value)) return;
-  if (!passwordAllowed && magicLinkAllowed) return requestMagicLink();
-  if (!passwordAllowed) return status(message, "Esta aplicación usa el inicio de sesión de tu organización y no encontramos uno para este correo.", "error");
+  if (!passwordAllowed && magicLinkAllowed && (invitation || options?.isExternal)) return requestMagicLink();
+  if (!passwordAllowed) {
+    return status(message, magicLinkAllowed
+      ? "Esta aplicación no usa contraseñas. Pide un enlace de acceso a tu correo."
+      : "Esta aplicación usa el inicio de sesión de tu organización y no encontramos uno para este correo.", "error");
+  }
   if (!password.value) {
     password.focus();
     return status(message, "Introduce tu contraseña.", "error");
@@ -306,8 +310,25 @@ const signInMessages = {
   VALIDATION_FAILED: "Revisa los datos: todos los campos son obligatorios y el correo debe ser válido."
 };
 
+// The organization turned passwords off with this page open: it goes on with what there is now.
+async function showWithoutPasswords() {
+  const text = "Esta aplicación ya no usa contraseñas. Pulsa «Continuar» y te enviaremos un enlace.";
+  const typed = registerForm.hidden ? email.value : document.querySelector("#register-email").value;
+  options = null;
+  password.value = "";
+  if (invitation) return invitation.open(text, "error");
+  if (interaction) {
+    interaction = await loadInteractionContext();
+    if (!interaction) return showUnavailable();
+  }
+  await useApplication();
+  email.value = typed;
+  backToLogin(text, "error");
+}
+
 function handleSignInError(error) {
   if (refusedWithInvitation(error)) return;
+  if (error.code === "PASSWORD_LOGIN_DISABLED" && options?.isExternal) return showWithoutPasswords();
   if (error.status === 429) return status(message, "Demasiados intentos. Espera un momento e inténtalo de nuevo.", "error");
   if (["INVALID_MFA_TOKEN", "TOKEN_ALREADY_USED", "INVALID_ENROLLMENT", "INVALID_FORCED_CHANGE_TOKEN", "INVALID_JOIN_TOKEN", "MFA_ALREADY_ENABLED", "CREDENTIALS_CHANGED"].includes(error.code))
     return backToLogin(signInMessages[error.code], "error");
@@ -333,7 +354,9 @@ forgotForm.addEventListener("submit", async event => {
     await api("/api/auth/forgot-password", { method: "POST", anyUser: true, body: JSON.stringify({ email: address.value, applicationCode: application.value }) });
     email.value = address.value;
     if (invitation) saveSignIn();
-    backToLogin("Si el correo corresponde a una cuenta con contraseña, te enviamos un enlace para restablecerla. Revisa tu bandeja de entrada.", "success");
+    backToLogin(options?.isExternal
+      ? "Si hay una cuenta con ese correo que puede usar contraseña, te enviamos un enlace para elegir una nueva. Revisa tu bandeja de entrada."
+      : "Si el correo corresponde a una cuenta con contraseña, te enviamos un enlace para restablecerla. Revisa tu bandeja de entrada.", "success");
   } catch (error) { handleSignInError(error); }
 });
 
@@ -352,9 +375,11 @@ async function requestMagicLink() {
     await api("/api/auth/magic-link/request", { method: "POST", anyUser: true, body: JSON.stringify({ email: email.value, applicationCode: application.value }) });
     saveSignIn();
     const next = invitation ? "continuar aquí, o vuelve a abrir la invitación desde su correo." : "continuar aquí.";
-    // The link never reaches whoever was invited and has no account yet: nothing here may tell them so.
-    const invited = options?.isExternal && !invitation && !selfRegistrationAllowed ? " Si te invitaron y aún no tienes cuenta, créala desde el correo de la invitación." : "";
-    status(message, `Si hay una cuenta con ese correo que puede entrar en esta aplicación, te enviamos un enlace. Ábrelo en este navegador para ${next}${invited}`, "success");
+    // An organization's also reaches whoever is only invited, and never somebody without an account: the
+    // same is said to everybody, since the page may not tell which they are.
+    const whom = options?.isExternal ? "Si hay una cuenta con ese correo que puede entrar en esta aplicación" : "Si el correo tiene acceso a esta aplicación";
+    const newcomers = options?.isExternal && !invitation && !selfRegistrationAllowed ? " Si aún no tienes cuenta, sólo puedes crearla desde el correo de una invitación." : "";
+    status(message, `${whom}, te enviamos un enlace. Ábrelo en este navegador para ${next}${newcomers}`, "success");
   } catch (error) { handleSignInError(error); }
 }
 

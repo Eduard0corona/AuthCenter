@@ -329,24 +329,18 @@ public sealed class OrganizationApplicationService(
     private async Task<OperationResult<T>> ChangeApplicationAsync<T>(
         OrganizationAccess access, Guid applicationId, Func<OAuthClient, Task<OperationResult<T>>> change, CancellationToken ct)
     {
-        string? code = null;
         try
         {
             return await changes.RunAsync(access, async () =>
             {
                 if (await FindAsync(ClientsOf(access), applicationId, ct) is not { } client)
                     return OperationResult<T>.Failure(NotFound.Code, NotFound.Message);
-                code = client.ApplicationSystem.Code;
                 return await change(client);
             }, ct);
         }
         finally
         {
-            if (code is not null)
-            {
-                cache.Remove($"app_settings:{code}");
-                cache.Remove(OAuthClientService.CorsOriginsCacheKey);
-            }
+            cache.Remove(OAuthClientService.CorsOriginsCacheKey);
         }
     }
 

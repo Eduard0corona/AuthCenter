@@ -4,10 +4,11 @@
 :root {
   --brand-primary: #2563eb;
   --brand-background: #f5f7fb;
+  /* An organization's colours have to let --brand-strong, --ink and --muted be read on the background:
+     BrandColors, on the server, has the same three. */
   --brand-strong: color-mix(in srgb, var(--brand-primary) 84%, #000);
   --brand-soft: color-mix(in srgb, var(--brand-primary) 9%, #fff);
   --brand-ring: color-mix(in srgb, var(--brand-primary) 28%, transparent);
-  /* An organization's background has to let this be read: BrandColors, on the server, has the same colour. */
   --ink: #0b1324;
   --ink-soft: #334155;
   --muted: #52607a;

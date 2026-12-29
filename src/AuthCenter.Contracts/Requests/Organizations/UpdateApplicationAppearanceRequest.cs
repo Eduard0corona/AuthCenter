@@ -8,7 +8,7 @@ public sealed class UpdateApplicationAppearanceRequest
     /// <summary>As #RRGGBB, on which white text can be read.</summary>
     public string PrimaryColor { get; init; } = string.Empty;
 
-    /// <summary>As #RRGGBB, on which the text of the pages can be read.</summary>
+    /// <summary>As #RRGGBB, on which the text of the pages can be read, and their links, of the primary colour darkened.</summary>
     public string BackgroundColor { get; init; } = string.Empty;
 
     /// <summary>Shown to whoever signs in only once the application is in production.</summary>

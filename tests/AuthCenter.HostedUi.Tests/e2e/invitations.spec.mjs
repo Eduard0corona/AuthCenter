@@ -16,7 +16,7 @@ import { totp } from "./totp.mjs";
 
 const TESTING = "Aplicación en pruebas. AuthCenter todavía no ha comprobado de quién es.";
 const TEAM = "su equipo";
-/** The same for everybody who asks for it, and true for all of them. */
+/** What an organization's application says: the same to everybody who asks for it, and true for all of them. */
 const LINK_SENT = "Si hay una cuenta con ese correo que puede entrar en esta aplicación, te enviamos un enlace. Ábrelo en este navegador";
 
 let token;
@@ -468,7 +468,7 @@ test("an application without passwords asks for none, and is entered with the em
     await expect(button(page, "Usar una passkey")).toBeVisible();
     await page.locator("#email").fill(email);
     await button(page, "Continuar").click();
-    await expect(statusOf(page)).toHaveText(`${LINK_SENT} para continuar aquí. Si te invitaron y aún no tienes cuenta, créala desde el correo de la invitación.`);
+    await expect(statusOf(page)).toHaveText(`${LINK_SENT} para continuar aquí. Si aún no tienes cuenta, sólo puedes crearla desde el correo de una invitación.`);
     await expectAccessible(page);
 
     await page.goto(link);
@@ -504,6 +504,25 @@ test("an application without passwords asks for none, and is entered with the em
     await another.goto(linkIn(await waitForMail(person.email, "Magic link")));
     await accept(another).click();
     await expectAccepted(another, app);
+
+    // If the organization asks for passwords afterwards, whoever created the account without one chooses it by recovering it.
+    await changeAccess(organization, app, { entry: "InviteOnly", allowPassword: true });
+    await page.context().clearCookies();
+    await page.goto(authorizeUrl(app));
+    await page.locator("#email").fill(email);
+    await button(page, "¿Olvidaste tu contraseña?").click();
+    await button(page, "Enviar enlace").click();
+    await expect(statusOf(page)).toHaveText("Si hay una cuenta con ese correo que puede usar contraseña, te enviamos un enlace para elegir una nueva. Revisa tu bandeja de entrada.");
+    const reset = await page.context().newPage();
+    await reset.goto(linkIn(await waitForMail(email, "Password reset")));
+    const password = newPassword();
+    await reset.locator("#new-password").fill(password);
+    await reset.locator("#confirm-password").fill(password);
+    await button(reset, "Guardar contraseña").click();
+    await expect(statusOf(reset)).toContainText("Tu contraseña se cambió.");
+    await signIn(page, password);
+    await page.waitForURL(url => url.pathname === "/callback");
+    expect(new URL(page.url()).searchParams.get("code")).toBeTruthy();
   } finally { await organization.dispose(); }
 });
 
@@ -562,7 +581,7 @@ test("the emailed sign-in link goes on to the invitation in another tab", async 
   await page.goto(await inviteToTeam(person.email));
   await expectInvited(page, TEAM);
   await button(page, "Envíame un enlace de acceso").click();
-  await expect(statusOf(page)).toHaveText(`${LINK_SENT} para continuar aquí, o vuelve a abrir la invitación desde su correo.`);
+  await expect(statusOf(page)).toHaveText("Si el correo tiene acceso a esta aplicación, te enviamos un enlace. Ábrelo en este navegador para continuar aquí, o vuelve a abrir la invitación desde su correo.");
 
   const another = await page.context().newPage();
   await another.goto(linkIn(await waitForMail(person.email, "Magic link")));

@@ -34,7 +34,6 @@ public sealed class OrganizationStatusChanges(
     public async Task<OperationResult> ApplyAsync(
         Guid organizationId, OrganizationStatusChange change, Guid? actorId, string? reason, Func<Task<OperationResult>>? authorizeAsync, CancellationToken ct)
     {
-        var changedCodes = new HashSet<string>(StringComparer.Ordinal);
         try
         {
             return await db.RunRetriableAsync(async () =>
@@ -48,8 +47,7 @@ public sealed class OrganizationStatusChanges(
                 if (!IsAllowed(change, organization.Status))
                     return OperationResult.Failure(InvalidStateCode, $"The organization is {organization.Status}, which does not allow this change.");
 
-                var applications = await ChangeAsync(organization, change, actorId, reason, ct);
-                changedCodes.UnionWith(applications.Select(application => application.Code));
+                await ChangeAsync(organization, change, actorId, reason, ct);
                 if (transaction is not null)
                     await transaction.CommitAsync(ct);
                 return OperationResult.Success();
@@ -58,8 +56,6 @@ public sealed class OrganizationStatusChanges(
         finally
         {
             // Whatever the outcome: a commit that failed to answer may have been made.
-            foreach (var code in changedCodes)
-                cache.Remove($"app_settings:{code}");
             cache.Remove(OAuthClientService.CorsOriginsCacheKey);
         }
     }
@@ -74,7 +70,7 @@ public sealed class OrganizationStatusChanges(
         _ => throw new ArgumentOutOfRangeException(nameof(change), change, null)
     };
 
-    private async Task<List<ApplicationSystem>> ChangeAsync(
+    private async Task ChangeAsync(
         Organization organization, OrganizationStatusChange change, Guid? actorId, string? reason, CancellationToken ct)
     {
         var now = clock.UtcNow;
@@ -129,6 +125,5 @@ public sealed class OrganizationStatusChanges(
                     await refreshTokens.RevokeApplicationGrantsAsync(application.Id, ct);
             }
         }
-        return applications;
     }
 }

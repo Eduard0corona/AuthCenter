@@ -1118,7 +1118,7 @@ public class AuthService : IAuthService
             return OperationResult.Success();
         }
 
-        if (!user.HasLocalPassword)
+        if (!user.HasLocalPassword && !await MayGetPasswordAsync(user, request.ApplicationCode, ct))
         {
             await _auditService.LogAsync("FORGOT_PASSWORD_NOOP", user.Id, request.ApplicationCode, null, null, ipAddress, null, new { reason = "NoLocalPassword" }, ct);
             return OperationResult.Success();
@@ -1132,6 +1132,14 @@ public class AuthService : IAuthService
 
         return OperationResult.Success();
     }
+
+    /// <summary>
+    /// An organization may ask for passwords where it did not: whoever created their account without one, for
+    /// its application, would have no way in. An internal application gives none this way.
+    /// </summary>
+    private async Task<bool> MayGetPasswordAsync(ApplicationUser user, string applicationCode, CancellationToken ct) =>
+        await _applicationService.GetByCodeWithSettingsAsync(applicationCode, ct) is { IsActive: true, OrganizationId: not null } &&
+        await OrganizationOnlyAccounts.MayGetPasswordAsync(_db, user.Id, ct);
 
     public async Task<OperationResult> ResetPasswordAsync(ResetPasswordRequest request, string? ipAddress, CancellationToken ct = default)
     {
@@ -1197,11 +1205,16 @@ public class AuthService : IAuthService
         if (appSystem is null || !appSystem.IsActive)
             return OperationResult.Success();
 
-        var token = await _userManager.GenerateEmailConfirmationTokenAsync(user);
-        var actionUrl = _actionLinkService.GetActionUrl(ActionLinkPurpose.EmailConfirmation, request.ApplicationCode);
-        await _emailService.SendEmailConfirmationAsync(user.Email!, user.FullName, token, actionUrl, ct);
-        await _auditService.LogAsync("EMAIL_CONFIRMATION_RESENT", user.Id, request.ApplicationCode, ipAddress: ipAddress, ct: ct);
+        await SendEmailConfirmationAgainAsync(user, request.ApplicationCode, ipAddress, ct);
         return OperationResult.Success();
+    }
+
+    private async Task SendEmailConfirmationAgainAsync(ApplicationUser user, string applicationCode, string? ipAddress, CancellationToken ct)
+    {
+        var token = await _userManager.GenerateEmailConfirmationTokenAsync(user);
+        var actionUrl = _actionLinkService.GetActionUrl(ActionLinkPurpose.EmailConfirmation, applicationCode);
+        await _emailService.SendEmailConfirmationAsync(user.Email!, user.FullName, token, actionUrl, ct);
+        await _auditService.LogAsync("EMAIL_CONFIRMATION_RESENT", user.Id, applicationCode, ipAddress: ipAddress, ct: ct);
     }
 
     public async Task<OperationResult> SendMagicLinkAsync(MagicLinkRequest request, string? ipAddress, CancellationToken ct = default)
@@ -1218,6 +1231,13 @@ public class AuthService : IAuthService
         if (appSystem is null || !appSystem.IsActive || appSystem.RegistrationSettings?.AllowMagicLink != true)
         {
             await _auditService.LogAsync("MAGIC_LINK_NOOP", user.Id, request.ApplicationCode, null, null, ipAddress, null, new { reason = "NotAllowed" }, ct);
+            return OperationResult.Success();
+        }
+
+        // Where there are no passwords nothing else would tell them that their address is not confirmed.
+        if (appSystem is { OrganizationId: not null, RegistrationSettings.AllowPasswordLogin: false } && !user.EmailConfirmed)
+        {
+            await SendEmailConfirmationAgainAsync(user, appSystem.Code, ipAddress, ct);
             return OperationResult.Success();
         }
 

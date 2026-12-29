@@ -433,6 +433,9 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
         Assert.Equal((null, null), shown);
         Assert.DoesNotContain(others, answer => answer.Contains(Logo));
         Assert.Equal(Logo, (await ReadAsync(panel, app)).GetProperty("appearance").GetProperty("logoUrl").GetString());
+        // Nor is it hidden from whoever reviews the application in the console.
+        await using (var scope = factory.Services.CreateAsyncScope())
+            Assert.Equal(Logo, (await scope.ServiceProvider.GetRequiredService<IApplicationService>().GetByIdAsync(app.Id))!.Branding!.LogoUrl);
 
         await PromotedAsync(panel, app);
 

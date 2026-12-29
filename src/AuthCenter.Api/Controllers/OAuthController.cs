@@ -1,5 +1,6 @@
 using AuthCenter.Api.Authorization;
 using AuthCenter.Api.Extensions;
+using AuthCenter.Api.Filters;
 using AuthCenter.Application.Common;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Domain.Enums;
@@ -38,11 +39,13 @@ public class OAuthController : ControllerBase
     }
 
     [EnableRateLimiting(RateLimitingExtensions.OAuthAuthorize)]
+    [RefusesPageResources]
     [HttpGet("authorize")]
     public Task<IActionResult> Authorize(CancellationToken ct) => AuthorizeAsync(Request.Query, ct);
 
     // OpenID Connect Core section 3.1.2.1: the authorization endpoint also accepts form posts.
     [EnableRateLimiting(RateLimitingExtensions.OAuthAuthorize)]
+    [RefusesPageResources]
     [HttpPost("authorize")]
     [Consumes("application/x-www-form-urlencoded")]
     public async Task<IActionResult> AuthorizePost([FromForm] IFormCollection form, CancellationToken ct) =>
@@ -220,6 +223,7 @@ public class OAuthController : ControllerBase
     /// session signs out at once; otherwise the hosted logout page asks the user to confirm. For an
     /// organization's application it signs out only of that one, and the page asks about the rest.
     /// </summary>
+    [RefusesPageResources]
     [HttpGet("logout")]
     public async Task<IActionResult> EndSession(CancellationToken ct)
     {

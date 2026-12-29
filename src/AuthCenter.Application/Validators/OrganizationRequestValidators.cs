@@ -107,7 +107,7 @@ public sealed class UpdateApplicationAppearanceRequestValidator : AbstractValida
         RuleFor(request => request.Name).IsAllowedName();
         RuleFor(request => request.PrimaryColor)
             .Must((request, primary) => BrandColors.AreReadable(primary, request.BackgroundColor))
-            .WithMessage("The colours must be #RRGGBB and let people read white text on the primary one, and dark text on the background, at 4.5:1.");
+            .WithMessage("The colours must be #RRGGBB and let people read white text on the primary one, and the text and the links of the pages on the background, at 4.5:1.");
         RuleFor(request => request.LogoUrl).Must(IsPublished).WithMessage(AddressRule("logo"));
         RuleFor(request => request.SupportUrl).Must(IsPublished).WithMessage(AddressRule("support page"));
         RuleFor(request => request.PrivacyUrl).Must(IsPublished).WithMessage(AddressRule("privacy page"));
