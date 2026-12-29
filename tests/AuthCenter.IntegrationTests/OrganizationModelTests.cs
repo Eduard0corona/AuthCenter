@@ -161,7 +161,7 @@ public sealed class OrganizationModelTests(AuthCenterWebApplicationFactory facto
         Assert.True(settings.RequireEmailConfirmation);
         Assert.True(settings.RequireMfa);
         Assert.True(settings.AllowPasswordLogin);
-        Assert.False(settings.AllowMagicLink);
+        Assert.True(settings.AllowMagicLink);
         Assert.False(settings.AllowGoogleLogin);
         Assert.False(settings.AllowMicrosoftLogin);
         Assert.False(settings.AllowGitHubLogin);
@@ -192,6 +192,7 @@ public sealed class OrganizationModelTests(AuthCenterWebApplicationFactory facto
         Description = "Self-service panel for organizations",
         RegistrationMode = mode.ToString(),
         AllowPasswordLogin = true,
+        AllowMagicLink = true,
         RequireEmailConfirmation = requireEmailConfirmation,
         RequireMfa = requireMfa
     };

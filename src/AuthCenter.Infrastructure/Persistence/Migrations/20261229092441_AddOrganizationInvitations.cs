@@ -93,11 +93,24 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
                 table: "OrganizationInvitations",
                 column: "TokenHash",
                 unique: true);
+
+            // Whoever was invited by an application without passwords has none, and may be in a team: the
+            // panel takes the emailed link too, always with its second factor. As AuthCenterSeeder does.
+            migrationBuilder.Sql(PanelTakesEmailedLinks(true));
         }
+
+        private static string PanelTakesEmailedLinks(bool allowed) => $"""
+            UPDATE settings SET AllowMagicLink = {(allowed ? 1 : 0)}
+            FROM ApplicationRegistrationSettings settings
+            JOIN ApplicationSystems application ON application.Id = settings.ApplicationSystemId
+            WHERE application.Code = 'AUTHCENTER_ORGANIZATIONS';
+            """;
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.Sql(PanelTakesEmailedLinks(false));
+
             migrationBuilder.DropTable(
                 name: "OrganizationInvitations");
 

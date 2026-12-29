@@ -131,7 +131,8 @@ public static class AuthCenterSeeder
 
     /// <summary>
     /// The application people sign in to for managing their organization. Migration AddOrganizations
-    /// creates it the same way where the seeder does not run; an existing one is left as it is.
+    /// creates it the same way where the seeder does not run, and AddOrganizationInvitations lets it take
+    /// emailed links; an existing one is left as it is.
     /// </summary>
     private static async Task EnsureOrganizationsPanelAsync(AuthCenterDbContext db, ILogger logger)
     {
@@ -154,6 +155,8 @@ public static class AuthCenterSeeder
                 RegistrationMode = ApplicationRegistrationMode.Open,
                 AllowGoogleLogin = false,
                 AllowPasswordLogin = true,
+                // For whoever has no password, because an application of an organization needs none.
+                AllowMagicLink = true,
                 RequireEmailConfirmation = true,
                 RequireMfa = true,
                 CreatedAt = now
