@@ -168,6 +168,8 @@ public sealed class LogExportTests
 
         await SendInvalidGoogleTokenAsync(factory, host: "authcenter.example.com");
         Assert.True(factory.Services.GetRequiredService<LoggerProvider>().ForceFlush(10_000));
+        // The traces too: otherwise the absence of the request would only mean that it had not been sent yet.
+        Assert.True(factory.Services.GetRequiredService<TracerProvider>().ForceFlush(10_000));
 
         var item = Assert.Single(ingestion.Lines, line => line.Contains("Invalid Google ID token", StringComparison.Ordinal));
         Assert.DoesNotContain(ingestion.Lines, line => line.Contains("\"RequestData\"", StringComparison.Ordinal));
