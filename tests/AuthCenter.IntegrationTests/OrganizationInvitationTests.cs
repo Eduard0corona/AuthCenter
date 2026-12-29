@@ -13,6 +13,7 @@ using AuthCenter.Infrastructure.Persistence;
 using AuthCenter.Infrastructure.Services;
 using AuthCenter.Infrastructure.Settings;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -203,6 +204,11 @@ public sealed class OrganizationInvitationTests(OrganizationInvitationHosts host
     [InlineData("ana\u0001@acme.example")]
     [InlineData("ana\u202e@acme.example")]
     [InlineData("ana@acme.example\u200b")]
+    // They could not have an account.
+    [InlineData("ana.o'neill@acme.example")]
+    [InlineData("josé@acme.example")]
+    [InlineData("ana@ñandú.example")]
+    [InlineData("\u0430na@acme.example")]
     public async Task Invite_NeedsOneAddress(string email)
     {
         using var panel = await PanelAsync();
@@ -215,15 +221,17 @@ public sealed class OrganizationInvitationTests(OrganizationInvitationHosts host
     [Theory]
     [InlineData("ana+ventas@acme.example")]
     [InlineData("ana.maria-lopez_1@ventas.acme-norte.example")]
-    [InlineData("ana.o'neill@acme.example")]
-    [InlineData("ana@ñandú.example")]
     [InlineData("ana@xn--and-6ma2c.example")]
-    [InlineData("josé@acme.example")]
-    public async Task Invite_AdmitsOrdinaryAddresses(string email)
+    public async Task Invite_AdmitsTheAddressesThatAnAccountAdmits(string email)
     {
         using var panel = await PanelAsync();
 
         Assert.Equal(email, Text(await InvitedAsync(panel, email), "email"));
+
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var created = await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>()
+            .CreateAsync(new ApplicationUser { Id = Guid.NewGuid(), FullName = "Ana", Email = email, UserName = email, IsActive = true, CreatedAt = DateTime.UtcNow });
+        Assert.True(created.Succeeded, string.Join(", ", created.Errors.Select(error => error.Code)));
     }
 
     /// <summary>The address is the organization's to write, so whoever reads the email must not find it there: a plain one can also carry a message.</summary>
@@ -237,7 +245,9 @@ public sealed class OrganizationInvitationTests(OrganizationInvitationHosts host
         await InvitedAsync(panel, email, await RoleAsync(panel, panel.Application, "Llame ya"));
         await InvitedToTeamAsync(panel, email);
 
-        foreach (var (mail, invitedTo) in (await MailsAsync(Factory, email)).Zip([application, "su equipo"]))
+        var mails = await MailsAsync(Factory, email);
+        Assert.Equal(2, mails.Count);
+        foreach (var (mail, invitedTo) in mails.Zip([application, "su equipo"]))
         {
             Assert.Null(mail.ToName);
             var (subject, html) = await RenderAsync(mail);

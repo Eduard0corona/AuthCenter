@@ -145,16 +145,16 @@ internal static partial class OrganizationMemberRules
         .Must(role => Enum.GetNames<OrganizationMemberRole>().Contains(role, StringComparer.Ordinal))
         .WithMessage("The role must be Administrator or Reader.");
 
-    /// <summary>AuthCenter writes to it: one address, without a name before it and with nothing in it that could be read as something else.</summary>
+    /// <summary>One address, without a name before it, that whoever gets the invitation can have an account with.</summary>
     public static void IsInvitedAddress<T>(this IRuleBuilder<T, string> rule) => rule
         .Must(email => email?.Trim() is { Length: <= OrganizationInvitation.EmailMaxLength } address && PlainAddress().IsMatch(address) && MailAddress.TryCreate(address, out _))
-        .WithMessage($"The email must be one address, such as ana@acme.com, without quotes or spaces, and have at most {OrganizationInvitation.EmailMaxLength} characters.");
+        .WithMessage($"The email must be one address, such as ana@acme.com, with only letters without accents, digits and -._+ before the @, and have at most {OrganizationInvitation.EmailMaxLength} characters.");
 
     /// <summary>
-    /// What a mailbox may have without quotes, and a domain. Letters of any alphabet, but no character
-    /// that is not seen: neither spaces nor those of control or format.
+    /// What an account admits: the address is also its user name, where Identity accepts only these
+    /// characters (its default AllowedUserNameCharacters). None of them can be read as something else.
     /// </summary>
-    [GeneratedRegex(@"\A[\p{L}\p{M}\p{N}!#$%&'*+/=?^_`{|}~.-]+@[\p{L}\p{M}\p{N}.-]+\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\z", RegexOptions.CultureInvariant)]
     private static partial Regex PlainAddress();
 }
 
