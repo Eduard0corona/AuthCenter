@@ -387,6 +387,76 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
     }
 
     [Fact]
+    public async Task Appearance_InProduction_NeedsAVerifiedDomain()
+    {
+        using var panel = await PanelAsync();
+        var app = await RegisterAsync(panel);
+        var domain = await VerifiedAsync(panel, "example.test");
+        // In testing any address will do, and going to production asks about it.
+        await DataAsync(await ChangeAsync(new { logoUrl = "https://other.example/logo.png" }));
+        await AssertRefusedAsync(await PromoteAsync(panel, app), HttpStatusCode.Conflict, "APPLICATION_NOT_READY", "https://other.example/logo.png");
+        await DataAsync(await ChangeAsync(new { logoUrl = $"{Address}/logo.png", supportUrl = $"{Address}/help" }));
+        await PromotedAsync(panel, app);
+
+        await AssertRefusedAsync(await ChangeAsync(new { logoUrl = "https://other.example/logo.png", supportUrl = $"{Address}/help", privacyUrl = $"{Address}/privacy", termsUrl = "https://example.test.malo.net/" }),
+            HttpStatusCode.BadRequest, NotVerified, "https://other.example/logo.png", "https://example.test.malo.net/");
+        Assert.Equal($"{Address}/logo.png", (await ReadAsync(panel, app)).GetProperty("appearance").GetProperty("logoUrl").GetString());
+
+        // With the domain lost, what was there stays and the rest can still be changed.
+        await SetLostAsync(panel, domain);
+        var changed = await DataAsync(await ChangeAsync(new { primaryColor = "#0B5D3B", logoUrl = $"{Address}/logo.png", supportUrl = $"{Address}/help" }));
+        Assert.Equal("#0B5D3B", changed.GetProperty("appearance").GetProperty("primaryColor").GetString());
+        // In another field it is a new one.
+        await AssertRefusedAsync(await ChangeAsync(new { logoUrl = $"{Address}/logo.png", termsUrl = $"{Address}/help" }), HttpStatusCode.BadRequest, NotVerified, $"{Address}/help");
+        await DataAsync(await ChangeAsync(new { supportUrl = $"{Address}/help" }));
+        await AssertRefusedAsync(await ChangeAsync(new { logoUrl = $"{Address}/logo.png", supportUrl = $"{Address}/help" }), HttpStatusCode.BadRequest, NotVerified, $"{Address}/logo.png");
+
+        Task<HttpResponseMessage> ChangeAsync(object change) => ChangeAppearanceAsync(panel, app, change);
+    }
+
+    [Fact] public Task Logo_IsNotShownInTesting() => CheckLogoAsync(Factory);
+    [RelationalFact] public Task Logo_IsNotShownInTesting_OnSqlServer() => CheckLogoAsync(hosts.SqlServer);
+
+    private async Task CheckLogoAsync(WebApplicationFactory<Program> factory)
+    {
+        const string Logo = $"{Address}/marca-de-acme.png";
+        using var panel = await PanelAsync(factory);
+        var app = await RegisterAsync(panel);
+        await VerifiedAsync(panel, "example.test");
+        await DataAsync(await ChangeAppearanceAsync(panel, app, new { logoUrl = Logo, supportUrl = $"{Address}/help" }));
+        var person = await CreatePersonAsync(factory);
+        using var browser = await SignedInAsync(person, app);
+        var interaction = InteractionId(await AuthorizeAsync(browser, app));
+        await DataAsync(await CompleteAsync(browser, InteractionId(await AuthorizeAsync(browser, app))));
+
+        var (shown, others) = await SeenAsync();
+        Assert.Equal((null, null), shown);
+        Assert.DoesNotContain(others, answer => answer.Contains(Logo));
+        Assert.Equal(Logo, (await ReadAsync(panel, app)).GetProperty("appearance").GetProperty("logoUrl").GetString());
+
+        await PromotedAsync(panel, app);
+
+        (shown, _) = await SeenAsync();
+        Assert.Equal((Logo, Logo), shown);
+
+        async Task<((string? Public, string? Portal) Shown, string[] Others)> SeenAsync()
+        {
+            var branding = await DataAsync(await browser.GetAsync($"/api/applications/branding/{app.Code}"));
+            var listed = Assert.Single((await DataAsync(await browser.GetAsync("/api/auth/applications"))).EnumerateArray());
+            // What is there besides the logo is shown from the first day.
+            Assert.All(new[] { branding, listed }, item => Assert.Equal($"{Address}/help", item.GetProperty("supportUrl").GetString()));
+            return (
+                (branding.GetProperty("logoUrl").GetString(), listed.GetProperty("logoUrl").GetString()),
+                [
+                    await browser.GetStringAsync($"/ui-api/session/login-options?applicationCode={app.Code}"),
+                    await browser.GetStringAsync($"/oauth/interactions/{interaction}/context"),
+                    await browser.GetStringAsync($"/oauth/interactions/{interaction}"),
+                    await browser.GetStringAsync("/oauth/consents")
+                ]);
+        }
+    }
+
+    [Fact]
     public async Task SuspendingAndReactivating_KeepsProduction()
     {
         using var panel = await PanelAsync();
@@ -693,6 +763,15 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
         panel.Client.PutAsJsonAsync($"{panel.Route}/applications/{app.Id}/connection", connection);
 
     private static async Task ConnectedAsync(Panel panel, ExternalApp app, object connection) => await DataAsync(await ConnectAsync(panel, app, connection));
+
+    /// <summary>With the name and the colours that it is created with, unless told otherwise.</summary>
+    private static Task<HttpResponseMessage> ChangeAppearanceAsync(Panel panel, ExternalApp app, object change)
+    {
+        var appearance = new Dictionary<string, object?> { ["name"] = "Tienda", ["primaryColor"] = "#2563EB", ["backgroundColor"] = "#F8FAFC" };
+        foreach (var property in JsonSerializer.SerializeToElement(change).EnumerateObject())
+            appearance[property.Name] = property.Value;
+        return panel.Client.PutAsJsonAsync($"{panel.Route}/applications/{app.Id}/appearance", appearance);
+    }
 
     private static async Task<JsonElement> AddedAsync(Panel panel, string name) => await DataAsync(await panel.Client.PostAsJsonAsync($"{panel.Route}/domains", new { name }));
 

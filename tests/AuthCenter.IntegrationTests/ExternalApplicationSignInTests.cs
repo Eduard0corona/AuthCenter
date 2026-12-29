@@ -328,6 +328,191 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
         return await db.SaveChangesAsync();
     });
 
+    // --- As its organization chooses -----------------------------------------------------------
+
+    [Fact]
+    public async Task Access_AppliesToTheNextSignIn()
+    {
+        using var company = await InvitationSteps.CompanyAsync(On, "Open");
+        var app = company.App;
+        var (person, member) = (await CreatePersonAsync(On), await CreatePersonAsync(On));
+        using var before = Browser();
+        InvitationSteps.UsingCsrf(before, await DataAsync(await LoginAsync(before, member, app)));
+        Assert.NotEmpty((await ExternalApplicationSteps.AnswerAsync(await ExternalApplicationSteps.CompleteAsync(before, InteractionIn(await AuthorizeAsync(before, app)))))["code"].ToString());
+        Assert.Contains("code=", await AuthorizeAsync(before, app));
+        Assert.Equal((true, false, true), await OfferedAsync());
+
+        await ChangeAccessAsync(company, new { entry = "Open", allowEmailLink = true });
+
+        // Without passwords nobody creates an account by themselves.
+        Assert.Equal((false, true, false), await OfferedAsync());
+        using var browser = Browser();
+        await AssertRefusedAsync(await LoginAsync(browser, person, app), "PASSWORD_LOGIN_DISABLED");
+        await AssertRefusedAsync(await RegisterAsync(browser, person with { Email = InvitationSteps.NewEmail() }, app), "PASSWORD_LOGIN_DISABLED", HttpStatusCode.BadRequest);
+        await DataAsync(await browser.PostAsJsonAsync("/ui-api/session/magic-link", new { (await MagicLinkAsync(browser, person, app)).Token }));
+        await AssertSignedInWithoutAccessAsync(browser, person.Id, app);
+        // Whoever is in with a session goes on as they were.
+        Assert.Contains("code=", await AuthorizeAsync(before, app));
+
+        await ChangeAccessAsync(company, new { entry = "Open", allowPassword = true, requireMfa = true });
+
+        Assert.Equal((true, false, true), await OfferedAsync());
+        using var another = Browser();
+        Assert.True((await DataAsync(await LoginAsync(another, person, app))).GetProperty("requiresMfaEnrollment").GetBoolean());
+        // Also of whoever comes with the session open, in the application or about to enter it.
+        InvitationSteps.UsingCsrf(browser, await DataAsync(await browser.GetAsync("/ui-api/session")));
+        foreach (var signedIn in new[] { before, browser })
+        {
+            var interaction = InteractionIn(await AuthorizeAsync(signedIn, app));
+            Assert.Equal("STEP_UP_REQUIRED", await ErrorCodeAsync(await ExternalApplicationSteps.CompleteAsync(signedIn, interaction)));
+        }
+
+        async Task<(bool Password, bool Link, bool Register)> OfferedAsync()
+        {
+            using var anybody = Browser();
+            var interaction = InteractionIn(await AuthorizeAsync(anybody, app));
+            var answers = new[]
+            {
+                await DataAsync(await anybody.GetAsync($"/ui-api/session/login-options?applicationCode={app.Code}")),
+                await DataAsync(await anybody.GetAsync($"/oauth/interactions/{interaction}/context"))
+            }.Select(options => (options.GetProperty("allowPasswordLogin").GetBoolean(), options.GetProperty("allowMagicLink").GetBoolean(), options.GetProperty("allowSelfRegistration").GetBoolean()));
+            return Assert.Single(answers.Distinct());
+        }
+    }
+
+    /// <summary>An invitation is one more way of entering: the link reaches whoever has it, if they have an account.</summary>
+    [Fact]
+    public async Task WithoutPasswords_SomebodyInvited_EntersWithTheEmailedLink()
+    {
+        using var company = await InvitationSteps.CompanyAsync(On);
+        await ChangeAccessAsync(company, new { entry = "InviteOnly", allowEmailLink = true });
+        var (invited, stranger, unknown) = (await CreatePersonAsync(On), await CreatePersonAsync(On), InvitationSteps.NewEmail());
+        await InvitationSteps.InviteAsync(company, invited.Email);
+        await InvitationSteps.InviteAsync(company, unknown);
+        using var browser = Browser();
+
+        foreach (var email in new[] { stranger.Email, unknown })
+        {
+            Assert.True((await browser.PostAsJsonAsync("/api/auth/magic-link/request", new MagicLinkRequest { Email = email, ApplicationCode = company.App.Code })).IsSuccessStatusCode);
+            Assert.DoesNotContain(await InvitationSteps.MailsAsync(On, email), mail => mail.Kind == "magic-link");
+        }
+        await DataAsync(await browser.PostAsJsonAsync("/ui-api/session/magic-link", new { (await MagicLinkAsync(browser, invited, company.App)).Token }));
+        await AssertSignedInWithoutAccessAsync(browser, invited.Id, company.App);
+        InvitationSteps.UsingCsrf(browser, await DataAsync(await browser.GetAsync("/ui-api/session")));
+
+        var completed = await ExternalApplicationSteps.CompleteAsync(browser, InteractionIn(await AuthorizeAsync(browser, company.App)));
+
+        Assert.NotEmpty((await ExternalApplicationSteps.AnswerAsync(completed))["code"].ToString());
+        await InvitationSteps.AssertInAsync(company, invited.Id);
+    }
+
+    [Fact]
+    public async Task EmailDomains_StopNewPeople_NotThoseInside()
+    {
+        using var company = await InvitationSteps.CompanyAsync(On, "Open");
+        var app = company.App;
+        var (member, person, invited) = (await CreatePersonAsync(On), await CreatePersonAsync(On), await CreatePersonAsync(On));
+        await GiveAccessAsync(member, app);
+        var invitation = await InvitationSteps.InviteAsync(company, invited.Email);
+
+        await ChangeAccessAsync(company, new { entry = "Open", allowPassword = true, allowEmailLink = true, emailDomains = new[] { "acme.example" } });
+
+        using (var browser = Browser())
+            await DataAsync(await LoginAsync(browser, member, app));
+        using (var browser = Browser())
+            await DataAsync(await browser.PostAsJsonAsync("/ui-api/session/magic-link", new { (await MagicLinkAsync(browser, member, app)).Token }));
+        using var other = Browser();
+        foreach (var stopped in new[] { person, invited })
+            await AssertRefusedAsync(await LoginAsync(other, stopped, app), "ACCESS_DENIED");
+        await AssertRefusedAsync(await RegisterAsync(other, person with { Email = InvitationSteps.NewEmail() }, app), "EMAIL_DOMAIN_NOT_ALLOWED", HttpStatusCode.BadRequest);
+        await InvitationSteps.AssertRefusedAsync(await InvitationSteps.DescribeAsync(other, invitation), HttpStatusCode.NotFound, "INVITATION_NOT_AVAILABLE");
+        Assert.Equal("EMAIL_DOMAIN_NOT_ALLOWED", await ErrorCodeAsync(await company.Client.PostAsJsonAsync(company.People, new { email = InvitationSteps.NewEmail() })));
+        await InvitationSteps.InviteAsync(company, $"{Guid.NewGuid():N}@acme.example");
+
+        // Nothing was lost: with the domain admitted, the same people enter.
+        await ChangeAccessAsync(company, new { entry = "Open", allowPassword = true, emailDomains = new[] { "acme.example", "Example.com" } });
+        await InvitationSteps.OfferAsync(other, invitation);
+        await DataAsync(await LoginAsync(other, person, app));
+    }
+
+    private static async Task ChangeAccessAsync(Company company, object access) =>
+        await DataAsync(await company.Client.PutAsJsonAsync($"/api/organizations/{company.Organization}/applications/{company.App.Id}/access", access));
+
+    private static string InteractionIn(string location) => ExternalApplicationSteps.InteractionId(location);
+
+    // --- Asking without the person noticing ----------------------------------------------------
+
+    /// <summary>
+    /// An organization can ask of anybody who visits its site, sending them here and back at once. Those who
+    /// are not in its application are not told apart, and nothing is recorded that it could read later.
+    /// </summary>
+    [Theory]
+    [InlineData("open")]
+    [InlineData("invite-only")]
+    [InlineData("invited")]
+    [InlineData("other-domain")]
+    [InlineData("withdrawn")]
+    [InlineData("full")]
+    [InlineData("unconfirmed")]
+    [InlineData("second-factor-of-the-application")]
+    [InlineData("second-factor-of-the-person")]
+    [InlineData("second-factor-of-the-request")]
+    public async Task SilentRequest_NeverTellsWhetherAPersonMayEnter(string situation)
+    {
+        var app = await RegisterAsync(situation is "invite-only" or "invited" ? "InviteOnly" : "Open");
+        var person = await CreatePersonAsync(On, emailConfirmed: situation != "unconfirmed");
+        var elsewhere = await InvitationSteps.InternalAsync(On);
+        await GiveAccessAsync(person, elsewhere);
+        using var browser = await ExternalApplicationSteps.SignedInAsync(person, elsewhere);
+        await (situation switch
+        {
+            "invited" => InviteAsync(app, person, situation),
+            "other-domain" => ConfigureAsync(app, settings => settings.AllowedEmailDomains = "acme.example"),
+            "withdrawn" => GiveAccessAsync(person, app, active: false),
+            "full" => FillAsync(app, 25),
+            "second-factor-of-the-application" => ConfigureAsync(app, settings => settings.RequireMfa = true),
+            "second-factor-of-the-person" => EnableTotpAsync(On, person),
+            _ => Task.CompletedTask
+        });
+        var acr = situation == "second-factor-of-the-request" ? DomainConstants.AuthenticationContextClasses.MultiFactor : null;
+        var before = await RecordedAsync();
+
+        var answer = ExternalApplicationSteps.Answer(await ExternalApplicationSteps.AuthorizeAsync(browser, app, prompt: "none", acr: acr));
+
+        Assert.Equal("consent_required", answer["error"]);
+        Assert.Equal("The user must grant consent.", answer["error_description"]);
+        Assert.Equal(before, await RecordedAsync());
+
+        Task<(int, int)> RecordedAsync() => InDatabaseAsync(On, async db =>
+            (await db.AuditLogs.CountAsync(item => item.UserId == person.Id), await db.AuthenticationObservations.CountAsync(item => item.UserId == person.Id)));
+    }
+
+    /// <summary>Without a session, or with one that is too old for the request, it is told the same of everybody too.</summary>
+    [Fact]
+    public async Task SilentRequest_WithoutASessionThatServes_AsksToSignIn()
+    {
+        var app = await RegisterAsync();
+        var (person, member) = (await CreatePersonAsync(On), await CreatePersonAsync(On));
+        await GiveAccessAsync(member, app);
+        using var nobody = Browser();
+        Assert.Equal("login_required", await ErrorAsync(nobody));
+
+        foreach (var anybody in new[] { person, member })
+        {
+            using var browser = await ExternalApplicationSteps.SignedInAsync(anybody, app);
+            await InDatabaseAsync(On, async db =>
+            {
+                foreach (var session in await db.RefreshTokens.Where(token => token.UserId == anybody.Id).ToListAsync())
+                    session.AuthenticatedAt = DateTime.UtcNow.AddHours(-1);
+                return await db.SaveChangesAsync();
+            });
+            Assert.Equal("login_required", await ErrorAsync(browser, maxAge: 60));
+        }
+
+        async Task<string?> ErrorAsync(HttpClient browser, int? maxAge = null) =>
+            ExternalApplicationSteps.Answer((await ExternalApplicationSteps.AuthorizeWithVerifierAsync(browser, app, prompt: "none", maxAge: maxAge)).Location)["error"];
+    }
+
     // --- An application that is off ------------------------------------------------------------
 
     private const string BrowserAccept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";

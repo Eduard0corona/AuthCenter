@@ -178,12 +178,8 @@ loginForm.addEventListener("submit", async event => {
   if (!email.validity.valid) return status(message, "Introduce un correo válido.", "error");
   // Home realm discovery first: an email of a federated domain signs in at its organization.
   if (await federateEmail(email.value)) return;
-  if (!passwordAllowed && magicLinkAllowed && invitation) return requestMagicLink();
-  if (!passwordAllowed) {
-    return status(message, magicLinkAllowed
-      ? "Esta aplicación no usa contraseñas. Pide un enlace de acceso a tu correo."
-      : "Esta aplicación usa el inicio de sesión de tu organización y no encontramos uno para este correo.", "error");
-  }
+  if (!passwordAllowed && magicLinkAllowed) return requestMagicLink();
+  if (!passwordAllowed) return status(message, "Esta aplicación usa el inicio de sesión de tu organización y no encontramos uno para este correo.", "error");
   if (!password.value) {
     password.focus();
     return status(message, "Introduce tu contraseña.", "error");
@@ -356,7 +352,9 @@ async function requestMagicLink() {
     await api("/api/auth/magic-link/request", { method: "POST", anyUser: true, body: JSON.stringify({ email: email.value, applicationCode: application.value }) });
     saveSignIn();
     const next = invitation ? "continuar aquí, o vuelve a abrir la invitación desde su correo." : "continuar aquí.";
-    status(message, `Si el correo tiene acceso a esta aplicación, te enviamos un enlace. Ábrelo en este navegador para ${next}`, "success");
+    // The link never reaches whoever was invited and has no account yet: nothing here may tell them so.
+    const invited = options?.isExternal && !invitation && !selfRegistrationAllowed ? " Si te invitaron y aún no tienes cuenta, créala desde el correo de la invitación." : "";
+    status(message, `Si hay una cuenta con ese correo que puede entrar en esta aplicación, te enviamos un enlace. Ábrelo en este navegador para ${next}${invited}`, "success");
   } catch (error) { handleSignInError(error); }
 }
 

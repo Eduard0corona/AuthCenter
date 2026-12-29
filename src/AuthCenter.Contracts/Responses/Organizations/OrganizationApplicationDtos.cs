@@ -35,6 +35,8 @@ public sealed class OrganizationApplicationDto : OrganizationApplicationSummaryD
 
     /// <summary>Who enters: Open or InviteOnly.</summary>
     public string Entry { get; init; } = string.Empty;
+    public ApplicationAccessDto Access { get; init; } = new();
+    public ApplicationAppearanceDto Appearance { get; init; } = new();
     public IReadOnlyList<string> RedirectUris { get; init; } = [];
     public IReadOnlyList<string> PostLogoutRedirectUris { get; init; } = [];
     public IReadOnlyList<string> AllowedOrigins { get; init; } = [];
@@ -51,11 +53,37 @@ public sealed class OrganizationApplicationDto : OrganizationApplicationSummaryD
     /// </summary>
     public IReadOnlyList<ApplicationAddressProblemDto> ProductionProblems { get; init; } = [];
 
-    /// <summary>Send it back when changing the name or who enters.</summary>
+    /// <summary>Send it back when changing how people sign in or how it looks: both changes move it.</summary>
     public long Version { get; init; }
 
     /// <summary>Send it back when changing the connection. A new name and a new secret change it too.</summary>
     public long ConnectionVersion { get; init; }
+}
+
+/// <summary>How people sign in. A passkey is always admitted.</summary>
+public sealed class ApplicationAccessDto
+{
+    /// <summary>Who enters: Open or InviteOnly.</summary>
+    public string Entry { get; init; } = string.Empty;
+    public bool AllowPassword { get; init; }
+    public bool AllowEmailLink { get; init; }
+    public bool RequireMfa { get; init; }
+
+    /// <summary>Empty when any address may enter.</summary>
+    public IReadOnlyList<string> EmailDomains { get; init; } = [];
+    public Guid? DefaultRoleId { get; init; }
+}
+
+/// <summary>How the sign-in looks. The logo is here even in testing, when whoever signs in is not shown it.</summary>
+public sealed class ApplicationAppearanceDto
+{
+    public string Name { get; init; } = string.Empty;
+    public string PrimaryColor { get; init; } = string.Empty;
+    public string BackgroundColor { get; init; } = string.Empty;
+    public string? LogoUrl { get; init; }
+    public string? SupportUrl { get; init; }
+    public string? PrivacyUrl { get; init; }
+    public string? TermsUrl { get; init; }
 }
 
 public sealed class ApplicationAddressProblemDto

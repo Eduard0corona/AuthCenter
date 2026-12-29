@@ -5,7 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { chromium, expect, test } from "@playwright/test";
 import {
-  addVirtualAuthenticator, adminToken, baseURL, call, createApplication, createExternalApplication, createPerson, enrollSecondFactor, expectAccessible, expectInOrder, expectPortal,
+  addVirtualAuthenticator, adminToken, authorizeUrl, baseURL, call, changeAccess, createApplication, createExternalApplication, createPerson, enrollSecondFactor, expectAccessible, expectInOrder, expectPortal,
   invite, linkIn, logoutUrl, LONG_NAME, LONG_ORGANIZATION, newEmail, newPassword, openPanel, promote, registerUser, required, signInInSecondTab, signInWithPassword,
   signOut, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
@@ -16,6 +16,8 @@ import { totp } from "./totp.mjs";
 
 const TESTING = "Aplicación en pruebas. AuthCenter todavía no ha comprobado de quién es.";
 const TEAM = "su equipo";
+/** The same for everybody who asks for it, and true for all of them. */
+const LINK_SENT = "Si hay una cuenta con ese correo que puede entrar en esta aplicación, te enviamos un enlace. Ábrelo en este navegador";
 
 let token;
 let lenient;
@@ -448,41 +450,61 @@ test("somebody new who is signed in with another account creates the invited one
 
 // --- As the application admits it --------------------------------------------------------------------
 
-test("an application without passwords asks for none, and is entered with the emailed link", async ({ page, request }) => {
-  // An organization cannot turn them off yet, so the server is asked with one and the page is told that there are none.
-  const passwords = [];
-  await page.route("**/ui-api/session/login-options?*", async route => {
-    const response = await route.fetch();
-    const body = await response.json();
-    await route.fulfill({ response, json: { ...body, data: { ...body.data, allowPasswordLogin: false, allowMagicLink: true } } });
-  });
-  await describing(page, { asksPassword: false });
-  await page.route("**/ui-api/session/invitation/register", route => {
-    const data = route.request().postDataJSON();
-    passwords.push(data.password);
-    return route.continue({ postData: { ...data, password: newPassword() } });
-  });
-  await page.goto(await inviteToShop(newEmail("invited")));
+test("an application without passwords asks for none, and is entered with the emailed link", async ({ page, playwright, request }) => {
+  const app = await createExternalApplication(playwright, token, { entry: "InviteOnly" });
+  const organization = await openPanel(playwright, app);
+  try {
+    await changeAccess(organization, app, { entry: "InviteOnly", allowEmailLink: true });
+    await page.route(url => url.pathname === "/callback", route => route.fulfill({ status: 200, contentType: "text/plain", body: "callback" }));
+    const email = newEmail("invited");
+    const link = await invite(organization, app.panel.organizationId, { applicationId: app.id, email });
 
-  await expect(page.locator("#register-form input:visible")).toHaveCount(2);
-  await expect(page.locator("#register-description")).toHaveText("No necesitas contraseña: cada vez que entres te enviaremos un enlace a tu correo.");
-  await expectAccessible(page);
-  await page.getByLabel("Nombre completo").fill("Eva Invitada");
-  await button(page, "Crear cuenta y continuar").click();
-  await accept(page).click();
-  await expectAccepted(page);
-  expect(passwords).toEqual([null]);
+    // Whoever goes straight to the application, and has no account yet, is not left waiting for an email.
+    await page.goto(authorizeUrl(app));
+    await expect(page.locator("#brand-name")).toHaveText(app.name);
+    await expect(page.locator("#password")).toBeHidden();
+    await expect(page.locator("#forgot-link")).toBeHidden();
+    await expect(page.locator("#register-link")).toBeHidden();
+    await expect(button(page, "Usar una passkey")).toBeVisible();
+    await page.locator("#email").fill(email);
+    await button(page, "Continuar").click();
+    await expect(statusOf(page)).toHaveText(`${LINK_SENT} para continuar aquí. Si te invitaron y aún no tienes cuenta, créala desde el correo de la invitación.`);
+    await expectAccessible(page);
 
-  // Whoever has an account needs one step: the link.
-  const asked = [];
-  await page.route("**/api/auth/magic-link/request", route => { asked.push(route.request().postDataJSON().email); return route.fulfill({ json: { success: true } }); });
-  const person = await createPerson(request, token);
-  await page.context().clearCookies();
-  await page.goto(await inviteToShop(person.email));
-  await expect(page.locator("#password")).toBeHidden();
-  await button(page, "Continuar").click();
-  await expect(statusOf(page)).toContainText("te enviamos un enlace");
-  expect(asked).toEqual([person.email]);
+    await page.goto(link);
+    await expectInvited(page, app.name, app.organization);
+    await expect(page.locator("#register-form input:visible")).toHaveCount(2);
+    await expect(page.locator("#register-description")).toHaveText("No necesitas contraseña: cada vez que entres te enviaremos un enlace a tu correo.");
+    await expectAccessible(page);
+    await page.getByLabel("Nombre completo").fill("Eva Invitada");
+    await button(page, "Crear cuenta y continuar").click();
+    await accept(page).click();
+    await expectAccepted(page, app);
+
+    // From then on the link does reach them, and takes them back to the application.
+    await page.context().clearCookies();
+    await page.goto(authorizeUrl(app));
+    await page.locator("#email").fill(email);
+    await button(page, "Continuar").click();
+    await expect(statusOf(page)).toContainText(LINK_SENT);
+    const back = await page.context().newPage();
+    await back.route(url => url.pathname === "/callback", route => route.fulfill({ status: 200, contentType: "text/plain", body: "callback" }));
+    await back.goto(linkIn(await waitForMail(email, "Magic link")));
+    await back.waitForURL(url => url.pathname === "/callback");
+    expect(new URL(back.url()).searchParams.get("code")).toBeTruthy();
+
+    // Whoever is invited and has an account needs one step: the link.
+    const person = await createPerson(request, token);
+    await page.context().clearCookies();
+    await page.goto(await invite(organization, app.panel.organizationId, { applicationId: app.id, email: person.email }));
+    await expect(page.locator("#password")).toBeHidden();
+    await button(page, "Continuar").click();
+    await expect(statusOf(page)).toHaveText(`${LINK_SENT} para continuar aquí, o vuelve a abrir la invitación desde su correo.`);
+    const another = await page.context().newPage();
+    await another.goto(linkIn(await waitForMail(person.email, "Magic link")));
+    await accept(another).click();
+    await expectAccepted(another, app);
+  } finally { await organization.dispose(); }
 });
 
 test("somebody new joins the team, with the second factor that the panel asks for", async ({ page }) => {
@@ -540,7 +562,7 @@ test("the emailed sign-in link goes on to the invitation in another tab", async 
   await page.goto(await inviteToTeam(person.email));
   await expectInvited(page, TEAM);
   await button(page, "Envíame un enlace de acceso").click();
-  await expect(statusOf(page)).toHaveText("Si el correo tiene acceso a esta aplicación, te enviamos un enlace. Ábrelo en este navegador para continuar aquí, o vuelve a abrir la invitación desde su correo.");
+  await expect(statusOf(page)).toHaveText(`${LINK_SENT} para continuar aquí, o vuelve a abrir la invitación desde su correo.`);
 
   const another = await page.context().newPage();
   await another.goto(linkIn(await waitForMail(person.email, "Magic link")));

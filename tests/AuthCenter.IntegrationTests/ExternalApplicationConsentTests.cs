@@ -413,7 +413,8 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
 
         // What they accepted once does not count any more, nor does accepting again.
         Assert.Equal("access_denied", Answer(await AuthorizeAsync(browser, app))["error"]);
-        Assert.Equal("access_denied", Answer(await AuthorizeAsync(browser, app, prompt: "none"))["error"]);
+        // But the application does not learn it without the person noticing.
+        Assert.Equal("consent_required", Answer(await AuthorizeAsync(browser, app, prompt: "none"))["error"]);
         Assert.Equal(0, await PeopleAsync(app));
     }
 

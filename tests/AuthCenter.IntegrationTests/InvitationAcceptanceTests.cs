@@ -655,6 +655,23 @@ public sealed class InvitationAcceptanceTests(ApplicationJoinHosts hosts) : ICla
         await AssertNotInAsync(company, person.Id);
     }
 
+    /// <summary>They stop whoever is new, not somebody who is in and was invited, at another address of theirs, to have a role.</summary>
+    [Fact]
+    public async Task EmailDomains_DoNotStopWhoIsAlreadyIn()
+    {
+        using var company = await CompanyAsync(On);
+        var role = await RoleAsync(company);
+        var person = await CreatePersonAsync(On);
+        var invitation = await InviteAsync(company, person.Email, role);
+        await GiveAccessAsync(person, company.App);
+        using var browser = await SignedInAsync(person, company.App);
+        await ConfigureAsync(company.App, settings => settings.AllowedEmailDomains = "acme.example");
+
+        await DataAsync(await AcceptAsync(browser, invitation));
+
+        await AssertInAsync(company, person.Id, role);
+    }
+
     [Fact]
     public async Task TestLimit_AppliesToInvitedPeople()
     {

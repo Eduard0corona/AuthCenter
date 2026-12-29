@@ -106,15 +106,80 @@ public sealed class OrganizationApplicationService(
                 from = new { application.Name, entry = settings.RegistrationMode.ToString() },
                 to = new { name, entry = request.Entry }
             });
-            application.Name = name;
+            Rename(client, name);
             application.UpdatedAt = clock.UtcNow;
             settings.RegistrationMode = Enum.Parse<ApplicationRegistrationMode>(request.Entry);
             settings.UpdatedAt = clock.UtcNow;
-            // The names that signing in and consenting show.
-            application.BrandingSettings!.DisplayName = name;
-            client.DisplayName = name;
             await db.SaveChangesAsync(ct);
             return OperationResult<OrganizationApplicationDto>.Success(await ToDtoAsync(client, ct));
+        }, ct);
+
+    public Task<OperationResult<OrganizationApplicationDto>> UpdateAccessAsync(
+        OrganizationAccess access, Guid applicationId, UpdateApplicationAccessRequest request, CancellationToken ct = default) =>
+        ChangeApplicationAsync(access, applicationId, async client =>
+        {
+            var application = client.ApplicationSystem;
+            if (!application.TryAdvance(request.Version))
+                return OperationResult<OrganizationApplicationDto>.Failure(VersionedUpdates.ConflictCode, "The application changed after it was loaded.");
+
+            var settings = application.RegistrationSettings!;
+            // No foreign key keeps it: whoever deletes a role waits for the same lock and looks for it here.
+            var roles = await db.Roles.AsNoTracking()
+                .Where(role => (role.Id == request.DefaultRoleId || role.Id == settings.DefaultRoleId) && role.ApplicationSystemId == applicationId && role.IsActive && !role.IsSystemRole)
+                .ToDictionaryAsync(role => role.Id, role => role.DisplayName, ct);
+            if (request.DefaultRoleId is { } roleId && !roles.ContainsKey(roleId))
+                return OperationResult<OrganizationApplicationDto>.Failure("ROLE_NOT_FOUND", "Role not found in this application.");
+
+            var before = Recorded();
+            settings.RegistrationMode = Enum.Parse<ApplicationRegistrationMode>(request.Entry);
+            settings.AllowPasswordLogin = request.AllowPassword;
+            settings.AllowMagicLink = request.AllowEmailLink;
+            settings.RequireMfa = request.RequireMfa;
+            settings.AllowedEmailDomains = request.EmailDomains.Count == 0 ? null : EmailDomains.Join(request.EmailDomains);
+            settings.DefaultRoleId = request.DefaultRoleId;
+            settings.UpdatedAt = application.UpdatedAt = clock.UtcNow;
+            Audit("ORGANIZATION_APPLICATION_ACCESS_CHANGED", access, client, new { from = before, to = Recorded() });
+            await db.SaveChangesAsync(ct);
+            return OperationResult<OrganizationApplicationDto>.Success(await ToDtoAsync(client, ct));
+
+            object Recorded()
+            {
+                var now = AccessOf(settings);
+                // The role by its name: it may be deleted once it is no longer this one.
+                return new { now.Entry, now.AllowPassword, now.AllowEmailLink, now.RequireMfa, now.EmailDomains, DefaultRole = now.DefaultRoleId is { } id ? roles.GetValueOrDefault(id) : null };
+            }
+        }, ct);
+
+    public Task<OperationResult<OrganizationApplicationDto>> UpdateAppearanceAsync(
+        OrganizationAccess access, Guid applicationId, UpdateApplicationAppearanceRequest request, CancellationToken ct = default) =>
+        ChangeApplicationAsync(access, applicationId, async client =>
+        {
+            var application = client.ApplicationSystem;
+            if (!application.TryAdvance(request.Version))
+                return OperationResult<OrganizationApplicationDto>.Failure(VersionedUpdates.ConflictCode, "The application changed after it was loaded.");
+
+            var branding = application.BrandingSettings!;
+            var (logo, support, privacy, terms) = (Address(request.LogoUrl), Address(request.SupportUrl), Address(request.PrivacyUrl), Address(request.TermsUrl));
+            if (!ExternalApplications.IsInTesting(application))
+            {
+                // As in the connection: only those that each field did not have.
+                var added = new[] { (logo, branding.LogoUrl), (support, branding.SupportUrl), (privacy, branding.PrivacyUrl), (terms, branding.TermsUrl) }
+                    .Where(field => field.Item1 != field.Item2).Select(field => field.Item1).OfType<string>();
+                if (ProductionRules.Problems(added, await OrganizationDomains.VerifiedAsync(db, access.OrganizationId, ct)) is { Count: > 0 } problems)
+                    return AddressesRefused("ADDRESS_NOT_IN_VERIFIED_DOMAIN", "The application is in production, which does not admit some of the new addresses.", problems);
+            }
+
+            var before = AppearanceOf(application);
+            Rename(client, request.Name.Trim());
+            branding.PrimaryColor = request.PrimaryColor.ToUpperInvariant();
+            branding.BackgroundColor = request.BackgroundColor.ToUpperInvariant();
+            (branding.LogoUrl, branding.SupportUrl, branding.PrivacyUrl, branding.TermsUrl) = (logo, support, privacy, terms);
+            branding.UpdatedAt = application.UpdatedAt = clock.UtcNow;
+            Audit("ORGANIZATION_APPLICATION_APPEARANCE_CHANGED", access, client, new { from = before, to = AppearanceOf(application) });
+            await db.SaveChangesAsync(ct);
+            return OperationResult<OrganizationApplicationDto>.Success(await ToDtoAsync(client, ct));
+
+            static string? Address(string? value) => string.IsNullOrWhiteSpace(value) ? null : WebAddresses.WithAsciiHost(value);
         }, ct);
 
     public Task<OperationResult<OrganizationApplicationDto>> UpdateConnectionAsync(
@@ -285,6 +350,10 @@ public sealed class OrganizationApplicationService(
         }
     }
 
+    /// <summary>In its record and in the names that signing in and consenting show.</summary>
+    private static void Rename(OAuthClient client, string name) =>
+        client.ApplicationSystem.Name = client.ApplicationSystem.BrandingSettings!.DisplayName = client.DisplayName = name;
+
     private void Audit(string action, OrganizationAccess access, OAuthClient client, object metadata) =>
         db.AddAudit(action, access.OrganizationId, access.UserId, nameof(ApplicationSystem), client.ApplicationSystemId, metadata, clock.UtcNow);
 
@@ -375,6 +444,8 @@ public sealed class OrganizationApplicationService(
             Authority = oidc.Value.NormalizedPublicOrigin,
             Scopes = Values(client.AllowedScopesJson),
             Entry = application.RegistrationSettings!.RegistrationMode.ToString(),
+            Access = AccessOf(application.RegistrationSettings),
+            Appearance = AppearanceOf(application),
             RedirectUris = Values(client.RedirectUrisJson),
             PostLogoutRedirectUris = Values(client.PostLogoutRedirectUrisJson),
             AllowedOrigins = Values(client.AllowedCorsOriginsJson),
@@ -385,6 +456,31 @@ public sealed class OrganizationApplicationService(
             ProductionProblems = problems.Select(problem => new ApplicationAddressProblemDto { Address = problem.Address, Reason = problem.Reason }).ToList(),
             Version = application.Version,
             ConnectionVersion = client.Version
+        };
+    }
+
+    private static ApplicationAccessDto AccessOf(ApplicationRegistrationSettings settings) => new()
+    {
+        Entry = settings.RegistrationMode.ToString(),
+        AllowPassword = settings.AllowPasswordLogin,
+        AllowEmailLink = settings.AllowMagicLink,
+        RequireMfa = settings.RequireMfa,
+        EmailDomains = EmailDomains.Split(settings.AllowedEmailDomains),
+        DefaultRoleId = settings.DefaultRoleId
+    };
+
+    private static ApplicationAppearanceDto AppearanceOf(ApplicationSystem application)
+    {
+        var branding = application.BrandingSettings!;
+        return new()
+        {
+            Name = application.Name,
+            PrimaryColor = branding.PrimaryColor,
+            BackgroundColor = branding.BackgroundColor,
+            LogoUrl = branding.LogoUrl,
+            SupportUrl = branding.SupportUrl,
+            PrivacyUrl = branding.PrivacyUrl,
+            TermsUrl = branding.TermsUrl
         };
     }
 

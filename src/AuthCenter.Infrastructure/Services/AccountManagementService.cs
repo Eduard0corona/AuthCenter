@@ -202,7 +202,7 @@ public class AccountManagementService : IAccountManagementService
             {
                 application.Id, application.Code, application.Name, application.Description,
                 DisplayName = application.BrandingSettings != null ? application.BrandingSettings.DisplayName : null,
-                LogoUrl = application.BrandingSettings != null ? application.BrandingSettings.LogoUrl : null,
+                LogoUrl = ExternalApplications.ShownLogo(application, application.BrandingSettings),
                 SupportUrl = application.BrandingSettings != null ? application.BrandingSettings.SupportUrl : null
             })
             .ToListAsync(ct);

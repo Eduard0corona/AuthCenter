@@ -61,6 +61,8 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
             new(ReaderInRoute, DescribeReaderAsync, ProofPurpose: MemberChangePurpose),
         [$"GET {Application}"] = new(ActiveInRoute, DescribeApplicationsAsync, AlsoRead: InactiveInRoute),
         [$"PUT {Application}"] = new(ActiveInRoute, DescribeApplicationsAsync, new { name = "Renamed", entry = "Open" }),
+        [$"PUT {Application}/access"] = new(ActiveInRoute, DescribeApplicationsAsync, new { entry = "Open", allowPassword = true }),
+        [$"PUT {Application}/appearance"] = new(ActiveInRoute, DescribeApplicationsAsync, new { name = "Renamed", primaryColor = "#2563EB", backgroundColor = "#F8FAFC" }),
         [$"PUT {Application}/connection"] =
             new(ActiveInRoute, DescribeApplicationsAsync, new { redirectUris = new[] { "https://other.example.test/callback" }, postLogoutRedirectUris = Array.Empty<string>(), allowedOrigins = Array.Empty<string>() }),
         [$"POST {Application}/activate"] = new(InactiveInRoute, DescribeApplicationsAsync),

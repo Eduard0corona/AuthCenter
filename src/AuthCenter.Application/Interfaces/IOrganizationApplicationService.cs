@@ -19,6 +19,12 @@ public interface IOrganizationApplicationService
     /// <summary>Registers it with everything the SDK needs. The secret is returned here and never again.</summary>
     Task<OperationResult<CreatedOrganizationApplicationDto>> CreateAsync(OrganizationAccess access, CreateOrganizationApplicationRequest request, CancellationToken ct = default);
     Task<OperationResult<OrganizationApplicationDto>> UpdateAsync(OrganizationAccess access, Guid applicationId, UpdateOrganizationApplicationRequest request, CancellationToken ct = default);
+
+    /// <summary>Who enters and how they sign in, from the next sign-in on: nobody who is in is taken out. ROLE_NOT_FOUND if the default role is not one of the application.</summary>
+    Task<OperationResult<OrganizationApplicationDto>> UpdateAccessAsync(OrganizationAccess access, Guid applicationId, UpdateApplicationAccessRequest request, CancellationToken ct = default);
+
+    /// <summary>In production, ADDRESS_NOT_IN_VERIFIED_DOMAIN names the new addresses that it does not admit.</summary>
+    Task<OperationResult<OrganizationApplicationDto>> UpdateAppearanceAsync(OrganizationAccess access, Guid applicationId, UpdateApplicationAppearanceRequest request, CancellationToken ct = default);
     Task<OperationResult<OrganizationApplicationDto>> UpdateConnectionAsync(OrganizationAccess access, Guid applicationId, UpdateApplicationConnectionRequest request, CancellationToken ct = default);
     Task<OperationResult<RotateClientSecretResponse>> RotateSecretAsync(OrganizationAccess access, Guid applicationId, CancellationToken ct = default);
 

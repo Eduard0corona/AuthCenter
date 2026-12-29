@@ -75,10 +75,50 @@ public sealed class UpdateOrganizationApplicationRequestValidator : AbstractVali
     public UpdateOrganizationApplicationRequestValidator()
     {
         RuleFor(request => request.Name).IsAllowedName();
-        RuleFor(request => request.Entry)
-            .Must(entry => entry is nameof(ApplicationRegistrationMode.Open) or nameof(ApplicationRegistrationMode.InviteOnly))
-            .WithMessage("Who enters must be Open or InviteOnly.");
+        RuleFor(request => request.Entry).IsEntry();
     }
+}
+
+public sealed class UpdateApplicationAccessRequestValidator : AbstractValidator<UpdateApplicationAccessRequest>
+{
+    private const int MaxDomains = 20;
+
+    // What fits in their column, where they are stored one after the other.
+    private const int MaxStoredDomains = 1000;
+
+    public UpdateApplicationAccessRequestValidator()
+    {
+        RuleFor(request => request.Entry).IsEntry();
+        RuleFor(request => request.AllowPassword)
+            .Must((request, allowsPassword) => allowsPassword || request.AllowEmailLink)
+            .WithMessage("People need a way to sign in: the password, the emailed link or both.");
+        RuleFor(request => request.EmailDomains)
+            .Must(domains => domains is { Count: <= MaxDomains } && domains.All(domain => DomainNames.Normalize(domain) is not null) && EmailDomains.Join(domains).Length <= MaxStoredDomains)
+            .WithMessage($"The domains must be at most {MaxDomains}, such as acme.com, and not be too long together.");
+    }
+}
+
+public sealed class UpdateApplicationAppearanceRequestValidator : AbstractValidator<UpdateApplicationAppearanceRequest>
+{
+    private const int MaxStoredAddress = 500;
+
+    public UpdateApplicationAppearanceRequestValidator()
+    {
+        RuleFor(request => request.Name).IsAllowedName();
+        RuleFor(request => request.PrimaryColor)
+            .Must((request, primary) => BrandColors.AreReadable(primary, request.BackgroundColor))
+            .WithMessage("The colours must be #RRGGBB and let people read white text on the primary one, and dark text on the background, at 4.5:1.");
+        RuleFor(request => request.LogoUrl).Must(IsPublished).WithMessage(AddressRule("logo"));
+        RuleFor(request => request.SupportUrl).Must(IsPublished).WithMessage(AddressRule("support page"));
+        RuleFor(request => request.PrivacyUrl).Must(IsPublished).WithMessage(AddressRule("privacy page"));
+        RuleFor(request => request.TermsUrl).Must(IsPublished).WithMessage(AddressRule("terms page"));
+    }
+
+    /// <summary>Only links: unlike the addresses of the connection, they may point to a part of a page.</summary>
+    private static bool IsPublished(string? address) => string.IsNullOrWhiteSpace(address) ||
+        (WebAddresses.IsWellFormed(address) && new Uri(address) is { Scheme: "https", UserInfo: "" } && WebAddresses.WithAsciiHost(address).Length <= MaxStoredAddress);
+
+    private static string AddressRule(string what) => $"The address of the {what} must use HTTPS, without user info, and have at most {MaxStoredAddress} characters.";
 }
 
 public sealed class UpdateApplicationConnectionRequestValidator : AbstractValidator<UpdateApplicationConnectionRequest>
@@ -170,6 +210,13 @@ internal static partial class OrganizationMemberRules
     /// </summary>
     [GeneratedRegex(@"\A[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\z", RegexOptions.CultureInvariant)]
     private static partial Regex PlainAddress();
+}
+
+internal static class ApplicationEntryRules
+{
+    public static void IsEntry<T>(this IRuleBuilder<T, string> rule) => rule
+        .Must(entry => entry is nameof(ApplicationRegistrationMode.Open) or nameof(ApplicationRegistrationMode.InviteOnly))
+        .WithMessage("Who enters must be Open or InviteOnly.");
 }
 
 internal static class OrganizationAddressRules

@@ -241,6 +241,13 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         var sessionUsable = existing is not null &&
             !RequiresReauthentication(session, existing, now) &&
             (hintSubject is null || string.Equals(hintSubject, existing.UserId.ToString(), StringComparison.OrdinalIgnoreCase));
+        // An organization can ask this of anybody who visits its site, without them noticing. Of somebody who
+        // is not in its application it learns only that: neither whether they could enter nor why not.
+        if (prompt.Contains(PromptNone) && sessionUsable && client.ApplicationSystem.OrganizationId is not null &&
+            !await _userAccessService.HasActiveAccessAsync(existing!.UserId, client.ApplicationSystemId, ct))
+        {
+            return OperationResult<AuthorizationEndpointResult>.Success(Error("consent_required", "The user must grant consent."));
+        }
         var decision = sessionUsable ? await EvaluateTargetAsync(session, client, existing!, caller, ct) : null;
         if (decision?.Outcome == SsoAccessOutcome.Denied && !prompt.Contains(PromptLogin) && !prompt.Contains(PromptSelectAccount))
             return Answer(await DenyAsync(session, client, existing!.UserId, decision, ct));

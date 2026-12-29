@@ -367,7 +367,7 @@ public class ApplicationService : IApplicationService
             DisplayName = branding?.DisplayName ?? app.Name,
             PrimaryColor = branding?.PrimaryColor ?? "#2563EB",
             BackgroundColor = branding?.BackgroundColor ?? "#F8FAFC",
-            LogoUrl = branding?.LogoUrl,
+            LogoUrl = ExternalApplications.ShownLogo(app, branding),
             SupportUrl = branding?.SupportUrl,
             PrivacyUrl = branding?.PrivacyUrl,
             TermsUrl = branding?.TermsUrl

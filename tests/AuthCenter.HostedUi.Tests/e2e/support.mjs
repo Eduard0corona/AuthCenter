@@ -197,6 +197,12 @@ export function openPanel(playwright, { panel: { storageState } }) {
   return playwright.request.newContext({ baseURL, storageState });
 }
 
+/** How people sign in to the application from now on: what is left out is off. */
+export async function changeAccess(panel, { id, panel: { organizationId } }, access) {
+  const { csrfToken } = await required(panel, "GET", "/ui-api/session");
+  await required(panel, "PUT", `/api/organizations/${organizationId}/applications/${id}/access`, { data: access, headers: { "X-AuthCenter-CSRF": csrfToken } });
+}
+
 /**
  * Invites to an application, with a role of it or without one, or to the team, as Administrator or Reader,
  * for which the password of whoever has the panel open proves that it is them. Answers the link of the email.

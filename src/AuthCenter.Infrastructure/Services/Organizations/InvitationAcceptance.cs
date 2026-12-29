@@ -215,7 +215,9 @@ public sealed class InvitationAcceptance(
         var account = await db.Users.AsNoTracking().SingleOrDefaultAsync(user => user.NormalizedEmail == invitation.NormalizedEmail, ct);
         var isOpenToThem = account is not { IsActive: false } && (invitation.ApplicationSystemId is null
             ? await PanelForAsync(account?.Id, ct) is not null
-            : EmailDomains.IsAllowed(invitation.Email!, application.RegistrationSettings?.AllowedEmailDomains));
+            // They stop whoever is new: somebody who is in, and changed their address, gets the role that it gives.
+            : EmailDomains.IsAllowed(invitation.Email!, application.RegistrationSettings?.AllowedEmailDomains) ||
+                (account is not null && await userAccess.HasActiveAccessAsync(account.Id, application.Id, ct)));
         if (!isOpenToThem)
             return NotAvailable<Offer>();
         var state = account switch

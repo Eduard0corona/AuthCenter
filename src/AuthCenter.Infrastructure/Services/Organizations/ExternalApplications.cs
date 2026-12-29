@@ -14,6 +14,13 @@ public static class ExternalApplications
     public static bool IsInTesting(ApplicationSystem application) => application is { OrganizationId: not null, ProductionAt: null };
 
     /// <summary>
+    /// The logo of any application for whoever is not in the panel of its organization, and the only place
+    /// that decides it: none in testing, when nobody has checked whose the application is.
+    /// </summary>
+    /// <param name="branding">Apart from the application, so that a query gives it without loading more.</param>
+    public static string? ShownLogo(ApplicationSystem application, ApplicationBrandingSettings? branding) => IsInTesting(application) ? null : branding?.LogoUrl;
+
+    /// <summary>
     /// The access of the people who are in the applications: what the organization reads and the limit
     /// counts. An account that was deleted leaves its access behind, but not its place.
     /// </summary>
