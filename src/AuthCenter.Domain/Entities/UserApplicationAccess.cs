@@ -9,6 +9,9 @@ public class UserApplicationAccess
     public DateTime CreatedAt { get; set; }
     public DateTime? RevokedAt { get; set; }
 
+    /// <summary>The last time that the person entered this application; null if it is not known.</summary>
+    public DateTime? LastEntryAt { get; set; }
+
     public ApplicationUser User { get; set; } = null!;
     public ApplicationSystem ApplicationSystem { get; set; } = null!;
 }

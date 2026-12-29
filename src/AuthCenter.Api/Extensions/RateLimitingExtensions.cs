@@ -40,6 +40,7 @@ public static class RateLimitingExtensions
     public const string OrganizationApplicationCreate = "organization-application-create";
     public const string OrganizationApplicationChange = "organization-application-change";
     public const string OrganizationDomainChange = "organization-domain-change";
+    public const string OrganizationInvitation = "organization-invitation";
 
     private static RateLimitRule PerIp(int permits, TimeSpan window) => new(RateLimitDimension.Ip, permits, window);
     private static RateLimitRule PerAccount(int permits, TimeSpan window) => new(RateLimitDimension.Account, permits, window);
@@ -87,6 +88,8 @@ public static class RateLimitingExtensions
             [OrganizationApplicationChange] = [new(RateLimitDimension.Person, 60, TimeSpan.FromHours(1))],
             // Enough to check again and again while a record reaches the internet. Each check asks the DNS.
             [OrganizationDomainChange] = [new(RateLimitDimension.Person, 60, TimeSpan.FromHours(1))],
+            // More than the invitations of a day, which are what limits the email that is sent.
+            [OrganizationInvitation] = [new(RateLimitDimension.Person, 100, TimeSpan.FromHours(1))],
             // Server-side clients call from one address for all their users, so the token endpoints
             // count per client; only requests that name no client fall back to the address.
             [OAuthToken] =

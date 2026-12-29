@@ -1,6 +1,8 @@
+using System.Net.Mail;
 using System.Text.Json;
 using AuthCenter.Contracts.Requests.Organizations;
 using AuthCenter.Domain.Common;
+using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using FluentValidation;
 
@@ -18,11 +20,22 @@ public sealed class ChangeOrganizationMemberRequestValidator : AbstractValidator
 {
     public ChangeOrganizationMemberRequestValidator()
     {
-        // By name: a number that parses as the enum is not a role.
-        RuleFor(request => request.Role)
-            .Must(role => Enum.GetNames<OrganizationMemberRole>().Contains(role, StringComparer.Ordinal))
-            .WithMessage("The role must be Administrator or Reader.");
+        RuleFor(request => request.Role).IsMemberRole();
     }
+}
+
+public sealed class InviteToTeamRequestValidator : AbstractValidator<InviteToTeamRequest>
+{
+    public InviteToTeamRequestValidator()
+    {
+        RuleFor(request => request.Email).IsInvitedAddress();
+        RuleFor(request => request.Role).IsMemberRole();
+    }
+}
+
+public sealed class InviteToApplicationRequestValidator : AbstractValidator<InviteToApplicationRequest>
+{
+    public InviteToApplicationRequestValidator() => RuleFor(request => request.Email).IsInvitedAddress();
 }
 
 public sealed class CreateOrganizationApplicationRequestValidator : AbstractValidator<CreateOrganizationApplicationRequest>
@@ -122,6 +135,19 @@ public sealed class AppointOrganizationAdministratorRequestValidator : AbstractV
         RuleFor(request => request.Email).NotEmpty().EmailAddress();
         RuleFor(request => request.Reason).IsReason();
     }
+}
+
+internal static class OrganizationMemberRules
+{
+    /// <summary>By name: a number that parses as the enum is not a role.</summary>
+    public static void IsMemberRole<T>(this IRuleBuilder<T, string> rule) => rule
+        .Must(role => Enum.GetNames<OrganizationMemberRole>().Contains(role, StringComparer.Ordinal))
+        .WithMessage("The role must be Administrator or Reader.");
+
+    /// <summary>AuthCenter writes to it: only the address, neither with a name before it nor several.</summary>
+    public static void IsInvitedAddress<T>(this IRuleBuilder<T, string> rule) => rule
+        .Must(email => email?.Trim() is { Length: <= OrganizationInvitation.EmailMaxLength } trimmed && MailAddress.TryCreate(trimmed, out var address) && address.Address == trimmed)
+        .WithMessage($"The email must be one address, such as ana@acme.com, and have at most {OrganizationInvitation.EmailMaxLength} characters.");
 }
 
 internal static class OrganizationAddressRules

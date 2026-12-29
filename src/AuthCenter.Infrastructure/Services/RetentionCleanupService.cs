@@ -1,4 +1,5 @@
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services.Organizations;
 using AuthCenter.Infrastructure.Settings;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -54,6 +55,7 @@ public sealed class RetentionCleanupService : BackgroundService
         var now = DateTime.UtcNow;
         var tokenCutoff = now.AddDays(-Math.Clamp(_settings.TokenHistoryDays, 1, 365));
         var auditCutoff = now.AddDays(-Math.Clamp(_settings.AuditLogDays, 30, 3650));
+        var invitationCutoff = now - OrganizationInvitations.KeptAfterExpiring;
         var batchSize = Math.Clamp(_settings.BatchSize, 50, 5000);
 
         var removed = 0;
@@ -69,6 +71,7 @@ public sealed class RetentionCleanupService : BackgroundService
         removed += await DeleteBatchesAsync(db, db.ScimRequestLogs.Where(item => item.CreatedAt < tokenCutoff), batchSize, ct);
         removed += await DeleteBatchesAsync(db, db.ProvisioningTokens.Where(item => item.ExpiresAt < tokenCutoff || (item.RevokedAt != null && item.RevokedAt < tokenCutoff)), batchSize, ct);
         removed += await DeleteBatchesAsync(db, db.EventHookDeliveries.Where(item => (item.DeliveredAt != null && item.DeliveredAt < tokenCutoff) || (item.DeadLetteredAt != null && item.DeadLetteredAt < auditCutoff)), batchSize, ct);
+        removed += await DeleteBatchesAsync(db, db.OrganizationInvitations.Where(item => item.ExpiresAt < invitationCutoff), batchSize, ct);
 
         if (removed > 0)
             _logger.LogInformation("Retention cleanup removed {RemovedCount} expired records", removed);

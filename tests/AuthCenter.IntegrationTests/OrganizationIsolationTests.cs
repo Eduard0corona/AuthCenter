@@ -55,9 +55,9 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
     private static readonly Dictionary<string, NestedResource> NestedResources = new(StringComparer.OrdinalIgnoreCase)
     {
         ["PUT api/organizations/{organizationId:guid}/members/{userId:guid}"] =
-            new(ReaderInRoute, DescribeReaderAsync, new { role = "Administrator" }, "organization.member.change"),
+            new(ReaderInRoute, DescribeReaderAsync, new { role = "Administrator" }, MemberChangePurpose),
         ["DELETE api/organizations/{organizationId:guid}/members/{userId:guid}"] =
-            new(ReaderInRoute, DescribeReaderAsync, ProofPurpose: "organization.member.change"),
+            new(ReaderInRoute, DescribeReaderAsync, ProofPurpose: MemberChangePurpose),
         [$"GET {Application}"] = new(ActiveInRoute, DescribeApplicationsAsync, AlsoRead: InactiveInRoute),
         [$"PUT {Application}"] = new(ActiveInRoute, DescribeApplicationsAsync, new { name = "Renamed", entry = "Open" }),
         [$"PUT {Application}/connection"] =
@@ -68,11 +68,17 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
         // The connection of an application that never changed is the version 0.
         [$"POST {Application}/promote"] = new(ActiveInRoute, DescribeApplicationsAsync, new { connectionVersion = 0 }, "organization.application.promote"),
         [$"POST {Domain}/check"] = new(DomainInRoute, DescribeDomainAsync),
-        [$"DELETE {Domain}"] = new(DomainInRoute, DescribeDomainAsync)
+        [$"DELETE {Domain}"] = new(DomainInRoute, DescribeDomainAsync),
+        [$"GET {Application}/invitations"] = new(ActiveInRoute, DescribeInvitationsAsync),
+        [$"POST {Application}/invitations"] = new(ActiveInRoute, DescribeInvitationsAsync, new { email = "somebody@example.com" }),
+        [$"POST {Invitation}/resend"] = new(ToApplicationInRoute, DescribeInvitationsAsync),
+        [$"DELETE {Invitation}"] = new(ToTeamInRoute, DescribeInvitationsAsync)
     };
 
     private const string Application = "api/organizations/{organizationId:guid}/applications/{applicationId:guid}";
     private const string Domain = "api/organizations/{organizationId:guid}/domains/{domainId:guid}";
+    private const string Invitation = "api/organizations/{organizationId:guid}/invitations/{invitationId:guid}";
+    private const string MemberChangePurpose = "organization.member.change";
     private const string DeactivatePurpose = "organization.application.deactivate";
 
     private static Dictionary<string, string> ReaderInRoute(TestOrganization organization) => new() { ["userId"] = organization.Reader.Id.ToString() };
@@ -101,6 +107,13 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
     private static async Task<object?> DescribeDomainAsync(AuthCenterDbContext db, TestOrganization organization) =>
         await db.OrganizationDomains.AsNoTracking().Where(item => item.Id == organization.Domain.Id)
             .Select(item => new { item.OrganizationId, item.Name, item.Token, item.VerifiedAt, item.LostAt, item.AnsweredAt, item.NextCheckAt, item.FailedChecks, item.Version }).SingleOrDefaultAsync();
+
+    private static Dictionary<string, string> ToApplicationInRoute(TestOrganization organization) => new() { ["invitationId"] = organization.ToApplication.Id.ToString() };
+    private static Dictionary<string, string> ToTeamInRoute(TestOrganization organization) => new() { ["invitationId"] = organization.ToTeam.Id.ToString() };
+
+    private static async Task<object?> DescribeInvitationsAsync(AuthCenterDbContext db, TestOrganization organization) =>
+        await db.OrganizationInvitations.AsNoTracking().Where(item => item.OrganizationId == organization.Id).OrderBy(item => item.Id)
+            .Select(item => new { item.Id, item.ApplicationSystemId, item.MemberRole, item.Email, item.TokenHash, item.CreatedAt, item.ExpiresAt, item.AcceptedAt, item.EndedAt }).ToListAsync();
 
     /// <summary>What the access attribute answers; none of them may reach someone who is allowed in.</summary>
     private static readonly string[] AccessCodes =
@@ -345,8 +358,11 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
 
     private sealed record TestDomain(Guid Id, string Name, string RecordValue);
 
+    private sealed record TestInvitation(Guid Id, string Email);
+
     private sealed record TestOrganization(
-        Guid Id, string Name, OrganizationPerson Administrator, OrganizationPerson Reader, TestApplication Active, TestApplication Inactive, TestDomain Domain, TestDomain Proven)
+        Guid Id, string Name, OrganizationPerson Administrator, OrganizationPerson Reader, TestApplication Active, TestApplication Inactive, TestDomain Domain, TestDomain Proven,
+        TestInvitation ToTeam, TestInvitation ToApplication)
     {
         /// <summary>
         /// What identifies it and everything in it, wherever it is shown. Its own administrator sees
@@ -360,13 +376,15 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
             Active.Id.ToString(), Active.Name, Active.ClientId, Active.RedirectUri,
             Inactive.Id.ToString(), Inactive.Name, Inactive.ClientId, Inactive.RedirectUri,
             Domain.Id.ToString(), Domain.Name, Domain.RecordValue,
-            Proven.Id.ToString(), Proven.Name, Proven.RecordValue
+            Proven.Id.ToString(), Proven.Name, Proven.RecordValue,
+            ToTeam.Id.ToString(), ToTeam.Email,
+            ToApplication.Id.ToString(), ToApplication.Email
         ];
     }
 
     /// <summary>
     /// An organization with one of each thing an organization has. Whoever adds a kind of resource
-    /// (invitations...) creates one here and adds what identifies it to
+    /// creates one here and adds what identifies it to
     /// <see cref="TestOrganization.Identifiers"/>: that is how the reads are checked for leaks.
     /// </summary>
     private async Task<TestOrganization> CreateOrganizationWithEverythingAsync()
@@ -384,7 +402,16 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
         // Where the active application is, which could go to production.
         var proven = await AddDomainAsync(new Uri(active.RedirectUri).Host);
         await DataAsync(await panel.PostAsync($"/api/organizations/{id}/domains/{proven.Id}/check", null));
-        return new TestOrganization(id, name, administrator, reader, active, inactive, domain, proven);
+        var toApplication = await InviteAsync($"applications/{active.Id}/invitations", new { email = $"{Guid.NewGuid():N}@example.com" });
+        await panel.AddReauthenticationProofAsync(administrator.Password, MemberChangePurpose);
+        var toTeam = await InviteAsync("invitations", new { email = $"{Guid.NewGuid():N}@example.com", role = "Reader" });
+        return new TestOrganization(id, name, administrator, reader, active, inactive, domain, proven, toTeam, toApplication);
+
+        async Task<TestInvitation> InviteAsync(string route, object request)
+        {
+            var invited = await DataAsync(await panel.PostAsJsonAsync($"/api/organizations/{id}/{route}", request));
+            return new(invited.GetProperty("id").GetGuid(), invited.GetProperty("email").GetString()!);
+        }
 
         async Task<TestDomain> AddDomainAsync(string name)
         {

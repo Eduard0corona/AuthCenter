@@ -197,6 +197,7 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<Services.Organizations.OrganizationChanges>();
         services.AddScoped<IOrganizationApplicationService, Services.Organizations.OrganizationApplicationService>();
         services.AddScoped<IOrganizationDomainService, Services.Organizations.OrganizationDomainService>();
+        services.AddScoped<IOrganizationInvitationService, Services.Organizations.OrganizationInvitationService>();
         services.AddSingleton<IDomainRecords, Services.Organizations.DnsDomainRecords>();
         services.AddSingleton<Services.Organizations.OrganizationDomainReview>();
         services.AddHostedService<Services.Organizations.OrganizationDomainReviewService>();
