@@ -80,12 +80,14 @@ Service no enruta tráfico a una instancia con el esquema atrasado.
 
 1. En App Service agrega `Database__SeedOnStartup=true` y, como referencias de Key Vault de un solo
    uso, `Seed__AdminEmail`, `Seed__AdminPassword` (generada, 24+ caracteres) y `Seed__AdminFullName`.
-2. Con la aplicación escalada temporalmente a una instancia, reiníciala. El
-   [registro](RUNBOOKS.md#registro-de-la-aplicación) sólo guarda lo que falla: busca `Failed to create admin
-   user` o `skipping admin user creation`; que no estén es lo correcto.
+2. Con la aplicación escalada temporalmente a una instancia, reiníciala e **inicia sesión en `/login` con ese
+   correo y esa contraseña antes de seguir**: es lo único que confirma que el administrador se creó. Si no
+   entras, busca `Failed to create admin user` o `skipping admin user creation` en el
+   [registro](RUNBOOKS.md#registro-de-la-aplicación). Si no hay nada, o el seed no corrió (revisa
+   `Database__SeedOnStartup`) o ya existía una cuenta con ese correo, que el seed no toca.
 3. **Quita** las cuatro variables, reinicia, restablece el número de instancias y borra los secretos
    de Key Vault.
-4. Inicia sesión en `/login`, cambia la contraseña, activa MFA (app de autenticación y códigos de
+4. Cambia la contraseña, activa MFA (app de autenticación y códigos de
    respaldo) y registra una passkey. Crea un segundo SuperAdmin nominal para no depender de una sola cuenta.
 5. **Comprobación:** System Log registra el primer `LOGIN_SUCCESS` del administrador (la creación no
    queda ahí) y ningún `Seed__*` queda en la configuración.
