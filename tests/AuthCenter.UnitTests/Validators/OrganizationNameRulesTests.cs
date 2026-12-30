@@ -36,6 +36,25 @@ public class OrganizationNameRulesTests
     [InlineData("J.García e Hijos", true)]
     [InlineData("J.Paz", true)]
     [InlineData("S.A. de C.V.", true)]
+    // Letters that look like those of "AuthCenter", or one of another alphabet in the middle of a word.
+    [InlineData("\u0410uthCenter", false)]                     // Cyrillic A
+    [InlineData("AuthC\u0435nter", false)]                     // Cyrillic e
+    [InlineData("AuthC\u00E9nter", false)]                     // e with an accent
+    [InlineData("Auth-Cent3r", false)]
+    [InlineData("4uthcenter", false)]
+    [InlineData("Au7hcenter", false)]
+    [InlineData("AU\u03A4 \u0397 Center", false)]              // Greek T and H, in words of their own
+    [InlineData("\u0430\u03C5\u0442\u04BB \u0441\u0435\u03B7\u0442\u0435\u0433", false)]
+    [InlineData("\u13AA\u0055\u13A2\u0048 Center", false)]    // Cherokee A and T
+    [InlineData("Ti\u0435nda", false)]
+    [InlineData("Tienda\u0430", false)]
+    [InlineData("Pe\u00F1a y N\u00FA\u00F1ez", true)]
+    [InlineData("Caf\u00E9 47", true)]
+    [InlineData("\u042F\u043D\u0434\u0435\u043A\u0441 \u041C\u0430\u0440\u043A\u0435\u0442", true)]
+    [InlineData("\u0395\u03BB\u03BB\u03AC\u03B4\u03B1", true)]
+    [InlineData("Acme \u041C\u043E\u0441\u043A\u0432\u0430", true)]
+    [InlineData("Center 3000", true)]
+    [InlineData("Autocentro", true)]
     public void IsAllowed(string? name, bool expected) => Assert.Equal(expected, OrganizationNameRules.IsAllowed(name));
 
     // Not InlineData: attribute arguments cannot carry an unpaired surrogate.

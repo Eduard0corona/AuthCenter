@@ -96,7 +96,7 @@ public sealed class OrganizationSettingsValidatorTests
     [InlineData(1001, false)]
     public void ApplicationsAndPeopleInTesting_StayWithinTheirLimits(int limit, bool valid)
     {
-        var applications = Validate(new OrganizationSettings { MaxApplications = limit });
+        var applications = Validate(new OrganizationSettings { MaxApplications = limit, MaxApplicationsIncludingInactive = 1000 });
         var people = Validate(new OrganizationSettings { MaxPeopleInTesting = limit });
 
         Assert.Equal((valid, valid), (applications.Succeeded, people.Succeeded));
@@ -105,6 +105,23 @@ public sealed class OrganizationSettingsValidatorTests
             Assert.Contains("Organizations:MaxApplications", applications.FailureMessage);
             Assert.Contains("Organizations:MaxPeopleInTesting", people.FailureMessage);
         }
+    }
+
+    [Theory]
+    [InlineData(0, 1, false)]
+    [InlineData(1, 1, true)]
+    [InlineData(9, 10, false)]                      // no room for those that may be active
+    [InlineData(10, 10, true)]
+    [InlineData(1000, 10, true)]
+    [InlineData(1001, 10, false)]
+    public void ApplicationsIncludingInactive_StayWithinTheirLimits(int limit, int active, bool valid)
+    {
+        Assert.Equal(50, new OrganizationSettings().MaxApplicationsIncludingInactive);
+        var result = Validate(new OrganizationSettings { MaxApplicationsIncludingInactive = limit, MaxApplications = active });
+
+        Assert.Equal(valid, result.Succeeded);
+        if (!valid)
+            Assert.Contains("Organizations:MaxApplicationsIncludingInactive", result.FailureMessage);
     }
 
     [Theory]

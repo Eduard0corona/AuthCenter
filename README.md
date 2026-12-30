@@ -218,6 +218,7 @@ git-ignored and its values are for local use only.
 | `Organizations:TermsVersion`, `Organizations:TermsUrl`, `Organizations:DataProcessingUrl` | Version (up to 50 characters) and absolute `https` addresses of the terms and data processing conditions that whoever creates an organization accepts. Startup fails if one is missing while self-service is on |
 | `Organizations:MaxPerPerson` | Whoever already administers this many organizations, not counting closed ones, cannot create another (default 3, from 1 to 100) |
 | `Organizations:MaxApplications` | Active applications an organization may have; those it turned off do not count (default 10, from 1 to 1000) |
+| `Organizations:MaxApplicationsIncludingInactive` | Applications an organization may have in all, those it turned off included (default 50, from 1 to 1000 and never less than `Organizations:MaxApplications`) |
 | `Organizations:MaxPeopleInTesting` | People who may be in an application while it is in testing, as every application of an organization is until it goes to production (default 25, from 1 to 1000) |
 | `Organizations:MaxMembers` | People in the team of an organization, counting those with a pending invitation to it (default 20, from 1 to 1000) |
 | `Organizations:MaxInvitationsPerDay` | Invitations an organization may send in 24 hours, to its applications and its team, counting those it sends again (default 50, from 1 to 10000). The same address takes at most 3 of them, which no setting changes |
@@ -731,8 +732,8 @@ did not exist.
 
 Every member reads; only an administrator changes, and not while the organization is suspended
 (`409 ORGANIZATION_SUSPENDED`). The routes of the applications also answer `404 APPLICATION_NOT_FOUND`,
-`409 APPLICATION_LIMIT_REACHED` (`Organizations:MaxApplications`), `409 APPLICATION_WITHOUT_SECRET` (a
-`Browser` one) and `409 CONCURRENCY_CONFLICT` (it changed after the `version` that was sent).
+`409 APPLICATION_LIMIT_REACHED` (`Organizations:MaxApplications`), `409 APPLICATION_TOTAL_LIMIT_REACHED`
+(`Organizations:MaxApplicationsIncludingInactive`, only on creating), `409 APPLICATION_WITHOUT_SECRET` (a `Browser` one) and `409 CONCURRENCY_CONFLICT` (it changed after the `version` that was sent).
 
 **Going to production.** An application is born in testing: it admits `Organizations:MaxPeopleInTesting`
 people and tells whoever enters that it is a test. In production it has neither the limit nor the notice,

@@ -116,7 +116,7 @@ class DomainsApi {
   private answerApplications(route: Route, id: string | undefined, action: string | undefined) {
     const request = route.request();
     const application = this.application;
-    if (!id) return json(route, { applications: [this.describe()], maxPeopleInTesting: 25, canCreate: true });
+    if (!id) return json(route, { applications: [this.describe()], maxPeopleInTesting: 25, maxApplicationsIncludingInactive: 50, canCreate: true });
     if (id !== application.id) return json(route, refusal("APPLICATION_NOT_FOUND"), 404);
     if (request.method() === "GET") return json(route, action === "invitations" ? [] : this.describe());
     if (action === "activate") {

@@ -22,7 +22,7 @@ export function ApplicationList() {
         <h2 id="applications-title">Aplicaciones</h2>
         {canManage && canCreate ? <Link className="button" to={`${base}/nueva`}>Nueva aplicación</Link> : null}
       </div>
-      {canManage && !canCreate ? <p className="alert alert--info">{limitReached(applications)}</p> : null}
+      {canManage && !canCreate ? <p className="alert alert--info">{limitReached(list.data)}</p> : null}
       {applications.length ? (
         <ul className="panel-list" aria-labelledby="applications-title">
           {applications.map((application) => (

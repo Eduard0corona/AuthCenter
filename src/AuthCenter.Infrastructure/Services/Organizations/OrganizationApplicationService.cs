@@ -56,8 +56,10 @@ public sealed class OrganizationApplicationService(
                 People = item.People
             }).ToList(),
             MaxPeopleInTesting = _settings.MaxPeopleInTesting,
+            MaxApplicationsIncludingInactive = _settings.MaxApplicationsIncludingInactive,
             CanCreate = access.Role == OrganizationMemberRole.Administrator
                 && await db.Organizations.AnyAsync(organization => organization.Id == access.OrganizationId && organization.Status == OrganizationStatus.Active, ct)
+                && applications.Count < _settings.MaxApplicationsIncludingInactive
                 && !await IsLimitReachedAsync(access, ct)
         };
     }
@@ -72,6 +74,10 @@ public sealed class OrganizationApplicationService(
         {
             return await changes.RunAsync(access, async () =>
             {
+                // First: to turn one off would make no room.
+                if (await db.ApplicationSystems.CountAsync(application => application.OrganizationId == access.OrganizationId, ct) >= _settings.MaxApplicationsIncludingInactive)
+                    return OperationResult<CreatedOrganizationApplicationDto>.Failure("APPLICATION_TOTAL_LIMIT_REACHED",
+                        $"An organization can have at most {_settings.MaxApplicationsIncludingInactive} applications, those that are off included.");
                 if (await IsLimitReachedAsync(access, ct))
                     return LimitReached<CreatedOrganizationApplicationDto>();
 
@@ -328,7 +334,7 @@ public sealed class OrganizationApplicationService(
     private void Audit(string action, OrganizationAccess access, OAuthClient client, object metadata) =>
         db.AddAudit(action, access.OrganizationId, access.UserId, nameof(ApplicationSystem), client.ApplicationSystemId, metadata, clock.UtcNow, client.ApplicationSystem.Code);
 
-    // Those that are off do not count: they cannot be deleted, and would fill the limit forever.
+    // Those that are off do not count here: they cannot be deleted, and would soon fill the limit forever.
     private async Task<bool> IsLimitReachedAsync(OrganizationAccess access, CancellationToken ct) =>
         await db.ApplicationSystems.CountAsync(application => application.OrganizationId == access.OrganizationId && application.IsActive, ct) >= _settings.MaxApplications;
 

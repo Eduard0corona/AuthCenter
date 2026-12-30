@@ -7,7 +7,10 @@ public sealed class OrganizationApplicationListDto
     /// <summary>How many people may have access to an application in testing.</summary>
     public int MaxPeopleInTesting { get; init; }
 
-    /// <summary>Whether the caller may register another one now. An administrator of an active organization may until its limit.</summary>
+    /// <summary>How many applications the organization may have in all, those that are off included.</summary>
+    public int MaxApplicationsIncludingInactive { get; init; }
+
+    /// <summary>Whether the caller may register another one now. An administrator of an active organization may until its limits.</summary>
     public bool CanCreate { get; init; }
 }
 

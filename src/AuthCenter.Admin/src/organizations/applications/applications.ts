@@ -1,5 +1,5 @@
 import { ApiError } from "../../api/client";
-import type { ApplicationEntry, ApplicationType, OrganizationApplication, OrganizationApplicationSummary } from "../../api/types";
+import type { ApplicationEntry, ApplicationType, OrganizationApplication, OrganizationApplicationList, OrganizationApplicationSummary } from "../../api/types";
 import { describeError, organizationKey } from "../organizations";
 
 export const applicationsKey = (organizationId: string) => [...organizationKey(organizationId), "applications"];
@@ -38,8 +38,10 @@ export function withBrowserHost(value: string): string {
   return value.replace(/^(https?:\/\/)([^/?#]*[^\x20-\x7e/?#][^/?#]*)/i, (address, scheme: string) => URL.canParse(address) ? scheme + new URL(address).host : address);
 }
 
-/** Those that are off do not count. */
-export function limitReached(applications: OrganizationApplicationSummary[]): string {
+/** Those that are off only count for the total, which turning off another does not lower. */
+export function limitReached({ applications, maxApplicationsIncludingInactive }: OrganizationApplicationList): string {
+  if (applications.length >= maxApplicationsIncludingInactive)
+    return `La empresa ya creó ${applications.length} aplicaciones, contando las desactivadas, y no puede crear más. Reactiva una que ya no uses y cambia sus datos.`;
   return `La empresa ya tiene el máximo de aplicaciones activas (${applications.filter((application) => application.isActive).length}). Para crear otra, desactiva antes una que no uses.`;
 }
 
@@ -48,6 +50,7 @@ const MESSAGES: Record<string, string> = {
   APPLICATION_INACTIVE: "La aplicación está desactivada. Reactívala antes.",
   ROLE_NOT_FOUND: "No se guardó: alguien borró ese rol mientras tanto. Elige otro.",
   APPLICATION_LIMIT_REACHED: "No se hizo el cambio: la empresa ya tiene el máximo de aplicaciones activas. Desactiva antes otra.",
+  APPLICATION_TOTAL_LIMIT_REACHED: "No se creó: la empresa ya tiene el máximo de aplicaciones, contando las desactivadas.",
   CONCURRENCY_CONFLICT: "No se guardó: alguien cambió la aplicación mientras tanto. Revisa cómo quedó y vuelve a guardar.",
   IDEMPOTENCY_KEY_IN_PROGRESS: "La aplicación todavía se está creando. Espera un momento y vuelve a intentarlo."
 };

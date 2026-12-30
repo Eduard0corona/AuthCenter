@@ -44,6 +44,7 @@ class ApplicationsApi {
   member = true;
   maxPeople = 25;
   maxApplications = 10;
+  maxInAll = 50;
   readonly purposes: string[] = [];
   readonly changes: { method: string; path: string; body: unknown; proof: string | undefined; key: string | undefined }[] = [];
   readonly reads: string[] = [];
@@ -78,7 +79,7 @@ class ApplicationsApi {
     if (!this.member || organizationId !== acmeId) return json(route, refusal("ORGANIZATION_NOT_FOUND"), 404);
     if (area !== "applications") return json(route, { ...organization, statusReason: this.status === "Suspended" ? "Impago" : null, createdAt: "2026-12-20T10:00:00Z", version: 3 });
 
-    if (method === "GET" && !applicationId) return json(route, { applications: this.applications, maxPeopleInTesting: this.maxPeople, canCreate: this.canCreate() });
+    if (method === "GET" && !applicationId) return json(route, { applications: this.applications, maxPeopleInTesting: this.maxPeople, maxApplicationsIncludingInactive: this.maxInAll, canCreate: this.canCreate() });
     if (method !== "GET" && this.role !== "Administrator") return json(route, refusal("ORGANIZATION_ROLE_REQUIRED"), 403);
     if (method !== "GET" && this.status !== "Active") return json(route, refusal("ORGANIZATION_SUSPENDED"), 409);
     if (!applicationId) return this.create(route, headers["idempotency-key"]!);
@@ -111,6 +112,7 @@ class ApplicationsApi {
   create(route: Route, key: string) {
     const { name, type, url } = route.request().postDataJSON() as { name: string; type: "Web" | "Browser"; url: string };
     if (!this.answers.has(key)) {
+      if (this.applications.length >= this.maxInAll) return json(route, refusal("APPLICATION_TOTAL_LIMIT_REACHED"), 409);
       if (!this.hasRoom()) return json(route, refusal("APPLICATION_LIMIT_REACHED"), 409);
       const address = url.replace(/\/$/, "");
       const id = this.applications.some((item) => item.id === createdId) ? crypto.randomUUID() : createdId;
@@ -133,7 +135,7 @@ class ApplicationsApi {
 
   /** It is about whoever asks: also false for a reader and in a suspended organization. */
   private canCreate() {
-    return this.role === "Administrator" && this.status === "Active" && this.hasRoom();
+    return this.role === "Administrator" && this.status === "Active" && this.hasRoom() && this.applications.length < this.maxInAll;
   }
 }
 
@@ -997,6 +999,15 @@ test("the limit reached while the form was open is explained instead of it", asy
   api.maxApplications = 1;
   await page.getByRole("button", { name: "Crear aplicación" }).click();
   await expect(page.getByText(/máximo de aplicaciones activas \(1\)/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Crear aplicación" })).toHaveCount(0);
+});
+
+test("whoever created as many as there may be is told to use one of those that are off", async ({ page }) => {
+  const api = await open(page, new ApplicationsApi([shop(), shop({ id: createdId, name: "Vieja", isActive: false })]), "/aplicaciones/nueva");
+  await fillNew(page, "Otra", "En el navegador", "https://otra.acme.com");
+  api.maxInAll = 2;
+  await page.getByRole("button", { name: "Crear aplicación" }).click();
+  await expect(page.getByText("La empresa ya creó 2 aplicaciones, contando las desactivadas, y no puede crear más.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Crear aplicación" })).toHaveCount(0);
 });
 

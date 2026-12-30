@@ -32,7 +32,7 @@ export default function NewApplicationPage() {
   if (list.isPending || lost) return <PageState title="Preparando la nueva aplicación" busy />;
   if (!list.data) return <LoadError title="No pudimos comprobar si puedes crear otra aplicación" error={list.error} onRetry={() => void list.refetch()} />;
   // What was sent may be what reached the limit: only this form can bring its secret.
-  if (!list.data.canCreate && !sent) return <Unavailable home={home}>{limitReached(list.data.applications)}</Unavailable>;
+  if (!list.data.canCreate && !sent) return <Unavailable home={home}>{limitReached(list.data)}</Unavailable>;
   return (
     <>
       <Breadcrumbs items={[{ label: "Aplicaciones", to: home }, { label: "Nueva aplicación" }]} />

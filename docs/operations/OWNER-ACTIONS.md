@@ -447,6 +447,8 @@ gente), pero faltan el sitio público, las guías y el procedimiento para suspen
 - `Organizations__MaxPerPerson`: 3 empresas por persona. Quien ya administra tres, sin contar las
   cerradas, no puede crear otra.
 - `Organizations__MaxApplications`: 10 aplicaciones encendidas por empresa. Las que apaga no cuentan.
+- `Organizations__MaxApplicationsIncludingInactive`: 50 aplicaciones por empresa, contando las apagadas.
+  No puede ser menor que el anterior, o AuthCenter no arranca: si subes uno por encima de 50, sube los dos.
 - `Organizations__MaxPeopleInTesting`: 25 personas en cada aplicación mientras esté en pruebas. El
   límite desaparece cuando la empresa demuestra que el dominio es suyo y la pasa a producción. Una persona
   entra, y ocupa plaza, cuando acepta qué datos recibe la empresa. Hasta entonces la empresa no la ve.

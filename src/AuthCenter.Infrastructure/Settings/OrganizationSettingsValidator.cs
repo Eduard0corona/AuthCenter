@@ -13,6 +13,8 @@ public sealed class OrganizationSettingsValidator : IValidateOptions<Organizatio
             failures.Add("Organizations:MaxPerPerson must be between 1 and 100.");
         if (options.MaxApplications is < 1 or > 1000)
             failures.Add("Organizations:MaxApplications must be between 1 and 1000.");
+        if (options.MaxApplicationsIncludingInactive is < 1 or > 1000 || options.MaxApplicationsIncludingInactive < options.MaxApplications)
+            failures.Add("Organizations:MaxApplicationsIncludingInactive must be between 1 and 1000, and not less than Organizations:MaxApplications.");
         if (options.MaxPeopleInTesting is < 1 or > 1000)
             failures.Add("Organizations:MaxPeopleInTesting must be between 1 and 1000.");
         if (options.MaxDomains is < 1 or > 1000)

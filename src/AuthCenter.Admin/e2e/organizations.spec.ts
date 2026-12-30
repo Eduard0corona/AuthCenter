@@ -62,7 +62,7 @@ class PanelApi {
       const target = this.organizations.find((item) => item.id === organizationId);
       const mine = target?.members.find((item) => item.userId === me);
       if (!target || !mine) return json(route, refusal("ORGANIZATION_NOT_FOUND"), 404);
-      if (method === "GET" && area === "applications") return json(route, { applications: [], maxPeopleInTesting: 25, canCreate: mine.role === "Administrator" && target.status === "Active" });
+      if (method === "GET" && area === "applications") return json(route, { applications: [], maxPeopleInTesting: 25, maxApplicationsIncludingInactive: 50, canCreate: mine.role === "Administrator" && target.status === "Active" });
       if (method === "GET" && area === "invitations") return json(route, []);
       if (method === "GET") return json(route, area === "members" ? target.members : this.describe(target, mine.role));
       if (mine.role !== "Administrator") return json(route, refusal("ORGANIZATION_ROLE_REQUIRED"), 403);
