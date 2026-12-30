@@ -636,7 +636,7 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
         var person = await CreatePersonAsync(On);
         await using var scope = On.Services.CreateAsyncScope();
         var gate = scope.ServiceProvider.GetRequiredService<ISsoAccessGate>();
-        var session = new SsoSessionInfo(person.Id, Guid.NewGuid(), DateTime.UtcNow, [DomainConstants.AuthenticationMethods.Password], AuthenticationAssuranceLevel.Password);
+        var session = new SsoSessionInfo(person.Id, Guid.NewGuid(), DateTime.UtcNow, [DomainConstants.AuthenticationMethods.Password], AuthenticationAssuranceLevel.Password, DomainConstants.SystemCodes.AuthCenter);
 
         var saml = await gate.EvaluateAsync(session, app.Id, null, null, null);
         var oauth = await gate.EvaluateAsync(session, app.Id, null, null, null, offersEntry: true);

@@ -160,8 +160,8 @@ public sealed class SamlIdentityProviderService : ISamlIdentityProviderService
         return decision.Outcome switch
         {
             SsoAccessOutcome.Allowed => SamlEndpointOutcome.Posted(await IssueAsync(provider, interaction, session, ct)),
-            SsoAccessOutcome.StepUp when interaction.IsPassive => SamlEndpointOutcome.Posted(await ErrorResponseAsync(provider, request, assertionConsumerService, relayState, SamlIdpMessages.NoPassive, "A stronger sign-in needs the user.", session.UserId, ct)),
-            SsoAccessOutcome.StepUp => SamlEndpointOutcome.Redirect(await ContinueInHostedLoginAsync(interaction, ct)),
+            SsoAccessOutcome.StepUp or SsoAccessOutcome.SignInAgain when interaction.IsPassive => SamlEndpointOutcome.Posted(await ErrorResponseAsync(provider, request, assertionConsumerService, relayState, SamlIdpMessages.NoPassive, "A stronger sign-in needs the user.", session.UserId, ct)),
+            SsoAccessOutcome.StepUp or SsoAccessOutcome.SignInAgain => SamlEndpointOutcome.Redirect(await ContinueInHostedLoginAsync(interaction, ct)),
             _ => SamlEndpointOutcome.Posted(await DenyAsync(provider, interaction, session.UserId, decision, ct))
         };
     }
@@ -204,6 +204,8 @@ public sealed class SamlIdentityProviderService : ISamlIdentityProviderService
         if (session is null)
             return OperationResult<StepUpRequirement>.Failure("LOGIN_REQUIRED", "Sign in to continue.");
         var decision = await _gate.EvaluateAsync(session, provider.ApplicationSystemId, interaction.RequestedAssurance, caller.IpAddress, caller.UserAgent, ct: ct);
+        if (decision.Outcome == SsoAccessOutcome.SignInAgain)
+            return OperationResult<StepUpRequirement>.Failure("LOGIN_REQUIRED", "Sign in to continue.");
         if (decision.Outcome == SsoAccessOutcome.Denied)
             return OperationResult<StepUpRequirement>.Failure("ACCESS_DENIED", "The application's access policy does not allow this sign-in.");
         return OperationResult<StepUpRequirement>.Success(new StepUpRequirement(
@@ -225,6 +227,8 @@ public sealed class SamlIdentityProviderService : ISamlIdentityProviderService
         if (session is null || interaction.ForceAuthn && session.AuthenticatedAt < interaction.CreatedAt)
             return OperationResult<string>.Failure("LOGIN_REQUIRED", "Sign in to continue.");
         var decision = await _gate.EvaluateAsync(session, provider.ApplicationSystemId, interaction.RequestedAssurance, caller.IpAddress, caller.UserAgent, ct: ct);
+        if (decision.Outcome == SsoAccessOutcome.SignInAgain)
+            return OperationResult<string>.Failure("LOGIN_REQUIRED", "Sign in to continue.");
         if (decision.Outcome == SsoAccessOutcome.StepUp)
             return OperationResult<string>.Failure("STEP_UP_REQUIRED", "The application requires a stronger sign-in.");
         if (await _state.TakeAsync(InteractionPurpose, interactionId, ct) is null)

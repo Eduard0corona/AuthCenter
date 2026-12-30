@@ -251,7 +251,13 @@ Client -> GET /oauth/authorize
    client as access_denied. A session below the required assurance gets STEP_UP_REQUIRED without
    consuming the interaction: the hosted login calls POST /oauth/interactions/{id}/step-up, the user
    verifies a second factor (or a passkey) and the same single sign-on session, with the same sid,
-   is strengthened before the request completes.
+   is strengthened before the request completes. An application of AuthCenter's own that does not
+   admit passwords does not accept one written in the panel of organizations or in an application of
+   theirs, even with a second factor: that session counts as none, so the page asks to sign in again
+   (LOGIN_REQUIRED; login_required with prompt=none), and signing in with a passkey, an emailed link
+   or a provider lets the person in. One that admits passwords accepts that session, but if it needs
+   a second factor it asks for the whole sign-in: a step-up would hide where the password was
+   written. SAML applications follow the same rule (NoPassive when the request is passive).
 6. AuthCenter redirects to the exact callback with `code`, original `state` and `iss` (or renders
    an auto-submitted form for response_mode=form_post). Protocol errors use the same callback only
    after its URI is trusted; client/redirect errors are never redirected. An error for an

@@ -259,6 +259,9 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             return OperationResult<AuthorizationEndpointResult>.Success(Error("consent_required", "The user must grant consent."));
         }
         var decision = sessionUsable ? await EvaluateTargetAsync(session, client, existing!, caller, ct) : null;
+        // For this application there is no session: a silent request gets login_required, any other the login.
+        if (decision?.Outcome == SsoAccessOutcome.SignInAgain)
+            decision = null;
         if (decision?.Outcome == SsoAccessOutcome.Denied && !prompt.Contains(PromptLogin) && !prompt.Contains(PromptSelectAccount))
             return Answer(await DenyAsync(session, client, existing!.UserId, decision, ct));
 
@@ -386,6 +389,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             // Nothing to ask whoever cannot enter: completing the request gives the application the refusal.
             RequiresConsent = entry != EntryEligibility.NotOpen && await RequiresConsentAsync(session, client, caller.UserId.Value, entry, ct),
             RequiresReauthentication = existing is null || RequiresReauthentication(session, existing, _dateTimeProvider.UtcNow) ||
+                await _accessGate.RefusesPasswordAsync(existing, client.ApplicationSystemId, ct) ||
                 (session.IdTokenHintSubject is not null && !string.Equals(session.IdTokenHintSubject, caller.UserId.Value.ToString(), StringComparison.OrdinalIgnoreCase)),
             External = organizationName is null ? null : new ExternalInteractionResponse
             {
@@ -441,6 +445,8 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         // A stronger sign-in keeps the interaction, so the hosted login can step up and complete
         // the same request; a denial is final and goes back to the client.
         var decision = await EvaluateTargetAsync(session, client, existing, caller, ct);
+        if (decision.Outcome == SsoAccessOutcome.SignInAgain)
+            return OperationResult<AuthorizationResponse>.Failure("LOGIN_REQUIRED", "Sign in again to continue with this application.");
         var requiresConsent = await RequiresConsentAsync(session, client, existing.UserId, decision.Entry, ct);
         // To an organization, no is no, even if they had accepted before.
         var declines = !request.Consent && (requiresConsent || isExternal);
@@ -507,6 +513,8 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         }
 
         var decision = await EvaluateTargetAsync(session, client, existing, caller, ct);
+        if (decision.Outcome == SsoAccessOutcome.SignInAgain)
+            return OperationResult<StepUpRequirement>.Failure("LOGIN_REQUIRED", "Sign in again to continue with this application.");
         if (decision.Outcome == SsoAccessOutcome.Denied)
             return OperationResult<StepUpRequirement>.Failure("ACCESS_DENIED", "The application's access policy does not allow this sign-in.");
 
