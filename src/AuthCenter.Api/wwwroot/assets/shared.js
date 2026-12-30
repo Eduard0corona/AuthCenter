@@ -165,8 +165,11 @@ export function forgetSignIns() {
   try { sessionStorage.removeItem(INVITATION_KEY); } catch { /* Nothing stored. */ }
 }
 
+// Leaves only once there is no session: ended now, or before (401). Otherwise it throws and the page
+// stays, since the session may still be open.
 export async function signOut() {
-  await api("/ui-api/session/logout", { method: "POST" });
+  try { await api("/ui-api/session/logout", { method: "POST" }); }
+  catch (error) { if (error.status !== 401) throw error; }
   forgetSignIns();
   location.replace("/login");
 }

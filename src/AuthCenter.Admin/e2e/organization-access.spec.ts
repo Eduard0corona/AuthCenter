@@ -596,6 +596,31 @@ test("signing out asks before the session ends", async ({ page }) => {
   expect(browserQuestions).toEqual([]);
 });
 
+test("a sign-out that fails leaves what was written, and leaving asks again", async ({ page }) => {
+  await open(page, accessPath);
+  const answers = [500, 204];
+  await page.route("**/ui-api/session/logout", (route) => {
+    const status = answers.shift()!;
+    return status === 204 ? route.fulfill({ status }) : json(route, refusal("INTERNAL_ERROR"), status);
+  });
+  await page.route((url) => url.pathname === "/login", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Login</title>" }));
+  const signOut = page.getByRole("button", { name: "Cerrar sesión" });
+  const question = page.getByRole("dialog", { name: "¿Salir sin guardar?" });
+  const mfa = accessForm(page).getByRole("checkbox", { name: "Pedirlo a todos" });
+  await mfa.check();
+  await signOut.click();
+  await question.getByRole("button", { name: "Salir sin guardar" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Tu sesión sigue abierta" })).toBeVisible();
+  await expect(mfa).toBeChecked();
+
+  await tab(page, "Personas").click();
+  await expect(question).toBeVisible();
+  await question.getByRole("button", { name: "Seguir aquí" }).click();
+  await signOut.click();
+  await question.getByRole("button", { name: "Salir sin guardar" }).click();
+  await expect(page).toHaveURL(/\/login/);
+});
+
 test("what was being written when the session ended is there after signing in again", async ({ page }) => {
   const api = await open(page, accessPath);
   await page.route((url) => url.pathname === "/login", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Login</title>" }));

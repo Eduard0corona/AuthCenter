@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { isSigningIn, retrySignIn } from "../../api/client";
+import { useSession } from "../../auth/session";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { addQuestion, guardHistory, isAsking } from "../historyGuard";
 
@@ -31,6 +32,9 @@ interface LeaveQuestionProps {
 export function LeaveQuestion({ active, secretOnScreen = false, title, detail, leaveLabel, stayLabel, onLeave }: LeaveQuestionProps) {
   const [next, setNext] = useState<(() => void) | null>(null);
   const allowed = useRef(false);
+  const { signOutError } = useSession();
+  // They chose to lose it to sign out, and could not: the page is still here, with what it had.
+  useEffect(() => { if (signOutError) allowed.current = false; }, [signOutError]);
 
   useEffect(() => {
     if (!active) return;

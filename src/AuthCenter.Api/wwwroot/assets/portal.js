@@ -5,6 +5,7 @@ import {
 import { qrSvg } from "./qr.js";
 
 const message = document.querySelector("#status");
+const signOutError = document.querySelector("#sign-out-error");
 const panels = ["overview", "security", "sessions", "applications", "approvals", "providers", "consents", "account"];
 const params = new URLSearchParams(location.search);
 // Back from linking an enterprise provider: the single-use result leaves the address bar at once.
@@ -22,7 +23,7 @@ let requestable = [];
 // The access review whose items are open in the approvals panel.
 let openReview = null;
 
-document.querySelector("#logout").addEventListener("click", signOut);
+document.querySelector("#logout").addEventListener("click", endSession);
 document.querySelectorAll("[data-panel]").forEach(link => link.addEventListener("click", event => {
   event.preventDefault();
   showPanel(link.dataset.panel, true);
@@ -453,8 +454,24 @@ async function mutate(path, method, proof, done, body) {
 }
 
 async function revokeSession(item) {
-  if (item.id === session.sessionId) return signOut();
+  if (item.id === session.sessionId) return endSession();
   await mutate(`/api/auth/sessions/${item.id}`, "DELETE", null, "Sesión revocada.");
+}
+
+async function endSession() {
+  // Emptied first, a second failure is announced again. What was said before is over.
+  signOutError.textContent = "";
+  status(message, "");
+  try { await signOut(); }
+  catch (error) { signOutError.textContent = `Tu sesión sigue abierta: no pudimos cerrarla. ${signOutFailure(error)}`; }
+}
+
+// The console says the same (errors.ts).
+function signOutFailure(error) {
+  if (error.code === "NETWORK_ERROR") return "Revisa tu conexión e inténtalo de nuevo antes de dejar este equipo.";
+  if (error.code === "SESSION_CHANGED") return "La sesión cambió en otra pestaña: recarga la página para cerrarla antes de dejar este equipo.";
+  if (error.status === 429) return "Hay demasiadas solicitudes: espera un momento e inténtalo de nuevo antes de dejar este equipo.";
+  return "Inténtalo de nuevo antes de dejar este equipo.";
 }
 
 async function leaveApplication(item) {

@@ -88,6 +88,10 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; fo
 .environment-pill--staging { border-color: #fedf89; color: var(--amber-700); background: #fffaeb; }.environment-pill--staging span[aria-hidden="true"] { background: #f79009; box-shadow: 0 0 0 3px var(--amber-100); }
 .sidebar__footer span.sidebar__version { margin-top: .15rem; color: #667085; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .66rem; }
 .global-error { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+/* Below the bar's controls, and part of it: it stays in sight and covers nothing. */
+.topbar:has(.sign-out-error) { flex-wrap: wrap; }
+.sign-out-error { flex: 1 0 100%; margin: 0; }
+html:has(.sign-out-error) { scroll-padding-top: 11rem; }
 .content { width: min(100%, 90rem); margin: 0 auto; padding: clamp(1.5rem, 3vw, 2.5rem) clamp(1.15rem, 3vw, 2.5rem) 3rem; }
 .content:focus { outline: none; }
 .breadcrumbs { margin-bottom: 1rem; overflow-wrap: anywhere; color: var(--slate-500); font-size: .8rem; }

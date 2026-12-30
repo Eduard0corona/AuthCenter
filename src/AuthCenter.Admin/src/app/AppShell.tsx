@@ -4,6 +4,7 @@ import { useSession } from "../auth/session";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { GlobalErrorBanner } from "../components/GlobalErrorBanner";
 import { Icon, type IconName } from "../components/Icon";
+import { SignOutError } from "../components/SignOutError";
 import { describeEnvironment, describeVersion, useAdminMetadata, useVersion } from "../hooks/usePlatform";
 
 interface NavigationItem {
@@ -76,6 +77,7 @@ export function AppShell() {
   const { user, permissions, signOut, signingOut } = useSession();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
+  const signOutButton = useRef<HTMLButtonElement>(null);
   const location = useLocation();
   // On small screens the navigation is a drawer: Escape closes it and focus returns to its button.
   useEffect(() => {
@@ -126,8 +128,9 @@ export function AppShell() {
           {environment ? <div className={`environment-pill environment-pill--${environment.tone}`}><span aria-hidden="true" /> <span className="sr-only">Entorno: </span>{environment.label}</div> : <div />}
           <div className="topbar__actions">
             <a className="button button--quiet" href="/portal">Mi cuenta</a>
-            <button className="button button--secondary" type="button" onClick={signOut} disabled={signingOut}>{signingOut ? "Cerrando…" : "Cerrar sesión"}</button>
+            <button ref={signOutButton} className="button button--secondary" type="button" onClick={signOut} disabled={signingOut}>{signingOut ? "Cerrando…" : "Cerrar sesión"}</button>
           </div>
+          <SignOutError button={signOutButton} />
         </header>
         <main id="main-content" className="content" key={location.pathname} tabIndex={-1}>
           <GlobalErrorBanner />
