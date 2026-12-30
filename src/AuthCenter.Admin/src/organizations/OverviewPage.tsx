@@ -1,11 +1,13 @@
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiRequest } from "../api/client";
+import type { OrganizationHome } from "../api/types";
 import { PageHeader } from "../components/PageHeader";
 import { StatusBadge } from "../components/StatusBadge";
 import { formatDate } from "../utils/format";
 import { ApplicationList } from "./applications/ApplicationList";
 import { IdentityDialog } from "./IdentityDialog";
-import { roleLabel } from "./organizations";
+import { homeKey, roleLabel } from "./organizations";
 import { useOrganization, useOrganizationChanges } from "./useOrganization";
 
 /** Its applications; below, the state of the organization and closing it. */
@@ -13,6 +15,7 @@ export function OverviewPage() {
   const { organization, canManage, depart } = useOrganization();
   const { attempt, refusal } = useOrganizationChanges();
   const [closing, setClosing] = useState(false);
+  const home = useQuery({ queryKey: homeKey, queryFn: ({ signal }) => apiRequest<OrganizationHome>("/api/organizations", { signal }) });
 
   async function close(proofToken: string): Promise<void> {
     const closed = await attempt(() => apiRequest<void>(`/api/organizations/${organization.id}/close`, { method: "POST", headers: { "X-AuthCenter-Reauthentication": proofToken } }));
@@ -25,6 +28,9 @@ export function OverviewPage() {
       <PageHeader title={organization.name} />
       {refusal ? <p className="alert alert--error" role="alert">{refusal}</p> : null}
       <ApplicationList />
+      {home.data && home.data.creationBlockedCode !== "ORGANIZATIONS_DISABLED" /* The guide is only published with self-service on. */
+        ? <p className="panel-text">¿Es tu primera vez? La <a href="/guia-empresas" target="_blank" rel="noopener noreferrer">Guía para empresas<span className="sr-only"> (se abre en otra pestaña)</span></a> explica cada paso.</p>
+        : null}
       <section className="settings-panel" aria-label="Datos de la empresa">
         <dl className="detail-list panel-details">
           <div><dt>Estado</dt><dd><StatusBadge active={organization.status === "Active"} activeLabel="Activa" inactiveLabel="Suspendida" /></dd></div>

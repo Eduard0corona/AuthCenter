@@ -16,7 +16,12 @@
   <a class="skip-link" href="#main">Saltar al contenido</a>
   <header class="site-header">
     <a class="site-name" href="/">AuthCenter</a>
+    <!-- by-request -->
     <nav aria-label="Principal"><a href="/desarrolladores" aria-current="page">Desarrolladores</a><a href="/login">Iniciar sesión</a></nav>
+    <!-- /by-request -->
+    <!-- self-service -->
+    <nav aria-label="Principal"><a href="/guia-empresas">Empresas</a><a href="/desarrolladores" aria-current="page">Desarrolladores</a><a href="/login">Iniciar sesión</a></nav>
+    <!-- /self-service -->
   </header>
   <main id="main" tabindex="-1">
     <section class="dev-head">
@@ -33,8 +38,18 @@
       <div class="split">
         <div>
           <h2>Antes de instalar</h2>
+          <!-- by-request -->
           <p>Quien administra AuthCenter registra tu aplicación y te da un identificador. Dale estos datos, con tu dominio en lugar de <code>app.example.com</code>.</p>
+          <!-- /by-request -->
+          <!-- self-service -->
+          <p>Da de alta tu aplicación en el <a href="/empresas/">panel de empresas</a>: te propone estas direcciones y te da el identificador. Aquí llevan <code>app.example.com</code> en lugar de tu dominio.</p>
+          <!-- /self-service -->
+          <!-- by-request -->
           <p>Para probar en tu equipo, pon en su lugar la dirección exacta en la que arranca tu aplicación, como <code>https://localhost:7001</code> o <code>http://localhost:5173</code>. En .NET, arráncala con <code>dotnet run --launch-profile https</code>. Omite el aviso de cierre: AuthCenter no puede llegar hasta ahí.</p>
+          <!-- /by-request -->
+          <!-- self-service -->
+          <p>Para probar en tu equipo, escribe en el panel la dirección exacta en la que arranca tu aplicación, como <code>https://localhost:7001</code> o <code>http://localhost:5173</code>. En .NET, arráncala con <code>dotnet run --launch-profile https</code>. El panel omite entonces el aviso de cierre: AuthCenter no puede llegar hasta ahí.</p>
+          <!-- /self-service -->
         </div>
         <dl class="values">
           <div><dt>Aplicación .NET con servidor</dt><dd>Regreso: <code>https://app.example.com/signin-authcenter</code></dd><dd>Después de salir: <code>https://app.example.com/signout-callback-authcenter</code></dd><dd>Aviso de cierre: <code>https://app.example.com/auth/backchannel-logout</code></dd><dd>Scopes: <code>openid</code>, <code>profile</code>, <code>email</code> y <code>offline_access</code></dd><dd>Recibes también un secreto. Guárdalo fuera del código.</dd></div>
@@ -97,7 +112,12 @@ app.MapGet("/api/me", (HttpContext context) =&gt; new { name = context.User.Find
     .RequireAuthorization();
 
 app.Run();</code></pre></div></li>
+          <!-- by-request -->
           <li><h3>Si tienes una API</h3><p>Valida los tokens que recibe. La dirección es el identificador con el que se registró la API en AuthCenter.</p>
+          <!-- /by-request -->
+          <!-- self-service -->
+          <li><h3>Si tienes una API</h3><p>Por ahora las API se registran por correo: <a href="mailto:hola@eduardocorona.org?subject=Registrar%20una%20API">escríbenos</a> con la dirección de la tuya. Después, valida los tokens que recibe. La dirección es el identificador con el que se registró en AuthCenter.</p>
+          <!-- /self-service -->
           <div class="code" data-name="Program.cs de una API"><pre tabindex="0" aria-label="Program.cs de una API"><code id="dotnet-api">using AuthCenter.Client;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -178,6 +198,9 @@ await authCenter.signOutRedirect({ idTokenHint: tokens.id_token });</code></pre>
       <div class="split">
         <h2>Para seguir</h2>
         <dl class="values">
+          <!-- self-service -->
+          <div><dt><a href="/guia-empresas">Guía para empresas</a></dt><dd>Del alta de tu empresa al paso a producción.</dd></div>
+          <!-- /self-service -->
           <div><dt><a href="https://github.com/Eduard0corona/AuthCenter/blob/main/docs/integration-quickstarts.md">Guía de integración</a></dt><dd>APIs, federación, cierre global y varias instancias.</dd></div>
           <div><dt><a href="https://github.com/Eduard0corona/AuthCenter/blob/main/sdk/dotnet/AuthCenter.Client/README.md">Referencia de .NET</a> y <a href="https://github.com/Eduard0corona/AuthCenter/blob/main/sdk/typescript/README.md">de TypeScript</a></dt><dd>Todas las opciones de cada paquete.</dd></div>
           <div><dt><a href="https://github.com/Eduard0corona/AuthCenter/tree/main/samples">Ejemplos completos</a></dt><dd>Una web, una API y una aplicación de navegador, con licencia MIT.</dd></div>
@@ -195,7 +218,12 @@ await authCenter.signOutRedirect({ idTokenHint: tokens.id_token });</code></pre>
 
   <footer class="site-footer">
     <span>AuthCenter</span>
+    <!-- by-request -->
     <nav aria-label="Pie de página"><a href="/">Inicio</a><a href="/login">Iniciar sesión</a><a href="mailto:hola@eduardocorona.org">hola@eduardocorona.org</a></nav>
+    <!-- /by-request -->
+    <!-- self-service -->
+    <nav aria-label="Pie de página"><a href="/">Inicio</a><a href="/guia-empresas">Guía para empresas</a><a href="/login">Iniciar sesión</a><a href="mailto:hola@eduardocorona.org">hola@eduardocorona.org</a></nav>
+    <!-- /self-service -->
   </footer>
 </body>
 </html>

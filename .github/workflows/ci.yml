@@ -382,8 +382,12 @@ jobs:
             done
           }
 
-          for ui_path in "" desarrolladores login portal login.html portal.html reset-password magic-link admin-v2/ empresas/; do
+          for ui_path in "" desarrolladores guia-empresas login portal login.html portal.html reset-password magic-link invitacion admin-v2/ empresas/; do
             fetch "$ui_path" 20
+            # The guide for organizations is only published while their self-service is on.
+            if [ "$ui_path" = "guia-empresas" ] && [ "$http_status" = "404" ]; then
+              continue
+            fi
             if ! grep --quiet --ignore-case '^content-type: text/html' "$headers"; then
               echo "The ${ui_path} UI document is not served as text/html." >&2
               exit 1

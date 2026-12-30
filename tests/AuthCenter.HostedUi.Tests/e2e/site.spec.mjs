@@ -7,11 +7,11 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { baseURL } from "./support.mjs";
 
-// The public site: the landing page, the developers' page, and the packages installed with the very
+// The public site with self-service on: the landing page, the developers' page, the guide for organizations, and the packages installed with the very
 // commands and files the developers' page shows.
 
 const run = promisify(execFile);
-const pages = [{ path: "/", title: "La puerta principal de todas tus aplicaciones" }, { path: "/desarrolladores", title: "Conecta tu aplicación a AuthCenter" }];
+const pages = [{ path: "/", title: "La puerta principal de todas tus aplicaciones" }, { path: "/desarrolladores", title: "Conecta tu aplicación a AuthCenter" }, { path: "/guia-empresas", title: "Guía para empresas" }];
 
 for (const { path: url, title } of pages) {
   test(`${url} is accessible and fits every width`, async ({ page }) => {
@@ -63,10 +63,42 @@ test("high contrast, a phone and a larger text size lose nothing of the landing 
 test("the landing page leads to the sign-in, the developers and the mailbox", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Hablemos" })).toHaveAttribute("href", /^mailto:hola@eduardocorona\.org\?subject=/);
+  // axe cannot tell the text of a button from its background when both have the same colour.
+  const { color, backgroundColor } = await page.getByRole("link", { name: "Hablemos" }).evaluate(link => { const { color, backgroundColor } = getComputedStyle(link); return { color, backgroundColor }; });
+  expect(color).not.toBe(backgroundColor);
   await page.getByRole("link", { name: "Ver cómo se integra" }).click();
   await expect(page).toHaveURL("/desarrolladores");
   await page.getByRole("navigation", { name: "Principal" }).getByRole("link", { name: "Iniciar sesión" }).click();
   await expect(page.locator("#login-form")).toBeVisible();
+});
+
+test("the landing page takes a company to sign up in its panel", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Crear cuenta de empresa" }).first().click();
+  await expect(page).toHaveURL(url => url.pathname === "/login" && url.searchParams.get("application") === "AUTHCENTER_ORGANIZATIONS");
+  await page.getByRole("button", { name: "Crear cuenta" }).click();
+  await expect(page.getByRole("heading", { name: "Crea tu cuenta" })).toBeVisible();
+
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Principal" }).getByRole("link", { name: "Empresas" }).click();
+  await expect(page).toHaveURL("/guia-empresas");
+});
+
+test("every link inside the site leads somewhere", async ({ page }) => {
+  const links = new Set();
+  for (const { path: url } of pages) {
+    await page.goto(url);
+    for (const link of await page.locator("a[href]").evaluateAll(anchors => anchors.map(anchor => anchor.href))) if (link.startsWith(`${baseURL}/`)) links.add(link);
+  }
+  expect(links.size).toBeGreaterThan(pages.length);
+  for (const link of links) {
+    const { pathname, hash } = new URL(link);
+    expect((await page.request.get(pathname)).status(), link).toBe(200);
+    if (hash) {
+      await page.goto(pathname);
+      await expect(page.locator(hash), link).toHaveCount(1);
+    }
+  }
 });
 
 test("a command is copied exactly, or left selected when the browser refuses", async ({ page, context }) => {
@@ -96,6 +128,9 @@ test("without JavaScript the content stays and no button is dead", async ({ brow
   await expect(page.locator("button:visible")).toHaveCount(0);
   await page.goto("/desarrolladores");
   await expect(page.locator("#dotnet-install")).toBeVisible();
+  await expect(page.locator("button:visible")).toHaveCount(0);
+  await page.goto("/guia-empresas");
+  await expect(page.getByText("authcenter-domain-verification=").first()).toBeVisible();
   await expect(page.locator("button:visible")).toHaveCount(0);
   await context.close();
 });
