@@ -385,7 +385,7 @@ test("changes a role and removes a member after confirming the identity", async 
   await expect(promotion.getByLabel("Tu contraseña actual")).toBeFocused();
   await expect(promotion).not.toContainText(/step-up|sesión administrativa/i);
   // The server answers the same to a wrong password and to an account that has none.
-  await expect(promotion).toContainText("Si tu cuenta no tiene contraseña, pide al administrador de AuthCenter que te envíe una invitación al panel");
+  await expect(promotion).toContainText("¿Tu cuenta no tiene ninguna? Cancela, cierra tu sesión y, en la página para volver a entrar, pulsa «¿Olvidaste tu contraseña?»");
   await expectAccessible(page);
   await page.keyboard.press("Escape");
   await expect(promotion).toBeHidden();

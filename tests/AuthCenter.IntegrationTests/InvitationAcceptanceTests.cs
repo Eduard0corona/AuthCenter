@@ -252,6 +252,45 @@ public sealed class InvitationAcceptanceTests(ApplicationJoinHosts hosts) : ICla
         }
     }
 
+    /// <summary>
+    /// The page tells whoever has no password that they can make one, but only where it would serve them and the
+    /// recovery would give it (<see cref="PasswordlessAccountTests"/>).
+    /// </summary>
+    [Fact]
+    public async Task Describe_SaysWhetherTheAccountMayGetAPassword()
+    {
+        using var company = await CompanyAsync(On);
+        using var browser = BrowserOf(On);
+        var (own, governed, with) = (await CreatePersonAsync(On), await CreatePersonAsync(On), await CreatePersonAsync(On));
+        await InDatabaseAsync(On, async db =>
+        {
+            foreach (var account in await db.Users.Where(user => user.Id == own.Id || user.Id == governed.Id).ToListAsync())
+                (account.HasLocalPassword, account.PasswordHash, account.IsExternalUser) = (false, null, account.Id == governed.Id);
+            return await db.SaveChangesAsync();
+        });
+        var invitations = new List<(string Who, Invitation Invitation)>();
+        foreach (var (who, email) in new[] { ("own", own.Email), ("governed", governed.Email), ("with one", with.Email), ("nobody", NewEmail()) })
+        {
+            invitations.Add(($"{who}, application", await InviteAsync(company, email)));
+            invitations.Add(($"{who}, team", await InviteToTeamAsync(company, email)));
+        }
+
+        Assert.Equal(["own, application", "own, team"], await WhoMayAsync());
+        await ConfigureAsync(company.App, settings => (settings.AllowPasswordLogin, settings.AllowMagicLink) = (false, true));
+        Assert.Equal(["own, team"], await WhoMayAsync());
+
+        async Task<List<string>> WhoMayAsync()
+        {
+            var may = new List<string>();
+            foreach (var (who, invitation) in invitations)
+            {
+                if (Is(await OfferAsync(browser, invitation), "canGetPassword"))
+                    may.Add(who);
+            }
+            return may;
+        }
+    }
+
     /// <summary>The page offers a password only to whoever has one: those whom a company's provider created may not.</summary>
     [Fact]
     public async Task Describe_SaysWhetherTheAccountHasAPassword()

@@ -2,9 +2,10 @@ import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import {
-  adminToken, authorizeUrl, baseURL, changeInConsole, createApplication, createExternalApplication, createOrganization, enrollSecondFactor, fillCredentials, linkIn, newEmail, newPassword,
-  openInConsole, publishRecord, registerUser, required, signUp, statusOf, waitForMail
+  adminToken, authorizeUrl, baseURL, changeAccess, changeInConsole, choosePassword, createApplication, createExternalApplication, createOrganization, enrollSecondFactor, fillCredentials, invite, linkIn,
+  newEmail, newPassword, openInConsole, openPanel, publishRecord, registerUser, required, signUp, statusOf, waitForMail
 } from "./support.mjs";
+import { totp } from "./totp.mjs";
 
 // The organizations panel (/empresas) and its section of the console, against the real API: people
 // create an organization on their own, prove their domain in the DNS of the tests to go to production,
@@ -370,6 +371,64 @@ async function registerFromInvitation(page, fullName) {
   await page.locator("#register-confirm").fill(password);
   await page.getByRole("button", { name: "Crear cuenta y continuar" }).click();
 }
+
+test("an administrator who came in by an emailed link makes their password when the panel asks for it", async ({ page, playwright, request }) => {
+  const app = await createExternalApplication(playwright, await adminToken(request));
+  const panel = await openPanel(playwright, app);
+  const [email, invited] = [newEmail("linked"), newEmail("colleague")];
+  try {
+    await changeAccess(panel, app, { entry: "InviteOnly", allowEmailLink: true });
+    // Their account is of an application without passwords.
+    await page.goto(await invite(panel, app.panel.organizationId, { applicationId: app.id, email }));
+    await page.getByLabel("Nombre completo").fill("Leo Enlazado");
+    await page.getByRole("button", { name: "Crear cuenta y continuar" }).click();
+    await page.getByRole("button", { name: "Aceptar", exact: true }).click();
+    await page.goto(await invite(panel, app.panel.organizationId, { email, role: "Administrator", password: app.panel.password }));
+    await page.getByRole("button", { name: "Aceptar", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Ya estás en el equipo de ${app.organization}`);
+  } finally { await panel.dispose(); }
+
+  await openPanelSignIn(page);
+  await page.locator("#email").fill(email);
+  await page.getByRole("button", { name: "Envíame un enlace de acceso" }).click();
+  await expect(statusOf(page)).toContainText("te enviamos un enlace");
+  await page.goto(linkIn(await waitForMail(email, "Magic link")));
+  await acceptToJoin(page, { email });
+  const secret = await enrollSecondFactor(page);
+  const inviteSomebody = async () => {
+    await page.getByRole("link", { name: "Equipo" }).click();
+    await page.getByRole("button", { name: "Invitar a alguien" }).click();
+    await page.getByRole("textbox", { name: /^Correo/ }).fill(invited);
+    await page.getByRole("button", { name: "Enviar la invitación" }).click();
+  };
+  await inviteSomebody();
+  await expect(page.getByRole("dialog")).toContainText("¿Tu cuenta no tiene ninguna? Cancela, cierra tu sesión y, en la página para volver a entrar, pulsa «¿Olvidaste tu contraseña?»: te enviaremos un correo para crearla.");
+  await expectAccessible(page);
+
+  // From here on, what the note says.
+  await page.getByRole("dialog").getByRole("button", { name: "Cancelar" }).click();
+  await page.getByRole("button", { name: "Cerrar sesión" }).click();
+  await expect(page).toHaveURL(url => url.pathname === "/login" && url.searchParams.get("application") === PANEL);
+  await page.getByRole("button", { name: "¿Olvidaste tu contraseña?" }).click();
+  await page.locator("#forgot-email").fill(email);
+  await page.getByRole("button", { name: "Enviar enlace" }).click();
+  await expect(statusOf(page)).toHaveText("Si hay una cuenta con ese correo que puede usar contraseña, te enviamos un enlace para elegir una nueva. Revisa tu bandeja de entrada.");
+  const mail = await waitForMail(email, "Password reset");
+  expect(mail.subject).toBe("Crea la contraseña de tu cuenta - AuthCenter");
+  await page.goto(linkIn(mail));
+  const password = newPassword();
+  await choosePassword(page, password);
+  await expect(statusOf(page)).toHaveText("Tu contraseña quedó guardada. Ya puedes iniciar sesión con ella.");
+  await page.getByRole("link", { name: "Continuar e iniciar sesión" }).click();
+  await fillCredentials(page, { email, password });
+  await page.locator("#mfa-code").fill(await totp(secret));
+  await page.getByRole("button", { name: "Verificar" }).click();
+
+  await expect(page.getByRole("heading", { level: 1, name: app.organization })).toBeVisible();
+  await inviteSomebody();
+  await confirmInPanel(page, "Enviar la invitación", { password });
+  await expect(page.getByRole("status").filter({ hasText: `Enviamos la invitación a ${invited}.` })).toBeVisible();
+});
 
 test("a company invites its team and a person with a role, sees them enter, changes their role and takes them out", async ({ page, browser, playwright, request }) => {
   test.slow();

@@ -1,8 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
+using AuthCenter.Application.Models;
 using AuthCenter.Contracts.Requests.Auth;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
+using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -15,8 +17,9 @@ using static AuthCenter.IntegrationTests.OrganizationTestClients;
 namespace AuthCenter.IntegrationTests;
 
 /// <summary>
-/// An account created without a password, for an application that asked for none. Recovering the password
-/// from an organization's application gives it one, unless something outside the organizations governs it.
+/// An account created without a password, for an application that asked for none. Recovering the password from
+/// an organization's application, or from the panel, gives it one, unless something outside the organizations
+/// governs it or it never had to do with any.
 /// </summary>
 public sealed class PasswordlessAccountTests(ApplicationJoinHosts hosts) : IClassFixture<ApplicationJoinHosts>
 {
@@ -52,10 +55,14 @@ public sealed class PasswordlessAccountTests(ApplicationJoinHosts hosts) : IClas
         Assert.NotEmpty(Answer(await AuthorizeAsync(later, company.App))["code"].ToString());
     }
 
-    [Fact] public Task OnlyWhoeverNobodyElseGoverns_GetsOne() => CheckWhoGetsOneAsync(On);
-    [RelationalFact] public Task OnlyWhoeverNobodyElseGoverns_GetsOne_OnSqlServer() => CheckWhoGetsOneAsync(hosts.SqlServer);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task OnlyWhoeverNobodyElseGoverns_GetsOne(bool fromPanel) => CheckWhoGetsOneAsync(On, fromPanel);
 
-    private static async Task CheckWhoGetsOneAsync(WebApplicationFactory<Program> host)
+    [RelationalFact] public Task OnlyWhoeverNobodyElseGoverns_GetsOne_OnSqlServer() => CheckWhoGetsOneAsync(hosts.SqlServer, fromPanel: true);
+
+    private static async Task CheckWhoGetsOneAsync(WebApplicationFactory<Program> host, bool fromPanel)
     {
         using var company = await CompanyAsync(host);
         using var another = await CompanyAsync(host);
@@ -66,19 +73,25 @@ public sealed class PasswordlessAccountTests(ApplicationJoinHosts hosts) : IClas
 
         var situations = new Dictionary<string, (bool GetsOne, Func<AuthCenterDbContext, ApplicationUser, Task> Prepare)>
         {
-            ["with nothing"] = (true, (_, _) => Task.CompletedTask),
             ["in applications of organizations"] = (true, (db, user) =>
             {
                 db.AddRange(Access(user, company.App.Id), Access(user, another.App.Id), Held(user, role));
                 return Task.CompletedTask;
             }),
+            ["withdrawn from an application of an organization"] = (true, (db, user) => { db.Add(Access(user, company.App.Id, isActive: false)); return Task.CompletedTask; }),
+            ["invited to an application"] = (true, (db, user) => { db.Add(Invitation(user, company.App.Id)); return Task.CompletedTask; }),
+            ["invited to a team, with an invitation that ended"] = (true, (db, user) => { db.Add(Invitation(user, null, ended: true)); return Task.CompletedTask; }),
+            ["out of the team that they accepted to join"] = (true, (db, user) => { db.Add(Invitation(user, null, accepted: true)); return Task.CompletedTask; }),
             ["in a team"] = (true, (db, user) =>
             {
                 db.AddRange(Access(user, panel), new OrganizationMember { Id = Guid.NewGuid(), OrganizationId = company.Organization, UserId = user.Id, CreatedAt = now });
                 return Task.CompletedTask;
             }),
-            ["with a group of the panel"] = (true, (db, user) => { InGroup(db, user, panel, null); return Task.CompletedTask; }),
-            ["with a provider that they unlinked"] = (true, (db, user) => { db.Add(Provider(user, isActive: false)); return Task.CompletedTask; }),
+            ["with a group of the panel"] = (true, (db, user) => { InGroup(db, user, panel, null); db.Add(Access(user, company.App.Id)); return Task.CompletedTask; }),
+            ["with a provider that they unlinked"] = (true, (db, user) => { db.AddRange(Provider(user, isActive: false), Access(user, company.App.Id)); return Task.CompletedTask; }),
+            ["with nothing"] = (false, (_, _) => Task.CompletedTask),
+            // The panel alone is of AuthCenter: its administrator gives it to anybody.
+            ["with the panel and nothing else"] = (false, (db, user) => { db.Add(Access(user, panel)); return Task.CompletedTask; }),
             ["with a provider"] = (false, (db, user) => { db.Add(Provider(user, isActive: true)); return Task.CompletedTask; }),
             ["from a directory"] = (false, (db, user) =>
             {
@@ -103,11 +116,18 @@ public sealed class PasswordlessAccountTests(ApplicationJoinHosts hosts) : IClas
             ["with a group that gives an internal role"] = (false, (db, user) => { InGroup(db, user, null, internalRole); return Task.CompletedTask; })
         };
         var gotOne = new List<string>();
-        foreach (var (situation, (_, prepare)) in situations)
+        foreach (var (situation, (getsOne, prepare)) in situations)
         {
-            var email = await CreateAsync(host, prepare);
+            // What refuses them is what the situation says, and not that they are strangers to every organization.
+            var isStranger = situation is "with nothing" or "with the panel and nothing else";
+            var email = await CreateAsync(host, async (db, user) =>
+            {
+                if (!getsOne && !isStranger)
+                    db.Add(Access(user, another.App.Id));
+                await prepare(db, user);
+            });
 
-            await RecoverAsync(host, email, company.App.Code);
+            await RecoverAsync(host, email, fromPanel ? Panel : company.App.Code);
 
             if ((await MailsAsync(host, email)).Any())
                 gotOne.Add(situation);
@@ -116,6 +136,12 @@ public sealed class PasswordlessAccountTests(ApplicationJoinHosts hosts) : IClas
 
         UserApplicationAccess Access(ApplicationUser user, Guid application, bool isActive = true) =>
             new() { Id = Guid.NewGuid(), UserId = user.Id, ApplicationSystemId = application, IsActive = isActive, CreatedAt = now, RevokedAt = isActive ? null : now };
+        OrganizationInvitation Invitation(ApplicationUser user, Guid? application, bool accepted = false, bool ended = false) => new()
+        {
+            Id = Guid.NewGuid(), OrganizationId = company.Organization, ApplicationSystemId = application, MemberRole = application is null ? OrganizationMemberRole.Administrator : null,
+            Email = accepted ? null : user.Email, NormalizedEmail = accepted ? null : user.NormalizedEmail, TokenHash = $"{Guid.NewGuid():N}", CreatedAt = now, ExpiresAt = now.AddDays(7),
+            InvitedByUserId = company.Administrator.Id, AcceptedAt = accepted ? now : null, AcceptedByUserId = accepted ? user.Id : null, EndedAt = ended ? now : null
+        };
         ExternalIdentityProvider Provider(ApplicationUser user, bool isActive) =>
             new() { Id = Guid.NewGuid(), UserId = user.Id, Provider = "Google", ProviderUserId = user.Id.ToString(), Email = user.Email!, LinkedAt = now, IsActive = isActive };
         static IdentityUserRole<Guid> Held(ApplicationUser user, Guid role) => new() { UserId = user.Id, RoleId = role };
@@ -130,16 +156,22 @@ public sealed class PasswordlessAccountTests(ApplicationJoinHosts hosts) : IClas
         }
     }
 
-    /// <summary>Internal applications, AuthCenter itself and the panel go on as they were: only whoever has a password recovers it.</summary>
+    /// <summary>Internal applications and AuthCenter itself go on as they were: only whoever has a password recovers it.</summary>
     [Fact]
     public async Task FromAnInternalApplication_NothingChanges()
     {
         var own = await CreateInternalAsync(On);
         var withPassword = await CreatePersonAsync(On);
 
-        foreach (var code in new[] { own.Code, DomainConstants.SystemCodes.AuthCenter, Panel, $"NONE{Guid.NewGuid():N}" })
+        using var company = await CompanyAsync(On);
+
+        foreach (var code in new[] { own.Code, DomainConstants.SystemCodes.AuthCenter, $"NONE{Guid.NewGuid():N}" })
         {
-            var email = await CreateAsync(On, (_, _) => Task.CompletedTask);
+            var email = await CreateAsync(On, (db, user) =>
+            {
+                db.Add(new UserApplicationAccess { Id = Guid.NewGuid(), UserId = user.Id, ApplicationSystemId = company.App.Id, IsActive = true, CreatedAt = DateTime.UtcNow });
+                return Task.CompletedTask;
+            });
             await RecoverAsync(On, email, code);
             Assert.Empty(await MailsAsync(On, email));
 
@@ -147,6 +179,41 @@ public sealed class PasswordlessAccountTests(ApplicationJoinHosts hosts) : IClas
             await RecoverAsync(On, withPassword.Email, code);
             Assert.Equal(before + 1, (await MailsAsync(On, withPassword.Email)).Count);
         }
+    }
+
+    /// <summary>
+    /// Whoever came into a team by an emailed link opens the panel with another one, and there everything
+    /// that matters asks for their password.
+    /// </summary>
+    [Fact]
+    public async Task AnAdministratorWithoutAPassword_GetsOneFromThePanel_AndGoesOn()
+    {
+        using var company = await CompanyAsync(On);
+        var email = NewEmail();
+        await ChangeAccessAsync(company, new { entry = "InviteOnly", allowEmailLink = true });
+        var person = Newcomer(email);
+        // Their account comes from the application, which asks for no password.
+        using (var browser = BrowserOf(On))
+            UsingCsrf(browser, await DataAsync(await RegisterAsync(browser, await InviteAsync(company, email), person)));
+        Assert.False((await UserAsync(On, email)).HasLocalPassword);
+        await InDatabaseAsync(On, async db =>
+        {
+            db.Add(new OrganizationMember { Id = Guid.NewGuid(), OrganizationId = company.Organization, UserId = (await db.Users.SingleAsync(user => user.Email == email)).Id, Role = OrganizationMemberRole.Administrator, CreatedAt = DateTime.UtcNow });
+            return await db.SaveChangesAsync();
+        });
+
+        await RecoverAsync(On, email, Panel);
+
+        var mail = Assert.Single(await MailsAsync(On, email), mail => mail.Kind == "password-reset");
+        Assert.Equal((PasswordEmailReason.FirstPassword, EmailLanguage.Spanish, null), (mail.PasswordReason, mail.Language, mail.ToName));
+        Assert.Contains($"application={Panel}", mail.ActionUrl);
+        using var later = BrowserOf(On);
+        Assert.True((await later.PostAsJsonAsync("/api/auth/reset-password", new ResetPasswordRequest { Email = email, Token = mail.Secret, NewPassword = person.Password })).IsSuccessStatusCode);
+        var user = await UserAsync(On, email);
+        using var panel = await PanelClientAsync(On, person with { Id = user.Id });
+        // The proof that the panel asks for.
+        await panel.AddReauthenticationProofAsync(person.Password, "organization.member.change");
+        await DataAsync(await panel.PostAsJsonAsync(company.Team, new { email = NewEmail(), role = "Reader" }));
     }
 
     private static async Task RecoverAsync(WebApplicationFactory<Program> host, string email, string code)

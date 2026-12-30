@@ -22,6 +22,9 @@ public sealed class OutboxEmailService : IEmailService
     public Task SendPasswordResetAsync(string toEmail, string toName, string resetToken, string? callbackBaseUrl, CancellationToken ct = default) =>
         EnqueueAsync(new EmailPayload("password-reset", toEmail, toName, resetToken, callbackBaseUrl, null), ct);
 
+    public Task SendPasswordResetAsync(string toEmail, string applicationName, string resetToken, string callbackBaseUrl, PasswordEmailReason reason, CancellationToken ct = default) =>
+        EnqueueAsync(new EmailPayload("password-reset", toEmail, null, resetToken, callbackBaseUrl, applicationName, Language: EmailLanguage.Spanish, PasswordReason: reason), ct);
+
     public Task SendEmailConfirmationAsync(string toEmail, string toName, string token, string? callbackBaseUrl, CancellationToken ct = default) =>
         EnqueueAsync(new EmailPayload("email-confirmation", toEmail, toName, token, callbackBaseUrl, null), ct);
 
@@ -61,12 +64,14 @@ public sealed class OutboxEmailService : IEmailService
     internal sealed record EmailPayload(
         string Kind,
         string ToEmail,
-        // Only a notification may have none.
+        // A notification, and what is said to whoever may not have written it, have none.
         string? ToName,
         string Secret,
         string? ActionUrl,
         string? ApplicationName,
         string? ActionLabel = null,
         // Emails queued before it existed have none, and are in English.
-        EmailLanguage Language = EmailLanguage.English);
+        EmailLanguage Language = EmailLanguage.English,
+        // Whoever asked to replace their password has none.
+        PasswordEmailReason? PasswordReason = null);
 }

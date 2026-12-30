@@ -1130,9 +1130,12 @@ public class AuthService : IAuthService
             return OperationResult.Success();
         }
 
-        if (!user.HasLocalPassword && !await MayGetPasswordAsync(user, request.ApplicationCode, ct))
+        if (!user.HasLocalPassword)
         {
-            await _auditService.LogAsync("FORGOT_PASSWORD_NOOP", user.Id, request.ApplicationCode, null, null, ipAddress, null, new { reason = "NoLocalPassword" }, ct);
+            if (await FindWhereToGetPasswordAsync(user, request.ApplicationCode, ct) is { } application)
+                await SendPasswordResetAsync(user, application, PasswordEmailReason.FirstPassword, ipAddress, ct);
+            else
+                await _auditService.LogAsync("FORGOT_PASSWORD_NOOP", user.Id, request.ApplicationCode, null, null, ipAddress, null, new { reason = "NoLocalPassword" }, ct);
             return OperationResult.Success();
         }
 
@@ -1146,12 +1149,16 @@ public class AuthService : IAuthService
     }
 
     /// <summary>
-    /// An organization may ask for passwords where it did not: whoever created their account without one, for
-    /// its application, would have no way in. An internal application gives none this way.
+    /// The application, if there this account without a password may get one. An organization may ask for
+    /// passwords where it did not, and the panel asks for it before every change that matters: whoever created
+    /// their account without one, for an application, could do neither. An internal application gives none.
     /// </summary>
-    private async Task<bool> MayGetPasswordAsync(ApplicationUser user, string applicationCode, CancellationToken ct) =>
-        await _applicationService.GetByCodeWithSettingsAsync(applicationCode, ct) is { IsActive: true, OrganizationId: not null } &&
-        await OrganizationOnlyAccounts.MayGetPasswordAsync(_db, user.Id, ct);
+    private async Task<ApplicationSystem?> FindWhereToGetPasswordAsync(ApplicationUser user, string applicationCode, CancellationToken ct) =>
+        await _applicationService.GetByCodeWithSettingsAsync(applicationCode, ct) is { IsActive: true } application &&
+        (application.OrganizationId is not null || application.Code == DomainConstants.SystemCodes.Organizations) &&
+        await OrganizationOnlyAccounts.MayGetPasswordAsync(_db, user.Id, ct)
+            ? application
+            : null;
 
     public async Task<OperationResult> ResetPasswordAsync(ResetPasswordRequest request, string? ipAddress, CancellationToken ct = default)
     {
@@ -1217,8 +1224,35 @@ public class AuthService : IAuthService
         if (appSystem is null || !appSystem.IsActive)
             return OperationResult.Success();
 
-        await SendEmailConfirmationAgainAsync(user, request.ApplicationCode, ipAddress, ct);
+        if (TakesOnlyLinks(appSystem))
+            await AskToProveAddressAsync(user, appSystem, ipAddress, ct);
+        else
+            await SendEmailConfirmationAgainAsync(user, request.ApplicationCode, ipAddress, ct);
         return OperationResult.Success();
+    }
+
+    /// <summary>An organization's application where nobody writes a password, nor chooses one to register.</summary>
+    private static bool TakesOnlyLinks(ApplicationSystem application) => application is { OrganizationId: not null, RegistrationSettings.AllowPasswordLogin: false };
+
+    /// <summary>
+    /// Tells somebody who did not register now that nobody confirmed the address of their account. Whoever has
+    /// the address may not be whoever chose the password: confirming it would let the other one in with it, so
+    /// they choose theirs, which confirms the address too.
+    /// </summary>
+    private async Task AskToProveAddressAsync(ApplicationUser user, ApplicationSystem application, string? ipAddress, CancellationToken ct)
+    {
+        if (user.HasLocalPassword)
+            await SendPasswordResetAsync(user, application, PasswordEmailReason.SignInLinkRequested, ipAddress, ct);
+        else
+            await SendEmailConfirmationAgainAsync(user, application.Code, ipAddress, ct);
+    }
+
+    private async Task SendPasswordResetAsync(ApplicationUser user, ApplicationSystem application, PasswordEmailReason reason, string? ipAddress, CancellationToken ct)
+    {
+        var token = await _userManager.GeneratePasswordResetTokenAsync(user);
+        var actionUrl = _actionLinkService.GetActionUrl(ActionLinkPurpose.PasswordReset, application.Code);
+        await _emailService.SendPasswordResetAsync(user.Email!, application.Name, token, actionUrl, reason, ct);
+        await _auditService.LogAsync("FORGOT_PASSWORD_SENT", user.Id, application.Code, null, null, ipAddress, null, new { reason = reason.ToString() }, ct);
     }
 
     private async Task SendEmailConfirmationAgainAsync(ApplicationUser user, string applicationCode, string? ipAddress, CancellationToken ct)
@@ -1247,9 +1281,9 @@ public class AuthService : IAuthService
         }
 
         // Where there are no passwords nothing else would tell them that their address is not confirmed.
-        if (appSystem is { OrganizationId: not null, RegistrationSettings.AllowPasswordLogin: false } && !user.EmailConfirmed)
+        if (TakesOnlyLinks(appSystem) && !user.EmailConfirmed)
         {
-            await SendEmailConfirmationAgainAsync(user, appSystem.Code, ipAddress, ct);
+            await AskToProveAddressAsync(user, appSystem, ipAddress, ct);
             return OperationResult.Success();
         }
 

@@ -5,7 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { chromium, expect, test } from "@playwright/test";
 import {
-  addVirtualAuthenticator, adminToken, authorizeUrl, baseURL, call, changeAccess, createApplication, createExternalApplication, createPerson, enrollSecondFactor, expectAccessible, expectInOrder, expectPortal,
+  addVirtualAuthenticator, adminToken, authorizeUrl, baseURL, call, changeAccess, choosePassword, createApplication, createExternalApplication, createPerson, enrollSecondFactor, expectAccessible, expectInOrder, expectPortal,
   invite, linkIn, logoutUrl, LONG_NAME, LONG_ORGANIZATION, newEmail, newPassword, openPanel, promote, registerUser, required, signInInSecondTab, signInWithPassword,
   signOut, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
@@ -360,9 +360,7 @@ test("an unconfirmed account that is in use is recovered from here, and the invi
   const another = await page.context().newPage();
   await another.goto(linkIn(await waitForMail(person.email, "Password reset")));
   const password = newPassword();
-  await another.locator("#new-password").fill(password);
-  await another.locator("#confirm-password").fill(password);
-  await button(another, "Guardar contraseña").click();
+  await choosePassword(another, password);
   await another.getByRole("link", { name: "Volver a la invitación" }).click();
   await expectInvited(another);
   await expect(another.locator("#page-subtitle")).toHaveText(`Inicia sesión con ${person.email} para verla. Es tu cuenta de AuthCenter: la empresa no verá tu contraseña.`);
@@ -516,10 +514,9 @@ test("an application without passwords asks for none, and is entered with the em
     const reset = await page.context().newPage();
     await reset.goto(linkIn(await waitForMail(email, "Password reset")));
     const password = newPassword();
-    await reset.locator("#new-password").fill(password);
-    await reset.locator("#confirm-password").fill(password);
-    await button(reset, "Guardar contraseña").click();
-    await expect(statusOf(reset)).toContainText("Tu contraseña se cambió.");
+    await choosePassword(reset, password);
+    await expect(statusOf(reset)).toHaveText("Tu contraseña quedó guardada. Ya puedes iniciar sesión con ella.");
+    await expect(reset.getByRole("link", { name: "Continuar e iniciar sesión" })).toHaveAttribute("href", `/login?interaction_id=${new URL(page.url()).searchParams.get("interaction_id")}`);
     await signIn(page, password);
     await page.waitForURL(url => url.pathname === "/callback");
     expect(new URL(page.url()).searchParams.get("code")).toBeTruthy();
@@ -616,6 +613,64 @@ test("an account without a password is told how to get in", async ({ page, reque
   await waitForMail(person.email, "Magic link");
 });
 
+test("whoever made their account without a password makes one from the invitation, and goes on with it", async ({ page, playwright }) => {
+  const app = await createExternalApplication(playwright, token);
+  const organization = await openPanel(playwright, app);
+  const email = newEmail("invited");
+  try {
+    await changeAccess(organization, app, { entry: "InviteOnly", allowEmailLink: true });
+    await page.goto(await invite(organization, app.panel.organizationId, { applicationId: app.id, email }));
+    await page.getByLabel("Nombre completo").fill("Eva Invitada");
+    await button(page, "Crear cuenta y continuar").click();
+    await accept(page).click();
+    await expectAccepted(page, app);
+  } finally { await organization.dispose(); }
+  await page.context().clearCookies();
+
+  // The panel takes both; the shop, only passwords.
+  await page.goto(await inviteToTeam(email));
+  await expect(page.locator("#page-subtitle")).toHaveText(`Inicia sesión con ${email} para verla. Tu cuenta no tiene contraseña: pulsa «Continuar» y te enviaremos un enlace, o crea una contraseña con «¿Olvidaste tu contraseña?».`);
+  await expect(button(page, "¿Olvidaste tu contraseña?")).toBeVisible();
+  await expect(page.locator("#password")).toBeHidden();
+  await expectAccessible(page);
+  await page.goto(await inviteToShop(email));
+  await expectInvited(page);
+  await expect(page.locator("#page-subtitle")).toHaveText(`Inicia sesión con ${email} para verla. Tu cuenta no tiene contraseña: entra con una passkey, si la tienes, o crea una contraseña con «¿Olvidaste tu contraseña?».`);
+  await expect(page.locator("#login-form").getByRole("button").filter({ visible: true })).toHaveText(["¿Olvidaste tu contraseña?", "Usar una passkey"]);
+  await expectAccessible(page);
+  await button(page, "¿Olvidaste tu contraseña?").click();
+  await button(page, "Enviar enlace").click();
+  await expect(statusOf(page)).toContainText("te enviamos un enlace para elegir una nueva.");
+
+  const another = await page.context().newPage();
+  await another.goto(linkIn(await waitForMail(email, "Password reset")));
+  const password = newPassword();
+  await choosePassword(another, password);
+  await another.getByRole("link", { name: "Volver a la invitación" }).click();
+  await expectInvited(another);
+  await signIn(another, password);
+  await accept(another).click();
+  await expectAccepted(another);
+});
+
+test("confirming an address never goes on into an invitation", async ({ page, request }) => {
+  const person = await createUsedAccount(request);
+  const confirmation = linkIn(await waitForMail(person.email, "Email confirmation"));
+  await page.goto(await inviteToShop(person.email));
+  // It leaves the invitation for the link that chooses the password, which is the one that goes on into it.
+  await button(page, "Enviarme un correo para elegirla").click();
+  await expect(statusOf(page)).toHaveText("Te enviamos un correo. Abre su enlace para elegir la contraseña y vuelve aquí.");
+
+  const another = await page.context().newPage();
+  await another.goto(confirmation);
+  await button(another, "Confirmar correo").click();
+  await expect(statusOf(another)).toHaveText("Tu correo quedó confirmado. Ya puedes iniciar sesión.");
+  await another.getByRole("link", { name: "Iniciar sesión", exact: true }).click();
+  await expect(another).toHaveURL(url => url.pathname === "/login" && url.searchParams.get("application") === lenient.code);
+  await expect(another.locator("#login-form")).toBeVisible();
+  await expect(heading(another)).not.toContainText("te invita a");
+});
+
 test("without knowing how the application is entered, the page offers to try again", async ({ page, request }) => {
   const person = await createPerson(request, token);
   await page.route("**/ui-api/session/login-options?*", route => route.fulfill({ status: 503, json: {} }), { times: 1 });
@@ -672,9 +727,7 @@ test("the emailed link of another sign-in is not taken by an unfinished invitati
   await required(request, "POST", "/api/auth/forgot-password", { data: { email: other.email, applicationCode: mail.code } });
   const reset = await open(linkIn(await waitForMail(other.email, "Password reset")));
   const password = newPassword();
-  await reset.locator("#new-password").fill(password);
-  await reset.locator("#confirm-password").fill(password);
-  await button(reset, "Guardar contraseña").click();
+  await choosePassword(reset, password);
   await expect(statusOf(reset)).toContainText("Tu contraseña se cambió.");
   await expect(reset.locator("#next-link")).toHaveText("Iniciar sesión");
 

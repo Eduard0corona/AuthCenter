@@ -9,9 +9,10 @@ namespace AuthCenter.Infrastructure.Services.Organizations;
 internal static class OrganizationOnlyAccounts
 {
     /// <summary>
-    /// Whether an account without a password may get one by recovering it: confirmed, and with nothing that
-    /// comes from outside the organizations. One that a company's provider or directory created, or that has
-    /// anything of an internal application, must not: the password would outlive its removal there.
+    /// Whether an account without a password may get one by recovering it: confirmed, with something of an
+    /// organization, even if it ended, and with nothing that comes from outside them. One that a company's
+    /// provider or directory created, or that has anything of an internal application, must not: the password
+    /// would outlive its removal there.
     /// </summary>
     public static async Task<bool> MayGetPasswordAsync(AuthCenterDbContext db, Guid userId, CancellationToken ct)
     {
@@ -24,6 +25,9 @@ internal static class OrganizationOnlyAccounts
         return await db.Users.AnyAsync(user => user.Id == userId && user.IsActive && user.DeletedAt == null && user.EmailConfirmed && !user.IsExternalUser &&
             !db.ExternalIdentityProviders.Any(provider => provider.UserId == userId && provider.IsActive) &&
             !db.ScimResourceLinks.Any(link => link.ResourceId == userId) &&
+            (user.ApplicationAccesses.Any(access => access.ApplicationSystem.OrganizationId != null) ||
+                db.OrganizationMembers.Any(member => member.UserId == userId) ||
+                db.OrganizationInvitations.Any(invitation => invitation.AcceptedByUserId == userId || invitation.NormalizedEmail == user.NormalizedEmail)) &&
             // Withdrawn or waiting for approval too: somebody there decides about them.
             !user.ApplicationAccesses.Any(access => internalApplications.Contains(access.ApplicationSystemId)) &&
             !db.UserRoles.Any(held => held.UserId == userId && internalRoles.Contains(held.RoleId)) &&

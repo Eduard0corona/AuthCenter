@@ -28,6 +28,26 @@ public class SmtpEmailService : IEmailService
         await SendAsync(toEmail, toName, "Reset password - AuthCenter", body, "Password reset", ct);
     }
 
+    public Task SendPasswordResetAsync(string toEmail, string applicationName, string resetToken, string callbackBaseUrl, PasswordEmailReason reason, CancellationToken ct = default)
+    {
+        var (subject, label, details) = reason switch
+        {
+            PasswordEmailReason.SignInLinkRequested => ("Elige una contraseña para confirmar tu correo", "Elegir contraseña", new[]
+            {
+                $"Pediste un enlace para entrar en {applicationName}. Ya había una cuenta de AuthCenter con este correo, pero nadie lo había confirmado.",
+                $"Elige una contraseña nueva y la cuenta será sólo tuya: si tenía otra, dejará de servir. Después vuelve a {applicationName} y pide otra vez el enlace para entrar.",
+                "Cuando entres, revisa en tu portal de AuthCenter que las passkeys y las cuentas vinculadas sean tuyas.",
+                "El enlace de este mensaje vale 24 horas. Si no pediste nada, ignóralo: no cambia nada."
+            }),
+            _ => ("Crea la contraseña de tu cuenta", "Crear contraseña", new[]
+            {
+                $"Pediste desde {applicationName} una contraseña para tu cuenta de AuthCenter, que todavía no tiene ninguna.",
+                "El enlace de este mensaje vale 24 horas. Si no pediste nada, ignóralo: tu cuenta sigue igual."
+            })
+        };
+        return SendNotificationAsync(toEmail, null, subject, details, BuildTokenLink(callbackBaseUrl, toEmail, resetToken), label, EmailLanguage.Spanish, "Password reset", ct);
+    }
+
     public async Task SendEmailConfirmationAsync(string toEmail, string toName, string token, string? callbackBaseUrl, CancellationToken ct = default)
     {
         var link = BuildTokenLink(callbackBaseUrl, toEmail, token);
@@ -89,17 +109,23 @@ public class SmtpEmailService : IEmailService
         await SendAsync(toEmail, toName, $"{subject} - AuthCenter", body, "Security notice", ct);
     }
 
-    public async Task SendNotificationAsync(string toEmail, string? toName, string subject, string detail, string actionUrl, string actionLabel, EmailLanguage language, CancellationToken ct = default)
+    public Task SendNotificationAsync(string toEmail, string? toName, string subject, string detail, string actionUrl, string actionLabel, EmailLanguage language, CancellationToken ct = default) =>
+        SendNotificationAsync(toEmail, toName, subject, [detail], actionUrl, actionLabel, language, "Access governance", ct);
+
+    /// <param name="details">Its paragraphs.</param>
+    private async Task SendNotificationAsync(
+        string toEmail, string? toName, string subject, string[] details, string actionUrl, string actionLabel, EmailLanguage language, string purpose, CancellationToken ct)
     {
         var encoder = HtmlEncoder.Default;
         var (greeting, footer) = FixedText(language);
         var name = toName is null ? "" : $" <strong>{encoder.Encode(toName)}</strong>";
         var safeLink = encoder.Encode(actionUrl);
+        var paragraphs = string.Join("\n  ", details.Select(detail => $"<p>{encoder.Encode(detail)}</p>"));
         var body = $"""
         <html><body style="font-family:sans-serif;max-width:600px;margin:auto">
           <h2>{encoder.Encode(subject)}</h2>
           <p>{greeting}{name},</p>
-          <p>{encoder.Encode(detail)}</p>
+          {paragraphs}
           <p><a href="{safeLink}" style="background:#0066cc;color:white;padding:12px 20px;border-radius:4px;text-decoration:none">
             {encoder.Encode(actionLabel)}
           </a></p>
@@ -107,7 +133,7 @@ public class SmtpEmailService : IEmailService
           <hr/><p style="color:#888;font-size:12px">{footer}</p>
         </body></html>
         """;
-        await SendAsync(toEmail, toName, $"{subject} - AuthCenter", body, "Access governance", ct);
+        await SendAsync(toEmail, toName, $"{subject} - AuthCenter", body, purpose, ct);
     }
 
     /// <summary>What the template says by itself, already safe as HTML.</summary>

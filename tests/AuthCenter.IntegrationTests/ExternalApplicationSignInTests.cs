@@ -395,9 +395,9 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
         await AssertRefusedAsync(await LoginAsync(next, person, company.App), "PASSWORD_LOGIN_DISABLED");
     }
 
-    /// <summary>Only the password told them that their address is not confirmed.</summary>
+    /// <summary>Only the password told them that their address is not confirmed. See <see cref="SquattedAddressTests"/>.</summary>
     [Fact]
-    public async Task WithoutPasswords_AnUnconfirmedAccount_GetsItsConfirmationAgain()
+    public async Task WithoutPasswords_AnUnconfirmedAccount_IsAskedToChooseAPassword()
     {
         using var company = await InvitationSteps.CompanyAsync(On, "Open");
         await ChangeAccessAsync(company, new { entry = "Open", allowPassword = true, allowEmailLink = true });
@@ -410,9 +410,9 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
         await ChangeAccessAsync(company, new { entry = "Open", allowEmailLink = true });
         await AskForTheLinkAsync();
         var mail = Assert.Single(await InvitationSteps.MailsAsync(On, person.Email));
-        Assert.Equal("email-confirmation", mail.Kind);
+        Assert.Equal("password-reset", mail.Kind);
         Assert.Contains($"application={company.App.Code}", mail.ActionUrl);
-        Assert.True((await browser.PostAsJsonAsync("/api/auth/confirm-email", new ConfirmEmailRequest { Email = person.Email, Token = mail.Secret })).IsSuccessStatusCode);
+        Assert.True((await browser.PostAsJsonAsync("/api/auth/reset-password", new ResetPasswordRequest { Email = person.Email, Token = mail.Secret, NewPassword = TestSecretGenerator.CreatePassword() })).IsSuccessStatusCode);
 
         await DataAsync(await browser.PostAsJsonAsync("/ui-api/session/magic-link", new { (await MagicLinkAsync(browser, person, company.App)).Token }));
         await AssertSignedInWithoutAccessAsync(browser, person.Id, company.App);

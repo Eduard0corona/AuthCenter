@@ -107,7 +107,10 @@ export function isolated(text) {
   return node;
 }
 
-/** The application's logo, whose address its company chose. The shield takes the place of one that does not load. */
+/** The organizations panel, which people sign in to as to one more application. */
+export const PANEL_APPLICATION = "AUTHCENTER_ORGANIZATIONS";
+
+/** The application's logo, whose address its company chose. Until it loads, if it ever does, the shield is in its place. */
 export function showLogo({ logoUrl, displayName }) {
   const logo = document.querySelector("#brand-logo");
   logo.hidden = !logoUrl;

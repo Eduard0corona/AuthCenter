@@ -222,6 +222,8 @@ public sealed class OutboxDispatcherService : BackgroundService
         var name = payload.ToName ?? string.Empty;
         return payload.Kind switch
         {
+            "password-reset" when payload.PasswordReason is { } reason =>
+                sender.SendPasswordResetAsync(payload.ToEmail, payload.ApplicationName ?? "AuthCenter", payload.Secret, payload.ActionUrl ?? string.Empty, reason, ct),
             "password-reset" => sender.SendPasswordResetAsync(payload.ToEmail, name, payload.Secret, payload.ActionUrl, ct),
             "email-confirmation" => sender.SendEmailConfirmationAsync(payload.ToEmail, name, payload.Secret, payload.ActionUrl, ct),
             "invitation" => sender.SendInvitationAsync(payload.ToEmail, name, payload.ApplicationName ?? string.Empty, payload.Secret, payload.ActionUrl, ct),

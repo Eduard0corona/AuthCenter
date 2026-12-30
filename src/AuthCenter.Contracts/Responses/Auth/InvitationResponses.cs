@@ -43,6 +43,9 @@ public sealed class InvitationOfferDto
     /// </summary>
     public bool HasPassword { get; init; }
 
+    /// <summary>Whether a <c>Ready</c> account without one may make it by recovering it, where a password lets them in.</summary>
+    public bool CanGetPassword { get; init; }
+
     /// <summary>Whether registering takes a password.</summary>
     public bool AsksPassword { get; init; }
 

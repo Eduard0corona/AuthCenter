@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import {
-  addVirtualAuthenticator, adminToken, authorizationRequest, authorizeUrl, baseURL, call, changeAccess, changeAppearance, changeInConsole, createApplication, createClient, createExternalApplication, createPerson,
+  addVirtualAuthenticator, adminToken, authorizationRequest, authorizeUrl, baseURL, call, changeAccess, changeAppearance, changeInConsole, choosePassword, createApplication, createClient, createExternalApplication, createPerson,
   enterExternalApplication, exchangeForIdToken, expectAccessible, expectInOrder, expectPortal, fillCredentials, invite, linkIn, logoutUrl, LONG_NAME, LONG_ORGANIZATION, newEmail, newPassword, openInConsole, openPanel, promote, registerUser, required, signInWithPassword, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
 
@@ -635,6 +635,74 @@ test("whoever has the page open when passwords are turned off goes on with the e
     await expect(statusOf(page)).toContainText("te enviamos un enlace");
     await page.goto(linkIn(await waitForMail(person.email, "Magic link")));
     await expect(title(page, app.name)).toBeVisible();
+  } finally { await panel.dispose(); }
+});
+
+test("whoever has the address chooses the password of an account that a stranger made with it, and enters", async ({ page, playwright, request }) => {
+  const app = await createExternalApplication(playwright, token);
+  const elsewhere = await createApplication(request, token);
+  const panel = await openPanel(playwright, app);
+  try {
+    await changeAccess(panel, app, { entry: "Open", allowEmailLink: true });
+    const stranger = await registerUser(request, elsewhere.code, { fullName: "No Soy Ana" });
+    const { url, verifier } = authorizationRequest(app);
+    const askForTheLink = async tab => {
+      await tab.locator("#email").fill(stranger.email);
+      await tab.getByRole("button", { name: "Continuar", exact: true }).click();
+      // The same for everybody.
+      await expect(statusOf(tab)).toContainText("Si hay una cuenta con ese correo que puede entrar en esta aplicación, te enviamos un enlace. Ábrelo en este navegador para continuar aquí.");
+    };
+    await page.goto(url);
+    await askForTheLink(page);
+
+    const mail = await waitForMail(stranger.email, "Password reset");
+    expect(mail.subject).toBe("Elige una contraseña para confirmar tu correo - AuthCenter");
+    await page.setContent(mail.html);
+    await expect(page.locator("body")).toContainText(`Pediste un enlace para entrar en ${app.name}.`);
+    await expect(page.locator("body")).toContainText(`Después vuelve a ${app.name} y pide otra vez el enlace para entrar.`);
+    await expect(page.locator("body")).not.toContainText(stranger.fullName);
+
+    const tab = await page.context().newPage();
+    await tab.route(address => address.pathname === "/callback", route => route.fulfill({ status: 200, contentType: "text/plain", body: "callback" }));
+    await tab.goto(linkIn(mail));
+    await expect(tab.getByRole("heading", { level: 1 })).toHaveText("Crea una contraseña nueva");
+    const password = newPassword();
+    await choosePassword(tab, password);
+    await expect(statusOf(tab)).toHaveText(`Tu contraseña quedó guardada y tu correo, confirmado. Para entrar en ${app.name} no la necesitas: continúa y pide otra vez el enlace.`);
+    await expectAccessible(tab);
+    await tab.getByRole("link", { name: "Continuar", exact: true }).click();
+    await expect(tab.locator("#brand-name")).toHaveText(app.name);
+    await askForTheLink(tab);
+    await tab.goto(linkIn(await waitForMail(stranger.email, "Magic link")));
+    await expect(title(tab, app.name)).toBeVisible();
+    await tab.locator("#entry-accept").click();
+    const idToken = await exchangeForIdToken(request, app, (await answerOf(tab, app)).get("code"), verifier);
+    const claims = JSON.parse(Buffer.from(idToken.split(".")[1], "base64url"));
+    expect([claims.email, claims.email_verified]).toEqual([stranger.email, true]);
+
+    const login = data => call(request, "POST", "/api/auth/login", { data: { email: stranger.email, applicationCode: elsewhere.code, ...data } });
+    expect([(await login({ password: stranger.password })).ok, (await login({ password })).ok]).toEqual([false, true]);
+  } finally { await panel.dispose(); }
+});
+
+test("whoever chooses the password in another browser is told to go back to the application", async ({ page, playwright, request }) => {
+  const app = await createExternalApplication(playwright, token);
+  const panel = await openPanel(playwright, app);
+  try {
+    await changeAccess(panel, app, { entry: "Open", allowEmailLink: true });
+    const { email } = await registerUser(request, (await createApplication(request, token)).code);
+    await page.goto(authorizeUrl(app));
+    await expect(page.locator("#brand-name")).toHaveText(app.name);
+    const applicationCode = await page.locator("#application").inputValue();
+    await required(request, "POST", "/api/auth/magic-link/request", { data: { email, applicationCode } });
+
+    await page.goto(linkIn(await waitForMail(email, "Password reset")));
+    await choosePassword(page, newPassword());
+
+    await expect(statusOf(page)).toHaveText(`Tu contraseña quedó guardada y tu correo, confirmado. Para entrar en ${app.name} no la necesitas: vuelve a abrirla y pide otra vez el enlace.`);
+    // From here they would only get into AuthCenter.
+    await expect(page.locator("#next")).toBeHidden();
+    await expectAccessible(page);
   } finally { await panel.dispose(); }
 });
 

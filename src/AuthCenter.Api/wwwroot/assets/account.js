@@ -1,5 +1,5 @@
 import { INVITATION_PATH, keepInvitation } from "./invitation.js";
-import { api, appendTheme, passwordProblem, readPendingSignIn, setCsrf, showLogo, status } from "./shared.js";
+import { api, appendTheme, isolated, PANEL_APPLICATION, passwordProblem, readPendingSignIn, setCsrf, showLogo, status } from "./shared.js";
 
 // Pages opened from the links AuthCenter emails: set a password (reset or invitation) and
 // confirm an email address or an email change. The single-use token leaves the address bar
@@ -66,7 +66,10 @@ passwordForm.addEventListener("submit", async event => {
     await api("/api/auth/reset-password", { method: "POST", anyUser: true, body: JSON.stringify({ email: emailAddress, token, newPassword }) });
     passwordForm.reset();
     passwordForm.hidden = true;
-    finish(config.done, "success", page === "/reset-password" ? pendingInvitationPath() : null, "Volver a la invitación");
+    const invitation = page === "/reset-password" ? pendingInvitationPath() : null;
+    if (invitation) finish(config.done, "success", invitation, "Volver a la invitación");
+    else if (page === "/reset-password" && organizations) goBackToOrganizations(organizations);
+    else finish(config.done, "success");
   } catch (error) { fail(error); }
 });
 
@@ -91,6 +94,22 @@ function fail(error) {
   passwordForm.hidden = true;
   confirmForm.hidden = true;
   finish("El enlace no es válido, expiró o ya se usó. Pide uno nuevo.", "error");
+}
+
+// Whoever chose a password from an organization's application, or from the panel, goes on where they were.
+function goBackToOrganizations({ applicationName, allowPasswordLogin }) {
+  const pending = readPendingSignIn();
+  const path = pending?.application === applicationCode ? pendingSignInPath() : null;
+  if (allowPasswordLogin) {
+    const home = applicationCode === PANEL_APPLICATION ? `/login?application=${PANEL_APPLICATION}&return_url=${encodeURIComponent("/empresas/")}` : null;
+    return finish("Tu contraseña quedó guardada. Ya puedes iniciar sesión con ella.", "success", path ?? home, path ? undefined : "Iniciar sesión");
+  }
+  // They were asked for one only to prove that the address is theirs.
+  finish("", "success", path, "Continuar");
+  message.append("Tu contraseña quedó guardada y tu correo, confirmado. Para entrar en ", isolated(applicationName),
+    path ? " no la necesitas: continúa y pide otra vez el enlace." : " no la necesitas: vuelve a abrirla y pide otra vez el enlace.");
+  // Signing in from here would leave them out of the application, which this page cannot open.
+  document.querySelector("#next").hidden = path === null;
 }
 
 function finish(text, type, nextPath = null, nextLabel = "Continuar e iniciar sesión") {
@@ -125,6 +144,17 @@ function pendingSignInPath() {
   return `/login?${query}`;
 }
 
+// How the application that the link names is entered, when it is of an organization, or the panel.
+let organizations = null;
+
+async function loadOrganizations() {
+  if (!applicationCode || page !== "/reset-password") return;
+  try {
+    const options = await api(`/ui-api/session/login-options?applicationCode=${encodeURIComponent(applicationCode)}`);
+    if (options.isExternal || applicationCode === PANEL_APPLICATION) organizations = options;
+  } catch { /* The page goes on as for any other application. */ }
+}
+
 async function loadBranding() {
   const code = applicationCode || "AUTHCENTER";
   appendTheme(code);
@@ -139,7 +169,7 @@ async function loadBranding() {
 }
 
 async function initialize() {
-  await loadBranding();
+  await Promise.all([loadBranding(), loadOrganizations()]);
   // A browser that already holds a session must send its CSRF token even on these pages.
   try {
     const session = await api("/ui-api/session");

@@ -290,6 +290,8 @@ public sealed class InvitationAcceptance(
             RedirectHost = address is null ? string.Empty : new Uri(address).IdnHost,
             Account = offer.State.ToString(),
             HasPassword = offer is { State: InvitedAccountState.Ready, Account.HasLocalPassword: true },
+            CanGetPassword = offer is { State: InvitedAccountState.Ready, Account: { HasLocalPassword: false } account, Application.RegistrationSettings.AllowPasswordLogin: true } &&
+                await OrganizationOnlyAccounts.MayGetPasswordAsync(db, account.Id, ct),
             AsksPassword = offer.State == InvitedAccountState.Unconfirmed ||
                 (offer.State == InvitedAccountState.None && offer.Application.RegistrationSettings!.AllowPasswordLogin),
             IsSignedIn = signedInUserId is not null && offer.Account?.Id == signedInUserId,

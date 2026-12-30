@@ -315,6 +315,13 @@ export async function signUp(page, { email, password, fullName }) {
   await fillCredentials(page, { email, password });
 }
 
+/** On the page of an emailed link. */
+export async function choosePassword(page, password) {
+  await page.locator("#new-password").fill(password);
+  await page.locator("#confirm-password").fill(password);
+  await page.getByRole("button", { name: "Guardar contraseña" }).click();
+}
+
 /** axe and nothing out of the page, on a phone and on a desktop. */
 export async function expectAccessible(page) {
   for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {

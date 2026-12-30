@@ -56,6 +56,24 @@ public sealed class NotificationEmailTests : IDisposable
         AssertSpanish(Assert.Single(await SentAsync()).Html);
     }
 
+    /// <summary>Why it came, which its reader may not know, and nothing in English around it.</summary>
+    [Theory]
+    [InlineData(PasswordEmailReason.SignInLinkRequested, "Pediste un enlace para entrar en Tienda &lt;b&gt;.")]
+    [InlineData(PasswordEmailReason.FirstPassword, "Pediste desde Tienda &lt;b&gt; una contrase")]
+    public async Task TheLinkToChooseAPassword_SaysWhyItCame(PasswordEmailReason reason, string why)
+    {
+        await Sender().SendPasswordResetAsync("ana@example.com", "Tienda <b>", "the/token", "https://authcenter.test/reset-password?application=TIENDA", reason);
+
+        var (_, subject, html) = Assert.Single(await SentAsync());
+        Assert.Contains("contraseña", subject);
+        Assert.Contains($"<p>{why}", html);
+        Assert.Contains("<p>Hola,</p>", html);
+        Assert.Contains("https://authcenter.test/reset-password?application=TIENDA&amp;token=the%2Ftoken&amp;email=ana%40example.com", html);
+        Assert.Contains("vale 24 horas", html);
+        Assert.DoesNotContain("Hello", html);
+        Assert.DoesNotContain("Reset", html);
+    }
+
     [RelationalFact]
     public async Task TheLanguage_TravelsThroughTheOutbox_AndEmailsQueuedWithoutItStayInEnglish()
     {
@@ -72,6 +90,7 @@ public sealed class NotificationEmailTests : IDisposable
             await outbox.SendNotificationAsync("nameless@example.com", null, "Acme te invita", "Abre el enlace", "https://authcenter.test/", "Ver", EmailLanguage.Spanish);
             // An account without a name is still somebody with a name to print.
             await outbox.SendNotificationAsync("empty@example.com", "", "Acme te invita", "Abre el enlace", "https://authcenter.test/", "Ver", EmailLanguage.Spanish);
+            await outbox.SendPasswordResetAsync("password@example.com", "Tienda", "token", "https://authcenter.test/reset-password", PasswordEmailReason.FirstPassword);
             // As an earlier version queued it.
             var earlier = JsonSerializer.Serialize(new
             {
@@ -95,7 +114,8 @@ public sealed class NotificationEmailTests : IDisposable
             await dispatcher.DispatchBatchAsync(CancellationToken.None);
 
             var sent = (await SentAsync()).ToDictionary(mail => mail.To, mail => mail.Html);
-            Assert.Equal(5, sent.Count);
+            Assert.Equal(6, sent.Count);
+            Assert.Contains("Pediste desde Tienda", sent["password@example.com"]);
             Assert.Contains("<p>Hola,</p>", sent["nameless@example.com"]);
             Assert.DoesNotContain("nameless", sent["nameless@example.com"]);
             Assert.Contains("<p>Hola <strong></strong>,</p>", sent["empty@example.com"]);

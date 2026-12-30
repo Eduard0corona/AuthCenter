@@ -1,5 +1,5 @@
 import {
-  api, appendTheme, clearPendingSignIn, copyText, createPasskey, downloadText, getPasskey, groupSecret, isolated, passkeyErrorMessage,
+  api, appendTheme, clearPendingSignIn, copyText, createPasskey, downloadText, getPasskey, groupSecret, isolated, PANEL_APPLICATION, passkeyErrorMessage,
   passwordProblem, readPendingSignIn, safeLocalPath, savePendingSignIn, serializeCredential, setCsrf, showLogo, status
 } from "./shared.js";
 import { createInvitation, INVITATION_PATH, keepInvitation, keptInvitation } from "./invitation.js";
@@ -361,8 +361,10 @@ forgotForm.addEventListener("submit", async event => {
   try {
     await api("/api/auth/forgot-password", { method: "POST", anyUser: true, body: JSON.stringify({ email: address.value, applicationCode: application.value }) });
     email.value = address.value;
-    if (invitation) saveSignIn();
-    backToLogin(options?.isExternal
+    // There whoever has no password gets their first one, and goes on where they were. Internal applications give none.
+    const isOfOrganizations = options?.isExternal || application.value === PANEL_APPLICATION;
+    if (invitation || isOfOrganizations) saveSignIn();
+    backToLogin(isOfOrganizations
       ? "Si hay una cuenta con ese correo que puede usar contraseña, te enviamos un enlace para elegir una nueva. Revisa tu bandeja de entrada."
       : "Si el correo corresponde a una cuenta con contraseña, te enviamos un enlace para restablecerla. Revisa tu bandeja de entrada.", "success");
   } catch (error) { handleSignInError(error); }
@@ -1038,13 +1040,15 @@ async function useApplication(code = application.value) {
 // An application that only allows federated sign-in keeps the email step for home realm discovery
 // but never asks for a password; neither is an account asked for one that it does not have.
 // Answers whether there is something else to continue with than a passkey.
-function showPassword(accountHasOne = true) {
+function showPassword(accountHasOne = true, mayGetOne = false) {
   passwordAllowed = (options?.allowPasswordLogin ?? true) && accountHasOne;
   document.querySelector("#password-field").hidden = !passwordAllowed;
   password.required = passwordAllowed;
-  document.querySelector("#forgot-link").hidden = !passwordAllowed;
+  const recovers = passwordAllowed || mayGetOne;
+  document.querySelector("#forgot-link").hidden = !recovers;
   const canContinue = accountHasOne || magicLinkAllowed || federationAvailable;
-  for (const part of loginForm.querySelectorAll("[type=submit], .link-row, .divider")) part.hidden = !canContinue;
+  for (const part of loginForm.querySelectorAll("[type=submit], .divider")) part.hidden = !canContinue;
+  loginForm.querySelector(".link-row").hidden = !canContinue && !recovers;
   return canContinue;
 }
 

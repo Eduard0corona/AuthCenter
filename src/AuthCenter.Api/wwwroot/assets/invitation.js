@@ -247,19 +247,21 @@ export function createInvitation(page) {
   }
 
   function showSignIn() {
-    const canContinue = page.showPassword(offer.hasPassword);
-    const how = offer.hasPassword
-      ? "Es tu cuenta de AuthCenter: la empresa no verá tu contraseña."
-      : page.canSendLink()
-        ? "Tu cuenta no tiene contraseña: pulsa «Continuar» y te enviaremos un enlace."
-        : canContinue
-          ? "Tu cuenta no tiene contraseña: pulsa «Continuar» para entrar con tu organización, o usa una passkey."
-          : "Tu cuenta no tiene contraseña: usa una passkey, o inicia sesión donde siempre lo haces y vuelve a abrir esta invitación. Si te enviaron un correo para activar tu cuenta, ábrelo primero.";
+    const canContinue = page.showPassword(offer.hasPassword, offer.canGetPassword);
+    const how = offer.hasPassword ? "Es tu cuenta de AuthCenter: la empresa no verá tu contraseña." : `Tu cuenta no tiene contraseña: ${howWithoutPassword(canContinue)}`;
     setHeading(whoInvites(), ["Inicia sesión con ", isolated(offer.email), ` para verla. ${how}`]);
   }
 
   function showRegistration() {
     const isTakenBack = offer.account === "Unconfirmed";
+  function howWithoutPassword(canContinue) {
+    if (offer.canGetPassword)
+      return `${page.canSendLink() ? "pulsa «Continuar» y te enviaremos un enlace" : "entra con una passkey, si la tienes"}, o crea una contraseña con «¿Olvidaste tu contraseña?».`;
+    if (page.canSendLink()) return "pulsa «Continuar» y te enviaremos un enlace.";
+    if (canContinue) return "pulsa «Continuar» para entrar con tu organización, o usa una passkey.";
+    return "usa una passkey, o inicia sesión donde siempre lo haces y vuelve a abrir esta invitación. Si te enviaron un correo para activar tu cuenta, ábrelo primero.";
+  }
+
     setHeading(whoInvites(), ["Para verla, crea tu cuenta de AuthCenter, el servicio que comprueba quién eres al entrar."]);
     const form = page.registerForm;
     form.classList.add("titled");
