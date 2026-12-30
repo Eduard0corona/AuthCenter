@@ -165,7 +165,7 @@ se lo dice a propósito.
 
 ### Alguien recibe «Elige una contraseña para confirmar tu correo» y no la pidió así
 
-Es normal si pidió un enlace para entrar en una aplicación que sólo se abre con enlace, o si pidió otra vez el correo
+Es normal si pidió un enlace para entrar en una aplicación de una empresa o en el panel, o si pidió otra vez el correo
 de confirmación. Había una cuenta con su correo que nadie había confirmado, y
 pudo crearla otra persona: al elegir contraseña, la cuenta pasa a ser sólo suya. Después vuelve a la aplicación y
 pide otra vez el enlace, o entra con la contraseña. Que revise en su portal que las passkeys y las cuentas vinculadas sean suyas: elegir

@@ -70,6 +70,36 @@ public sealed class SquattedAddressTests(ApplicationJoinHosts hosts) : IClassFix
         await AssertInAsync(company, (await UserAsync(host, owner.Email)).Id);
     }
 
+    /// <summary>Where there are passwords and links, the link must not confirm what the stranger chose either.</summary>
+    [Theory]
+    [InlineData("an application")]
+    [InlineData("the panel")]
+    public async Task AskingForTheLink_WhereThereArePasswordsToo_GivesTheStrangerNothing(string where)
+    {
+        using var company = await CompanyAsync(On, "Open");
+        await DataAsync(await company.Client.PutAsJsonAsync($"/api/organizations/{company.Organization}/applications/{company.App.Id}/access", new { entry = "Open", allowPassword = true, allowEmailLink = true }));
+        var app = where == "the panel" ? PanelOf(On) : company.App;
+        var stranger = Newcomer(NewEmail());
+        var owner = stranger with { Password = TestSecretGenerator.CreatePassword() };
+        using var strangers = BrowserOf(On);
+        // Registering in the panel lets them into it.
+        await DataAsync(await RegisterElsewhereAsync(strangers, stranger, app));
+        using var browser = BrowserOf(On);
+        var before = (await MailsAsync(On, owner.Email)).Count;
+
+        await AskForTheLinkAsync(browser, owner.Email, app.Code);
+
+        var mail = Assert.Single((await MailsAsync(On, owner.Email)).Skip(before));
+        Assert.Equal(("password-reset", PasswordEmailReason.SignInLinkRequested), (mail.Kind, mail.PasswordReason));
+        Assert.True((await ResetAsync(browser, owner.Email, mail.Secret, owner.Password)).IsSuccessStatusCode);
+        Assert.True((await UserAsync(On, owner.Email)).EmailConfirmed);
+        using var again = BrowserOf(On);
+        Assert.Equal("INVALID_CREDENTIALS", await ErrorCodeAsync(await again.PostAsJsonAsync("/ui-api/session/login", Login(stranger, app))));
+        // From now on it is the link.
+        await AskForTheLinkAsync(browser, owner.Email, app.Code);
+        Assert.Equal("magic-link", (await MailsAsync(On, owner.Email)).Last().Kind);
+    }
+
     /// <summary>What an account that has nothing to steal is asked for: only that the address is theirs.</summary>
     [Fact]
     public async Task WithoutAPassword_ItIsTheConfirmation()

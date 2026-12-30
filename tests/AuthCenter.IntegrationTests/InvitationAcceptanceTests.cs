@@ -102,7 +102,12 @@ public sealed class InvitationAcceptanceTests(ApplicationJoinHosts hosts) : ICla
     {
         using var company = await CompanyAsync(On);
         var unconfirmed = await CreatePersonAsync(On, emailConfirmed: false);
+        // They have it open while somebody else tries.
+        var elsewhere = await InternalAsync(On);
+        await GiveAccessAsync(unconfirmed, elsewhere);
+        using var signedIn = await SignedInAsync(unconfirmed, elsewhere);
         using var browser = BrowserOf(On);
+        var before = await UserAsync(On, unconfirmed.Email);
 
         foreach (var invitation in new[] { await InviteAsync(company, NewEmail()), await InviteAsync(company, unconfirmed.Email) })
         {
@@ -113,7 +118,8 @@ public sealed class InvitationAcceptanceTests(ApplicationJoinHosts hosts) : ICla
 
         Assert.False(await InDatabaseAsync(On, db => db.Users.AnyAsync(user => user.FullName == "Ana")));
         var user = await UserAsync(On, unconfirmed.Email);
-        Assert.Equal((unconfirmed.FullName, false), (user.FullName, user.EmailConfirmed));
+        Assert.Equal((unconfirmed.FullName, false, before.PasswordHash, before.SecurityStamp), (user.FullName, user.EmailConfirmed, user.PasswordHash, user.SecurityStamp));
+        Assert.Equal(HttpStatusCode.OK, (await signedIn.GetAsync("/ui-api/session")).StatusCode);
     }
 
     [Fact]

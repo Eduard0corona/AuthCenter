@@ -1280,8 +1280,8 @@ public class AuthService : IAuthService
             return OperationResult.Success();
         }
 
-        // Where there are no passwords nothing else would tell them that their address is not confirmed.
-        if (appSystem is { OrganizationId: not null, RegistrationSettings.AllowPasswordLogin: false } && !user.EmailConfirmed)
+        // The link would confirm the address, and with it the password that somebody else may have chosen.
+        if (IsOfOrganizations(appSystem) && !user.EmailConfirmed)
         {
             await AskToProveAddressAsync(user, appSystem, PasswordEmailReason.SignInLinkRequested, ipAddress, ct);
             return OperationResult.Success();
