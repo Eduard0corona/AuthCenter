@@ -817,7 +817,7 @@ const federationMessages = {
   INTERACTION_BINDING_MISMATCH: "Este inicio de sesión se inició en otro navegador. Vuelve a la aplicación e inténtalo de nuevo.",
   FEDERATION_CANCELLED: "Cancelaste el inicio de sesión en tu organización.",
   FEDERATION_EMAIL_NOT_VERIFIED: "Tu organización no confirmó tu correo electrónico, así que no podemos vincular tu cuenta.",
-  ACCOUNT_LINKING_REQUIRED: "Ya existe una cuenta con este correo. Si es tuya, inicia sesión con ella y vincula tu organización desde tu portal. Si no la creaste tú, usa «¿Olvidaste tu contraseña?» para que sea sólo tuya, y vuelve a entrar con tu organización.",
+  ACCOUNT_LINKING_REQUIRED: "Ya existe una cuenta con este correo. Si es tuya, inicia sesión con ella y vincula tu organización desde tu portal. Si ahí no aparece, o no la creaste tú, usa «¿Olvidaste tu contraseña?» para que sea sólo tuya, y vuelve a entrar con tu organización.",
   REGISTRATION_CLOSED: "Esta aplicación no permite crear cuentas. Pide acceso a un administrador.",
   JIT_PROVISIONING_DISABLED: "Tu cuenta aún no está habilitada en esta aplicación. Solicita acceso a tu administrador.",
   ACCESS_DENIED: "No tienes acceso a esta aplicación.",

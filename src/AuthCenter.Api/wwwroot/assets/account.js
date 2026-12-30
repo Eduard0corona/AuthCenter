@@ -215,7 +215,7 @@ function fail(error) {
 }
 
 // Whoever chose a password in the middle of a sign-in, or for the application of an organization, goes on where they were.
-function goBackToApplication({ applicationName, allowPasswordLogin, allowMagicLink }) {
+function goBackToApplication({ applicationName, allowPasswordLogin, allowMagicLink, federationAvailable }) {
   const pending = readPendingSignIn();
   const path = pending?.application === applicationCode ? pendingSignInPath() : null;
   if (allowPasswordLogin) {
@@ -225,7 +225,7 @@ function goBackToApplication({ applicationName, allowPasswordLogin, allowMagicLi
   // They were asked for one only to prove that the address is theirs.
   finish("", "success", path, "Continuar");
   message.append("Tu contraseña quedó guardada y tu correo, confirmado. Para entrar en ", isolated(applicationName),
-    ` no la necesitas: ${path ? "continúa" : "vuelve a abrirla"} y ${allowMagicLink ? "pide otra vez el enlace" : "entra con tu organización"}.`);
+    ` no la necesitas: ${path ? "continúa" : "vuelve a abrirla"}${allowMagicLink ? " y pide otra vez el enlace" : federationAvailable ? " y entra con tu organización" : ""}.`);
   // Signing in from here would leave them out of the application, which this page cannot open.
   document.querySelector("#next").hidden = path === null;
 }

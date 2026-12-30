@@ -413,7 +413,19 @@ puede pasar el tiempo que quieras. Sigue el orden:
    `ActionLinks__ApplicationBaseUrls__<CODIGO>` apunta a otro sitio que `https://authcenter.info`. Si no, sigue. Si
    alguna lo hace, esa aplicación tiene sus propias páginas de enlaces: antes de fusionar, tiene que pedir la contraseña
    al confirmar un correo o su cambio y enviarla con el token. Si no, nadie podrá confirmar su correo ahí.
-7. Fusiona el PR #100 y espera a que el run de `CI/CD` de `main` termine en verde. No cambies ninguna variable:
+7. Si alguna aplicación tiene un proveedor de identidad que vincula por correo verificado, mira si unió a alguien con
+   una cuenta que nadie había confirmado:
+
+   ```sql
+   SELECT u.Email, p.Provider, p.LinkedAt
+   FROM AspNetUsers u JOIN ExternalIdentityProviders p ON p.UserId = u.Id
+   WHERE u.EmailConfirmed = 0 AND u.IsActive = 1 AND p.IsActive = 1 AND p.Provider LIKE 'Federation:%';
+   ```
+
+   Lo normal es que no salga ninguna fila. Si sale alguna, esa cuenta pudo crearla otra persona con su correo: después
+   de fusionar, pide a cada una que use «¿Olvidaste tu contraseña?» y elija una nueva. Quien la hubiera creado se queda
+   fuera, y su organización se vincula sola la próxima vez que entre con ella.
+8. Fusiona el PR #100 y espera a que el run de `CI/CD` de `main` termine en verde. No cambies ninguna variable:
    `Organizations__Enabled` sigue sin estar, o en `false`.
 - **Comprobación:** `/health/ready` responde 200 con `database-schema: Healthy`,
   `https://authcenter.info/empresas/` lleva a un inicio de sesión de «AuthCenter para empresas» que no

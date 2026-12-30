@@ -239,11 +239,17 @@ test("pressing twice sends once, and nothing that was typed stays in the page", 
 
 test("whoever enters with their organization, and finds an account that they did not create, is told how to make it theirs", async ({ page, request }) => {
   const federated = await createApplication(request, token, { password: false });
-  const stranger = await registerUser(request, app.code);
+  const [stranger, another] = [await registerUser(request, app.code), await registerUser(request, app.code)];
+  let hasProvider = true;
+  await page.route("**/ui-api/session/login-options?*", async route => {
+    const response = await route.fetch();
+    const answer = await response.json();
+    await route.fulfill({ response, json: { ...answer, data: { ...answer.data, federationAvailable: hasProvider } } });
+  });
   // How the answer of the provider comes back.
   await page.goto(`/login?application=${federated.code}&return_url=/portal&federation_error=ACCOUNT_LINKING_REQUIRED`);
   await expect(statusOf(page)).toHaveText("Ya existe una cuenta con este correo. Si es tuya, inicia sesión con ella y vincula tu organización desde tu portal. " +
-    "Si no la creaste tú, usa «¿Olvidaste tu contraseña?» para que sea sólo tuya, y vuelve a entrar con tu organización.");
+    "Si ahí no aparece, o no la creaste tú, usa «¿Olvidaste tu contraseña?» para que sea sólo tuya, y vuelve a entrar con tu organización.");
   await expectAccessible(page);
 
   await page.getByRole("button", { name: "¿Olvidaste tu contraseña?" }).click();
@@ -256,6 +262,13 @@ test("whoever enters with their organization, and finds an account that they did
   await expect(statusOf(page)).toHaveText(`Tu contraseña quedó guardada y tu correo, confirmado. Para entrar en Aplicación ${federated.code} no la necesitas: continúa y entra con tu organización.`);
   await expect(page.getByRole("link", { name: "Continuar", exact: true })).toHaveAttribute("href", `/login?application=${federated.code}&return_url=%2Fportal`);
   expect(await canSignIn(request, stranger)).toBe(false);
+
+  // Where there are only passkeys it does not name an organization.
+  hasProvider = false;
+  await call(request, "POST", "/api/auth/forgot-password", { data: { email: another.email, applicationCode: federated.code } });
+  await page.goto(linkIn(await waitForMail(another.email, "Password reset")));
+  await choosePassword(page, newPassword());
+  await expect(statusOf(page)).toHaveText(`Tu contraseña quedó guardada y tu correo, confirmado. Para entrar en Aplicación ${federated.code} no la necesitas: continúa.`);
 });
 
 /** The link that confirms the change, asked for from the portal, with nobody signed in any more. */
