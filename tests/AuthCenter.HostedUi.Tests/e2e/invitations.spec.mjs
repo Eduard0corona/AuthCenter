@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { chromium, expect, test } from "@playwright/test";
 import {
   addVirtualAuthenticator, adminToken, authorizeUrl, baseURL, call, changeAccess, choosePassword, createApplication, createExternalApplication, createPerson, enrollSecondFactor, expectAccessible, expectInOrder, expectPortal,
-  invite, linkIn, logoutUrl, LONG_NAME, LONG_ORGANIZATION, newEmail, newPassword, openPanel, promote, registerUser, required, signInInSecondTab, signInWithPassword,
+  invite, linkIn, logoutUrl, LONG_NAME, LONG_ORGANIZATION, newEmail, newPassword, openPanel, promote, registerUser, required, routeOnce, routeUntilTold, signInInSecondTab, signInWithPassword,
   signOut, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
 import { totp } from "./totp.mjs";
@@ -60,7 +60,7 @@ async function expectEnded(page) {
 async function hold(page, action) {
   let release;
   const released = new Promise(resolve => { release = resolve; });
-  await page.route(`**/ui-api/session/invitation/${action}`, async route => { await released; await route.fallback(); }, { times: 1 });
+  await routeOnce(page, `**/ui-api/session/invitation/${action}`, async route => { await released; await route.fallback(); });
   return release;
 }
 
@@ -105,15 +105,16 @@ async function signIn(page, password) {
 }
 
 /** As the server answers when something cannot be prepared from here. */
-const answering = (page, action, status, body, options) => page.route(`**/ui-api/session/invitation/${action}`, route => route.fulfill({ status, json: body }), options);
-const refusing = (page, action, status, errorCode, options) => answering(page, action, status, { success: false, errorCode, message: "In English." }, options);
+const answering = (page, action, status, body, route = routeUntilTold) => route(page, `**/ui-api/session/invitation/${action}`, asked => asked.fulfill({ status, json: body }));
+const refusing = (page, action, status, errorCode, route) => answering(page, action, status, { success: false, errorCode, message: "In English." }, route);
+const refusingOnce = (page, action, status, errorCode) => refusing(page, action, status, errorCode, routeOnce);
 
 /** The answer of describe with these values instead. */
-const describing = (page, change, options) => page.route("**/ui-api/session/invitation/describe", async route => {
+const describing = (page, change, route = routeUntilTold) => route(page, "**/ui-api/session/invitation/describe", async route => {
   const response = await route.fetch();
   const body = await response.json();
   await route.fulfill({ response, json: { ...body, data: { ...body.data, ...change } } });
-}, options);
+});
 
 // --- What the link leaves behind -------------------------------------------------------------------
 
@@ -351,7 +352,7 @@ test("an unconfirmed account that is in use is recovered from here, and the invi
   await button(page, "Ya la elegí").click();
   await expect(statusOf(page)).toHaveText("Todavía no has elegido la contraseña nueva. Abre el enlace del correo.");
   await expect(step(page).getByRole("button")).toHaveText(["Ya la elegí", "Enviar otro correo"]);
-  await page.route("**/api/auth/forgot-password", route => route.fulfill({ status: 429, json: { message: "In English." } }), { times: 1 });
+  await routeOnce(page, "**/api/auth/forgot-password", route => route.fulfill({ status: 429, json: { message: "In English." } }));
   await button(page, "Enviar otro correo").click();
   await expect(statusOf(page)).toHaveText("Por ahora no podemos enviar más correos. Inténtalo más tarde.");
   await expectAccessible(page);
@@ -673,7 +674,7 @@ test("confirming an address never goes on into an invitation", async ({ page, re
 
 test("without knowing how the application is entered, the page offers to try again", async ({ page, request }) => {
   const person = await createPerson(request, token);
-  await page.route("**/ui-api/session/login-options?*", route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  await routeOnce(page, "**/ui-api/session/login-options?*", route => route.fulfill({ status: 503, json: {} }));
   await page.goto(await inviteToShop(person.email));
   await expect(heading(page)).toHaveText("No pudimos abrir tu invitación");
   await button(page, "Volver a intentarlo").click();
@@ -751,8 +752,8 @@ test("the emailed link is used even if the invitation cannot be read", async ({ 
   const person = await createPerson(request, token);
   await page.goto(await inviteToTeam(person.email));
   const refusals = [
-    tab => refusing(tab, "describe", 429, "RATE_LIMITED", { times: 1 }),
-    tab => tab.route("**/ui-api/session/login-options?*", route => route.fulfill({ status: 503, json: {} }), { times: 1 })
+    tab => refusingOnce(tab, "describe", 429, "RATE_LIMITED"),
+    tab => routeOnce(tab, "**/ui-api/session/login-options?*", route => route.fulfill({ status: 503, json: {} }))
   ];
   for (const refuse of refusals) {
     await button(page, "Envíame un enlace de acceso").click();
@@ -780,14 +781,14 @@ test("an emailed link that failed is told even if the invitation cannot be read 
   await required(request, "POST", "/ui-api/session/magic-link", { data: { token: new URL(link).searchParams.get("token") } });
 
   const tab = await page.context().newPage();
-  await refusing(tab, "describe", 429, "RATE_LIMITED");
+  const answer = await refusing(tab, "describe", 429, "RATE_LIMITED");
   await tab.goto(link);
   await expect(heading(tab)).toHaveText("No pudimos abrir tu invitación");
   await expect(step(tab)).toContainText("Demasiados intentos seguidos. Espera un minuto y vuelve a intentarlo.");
   await expect(statusOf(tab)).toHaveText("Este enlace de acceso ya se usó. Pide uno nuevo.");
   await expectAccessible(tab);
   // Once it is read, there is where to ask for it.
-  await tab.unrouteAll();
+  answer();
   await button(tab, "Volver a intentarlo").click();
   await expectInvited(tab, TEAM);
   await expect(button(tab, "Envíame un enlace de acceso")).toBeVisible();
@@ -817,7 +818,7 @@ test("in production, people read whose the application is, whatever way its name
   await expectAccessible(page);
 
   // As the server answers once the weekly review loses the domain, which takes three weeks.
-  await describing(page, { verifiedDomain: null }, { times: 1 });
+  await describing(page, { verifiedDomain: null }, routeOnce);
   await page.reload();
   await expect(origin).toHaveText(`AuthCenter ya no puede comprobar que esta dirección sea de ${bakery.organization}: ${domain}.`);
   await expectInOrder(origin, `: ${domain}.`);
@@ -1012,7 +1013,7 @@ test("a session that changes in another tab is not the one that accepts", async 
 
 test("too many attempts say so, and it goes on from where it was", async ({ page, request }) => {
   const [person, limited] = [await createPerson(request, token), "Demasiados intentos seguidos. Espera un minuto y vuelve a intentarlo."];
-  await refusing(page, "describe", 429, "RATE_LIMITED", { times: 1 });
+  await refusingOnce(page, "describe", 429, "RATE_LIMITED");
   await page.goto(await inviteToShop(person.email));
   await expect(heading(page)).toHaveText("No pudimos abrir tu invitación");
   await expect(step(page)).toContainText(limited);
@@ -1021,7 +1022,7 @@ test("too many attempts say so, and it goes on from where it was", async ({ page
   await expectInvited(page);
   await signIn(page, person.password);
 
-  await refusing(page, "accept", 429, "RATE_LIMITED", { times: 1 });
+  await refusingOnce(page, "accept", 429, "RATE_LIMITED");
   const release = await hold(page, "accept");
   await accept(page).click();
   await expect(statusOf(page)).toHaveText("Aceptando…");
@@ -1031,7 +1032,7 @@ test("too many attempts say so, and it goes on from where it was", async ({ page
   await expect(accept(page)).toBeFocused();
   await expectAccessible(page);
   // Nobody has a place for them, for now.
-  await refusing(page, "accept", 409, "APPLICATION_TEST_LIMIT_REACHED", { times: 1 });
+  await refusingOnce(page, "accept", 409, "APPLICATION_TEST_LIMIT_REACHED");
   await accept(page).click();
   await expect(statusOf(page)).toHaveText("Esta aplicación está en pruebas y ya llegó a su límite de personas. Díselo a quien te invitó y vuelve a intentarlo cuando haya sitio.");
   await accept(page).click();
@@ -1039,7 +1040,7 @@ test("too many attempts say so, and it goes on from where it was", async ({ page
 
   await page.context().clearCookies();
   await page.goto(await inviteToShop(newEmail("invited")));
-  await refusing(page, "register", 429, "RATE_LIMITED", { times: 1 });
+  await refusingOnce(page, "register", 429, "RATE_LIMITED");
   await register(page, { fullName: "Eva Invitada" });
   await expect(statusOf(page)).toContainText("Demasiados intentos.");
   await expect(page.getByLabel("Nombre completo")).toHaveValue("Eva Invitada");

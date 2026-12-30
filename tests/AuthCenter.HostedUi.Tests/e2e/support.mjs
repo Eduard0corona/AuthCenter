@@ -276,6 +276,29 @@ export function codeIn(mail) {
   return match[1];
 }
 
+// --- Simulated answers ----------------------------------------------------------------------------
+
+/**
+ * Simulates what the server answers to that address until the test calls what this returns; from then on, the server
+ * answers. The route is never taken away: with the last one Playwright stops intercepting, and a request that starts at
+ * that moment is lost, which leaves the page waiting for ever. For the same reason, no test uses `times` nor `unroute`.
+ */
+export async function routeUntilTold(page, url, handler) {
+  let isOver = false;
+  await page.route(url, route => isOver ? route.fallback() : handler(route));
+  return () => { isOver = true; };
+}
+
+/** The same for the first request only. */
+export async function routeOnce(page, url, handler) {
+  let isUsed = false;
+  await page.route(url, route => {
+    if (isUsed) return route.fallback();
+    isUsed = true;
+    return handler(route);
+  });
+}
+
 // --- Browser helpers ------------------------------------------------------------------------------
 
 /** A platform authenticator with user verification, so passkeys work without a real device. */

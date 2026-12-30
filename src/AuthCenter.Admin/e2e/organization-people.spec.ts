@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
-import { json, mockStepUp, signInSettings } from "./support";
+import { json, mockStepUp, routeOnce, routeUntilTold, signInSettings } from "./support";
 
 // The organizations panel is its own build, served by its own development server.
 test.use({ baseURL: "http://127.0.0.1:5175", timezoneId: "America/Mexico_City" });
@@ -226,15 +226,14 @@ async function loseAnswer(page: Page, path: RegExp, method: string) {
 }
 
 /** The answers to that path wait until they are released. */
-async function hold(page: Page, path: RegExp, method: string): Promise<() => Promise<void>> {
+async function hold(page: Page, path: RegExp, method: string): Promise<() => void> {
   let release = () => undefined as void;
   const held = new Promise<void>((resolve) => { release = resolve; });
-  const handler = async (route: Route) => {
+  await page.route(path, async (route) => {
     if (route.request().method() === method) await held;
     await route.fallback();
-  };
-  await page.route(path, handler);
-  return async () => { release(); await page.unroute(path, handler); };
+  });
+  return release;
 }
 
 const heading = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
@@ -448,7 +447,7 @@ test("invites to the team after confirming the identity", async ({ page }) => {
   expect(api.changes).toEqual([]);
   await form(page).getByRole("button", { name: "Enviar la invitación" }).click();
   // A wrong password is told in the dialog.
-  await page.route("**/api/auth/reauth/password", (route) => json(route, refusal("INVALID_REAUTHENTICATION"), 401), { times: 1 });
+  await routeOnce(page, "**/api/auth/reauth/password", (route) => json(route, refusal("INVALID_REAUTHENTICATION"), 401));
   await confirmIdentity(page, "Invitar a eva@acme.test", "Enviar la invitación");
   await expect(dialog.getByRole("alert")).toHaveText("La contraseña no es correcta.");
   await confirmIdentity(page, "Invitar a eva@acme.test", "Enviar la invitación");
@@ -571,12 +570,11 @@ test("what a colleague did to an invitation meanwhile is told, and nothing is sa
 test("an invitation of a colleague is not taken for the one that was lost", async ({ page }) => {
   const api = await open(page, peoplePath, { roles: [role("Cajero"), role("Gerente")] });
   // It never left.
-  const cut = (route: Route) => route.request().method() === "POST" ? route.abort("connectionreset") : route.fallback();
-  await page.route(/\/invitations$/, cut);
+  const reconnect = await routeUntilTold(page, /\/invitations$/, (route) => route.request().method() === "POST" ? route.abort("connectionreset") : route.fallback());
   await form(page).getByLabel("Rol").selectOption("Cajero");
   await invite(page, "luis@cliente.test");
   await expect(form(page).getByRole("alert")).toContainText("No pudimos conectar");
-  await page.unroute(/\/invitations$/, cut);
+  reconnect();
   api.invitations = [invitation("shop", "luis@cliente.test", { role: "Gerente", sentAt: NOW })];
   await form(page).getByRole("button", { name: "Enviar la invitación" }).click();
   await expect(form(page).getByRole("alert")).toContainText(`luis@cliente.test ${ALREADY}, con el rol «Gerente»`);

@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { json, mockStepUp, signInSettings } from "./support";
+import { json, mockStepUp, routeOnce, signInSettings } from "./support";
 
 // The organizations panel is its own build, served by its own development server.
 test.use({ baseURL: "http://127.0.0.1:5175", timezoneId: "America/Mexico_City" });
@@ -295,11 +295,11 @@ test("the appearance is saved over a change of the access, and a lost answer is 
   await expect(appearanceForm(page).getByRole("status").filter({ hasText: "Guardado." })).toContainText("hasta 5 minutos más");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tienda de Acme");
 
-  await page.route((url) => url.pathname.endsWith("/appearance"), async (route) => {
+  await routeOnce(page, (url) => url.pathname.endsWith("/appearance"), async (route) => {
     api.settings.appearance = { ...api.settings.appearance, primaryColor: "#0B5D3B" };
     api.version += 1;
     await route.abort("connectionreset");
-  }, { times: 1 });
+  });
   await color(page, "Color de los botones").fill("0b5d3b");
   await saveAppearance(page).click();
   await expect(appearanceForm(page).getByRole("alert")).toContainText("Revisa tu conexión");
@@ -418,7 +418,7 @@ test("tells in its field what the server refuses", async ({ page }) => {
   await expect(page.locator(".panel-preview")).toContainText("Así se ve al entrar");
   await page.getByLabel("Dirección del logo").fill("https://ñandú.mx/logo.png");
   await page.getByLabel("Página de términos").fill("https://acme.com/terminos");
-  await page.route((url) => url.pathname.endsWith("/appearance"), (route) => json(route, refusal("ADDRESS_NOT_IN_VERIFIED_DOMAIN", [`'https://${new URL("https://ñandú.mx").host}/logo.png' must use HTTPS in a verified domain of the organization.`]), 400), { times: 1 });
+  await routeOnce(page, (url) => url.pathname.endsWith("/appearance"), (route) => json(route, refusal("ADDRESS_NOT_IN_VERIFIED_DOMAIN", [`'https://${new URL("https://ñandú.mx").host}/logo.png' must use HTTPS in a verified domain of the organization.`]), 400));
   await saveAppearance(page).click();
   await expect(wrong(page)).toHaveText("Su dominio no está comprobado.");
   await expect(page.getByLabel("Dirección del logo")).toBeFocused();
@@ -426,7 +426,7 @@ test("tells in its field what the server refuses", async ({ page }) => {
   await expectAccessible(page);
 
   await page.getByLabel("Dirección del logo").fill("");
-  await page.route((url) => url.pathname.endsWith("/appearance"), (route) => json(route, refusal("VALIDATION_FAILED", ["The name must have 2 to 100 characters, without links or the word AuthCenter."]), 400), { times: 1 });
+  await routeOnce(page, (url) => url.pathname.endsWith("/appearance"), (route) => json(route, refusal("VALIDATION_FAILED", ["The name must have 2 to 100 characters, without links or the word AuthCenter."]), 400));
   await page.getByLabel("Nombre de la aplicación").fill("AuthCenter");
   await saveAppearance(page).click();
   await expect(wrong(page)).toHaveText("Usa de 2 a 100 caracteres, sin enlaces ni la palabra AuthCenter.");
@@ -650,7 +650,7 @@ test("loads the older ones fifty at a time, and a failure keeps those on screen"
   await expect(rows).toHaveCount(100);
   await expect(rows.filter({ hasText: "Persona 51 " })).toBeFocused();
 
-  await page.route((url) => url.pathname.endsWith("/activity"), (route) => json(route, refusal("RATE_LIMIT_EXCEEDED"), 429), { times: 1 });
+  await routeOnce(page, (url) => url.pathname.endsWith("/activity"), (route) => json(route, refusal("RATE_LIMIT_EXCEEDED"), 429));
   await more.click();
   await expect(page.getByRole("alert")).toHaveText("Pediste muchas páginas seguidas. Espera un minuto y vuelve a intentarlo.");
   await expect(rows).toHaveCount(100);

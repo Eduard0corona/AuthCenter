@@ -17,6 +17,27 @@ export function json(route: Route, data: unknown, status = 200) {
   return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(status < 400 ? { success: true, data } : data) });
 }
 
+/**
+ * Simulates an answer until the test calls what this returns; from then on, the routes before it answer. It is never taken
+ * away: with the last route Playwright stops intercepting, and a request that starts at that moment is lost, which leaves the
+ * page waiting for ever. For the same reason, no test uses `times`, nor `unroute` once a page is open.
+ */
+export async function routeUntilTold(page: Page, url: Parameters<Page["route"]>[0], handler: (route: Route) => unknown): Promise<() => void> {
+  let isOver = false;
+  await page.route(url, (route) => isOver ? route.fallback() : handler(route));
+  return () => { isOver = true; };
+}
+
+/** The same for the first request only. */
+export async function routeOnce(page: Page, url: Parameters<Page["route"]>[0], handler: (route: Route) => unknown): Promise<void> {
+  let isUsed = false;
+  await page.route(url, (route) => {
+    if (isUsed) return route.fallback();
+    isUsed = true;
+    return handler(route);
+  });
+}
+
 export function paged<T>(items: T[], page = 1, pageSize = 20) {
   return { items, totalCount: items.length, page, pageSize, totalPages: Math.max(1, Math.ceil(items.length / pageSize)) };
 }

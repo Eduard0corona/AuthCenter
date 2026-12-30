@@ -3,7 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import {
   adminToken, authorizeUrl, baseURL, changeAccess, changeInConsole, choosePassword, createApplication, createExternalApplication, createOrganization, enrollSecondFactor, fillCredentials, invite, linkIn,
-  newEmail, newPassword, openInConsole, openPanel, publishRecord, registerUser, required, signUp, statusOf, waitForMail
+  newEmail, newPassword, openInConsole, openPanel, publishRecord, registerUser, required, routeOnce, signUp, statusOf, waitForMail
 } from "./support.mjs";
 import { totp } from "./totp.mjs";
 
@@ -143,7 +143,7 @@ test("an offer to join that can no longer be accepted goes back to the start, an
   const accept = page.getByRole("button", { name: "Continuar", exact: true });
   await expect(page.getByRole("heading", { name: "Es tu primera vez aquí" })).toBeVisible();
 
-  await page.route("**/ui-api/session/join", route => route.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ success: false, errorCode: "RATE_LIMIT_EXCEEDED" }) }), { times: 1 });
+  await routeOnce(page, "**/ui-api/session/join", route => route.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ success: false, errorCode: "RATE_LIMIT_EXCEEDED" }) }));
   await accept.click();
   await expect(statusOf(page)).toContainText("Demasiados intentos");
   await expect(accept).toBeEnabled();

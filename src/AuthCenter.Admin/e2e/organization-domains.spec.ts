@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { json, mockStepUp, signInSettings } from "./support";
+import { json, mockStepUp, routeOnce, signInSettings } from "./support";
 
 // The organizations panel is its own build, served by its own development server.
 test.use({ baseURL: "http://127.0.0.1:5175" });
@@ -295,11 +295,11 @@ test("a domain that is already there is shown instead of added again", async ({ 
   await page.getByRole("button", { name: "Añadir dominio" }).click();
   await page.getByRole("textbox", { name: "Dominio" }).fill("acme.com");
   // The answer is lost, or another administrator added it meanwhile.
-  await page.route((url) => url.pathname.endsWith("/domains"), async (route) => {
+  await routeOnce(page, (url) => url.pathname.endsWith("/domains"), async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     api.domains.push(domain("acme.com"));
     return route.abort("connectionreset");
-  }, { times: 1 });
+  });
   await page.getByRole("button", { name: "Añadir dominio" }).click();
   await expect(page.getByRole("alert")).toContainText("No pudimos conectar");
   await page.getByRole("button", { name: "Añadir dominio" }).click();
@@ -792,10 +792,10 @@ test("whoever cancels after a lost answer sees how the application is", async ({
 
 test("a promotion whose answer was lost is asked for again without harm", async ({ page }) => {
   const api = await open(page, new DomainsApi([verified("acme.com")]), shopPath);
-  await page.route((url) => url.pathname.endsWith("/promote"), async (route) => {
+  await routeOnce(page, (url) => url.pathname.endsWith("/promote"), async (route) => {
     api.application.productionAt = "2026-12-28T10:00:00Z";
     return route.abort("connectionreset");
-  }, { times: 1 });
+  });
   await section(page, "Pasar a producción").getByRole("button", { name: "Pasar a producción" }).click();
   await confirmIdentity(page, "Pasar Tienda web a producción", "Pasar a producción");
   await expect(page.getByRole("dialog").getByRole("alert")).toContainText("No pudimos conectar");
@@ -817,9 +817,9 @@ test("refuses in its field an address that production does not admit", async ({ 
   expect(api.changes).toEqual([]);
   await returns.fill("https://tienda.acme.com/signin-authcenter\nhttps://ñandú.mx/entrar\nhttps://acme.com.malo.net/entrar");
   await page.getByLabel("Direcciones de salida").fill("https://tienda.acme.com/adios");
-  await page.route((url) => url.pathname.endsWith("/connection"), (route) => json(route, refusal("ADDRESS_NOT_IN_VERIFIED_DOMAIN", [
+  await routeOnce(page, (url) => url.pathname.endsWith("/connection"), (route) => json(route, refusal("ADDRESS_NOT_IN_VERIFIED_DOMAIN", [
     detailOf({ address: `${new URL("https://ñandú.mx").origin}/entrar` }), detailOf({ address: "https://acme.com.malo.net/entrar" })
-  ]), 400), { times: 1 });
+  ]), 400));
   await save.click();
   await expect(wrong).toHaveText("«https://ñandú.mx/entrar»: su dominio no está comprobado.\n«https://acme.com.malo.net/entrar»: su dominio no está comprobado.");
   await expect(returns).toBeFocused();

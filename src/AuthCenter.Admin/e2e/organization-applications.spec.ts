@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { json, mockStepUp, signInSettings } from "./support";
+import { json, mockStepUp, routeOnce, signInSettings } from "./support";
 
 // The organizations panel is its own build, served by its own development server.
 test.use({ baseURL: "http://127.0.0.1:5175" });
@@ -430,7 +430,7 @@ test("asks before leaving while it is being created, and never brings anybody ba
   await open(page, api);
   await page.getByRole("link", { name: "Nueva aplicación" }).click();
   let release = () => undefined as void;
-  const hold = () => { const held = new Promise<void>((resolve) => { release = resolve; }); return page.route(creations, async (route) => { if (route.request().method() === "POST") await held; return route.fallback(); }, { times: 1 }); };
+  const hold = () => { const held = new Promise<void>((resolve) => { release = resolve; }); return routeOnce(page, creations, async (route) => { if (route.request().method() === "POST") await held; return route.fallback(); }); };
   await hold();
   await fillNew(page, "Tienda web", "Web con servidor", "https://tienda.acme.com");
   await page.getByRole("button", { name: "Crear aplicación" }).click();
@@ -477,7 +477,7 @@ test("explains a refusal when the form is still there", async ({ page }) => {
   await open(page, new ApplicationsApi(), "/aplicaciones/nueva");
   await fillNew(page, "Otra", "En el navegador", "https://otra.acme.com");
   // The limit was reached, and somebody made room before the list was read again.
-  await page.route(creations, (route) => route.request().method() === "POST" ? json(route, refusal("APPLICATION_LIMIT_REACHED"), 409) : route.fallback(), { times: 1 });
+  await routeOnce(page, creations, (route) => route.request().method() === "POST" ? json(route, refusal("APPLICATION_LIMIT_REACHED"), 409) : route.fallback());
   await page.getByRole("button", { name: "Crear aplicación" }).click();
   await expect(page.getByRole("alert")).toContainText("ya tiene el máximo de aplicaciones activas");
   await expect(page.getByLabel("Nombre de la aplicación")).toHaveValue("Otra");
@@ -487,10 +487,10 @@ test("explains a refusal when the form is still there", async ({ page }) => {
 
 test("a saving whose answer was lost is not blamed on somebody else", async ({ page }) => {
   const api = await open(page, new ApplicationsApi([shop()]), shopPath);
-  await page.route((url) => url.pathname.endsWith("/connection"), async (route) => {
+  await routeOnce(page, (url) => url.pathname.endsWith("/connection"), async (route) => {
     Object.assign(api.applications[0]!, { postLogoutRedirectUris: ["https://tienda.acme.com/adios"], connectionVersion: 10 });
     return route.abort("connectionreset");
-  }, { times: 1 });
+  });
   await page.getByLabel("Direcciones de salida").fill(" https://tienda.acme.com/adios\n");
   const save = page.getByRole("button", { name: "Guardar direcciones" });
   await save.click();
@@ -505,10 +505,10 @@ test("a saving that arrived is recognized when the application is read again", a
   const api = await open(page, new ApplicationsApi([browserShop()]), shopPath);
   const connection = section(page, "Direcciones");
   const texts = { returns: "https://tienda.acme.com/callback\nhttps://tienda.acme.com/otra\n", sites: "https://Tienda.acme.com/\n" };
-  await page.route((url) => url.pathname.endsWith("/connection"), async (route) => {
+  await routeOnce(page, (url) => url.pathname.endsWith("/connection"), async (route) => {
     Object.assign(api.applications[0]!, { name: "Otra tienda", redirectUris: texts.returns.trim().split("\n"), connectionVersion: 11 });
     return route.abort("connectionreset");
-  }, { times: 1 });
+  });
   await page.getByLabel("Direcciones de regreso").fill(texts.returns);
   await page.getByLabel("Sitios que se conectan").fill(texts.sites);
   await page.getByRole("button", { name: "Guardar direcciones" }).click();
@@ -819,7 +819,7 @@ test("rotates the secret and deactivates after confirming the identity", async (
 
 test("a new secret whose answer is lost is not taken for the old one", async ({ page }) => {
   const api = await open(page, new ApplicationsApi([shop()]), shopPath);
-  await page.route((url) => url.pathname.endsWith("/rotate-secret"), (route) => route.abort("connectionreset"), { times: 1 });
+  await routeOnce(page, (url) => url.pathname.endsWith("/rotate-secret"), (route) => route.abort("connectionreset"));
   await page.getByRole("button", { name: "Cambiar el secreto" }).click();
   await confirmIdentity(page, "Cambiar el secreto de Tienda web", "Cambiar el secreto");
   await expect(page.getByRole("dialog")).toHaveCount(0);

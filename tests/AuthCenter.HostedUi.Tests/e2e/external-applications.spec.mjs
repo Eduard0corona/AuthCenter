@@ -7,7 +7,7 @@ import path from "node:path";
 import { expect, test } from "@playwright/test";
 import {
   addVirtualAuthenticator, adminToken, authorizationRequest, authorizeUrl, baseURL, call, changeAccess, changeAppearance, changeInConsole, choosePassword, createApplication, createClient, createExternalApplication, createPerson,
-  enterExternalApplication, exchangeForIdToken, expectAccessible, expectInOrder, expectPortal, fillCredentials, invite, linkIn, logoutUrl, LONG_NAME, LONG_ORGANIZATION, newEmail, newPassword, openInConsole, openPanel, promote, registerUser, required, signInWithPassword, signOutInSecondTab, statusOf, waitForMail
+  enterExternalApplication, exchangeForIdToken, expectAccessible, expectInOrder, expectPortal, fillCredentials, invite, linkIn, logoutUrl, LONG_NAME, LONG_ORGANIZATION, newEmail, newPassword, openInConsole, openPanel, promote, registerUser, required, routeOnce, routeUntilTold, signInWithPassword, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
 
 // Entering the application of an organization: the hosted login says whose it is and what it would
@@ -270,11 +270,11 @@ test("what one person accepts is not taken from another who signs in for the ste
 test("what the person never answered is asked, not taken for accepted", async ({ page, request }) => {
   const person = await createPerson(request, token);
   // As if there had been nothing to ask when the page looked: the consent was withdrawn right after.
-  await page.route(/\/oauth\/interactions\/[^/]+$/, async route => {
+  await routeOnce(page, /\/oauth\/interactions\/[^/]+$/, async route => {
     const response = await route.fetch();
     const body = await response.json();
     await route.fulfill({ response, json: { ...body, data: { ...body.data, requiresConsent: false } } });
-  }, { times: 1 });
+  });
 
   await signInWithPassword(page, person, authorizeUrl(shop));
 
@@ -540,20 +540,20 @@ test("an answer that fails is said in Spanish and can be given again", async ({ 
   const idToken = await enterWithIdToken(page, request, await createPerson(request, token), shop);
   await page.goto(logoutUrl(shop, idToken));
   const answers = /\/oauth\/logout\/[^/]+\/(confirm|keep)$/;
-  await page.route(answers, route => route.fulfill({ status: 500, json: { success: false, errorCode: "INTERNAL_ERROR", message: "An unexpected error occurred." } }));
+  const fail = await routeUntilTold(page, answers, route => route.fulfill({ status: 500, json: { success: false, errorCode: "INTERNAL_ERROR", message: "An unexpected error occurred." } }));
 
   for (const name of ["Cerrar también AuthCenter", "Seguir conectado"]) {
     await page.getByRole("button", { name }).click();
     await expect(statusOf(page)).toHaveText("No pudimos completar la salida. Inténtalo de nuevo.");
     await expect(page.getByRole("button", { name })).toBeFocused();
   }
-  await page.unroute(answers);
+  fail();
 
   // What is known about the connection is said as everywhere else.
-  await page.route(answers, route => route.abort());
+  const cut = await routeUntilTold(page, answers, route => route.abort());
   await page.getByRole("button", { name: "Seguir conectado" }).click();
   await expect(statusOf(page)).toHaveText("No pudimos conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.");
-  await page.unroute(answers);
+  cut();
   await page.getByRole("button", { name: "Seguir conectado" }).click();
   await page.waitForURL(`${shop.postLogoutRedirectUri}?state=bye`);
 });

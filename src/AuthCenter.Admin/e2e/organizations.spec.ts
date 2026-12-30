@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { json, mockStepUp } from "./support";
+import { json, mockStepUp, routeOnce } from "./support";
 
 // The organizations panel is its own build, served by its own development server.
 test.use({ baseURL: "http://127.0.0.1:5175" });
@@ -411,7 +411,7 @@ test("a wrong password is explained in the dialog and does not end the session",
   const api = new PanelApi();
   api.organizations = [organization(acmeId, "Acme", team())];
   await openPanel(page, `${acmeId}/equipo`, api);
-  await page.route("**/api/auth/reauth/password", (route) => json(route, refusal("INVALID_REAUTHENTICATION"), 401), { times: 1 });
+  await routeOnce(page, "**/api/auth/reauth/password", (route) => json(route, refusal("INVALID_REAUTHENTICATION"), 401));
   await page.getByRole("button", { name: "Quitar a Leo Paz" }).click();
   const dialog = await confirmIdentity(page, "Quitar a Leo Paz de Acme", "Quitar");
   await expect(dialog.getByRole("alert")).toContainText("La contraseña no es correcta");
