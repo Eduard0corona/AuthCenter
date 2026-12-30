@@ -178,25 +178,11 @@ test.describe("a filter with a search still to commit", () => {
     await expect.poll(() => pathOf(page)).toBe("/organizations?search=acme+corp");
   });
 
-  test("writes a search as it was applied when the person left the field before", async ({ page }) => {
+  test("shows a search as it was applied, and follows the history", async ({ page }) => {
     await page.goto("/admin-v2/system-log");
     const input = page.getByLabel("Acción", { exact: true });
-    await expect(input).toBeVisible();
-
-    await stopClock(page);
-    await input.fill("login_failed ");
-    await input.press("Tab");
-    await page.clock.runFor(400);
+    await input.fill("login_failed");
     await expect.poll(() => pathOf(page)).toBe("/system-log?action=LOGIN_FAILED");
-    await expect(input).toHaveValue("LOGIN_FAILED");
-  });
-
-  test("writes a search as it was applied when the person leaves the field, and follows the history", async ({ page }) => {
-    await page.goto("/admin-v2/system-log");
-    const input = page.getByLabel("Acción", { exact: true });
-    await input.fill("login_failed ");
-    await expect.poll(() => pathOf(page)).toBe("/system-log?action=LOGIN_FAILED");
-    await input.blur();
     await expect(input).toHaveValue("LOGIN_FAILED");
 
     // The same search again, now from outside.

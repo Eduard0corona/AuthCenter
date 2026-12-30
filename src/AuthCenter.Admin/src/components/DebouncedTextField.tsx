@@ -23,16 +23,14 @@ export function DebouncedTextField({ label, value, onCommit, placeholder, list, 
   const [committed, setCommitted] = useState(value);
   // What this field committed and has yet to come back as its value.
   const [sent, setSent] = useState<string | null>(null);
-  const [focused, setFocused] = useState(false);
-  // What was typed is what is applied, but for the spaces around or the capitals.
-  const applied = normalize(draft) === value;
   if (value !== committed) {
     setCommitted(value);
     setSent(null);
-    // The filter changed elsewhere (a link, "clear filters"): show it. Its own search comes back later,
-    // when the router renders the address, and must not replace what was typed meanwhile,
-    // nor the space before the next word.
-    if (value !== sent || (applied && !focused)) setDraft(value);
+    // The filter changed elsewhere (a link, "clear filters"): show it.
+    if (value !== sent) setDraft(value);
+    // Its own search, which comes back later, when the router renders the address: show it as it was applied
+    // (in capitals), but keep the space before the next word, and whatever was typed meanwhile.
+    else if (normalize(draft) === value) setDraft(draft.replace(/\S(.*\S)?/, () => value));
   }
   const debounced = useDebouncedValue(draft);
   const { key } = useLocation();
@@ -52,15 +50,10 @@ export function DebouncedTextField({ label, value, onCommit, placeholder, list, 
     return () => window.removeEventListener("popstate", commit);
   }, [debounced, draft, key, normalize, onCommit, value]);
 
-  function leave(): void {
-    setFocused(false);
-    if (applied) setDraft(value);
-  }
-
   return (
     <label className="field">
       <span>{label}</span>
-      <input value={draft} onChange={(event) => setDraft(event.target.value)} onFocus={() => setFocused(true)} onBlur={leave} placeholder={placeholder} list={list} autoComplete="off" spellCheck={false} />
+      <input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={placeholder} list={list} autoComplete="off" spellCheck={false} />
       {help ? <small className="field-help">{help}</small> : null}
     </label>
   );
