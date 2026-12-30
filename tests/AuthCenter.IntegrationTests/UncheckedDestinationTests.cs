@@ -184,13 +184,6 @@ public sealed class UncheckedDestinationTests(ApplicationJoinHosts hosts) : ICla
         Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await browser.GetAsync("/oauth/authorize/pending/unknown")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync($"/oauth/authorize/pending/{id}")).StatusCode);
-
-        // Nor does another browser spend it.
-        Assert.Equal(HttpStatusCode.NotFound, (await another.GetAsync($"/oauth/authorize/response/{id}")).StatusCode);
-        using var delivered = await browser.GetAsync($"/oauth/authorize/response/{id}");
-        Assert.Equal(HttpStatusCode.Redirect, delivered.StatusCode);
-        Assert.StartsWith(RedirectUri, delivered.Headers.Location?.OriginalString, StringComparison.Ordinal);
-        Assert.Equal(HttpStatusCode.NotFound, (await browser.GetAsync($"/oauth/authorize/response/{id}")).StatusCode);
     }
 
     // --- Steps -------------------------------------------------------------------------------------

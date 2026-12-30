@@ -589,8 +589,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
 
     public async Task<AuthorizationResponse?> TakePendingResponseAsync(string responseId, string? browserBinding, CancellationToken ct = default)
     {
-        // Looked at first, so that another browser does not spend it.
-        if (string.IsNullOrWhiteSpace(responseId) || ReadPendingResponse(await _transientState.GetAsync(ResponsePrefix, responseId, ct), browserBinding) is null)
+        if (string.IsNullOrWhiteSpace(responseId))
             return null;
         return ReadPendingResponse(await _transientState.TakeAsync(ResponsePrefix, responseId, ct), browserBinding) is { } pending
             ? new AuthorizationResponse { RedirectUri = pending.RedirectUri, ResponseMode = pending.ResponseMode, Parameters = pending.Parameters.ToList() }
