@@ -133,15 +133,17 @@ interface Draft<T> {
   values: T;
   inTesting: boolean;
   isActive: boolean;
+  /** Whether it comes from before the session ended, for whoever finds it written. */
+  isKept?: boolean;
 }
 
 const KEPT = "authcenter.unsaved";
 
 /** What was being written in this tab when the session ended, if it is of the same person and form. */
-function readKept<T>(owner: string): T | null {
+function readKept<T>(owner: string): Draft<T> | null {
   try {
-    const kept = JSON.parse(sessionStorage.getItem(KEPT) ?? "null") as { owner: string; draft: T } | null;
-    return kept?.owner === owner ? kept.draft : null;
+    const kept = JSON.parse(sessionStorage.getItem(KEPT) ?? "null") as { owner: string; draft: Draft<T> } | null;
+    return kept?.owner === owner ? { ...kept.draft, isKept: true } : null;
   } catch { return null; /* Storage may be disabled. */ }
 }
 
@@ -151,7 +153,7 @@ function forgetKept(): void {
 
 /** What an application became while somebody was writing, and changes what saving it does. */
 function stateNotice(before: Draft<unknown>, now: OrganizationApplication): string | null {
-  if (before.inTesting && !now.inTesting) return "Mientras escribías, la aplicación pasó a producción: ya no hay límite de personas ni aviso de que es una prueba. Revisa lo que cambiaste antes de guardarlo.";
+  if (before.inTesting && !now.inTesting) return "Mientras escribías, la aplicación pasó a producción: ya no hay límite de personas ni aviso de que es una prueba, y su gente usará lo que guardes aquí. Revisa lo que cambiaste antes de guardarlo.";
   if (before.isActive !== now.isActive) return `Mientras escribías, alguien ${now.isActive ? "reactivó la aplicación: lo que guardes vale desde ese momento" : "desactivó la aplicación: nadie puede entrar en ella hasta que la reactives"}.`;
   return null;
 }
@@ -164,13 +166,13 @@ function stateNotice(before: Draft<unknown>, now: OrganizationApplication): stri
 export function useApplicationForm<T extends object>({ action, stored, version, read, request }: ApplicationPart<T>) {
   const { application, onUnsaved } = useOpenApplication();
   const { user } = useSession();
-  const { change, refusal, clearRefusal } = useApplicationChanges(application.id);
+  const { change, refusal, clearRefusal, reread } = useApplicationChanges(application.id);
   const current = read(application);
   const owner = `${user.id}${application.id}${action}`;
-  const [kept] = useState(() => readKept<Draft<T>>(owner));
-  const [draft, setDraft] = useState<Draft<T> | null>(kept);
+  const [draft, setDraft] = useState(() => readKept<T>(owner));
   const [sending, setSending] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [savedInProduction, setSavedInProduction] = useState(false);
   const [failure, setFailure] = useState("");
   // Once, and never for anybody else.
   useEffect(forgetKept, []);
@@ -220,9 +222,15 @@ export function useApplicationForm<T extends object>({ action, stored, version, 
       if (now) {
         setDraft({ inTesting: now.inTesting, isActive: now.isActive, base: current, values: read(now) });
         setSaved(true);
+        // Its connection has a version of its own, which going to production does not move.
+        setSavedInProduction(application.inTesting && !now.inTesting);
       }
     } catch (error) {
-      if (error instanceof ApiError && (error.code === "VALIDATION_FAILED" || error.code === "ADDRESS_NOT_IN_VERIFIED_DOMAIN")) return error;
+      if (error instanceof ApiError && (error.code === "VALIDATION_FAILED" || error.code === "ADDRESS_NOT_IN_VERIFIED_DOMAIN")) {
+        // The page still shows it in testing: what it became is told once it is read.
+        if (error.code === "ADDRESS_NOT_IN_VERIFIED_DOMAIN" && application.inTesting) void reread();
+        return error;
+      }
       setFailure(describeApplicationError(error));
     } finally {
       setSending(false);
@@ -232,8 +240,10 @@ export function useApplicationForm<T extends object>({ action, stored, version, 
 
   return {
     values, edit, save, sending, saved, failure, refusal, setFailure,
+    /** That it went to production, unseen by this page, before what was saved. */
+    savedInProduction,
     /** What to know before saving what is written. */
-    notices: draft && unsaved ? [kept && !saved ? "Tu sesión terminó antes de guardar. Esto es lo que habías escrito: revísalo y guarda." : null, stateNotice(draft, application)].filter((text) => text !== null) : [],
+    notices: draft && unsaved ? [draft.isKept ? "Tu sesión terminó antes de guardar. Esto es lo que habías escrito: revísalo y guarda." : null, stateNotice(draft, application)].filter((text) => text !== null) : [],
     /** Somebody else changed the same while it was being written. */
     outdated: moved && !sending,
     discard: () => { setDraft(null); clearRefusal(); }

@@ -92,7 +92,7 @@ export function ConnectionForm() {
             </Field>
           );
         })}
-        <SaveFooter form={form} what="las direcciones" label="Guardar direcciones" onDiscard={() => { setProblems({}); controls.current.redirectUris?.focus(); }} />
+        <SaveFooter form={form} what="las direcciones" label="Guardar direcciones" {...(form.savedInProduction ? { savedNote: "Mientras escribías, la aplicación pasó a producción: su gente ya usa estas direcciones." } : {})} onDiscard={() => { setProblems({}); controls.current.redirectUris?.focus(); }} />
       </form>
     </section>
   );

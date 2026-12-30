@@ -35,7 +35,7 @@ export function SignInPreview({ primary, background, values, logo, logoState, on
   return (
     <figure className="panel-preview">
       <figcaption>
-        {inTesting ? <>Así se verá en producción <small>Mientras esté en pruebas, sale el escudo en lugar del logo y un aviso de que es una prueba.</small></> : "Así se ve al entrar"}
+        {inTesting ? <>Así se verá en producción <small>Mientras esté en pruebas, sale el escudo en lugar del logo y un aviso de que es una prueba.</small></> : "Así se verá al entrar"}
       </figcaption>
       <div className="panel-preview__page" ref={page} aria-hidden="true">
         <div className="panel-preview__brand">

@@ -156,7 +156,7 @@ function PersonRow({ person, application, roles, changes, onStart, onGone }: Per
       {question === "remove" || question === "removing" ? (
         <ConfirmDialog
           open busy={question === "removing"} title={`Quitar a ${name} de ${app}`} confirmLabel="Quitar" dangerous onConfirm={() => void remove()} onCancel={() => setQuestion(null)}
-          detail={`${name} saldrá de ${app} en 15 minutos como mucho y no podrá volver si no le envías otra invitación. Su cuenta de AuthCenter y sus otras aplicaciones no cambian.`}
+          detail={`No podrá volver a entrar si no le envías otra invitación. Si ahora la tiene abierta, puede seguir dentro hasta que la aplicación vuelva a comprobarlo. Su cuenta de AuthCenter y sus otras aplicaciones no cambian.`}
         />
       ) : null}
     </li>

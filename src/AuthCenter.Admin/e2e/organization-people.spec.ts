@@ -726,6 +726,7 @@ test("changes the roles of a person", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: "Roles de Eva Soto" });
   await expect(dialog.getByRole("checkbox", { name: "Cajero" })).toBeChecked();
   await expect(dialog.getByRole("checkbox", { name: "Gerente" })).not.toBeChecked();
+  await expect(dialog).toContainText("Si ahora tiene abierta Tienda web, puede seguir como estaba hasta que la aplicación vuelva a comprobarlo.");
   await expectAccessible(page);
   await dialog.getByRole("checkbox", { name: "Cajero" }).uncheck();
   await dialog.getByRole("checkbox", { name: "Gerente" }).check();
@@ -829,7 +830,7 @@ test("takes a person out of the application", async ({ page }) => {
   await expect(page.getByRole("button", { name: /Cambiar roles/ })).toHaveCount(0);
   await leave("Eva Soto").click();
   const question = page.getByRole("dialog", { name: "Quitar a Eva Soto de Tienda web" });
-  await expect(question).toContainText("Eva Soto saldrá de Tienda web en 15 minutos como mucho y no podrá volver si no le envías otra invitación. Su cuenta de AuthCenter y sus otras aplicaciones no cambian.");
+  await expect(question).toContainText("No podrá volver a entrar si no le envías otra invitación. Si ahora la tiene abierta, puede seguir dentro hasta que la aplicación vuelva a comprobarlo. Su cuenta de AuthCenter y sus otras aplicaciones no cambian.");
   await expectAccessible(page);
   await question.getByRole("button", { name: "Cancelar" }).click();
   await expect(leave("Eva Soto")).toBeFocused();
@@ -1018,7 +1019,7 @@ test("the longest and the strangest names fit, and are only text", async ({ page
   // The rest of the sentence keeps its order.
   await page.getByRole("button", { name: /^Quitar a .*شركة/ }).click();
   const detail = await page.getByRole("dialog").textContent();
-  expect(detail).toContain("\u2068شركة التجارة <b>الحديثة</b>\u2069 saldrá de");
+  expect(detail).toContain("\u2068شركة التجارة <b>الحديثة</b>\u2069 de");
   expect(detail).not.toContain("\u202e");
   await expectAccessible(page);
   await page.keyboard.press("Escape");

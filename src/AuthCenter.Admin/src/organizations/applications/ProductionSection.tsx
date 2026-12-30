@@ -24,6 +24,7 @@ export function ProductionSection() {
   const [asked, setAsked] = useState<OrganizationApplication | null>(null);
   const summary = useRef<HTMLDivElement>(null);
   const [sent, setSent] = useState(false);
+  const [sending, setSending] = useState(false);
   const situation = situationOf(application);
   const [seen, setSeen] = useState(situation);
   const [refusedIn, setRefusedIn] = useState("");
@@ -42,7 +43,8 @@ export function ProductionSection() {
     // There is no way back: not for whoever left while their password was being checked.
     if (gone.current) return;
     setSent(true);
-    const promotedNow = await change("/promote", { method: "POST", headers: { "X-AuthCenter-Reauthentication": proofToken }, body: JSON.stringify({ connectionVersion, version }) });
+    setSending(true);
+    const promotedNow = await change("/promote", { method: "POST", headers: { "X-AuthCenter-Reauthentication": proofToken }, body: JSON.stringify({ connectionVersion, version }) }).finally(() => setSending(false));
     if (!promotedNow) setRefusedIn(situationOf(latest() ?? application));
     setAsked(null);
   }
@@ -89,7 +91,7 @@ export function ProductionSection() {
           purpose="organization.application.promote" title={`Pasar ${asked.name} a producción`} confirmLabel="Pasar a producción"
           detail="Cualquiera que pueda entrar entrará sin límite de personas. No se puede volver a pruebas; para trabajar en tu equipo, crea otra aplicación."
           initialFocus={summary} onCancel={cancel} onProof={(proofToken) => promote(asked, proofToken)}
-        ><ProductionSummary application={asked} focusRef={summary} /></IdentityDialog>
+        ><ProductionSummary application={asked} focusRef={summary} sending={sending} /></IdentityDialog>
       ) : null}
     </section>
   );

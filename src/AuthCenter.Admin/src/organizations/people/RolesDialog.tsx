@@ -76,7 +76,7 @@ export function RolesDialog({ name, application, roles, read, onSave, onLost, on
       <form onSubmit={(event) => void submit(event)}>
         <div className="dialog__content">
           <h2 className="panel-focus" id={titleId} ref={title} tabIndex={-1}>Roles de {name}</h2>
-          <p id={detailId}>Los cambios valen desde la próxima vez que entre. Si ahora está dentro de {application}, saldrá en 15 minutos como mucho.</p>
+          <p id={detailId}>Los cambios valen desde la próxima vez que entre. Si ahora tiene abierta {application}, puede seguir como estaba hasta que la aplicación vuelva a comprobarlo.</p>
           {conflict && shown ? <Result text={`No se guardó: alguien cambió sus roles mientras tanto. ${held ? `Ahora tiene: ${held}.` : "Ahora no tiene ninguno."} Revísalos y vuelve a guardar.`} failed /> : null}
           {shown ? (
             <div className="dialog__fields">

@@ -776,6 +776,25 @@ test("does not go to production with addresses that are not saved", async ({ pag
   await expect(section(page, "Pasar a producción")).not.toContainText("Guarda antes");
 });
 
+test("nobody follows a link while the application is going to production", async ({ page }) => {
+  await open(page, new DomainsApi([verified("acme.com")]), shopPath);
+  let release = () => undefined as void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route((url) => url.pathname.endsWith("/promote"), async (route) => { await held; await route.fallback(); });
+  await section(page, "Pasar a producción").getByRole("button", { name: "Pasar a producción" }).click();
+  const change = page.getByRole("dialog").getByRole("link", { name: "Cambiar el acceso" });
+  await expect(change).toHaveAttribute("aria-disabled", "false");
+  await confirmIdentity(page, "Pasar Tienda web a producción", "Pasar a producción");
+  await expect(change).toHaveAttribute("aria-disabled", "true");
+  const address = page.url();
+  // Playwright waits for what is disabled; a person does not.
+  for (const name of ["Cambiar el acceso", "Cambiar la apariencia"]) await page.getByRole("dialog").getByRole("link", { name }).click({ force: true });
+  await expectAccessible(page);
+  expect(page.url()).toBe(address);
+  release();
+  await expect(page.getByText("Tienda web ya está en producción.")).toBeFocused();
+});
+
 test("whoever cancels after a lost answer sees how the application is", async ({ page }) => {
   const api = await open(page, new DomainsApi([verified("acme.com")]), shopPath);
   await page.route((url) => url.pathname.endsWith("/promote"), async (route) => {

@@ -316,7 +316,7 @@ test("what goes to production meanwhile is not saved without being looked at", a
   goToProduction(api);
   await saveAccess(page).click();
   await expect(form.getByRole("alert")).toContainText("No se guardó: alguien cambió la aplicación mientras tanto.");
-  await expect(form).toContainText("Mientras escribías, la aplicación pasó a producción: ya no hay límite de personas ni aviso de que es una prueba.");
+  await expect(form).toContainText("Mientras escribías, la aplicación pasó a producción: ya no hay límite de personas ni aviso de que es una prueba, y su gente usará lo que guardes aquí.");
   await expect(form).not.toContainText("Hasta 25 personas");
   expect(api.changes).toHaveLength(1);
   expect(api.settings.access.entry).toBe("InviteOnly");
@@ -348,6 +348,36 @@ test("the addresses are not saved again by themselves in an application that is 
   await expect(page.getByRole("region", { name: "Direcciones" }).getByRole("alert")).toContainText("No se guardó");
   await expect(page.getByRole("region", { name: "Direcciones" })).toContainText("la aplicación pasó a producción");
   expect(api.changes).toHaveLength(1);
+});
+
+test("addresses saved over a promotion that the page had not read say that people use them", async ({ page }) => {
+  const api = await open(page, shopPath);
+  const form = page.getByRole("region", { name: "Direcciones" });
+  await page.getByLabel("Direcciones de salida").fill("https://tienda.acme.com/adios");
+  goToProduction(api);
+  // The version of the connection is the same: the server takes them.
+  await page.getByRole("button", { name: "Guardar direcciones" }).click();
+  await expect(form.getByRole("status")).toHaveText("Guardado. Mientras escribías, la aplicación pasó a producción: su gente ya usa estas direcciones.");
+  await expect(form.getByRole("status")).toBeFocused();
+  await expect(page.locator(".page-description")).toContainText("En producción");
+  await expectAccessible(page);
+  // The next time there is nothing new to tell.
+  await page.getByLabel("Direcciones de salida").fill("https://tienda.acme.com/hasta-luego");
+  await page.getByRole("button", { name: "Guardar direcciones" }).click();
+  await expect(form.getByRole("status")).toHaveText("Guardado.");
+});
+
+test("addresses refused by a promotion that the page had not read say that it went to production", async ({ page }) => {
+  const api = await open(page, shopPath);
+  const form = page.getByRole("region", { name: "Direcciones" });
+  await page.getByLabel("Direcciones de salida").fill("https://otra.example/adios");
+  goToProduction(api);
+  await page.route((url) => url.pathname.endsWith("/connection"), (route) => json(route, refusal("ADDRESS_NOT_IN_VERIFIED_DOMAIN", ["'https://otra.example/adios' must use HTTPS in a verified domain of the organization."]), 400));
+  await page.getByRole("button", { name: "Guardar direcciones" }).click();
+  await expect(form).toContainText("Mientras escribías, la aplicación pasó a producción: ya no hay límite de personas ni aviso de que es una prueba, y su gente usará lo que guardes aquí.");
+  await expect(page.getByLabel("Direcciones de salida")).toHaveValue("https://otra.example/adios");
+  await expect(page.getByLabel("Direcciones de salida")).toHaveAttribute("aria-invalid", "true");
+  await expectAccessible(page);
 });
 
 test("says who enters with the domains that are already there", async ({ page }) => {
@@ -415,7 +445,7 @@ test("shows the sign-in with what is chosen, and what cannot be read", async ({ 
 test("tells in its field what the server refuses", async ({ page }) => {
   const api = await open(page, appearancePath, { productionAt: "2026-12-21T18:00:00Z" });
   await expect(appearanceForm(page)).not.toContainText("cuando la aplicación pase a producción");
-  await expect(page.locator(".panel-preview")).toContainText("Así se ve al entrar");
+  await expect(page.locator(".panel-preview")).toContainText("Así se verá al entrar");
   await page.getByLabel("Dirección del logo").fill("https://ñandú.mx/logo.png");
   await page.getByLabel("Página de términos").fill("https://acme.com/terminos");
   await routeOnce(page, (url) => url.pathname.endsWith("/appearance"), (route) => json(route, refusal("ADDRESS_NOT_IN_VERIFIED_DOMAIN", [`'https://${new URL("https://ñandú.mx").host}/logo.png' must use HTTPS in a verified domain of the organization.`]), 400));
@@ -564,9 +594,36 @@ test("what was being written when the session ended is there after signing in ag
   await expect(accessForm(page).getByRole("status")).toHaveText("Guardado.");
   await expect(accessForm(page)).not.toContainText("Tu sesión terminó");
   expect(api.settings.access.emailDomains).toHaveLength(2);
+  // What is written now is not what was there.
+  await domains.fill("acme.com\n");
+  await expect(accessForm(page).getByRole("status")).toHaveCount(0);
+  await expect(accessForm(page)).not.toContainText("Tu sesión terminó");
+  await domains.fill("acme.com\npeñafiel.example");
   // Once.
   await page.reload();
   await expect(domains).toHaveValue("acme.com\npeñafiel.example");
+  await expect(accessForm(page)).not.toContainText("Tu sesión terminó");
+});
+
+test("what was there after signing in again is forgotten once the present is loaded", async ({ page }) => {
+  const api = await open(page, accessPath);
+  await page.route((url) => url.pathname === "/login", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Login</title>" }));
+  const domains = page.getByLabel("Correos que se admiten");
+  await domains.fill("acme.com");
+  let ended = true;
+  await page.route((url) => url.pathname.endsWith("/access"), (route) => ended ? json(route, refusal("UNAUTHORIZED"), 401) : route.fallback());
+  await saveAccess(page).click();
+  await expect(page).toHaveURL(/\/login/);
+  ended = false;
+  await page.goto(`/empresas/${acmeId}${accessPath}`);
+  await expect(accessForm(page)).toContainText("Tu sesión terminó antes de guardar.");
+
+  meanwhile(api, ({ access }) => { access.emailDomains = ["acme.mx"]; });
+  await saveAccess(page).click();
+  await page.getByRole("button", { name: "Cargar lo actual" }).click();
+  await expect(domains).toHaveValue("acme.mx");
+  await domains.fill("acme.mx\nacme.com");
+  await expect(accessForm(page)).toContainText("Cuando guardes:");
   await expect(accessForm(page)).not.toContainText("Tu sesión terminó");
 });
 

@@ -107,9 +107,12 @@ export function domainText(name: string): string {
 const addressOf = (domains: string[]) => `un correo de ${either.format(domains.map(domainText))}`;
 
 /** Who enters, with whatever is asked of their address. */
-export function entryText({ entry, emailDomains }: ApplicationAccess): string {
-  if (!emailDomains.length) return entryLabel(entry);
-  return entry === "Open" ? `Cualquiera con ${addressOf(emailDomains)}` : `${entryLabel(entry)}, y con ${addressOf(emailDomains)}`;
+export function entryText({ entry, emailDomains, allowPassword }: ApplicationAccess): string {
+  const address = emailDomains.length ? ` con ${addressOf(emailDomains)}` : "";
+  if (entry === "InviteOnly") return entryLabel(entry) + (address && `, y${address}`);
+  // Without passwords nobody makes an account by themselves.
+  if (!allowPassword) return `Cualquiera${address} que ya tenga cuenta`;
+  return address ? `Cualquiera${address}` : entryLabel(entry);
 }
 
 /** What the change does to the people who use the application, before it is saved: a sentence for each thing that is not as it was. */

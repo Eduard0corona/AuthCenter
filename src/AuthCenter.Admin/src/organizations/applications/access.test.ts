@@ -104,4 +104,8 @@ it("says who enters in a few words", () => {
   expect(entryText({ ...access, emailDomains: ["acme.com"] })).toBe("Sólo con invitación, y con un correo de acme.com");
   expect(entryText({ ...access, entry: "Open" })).toBe("Cualquiera con cuenta");
   expect(entryText({ ...access, entry: "Open", emailDomains: ["acme.com", "acme.mx"] })).toBe("Cualquiera con un correo de acme.com o acme.mx");
+  // Nobody makes an account by themselves without passwords.
+  expect(entryText({ ...access, entry: "Open", allowPassword: false })).toBe("Cualquiera que ya tenga cuenta");
+  expect(entryText({ ...access, entry: "Open", allowPassword: false, emailDomains: ["acme.com"] })).toBe("Cualquiera con un correo de acme.com que ya tenga cuenta");
+  expect(entryText({ ...access, allowPassword: false, emailDomains: ["acme.com"] })).toBe("Sólo con invitación, y con un correo de acme.com");
 });

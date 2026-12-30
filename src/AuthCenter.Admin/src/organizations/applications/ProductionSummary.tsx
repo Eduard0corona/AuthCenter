@@ -8,10 +8,12 @@ interface ProductionSummaryProps {
   application: OrganizationApplication;
   /** In a dialog, which shows this first. */
   focusRef?: RefObject<HTMLDivElement | null>;
+  /** While it is going, nobody leaves without knowing how it went. */
+  sending?: boolean;
 }
 
 /** What goes to production besides the addresses, which is chosen in other pages: there is no way back from it. */
-export function ProductionSummary({ application, focusRef }: ProductionSummaryProps) {
+export function ProductionSummary({ application, focusRef, sending = false }: ProductionSummaryProps) {
   const { organization } = useOrganization();
   const title = useId();
   const { access, appearance: { name, primaryColor, backgroundColor, logoUrl, supportUrl, privacyUrl, termsUrl } } = application;
@@ -30,8 +32,9 @@ export function ProductionSummary({ application, focusRef }: ProductionSummaryPr
         <Row label="Página de términos">{termsUrl ?? "Ninguna"}</Row>
       </dl>
       <div className="button-group">
-        <Link to={`${base}/acceso`}>Cambiar el acceso</Link>
-        <Link to={`${base}/apariencia`}>Cambiar la apariencia</Link>
+        {[["acceso", "Cambiar el acceso"], ["apariencia", "Cambiar la apariencia"]].map(([page, label]) => (
+          <Link key={page} to={`${base}/${page}`} aria-disabled={sending} onClick={(event) => { if (sending) event.preventDefault(); }}>{label}</Link>
+        ))}
       </div>
     </div>
   );
