@@ -126,8 +126,13 @@ public sealed class InvitationAcceptanceTests(ApplicationJoinHosts hosts) : ICla
 
         var offer = await OfferAsync(browser, invitation);
         Assert.Equal(("Ready", false), (Text(offer, "account"), Is(offer, "asksPassword")));
-        await AssertRefusedAsync(await RegisterAsync(browser, invitation, person), HttpStatusCode.Conflict, "ACCOUNT_EXISTS");
+        var before = await UserAsync(On, person.Email);
+        // With another name and another password.
+        await AssertRefusedAsync(await RegisterAsync(browser, invitation, Newcomer(person.Email)), HttpStatusCode.Conflict, "ACCOUNT_EXISTS");
 
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/ui-api/session")).StatusCode);
+        var after = await UserAsync(On, person.Email);
+        Assert.Equal((before.FullName, before.PasswordHash, before.SecurityStamp), (after.FullName, after.PasswordHash, after.SecurityStamp));
         using var signedIn = await SignedInAsync(person, company.App);
         await DataAsync(await AcceptAsync(signedIn, invitation));
         await AssertInAsync(company, person.Id);
