@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import {
-  addVirtualAuthenticator, adminToken, authorizationRequest, authorizeUrl, baseURL, call, changeAccess, changeAppearance, changeInConsole, choosePassword, createApplication, createClient, createExternalApplication, createPerson,
+  addVirtualAuthenticator, adminToken, authorizationRequest, authorizeUrl, baseURL, call, changeAccess, changeAppearance, changeInConsole, choosePassword, confirmWithPassword, createApplication, createClient, createExternalApplication, createPerson,
   enterExternalApplication, exchangeForIdToken, expectAccessible, expectInOrder, expectPortal, fillCredentials, invite, linkIn, logoutUrl, LONG_NAME, LONG_ORGANIZATION, newEmail, newPassword, openInConsole, openPanel, promote, registerUser, required, routeOnce, routeUntilTold, signInWithPassword, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
 
@@ -101,11 +101,7 @@ test("a new person signs up from the application and enters", async ({ page }) =
   await page.getByRole("button", { name: "Crear cuenta", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Revisa tu correo" })).toBeVisible();
   await page.goto(linkIn(await waitForMail(email, "Email confirmation")));
-  await page.getByRole("button", { name: "Confirmar correo" }).click();
-  await page.getByRole("link", { name: "Continuar e iniciar sesión" }).click();
-  await page.locator("#email").fill(email);
-  await page.locator("#password").fill(password);
-  await page.getByRole("button", { name: "Continuar", exact: true }).click();
+  await confirmWithPassword(page, password);
 
   await expect(entry(page).getByRole("listitem")).toHaveText(["Tu nombre", `Tu correo, ${email}`]);
   await page.getByRole("button", { name: "Aceptar y entrar" }).click();

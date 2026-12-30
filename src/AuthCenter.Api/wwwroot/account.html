@@ -30,15 +30,24 @@
       <p id="status" class="status" role="status" aria-live="polite"></p>
 
       <form id="password-form" class="stack" novalidate hidden method="post">
+        <div id="password-detail" class="stack" hidden></div>
         <label>Correo electrónico <input id="account-email" type="email" autocomplete="username" readonly></label>
         <label>Nueva contraseña <input id="new-password" type="password" autocomplete="new-password" minlength="8" required></label>
         <label>Confirmar contraseña <input id="confirm-password" type="password" autocomplete="new-password" minlength="8" required></label>
         <button id="password-submit" type="submit">Guardar contraseña</button>
+        <button id="back-to-proof" class="link" type="button" hidden>Volver y escribir la que tengo</button>
       </form>
 
       <form id="confirm-form" class="stack" novalidate hidden method="post">
         <p id="confirm-detail"></p>
+        <div id="proof" class="stack" hidden>
+          <p id="proof-warning" class="notice" hidden></p>
+          <p id="proof-hint" class="muted"></p>
+          <label>Contraseña <input id="current-password" type="password" autocomplete="current-password" aria-describedby="current-password-problem proof-hint"></label>
+          <p id="current-password-problem" class="problem" role="alert" hidden></p>
+        </div>
         <button id="confirm-submit" type="submit">Confirmar</button>
+        <button id="choose-password" class="link" type="button" hidden>No la recuerdo, o no creé esta cuenta</button>
       </form>
 
       <p id="next" hidden><a id="next-link" class="button" href="/login">Iniciar sesión</a></p>

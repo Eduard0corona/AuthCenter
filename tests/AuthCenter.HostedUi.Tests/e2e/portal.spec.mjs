@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
-  addVirtualAuthenticator, adminToken, baseURL, call, createApplication, createExternalApplication, createPerson, expectPortal, invite, linkIn, newEmail, newPassword,
+  addVirtualAuthenticator, adminToken, baseURL, call, confirmWithPassword, createApplication, createExternalApplication, createPerson, expectPortal, invite, linkIn, newEmail, newPassword,
   openPanel, registerUser, signInInSecondTab, signInWithPassword, signOut, statusOf, waitForMail
 } from "./support.mjs";
 import { totp } from "./totp.mjs";
@@ -118,6 +118,8 @@ test("the email address changes once the link sent to the new address is confirm
 
   await page.goto(link);
   await expect(page).toHaveURL(`${baseURL}/confirm-email-change`);
+  // Signed in to the account that asked for it, there is nothing else to prove.
+  await expect(page.locator("#proof")).toBeHidden();
   await page.getByRole("button", { name: "Confirmar cambio" }).click();
   await expect(statusOf(page)).toContainText("Tu cuenta ahora usa el correo nuevo");
 
@@ -254,7 +256,7 @@ test("an email confirmation link confirms the address before the first sign-in",
   const link = linkIn(await waitForMail(user.email, "Email confirmation"));
   await page.goto(link);
   await expect(page).toHaveURL(`${baseURL}/confirm-email`);
-  await page.getByRole("button", { name: "Confirmar correo" }).click();
+  await confirmWithPassword(page, user.password);
   await expect(statusOf(page)).toContainText("Tu correo quedó confirmado");
 
   await signInWithPassword(page, user, `/login?application=${confirmApp.code}&return_url=/portal`);

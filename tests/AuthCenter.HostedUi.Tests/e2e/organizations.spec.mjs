@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import {
-  adminToken, authorizeUrl, baseURL, changeAccess, changeInConsole, choosePassword, createApplication, createExternalApplication, createOrganization, enrollSecondFactor, fillCredentials, invite, linkIn,
+  adminToken, authorizeUrl, baseURL, changeAccess, changeInConsole, choosePassword, confirmWithPassword, createApplication, createExternalApplication, createOrganization, enrollSecondFactor, fillCredentials, invite, linkIn,
   newEmail, newPassword, openInConsole, openPanel, publishRecord, registerUser, required, routeOnce, signUp, statusOf, waitForMail
 } from "./support.mjs";
 import { totp } from "./totp.mjs";
@@ -51,7 +51,7 @@ async function expectAccessible(page) {
 async function registerConfirmed(page, applicationCode, fullName) {
   const person = await registerUser(page.request, applicationCode, { email: newEmail("company"), fullName });
   await page.goto(linkIn(await waitForMail(person.email, "Email confirmation")));
-  await page.getByRole("button", { name: "Confirmar correo" }).click();
+  await confirmWithPassword(page, person.password);
   await expect(statusOf(page)).toContainText("Tu correo quedó confirmado");
   return person;
 }

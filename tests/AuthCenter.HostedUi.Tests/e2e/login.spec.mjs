@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
-  adminToken, authorizeUrl, baseURL, call, createApplication, createClient, expectPortal, linkIn, newPassword,
+  adminToken, authorizeUrl, baseURL, call, confirmAddress, createApplication, createClient, expectPortal, linkIn, newPassword,
   registerUser, required, signInInSecondTab, signInWithPassword, signOut, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
 import { totp } from "./totp.mjs";
@@ -168,6 +168,7 @@ test("a sign-out page opened without a session does not end one started from a s
 
 test("an emailed sign-in link continues where it was requested", async ({ page, request }) => {
   const user = await registerUser(request, openApp.code);
+  await confirmAddress(request, user);
   await page.goto(`/login?application=${openApp.code}&return_url=${encodeURIComponent("/portal#security")}`);
   await page.locator("#email").fill(user.email);
   await page.getByRole("button", { name: "Envíame un enlace de acceso" }).click();

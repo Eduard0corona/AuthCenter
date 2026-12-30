@@ -97,6 +97,10 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--brand-strong); o
 .checkbox { display: flex; align-items: flex-start; gap: .65rem; font-weight: 500; line-height: 1.4; }
 .checkbox input { flex: none; margin: .1rem 0 0; }
 
+input[aria-invalid="true"] { border-color: var(--danger); }
+/* What is wrong with the field above. */
+.problem { margin-top: -.7rem; color: var(--danger); font-size: .9rem; font-weight: 500; line-height: 1.45; }
+
 /* A password with its show/hide button (added by ui.js next to the label, never inside it). */
 .reveal { position: relative; display: grid; }
 .reveal:has(> label[hidden]) { display: none; }

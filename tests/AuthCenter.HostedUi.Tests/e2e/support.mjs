@@ -333,9 +333,22 @@ export async function signUp(page, { email, password, fullName }) {
   await expect(page.getByRole("heading", { name: "Revisa tu correo" })).toBeVisible();
 
   await page.goto(linkIn(await waitForMail(email, "Email confirmation")));
-  await page.getByRole("button", { name: "Confirmar correo" }).click();
+  await confirmWithPassword(page, password);
+  // The panel asks for more than the password, so its sign-in starts again.
   await page.getByRole("link", { name: "Continuar e iniciar sesión" }).click();
   await fillCredentials(page, { email, password });
+}
+
+/** On the page of the link that confirms an address, in a browser where nobody is signed in to its account. */
+export async function confirmWithPassword(page, password) {
+  await page.locator("#current-password").fill(password);
+  await page.getByRole("button", { name: "Confirmar correo" }).click();
+}
+
+/** Confirms the address of a self-registered user, as its page does. */
+export async function confirmAddress(request, { email, password }) {
+  const token = new URL(linkIn(await waitForMail(email, "Email confirmation"))).searchParams.get("token");
+  await required(request, "POST", "/api/auth/confirm-email", { data: { email, token, password } });
 }
 
 /** On the page of an emailed link. */

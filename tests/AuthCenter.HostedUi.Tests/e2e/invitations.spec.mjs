@@ -5,7 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { chromium, expect, test } from "@playwright/test";
 import {
-  addVirtualAuthenticator, adminToken, authorizeUrl, baseURL, call, changeAccess, choosePassword, createApplication, createExternalApplication, createPerson, enrollSecondFactor, expectAccessible, expectInOrder, expectPortal,
+  addVirtualAuthenticator, adminToken, authorizeUrl, baseURL, call, changeAccess, choosePassword, confirmAddress, confirmWithPassword, createApplication, createExternalApplication, createPerson, enrollSecondFactor, expectAccessible, expectInOrder, expectPortal,
   invite, linkIn, logoutUrl, LONG_NAME, LONG_ORGANIZATION, newEmail, newPassword, openPanel, promote, registerUser, required, routeOnce, routeUntilTold, signInInSecondTab, signInWithPassword,
   signOut, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
@@ -343,7 +343,6 @@ test("an unconfirmed account that is in use is recovered from here, and the invi
 
   await expectInvited(page);
   await expect(step(page)).toContainText("Ya tienes una cuenta con este correo, pero falta confirmarlo. Elige una contraseña nueva y vuelve a abrir esta invitación.");
-  await expect(step(page)).toContainText("Después, revisa en tu portal que las passkeys y las cuentas vinculadas sean tuyas.");
   await expectAccessible(page);
   await button(page, "Enviarme un correo para elegirla").click();
   await expect(statusOf(page)).toHaveText("Te enviamos un correo. Abre su enlace para elegir la contraseña y vuelve aquí.");
@@ -664,7 +663,7 @@ test("confirming an address never goes on into an invitation", async ({ page, re
 
   const another = await page.context().newPage();
   await another.goto(confirmation);
-  await button(another, "Confirmar correo").click();
+  await confirmWithPassword(another, person.password);
   await expect(statusOf(another)).toHaveText("Tu correo quedó confirmado. Ya puedes iniciar sesión.");
   await another.getByRole("link", { name: "Iniciar sesión", exact: true }).click();
   await expect(another).toHaveURL(url => url.pathname === "/login" && url.searchParams.get("application") === lenient.code);
@@ -709,6 +708,7 @@ async function signInLink(request, { email }, applicationCode) {
 test("the emailed link of another sign-in is not taken by an unfinished invitation", async ({ page, request }) => {
   const mail = await createApplication(request, token, { magicLink: true });
   const [person, other, third] = [await createPerson(request, token), await registerUser(request, mail.code, { fullName: "Otra Persona" }), await createPerson(request, token)];
+  await confirmAddress(request, other);
   await page.goto(await inviteToTeam(person.email));
   await button(page, "Envíame un enlace de acceso").click();
   await expect(statusOf(page)).toContainText("te enviamos un enlace");
