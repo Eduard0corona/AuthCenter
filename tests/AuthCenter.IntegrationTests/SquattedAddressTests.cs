@@ -118,17 +118,51 @@ public sealed class SquattedAddressTests(ApplicationJoinHosts hosts) : IClassFix
         Assert.Contains($"/reset-password?application={company.App.Code}", mail.ActionUrl);
     }
 
-    /// <summary>The page to confirm an address offers to send its email again. Where nobody can have registered, whoever asks did not.</summary>
-    [Fact]
-    public async Task AskingForTheConfirmationAgain_IsTheSameThere()
+    // --- The confirmation, sent again -----------------------------------------------------------
+
+    /// <summary>
+    /// Whoever registers with an address that has an account is told the same as anybody else, and the page
+    /// offers to send the email again: it must not be the one that confirms what the stranger chose.
+    /// </summary>
+    [Theory]
+    [InlineData("an application with passwords")]
+    [InlineData("an application without them")]
+    [InlineData("the panel")]
+    public async Task AskingForTheConfirmationAgain_GivesTheStrangerNothing(string where)
     {
-        using var company = await PasswordlessAsync();
-        var stranger = await CreatePersonAsync(On, emailConfirmed: false);
+        using var company = where.Contains("without") ? await PasswordlessAsync() : await CompanyAsync(On, "Open");
+        var app = where == "the panel" ? PanelOf(On) : company.App;
+        var elsewhere = await InternalAsync(On);
+        var stranger = Newcomer(NewEmail());
+        var owner = stranger with { Password = TestSecretGenerator.CreatePassword() };
+        using var strangers = BrowserOf(On);
+        await DataAsync(await RegisterElsewhereAsync(strangers, stranger, elsewhere));
+        using var browser = BrowserOf(On);
+        if (!where.Contains("without"))
+            Assert.True((await DataAsync(await RegisterElsewhereAsync(browser, owner, app))).GetProperty("confirmationRequired").GetBoolean());
+        var before = (await MailsAsync(On, owner.Email)).Count;
+
+        Assert.True((await browser.PostAsJsonAsync("/api/auth/resend-email-confirmation", new ResendEmailConfirmationRequest { Email = owner.Email, ApplicationCode = app.Code })).IsSuccessStatusCode);
+
+        var mail = Assert.Single((await MailsAsync(On, owner.Email)).Skip(before));
+        Assert.Equal(("password-reset", PasswordEmailReason.ConfirmationRequested), (mail.Kind, mail.PasswordReason));
+        Assert.True((await ResetAsync(browser, owner.Email, mail.Secret, owner.Password)).IsSuccessStatusCode);
+        Assert.True((await UserAsync(On, owner.Email)).EmailConfirmed);
+        using var again = BrowserOf(On);
+        Assert.Equal("INVALID_CREDENTIALS", await ErrorCodeAsync(await again.PostAsJsonAsync("/ui-api/session/login", Login(stranger, elsewhere))));
+        await DataAsync(await again.PostAsJsonAsync("/ui-api/session/login", Login(owner, elsewhere)));
+    }
+
+    /// <summary>AuthCenter's own applications go on as they were.</summary>
+    [Fact]
+    public async Task FromAnInternalApplication_ItIsStillTheConfirmation()
+    {
+        var person = await CreatePersonAsync(On, emailConfirmed: false);
         using var browser = BrowserOf(On);
 
-        Assert.True((await browser.PostAsJsonAsync("/api/auth/resend-email-confirmation", new ResendEmailConfirmationRequest { Email = stranger.Email, ApplicationCode = company.App.Code })).IsSuccessStatusCode);
+        await browser.PostAsJsonAsync("/api/auth/resend-email-confirmation", new ResendEmailConfirmationRequest { Email = person.Email, ApplicationCode = (await InternalAsync(On)).Code });
 
-        Assert.Equal("password-reset", Assert.Single(await MailsAsync(On, stranger.Email)).Kind);
+        Assert.Equal("email-confirmation", Assert.Single(await MailsAsync(On, person.Email)).Kind);
     }
 
     // --- At the same time ----------------------------------------------------------------------

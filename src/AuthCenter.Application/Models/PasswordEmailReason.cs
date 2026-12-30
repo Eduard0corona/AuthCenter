@@ -7,5 +7,8 @@ public enum PasswordEmailReason
     SignInLinkRequested = 1,
 
     /// <summary>They asked for a password for an account that never had one.</summary>
-    FirstPassword = 2
+    FirstPassword = 2,
+
+    /// <summary>They asked again for the email that confirms their address, and somebody else may have registered with it.</summary>
+    ConfirmationRequested = 3
 }

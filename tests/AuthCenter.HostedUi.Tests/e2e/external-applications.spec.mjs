@@ -685,6 +685,33 @@ test("whoever has the address chooses the password of an account that a stranger
   } finally { await panel.dispose(); }
 });
 
+test("whoever registers with an address that a stranger took first gets the account, and the stranger nothing", async ({ page, request }) => {
+  const elsewhere = await createApplication(request, token);
+  const stranger = await registerUser(request, elsewhere.code);
+  const [password, chosen] = [newPassword(), newPassword()];
+  await page.goto(authorizeUrl(shop));
+  await page.getByRole("button", { name: "Crear cuenta" }).click();
+  await page.getByLabel("Nombre completo").fill("Ana Prueba");
+  await page.locator("#register-email").fill(stranger.email);
+  await page.locator("#register-password").fill(password);
+  await page.locator("#register-confirm").fill(password);
+  await page.getByRole("button", { name: "Crear cuenta", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Revisa tu correo" })).toBeVisible();
+  await page.getByRole("button", { name: "Reenviar el correo" }).click();
+  await expect(statusOf(page)).toHaveText("Si tu correo aún no está confirmado, te enviamos otro mensaje para confirmarlo.");
+
+  const mail = await waitForMail(stranger.email, "Password reset");
+  expect(mail.html.replaceAll("&#xF1;", "ñ")).toContain(`Pediste desde ${shop.name} otro mensaje para confirmar tu correo.`);
+  await page.goto(linkIn(mail));
+  await choosePassword(page, chosen);
+  await expect(statusOf(page)).toHaveText("Tu contraseña quedó guardada. Ya puedes iniciar sesión con ella.");
+  await page.getByRole("link", { name: "Continuar e iniciar sesión" }).click();
+  await fillCredentials(page, { email: stranger.email, password: chosen });
+  await page.locator("#entry-accept").click();
+  expect((await answerOf(page, shop)).get("code")).toBeTruthy();
+  expect((await call(request, "POST", "/api/auth/login", { data: { email: stranger.email, password: stranger.password, applicationCode: elsewhere.code } })).ok).toBe(false);
+});
+
 test("whoever chooses the password in another browser is told to go back to the application", async ({ page, playwright, request }) => {
   const app = await createExternalApplication(playwright, token);
   const panel = await openPanel(playwright, app);

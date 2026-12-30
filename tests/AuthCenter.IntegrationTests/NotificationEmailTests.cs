@@ -59,6 +59,7 @@ public sealed class NotificationEmailTests : IDisposable
     /// <summary>Why it came, which its reader may not know, and nothing in English around it.</summary>
     [Theory]
     [InlineData(PasswordEmailReason.SignInLinkRequested, "Pediste un enlace para entrar en Tienda &lt;b&gt;.")]
+    [InlineData(PasswordEmailReason.ConfirmationRequested, "Pediste desde Tienda &lt;b&gt; otro mensaje para confirmar tu correo.")]
     [InlineData(PasswordEmailReason.FirstPassword, "Pediste desde Tienda &lt;b&gt; una contrase")]
     public async Task TheLinkToChooseAPassword_SaysWhyItCame(PasswordEmailReason reason, string why)
     {

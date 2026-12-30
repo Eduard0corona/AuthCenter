@@ -1154,8 +1154,7 @@ public class AuthService : IAuthService
     /// their account without one, for an application, could do neither. An internal application gives none.
     /// </summary>
     private async Task<ApplicationSystem?> FindWhereToGetPasswordAsync(ApplicationUser user, string applicationCode, CancellationToken ct) =>
-        await _applicationService.GetByCodeWithSettingsAsync(applicationCode, ct) is { IsActive: true } application &&
-        (application.OrganizationId is not null || application.Code == DomainConstants.SystemCodes.Organizations) &&
+        await _applicationService.GetByCodeWithSettingsAsync(applicationCode, ct) is { IsActive: true } application && IsOfOrganizations(application) &&
         await OrganizationOnlyAccounts.MayGetPasswordAsync(_db, user.Id, ct)
             ? application
             : null;
@@ -1224,25 +1223,26 @@ public class AuthService : IAuthService
         if (appSystem is null || !appSystem.IsActive)
             return OperationResult.Success();
 
-        if (TakesOnlyLinks(appSystem))
-            await AskToProveAddressAsync(user, appSystem, ipAddress, ct);
+        if (IsOfOrganizations(appSystem))
+            await AskToProveAddressAsync(user, appSystem, PasswordEmailReason.ConfirmationRequested, ipAddress, ct);
         else
             await SendEmailConfirmationAgainAsync(user, request.ApplicationCode, ipAddress, ct);
         return OperationResult.Success();
     }
 
-    /// <summary>An organization's application where nobody writes a password, nor chooses one to register.</summary>
-    private static bool TakesOnlyLinks(ApplicationSystem application) => application is { OrganizationId: not null, RegistrationSettings.AllowPasswordLogin: false };
+    /// <summary>The application of an organization, or the panel where organizations manage theirs.</summary>
+    private static bool IsOfOrganizations(ApplicationSystem application) =>
+        application.OrganizationId is not null || application.Code == DomainConstants.SystemCodes.Organizations;
 
     /// <summary>
-    /// Tells somebody who did not register now that nobody confirmed the address of their account. Whoever has
-    /// the address may not be whoever chose the password: confirming it would let the other one in with it, so
-    /// they choose theirs, which confirms the address too.
+    /// Tells somebody that nobody confirmed the address of their account. Whoever has the address may not be
+    /// whoever chose the password, not even after registering: a second one with the same address is answered
+    /// the same. Confirming it would let the other one in, so they choose theirs, which confirms it too.
     /// </summary>
-    private async Task AskToProveAddressAsync(ApplicationUser user, ApplicationSystem application, string? ipAddress, CancellationToken ct)
+    private async Task AskToProveAddressAsync(ApplicationUser user, ApplicationSystem application, PasswordEmailReason reason, string? ipAddress, CancellationToken ct)
     {
         if (user.HasLocalPassword)
-            await SendPasswordResetAsync(user, application, PasswordEmailReason.SignInLinkRequested, ipAddress, ct);
+            await SendPasswordResetAsync(user, application, reason, ipAddress, ct);
         else
             await SendEmailConfirmationAgainAsync(user, application.Code, ipAddress, ct);
     }
@@ -1281,9 +1281,9 @@ public class AuthService : IAuthService
         }
 
         // Where there are no passwords nothing else would tell them that their address is not confirmed.
-        if (TakesOnlyLinks(appSystem) && !user.EmailConfirmed)
+        if (appSystem is { OrganizationId: not null, RegistrationSettings.AllowPasswordLogin: false } && !user.EmailConfirmed)
         {
-            await AskToProveAddressAsync(user, appSystem, ipAddress, ct);
+            await AskToProveAddressAsync(user, appSystem, PasswordEmailReason.SignInLinkRequested, ipAddress, ct);
             return OperationResult.Success();
         }
 

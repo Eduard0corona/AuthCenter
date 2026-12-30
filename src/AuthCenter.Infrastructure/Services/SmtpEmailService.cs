@@ -30,14 +30,21 @@ public class SmtpEmailService : IEmailService
 
     public Task SendPasswordResetAsync(string toEmail, string applicationName, string resetToken, string callbackBaseUrl, PasswordEmailReason reason, CancellationToken ct = default)
     {
+        const string checkTheRest = "Cuando entres, revisa en tu portal de AuthCenter que las passkeys y las cuentas vinculadas sean tuyas.";
+        const string unasked = "El enlace de este mensaje vale 24 horas. Si no pediste nada, ignóralo: no cambia nada.";
         var (subject, label, details) = reason switch
         {
             PasswordEmailReason.SignInLinkRequested => ("Elige una contraseña para confirmar tu correo", "Elegir contraseña", new[]
             {
                 $"Pediste un enlace para entrar en {applicationName}. Ya había una cuenta de AuthCenter con este correo, pero nadie lo había confirmado.",
                 $"Elige una contraseña nueva y la cuenta será sólo tuya: si tenía otra, dejará de servir. Después vuelve a {applicationName} y pide otra vez el enlace para entrar.",
-                "Cuando entres, revisa en tu portal de AuthCenter que las passkeys y las cuentas vinculadas sean tuyas.",
-                "El enlace de este mensaje vale 24 horas. Si no pediste nada, ignóralo: no cambia nada."
+                checkTheRest, unasked
+            }),
+            PasswordEmailReason.ConfirmationRequested => ("Elige una contraseña para confirmar tu correo", "Elegir contraseña", new[]
+            {
+                $"Pediste desde {applicationName} otro mensaje para confirmar tu correo.",
+                "Elige una contraseña, la que ya escribiste u otra: así tu correo queda confirmado y la cuenta es sólo tuya, aunque alguien la hubiera creado antes con él.",
+                checkTheRest, unasked
             }),
             _ => ("Crea la contraseña de tu cuenta", "Crear contraseña", new[]
             {

@@ -362,13 +362,17 @@ forgotForm.addEventListener("submit", async event => {
     await api("/api/auth/forgot-password", { method: "POST", anyUser: true, body: JSON.stringify({ email: address.value, applicationCode: application.value }) });
     email.value = address.value;
     // There whoever has no password gets their first one, and goes on where they were. Internal applications give none.
-    const isOfOrganizations = options?.isExternal || application.value === PANEL_APPLICATION;
-    if (invitation || isOfOrganizations) saveSignIn();
-    backToLogin(isOfOrganizations
+    if (invitation || isOfOrganizations()) saveSignIn();
+    backToLogin(isOfOrganizations()
       ? "Si hay una cuenta con ese correo que puede usar contraseña, te enviamos un enlace para elegir una nueva. Revisa tu bandeja de entrada."
       : "Si el correo corresponde a una cuenta con contraseña, te enviamos un enlace para restablecerla. Revisa tu bandeja de entrada.", "success");
   } catch (error) { handleSignInError(error); }
 });
+
+/** The application of an organization, or the panel where organizations manage theirs. */
+function isOfOrganizations() {
+  return options?.isExternal === true || application.value === PANEL_APPLICATION;
+}
 
 document.querySelector("#magic-link").addEventListener("click", async () => {
   await ready;
@@ -500,7 +504,8 @@ document.querySelector("#register-resend").addEventListener("click", async () =>
       anyUser: true,
       body: JSON.stringify({ email: registeredEmail, applicationCode: application.value })
     });
-    status(message, "Si tu correo aún no está confirmado, te lo enviamos otra vez.", "success");
+    // There it is another email: whoever registers again with the same address may not be whoever did it first.
+    status(message, isOfOrganizations() ? "Si tu correo aún no está confirmado, te enviamos otro mensaje para confirmarlo." : "Si tu correo aún no está confirmado, te lo enviamos otra vez.", "success");
   } catch (error) { handleSignInError(error); }
 });
 

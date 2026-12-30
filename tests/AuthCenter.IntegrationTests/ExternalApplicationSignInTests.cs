@@ -846,7 +846,7 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
         foreach (var anybody in new[] { person, withdrawn })
             await DataOrOkAsync(await browser.PostAsJsonAsync("/api/auth/magic-link/request", new MagicLinkRequest { Email = anybody.Email, ApplicationCode = app.Code }));
 
-        foreach (var (kind, to) in new[] { ("password-reset", person), ("email-confirmation", unconfirmed), ("magic-link", person) })
+        foreach (var (kind, to) in new[] { ("password-reset", person), ("password-reset", unconfirmed), ("magic-link", person) })
             Assert.Contains($"application={app.Code}", (await MailAsync(kind, to)).ActionUrl);
         await using var scope = On.Services.CreateAsyncScope();
         Assert.DoesNotContain(await OutboxMail.ReadAsync(scope.ServiceProvider), mail => mail.ToEmail == withdrawn.Email);
