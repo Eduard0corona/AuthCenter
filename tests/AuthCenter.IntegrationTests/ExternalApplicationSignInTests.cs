@@ -65,7 +65,7 @@ public sealed class ExternalApplicationSignInTests(ApplicationJoinHosts hosts) :
         await AssertRefusedAsync(await LoginAsync(browser, person, app), "EMAIL_NOT_CONFIRMED");
 
         var mail = await MailAsync("email-confirmation", person);
-        Assert.True((await browser.PostAsJsonAsync("/api/auth/confirm-email", new ConfirmEmailRequest { Email = person.Email, Token = mail.Secret })).IsSuccessStatusCode);
+        Assert.True((await browser.PostAsJsonAsync("/api/auth/confirm-email", new ConfirmEmailRequest { Email = person.Email, Token = mail.Secret, Password = person.Password })).IsSuccessStatusCode);
         await DataAsync(await LoginAsync(browser, person, app));
 
         await AssertSignedInWithoutAccessAsync(browser, id, app);

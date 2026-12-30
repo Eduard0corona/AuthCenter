@@ -160,6 +160,7 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<SignInChannel>();
         services.AddScoped<OpenSession>();
         services.AddScoped<LastingCredentials>();
+        services.AddScoped<AddressProofs>();
         services.AddScoped<IApplicationJoinService, ApplicationJoinService>();
         services.AddScoped<IAuthenticationSessionIssuer, AuthenticationSessionIssuer>();
         services.AddScoped<IAuditService, AuditService>();

@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using AuthCenter.Application.Interfaces;
 using AuthCenter.Application.Models;
 using AuthCenter.Contracts.Requests.Auth;
 using AuthCenter.Domain.Entities;
@@ -9,6 +10,7 @@ using AuthCenter.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using static AuthCenter.IntegrationTests.AddressProofSteps;
 using static AuthCenter.IntegrationTests.ExternalApplicationSteps;
 using static AuthCenter.IntegrationTests.ExternalApplicationTestData;
 using static AuthCenter.IntegrationTests.InvitationSteps;
@@ -17,8 +19,8 @@ using static AuthCenter.IntegrationTests.OrganizationTestClients;
 namespace AuthCenter.IntegrationTests;
 
 /// <summary>
-/// Somebody registered first with the address of another person and a password of their own, and waits for
-/// its owner to prove the address for them. The owner only asks for the link of an application.
+/// Somebody registered first with the address of another person, and waits for its owner to prove the address
+/// for them. The owner does what the emails that arrive ask for.
 /// </summary>
 public sealed class SquattedAddressTests(ApplicationJoinHosts hosts) : IClassFixture<ApplicationJoinHosts>
 {
@@ -49,7 +51,7 @@ public sealed class SquattedAddressTests(ApplicationJoinHosts hosts) : IClassFix
         using var browser = BrowserOf(host);
 
         // The owner does what each email asks for, until one signs them in or none comes.
-        await FollowAsync(host, browser, owner, company.App.Code);
+        await AskUntilTheyEnterAsync(host, browser, owner, company.App.Code);
 
         Assert.True((await UserAsync(host, stranger.Email)).EmailConfirmed);
         // Neither their password nor the session that they had serve in any application.
@@ -143,6 +145,122 @@ public sealed class SquattedAddressTests(ApplicationJoinHosts hosts) : IClassFix
         Assert.Contains($"/reset-password?application={company.App.Code}", mail.ActionUrl);
     }
 
+    // --- Every door ----------------------------------------------------------------------------
+
+    public static TheoryData<string, bool> Doors
+    {
+        get
+        {
+            var doors = new TheoryData<string, bool>();
+            foreach (var door in new[] { "registering", "the confirmation again", "the confirmation again, from an organization's", "the link", "the link of an organization's" })
+            {
+                doors.Add(door, true);
+                doors.Add(door, false);
+            }
+            return doors;
+        }
+    }
+
+    /// <summary>With a password or without one, and with everything that a session can add.</summary>
+    [Theory]
+    [MemberData(nameof(Doors))]
+    public async Task FollowingTheEmails_LeavesTheStrangerNoWayIn(string door, bool hasPassword)
+    {
+        await using var host = Stranger.WithGoogle(On);
+        await CheckDoorAsync(host, door, hasPassword, withPasskey: false);
+    }
+
+    [RelationalFact]
+    public async Task FollowingTheEmails_LeavesTheStrangerNoWayIn_NorTheirPasskey_OnSqlServer()
+    {
+        await using var host = Stranger.WithGoogle(hosts.SqlServer);
+        foreach (var row in Doors)
+            await CheckDoorAsync(host, (string)row[0], (bool)row[1], withPasskey: true);
+    }
+
+    private static async Task CheckDoorAsync(WebApplicationFactory<Program> host, string door, bool hasPassword, bool withPasskey)
+    {
+        var app = await InternalAsync(host);
+        await ConfigureAsync(app, settings => settings.AllowMagicLink = true);
+        using var stranger = await Stranger.RegisterAsync(app, Newcomer(NewEmail()), hasPassword, withPasskey);
+        var owner = stranger.Person with { FullName = "Ana Prueba", Password = TestSecretGenerator.CreatePassword() };
+        using var browser = BrowserOf(host);
+        using var company = door.Contains("organization") ? await PasswordlessAsync(host) : null;
+        var code = company?.App.Code ?? app.Code;
+
+        if (door == "registering")
+            await DataAsync(await RegisterElsewhereAsync(browser, owner, app));
+        else if (door.Contains("link"))
+            await AskForTheLinkAsync(browser, owner.Email, code);
+        else
+            await AskForTheConfirmationAsync(browser, owner.Email, code);
+        // The one that came for it first, and then those that were already there: the last ones serve no more.
+        var followed = new List<string>();
+        foreach (var mail in (await MailsAsync(host, owner.Email)).Where(mail => mail.Kind != "security-notice").Reverse())
+            followed.Add($"{mail.Kind}: {await ErrorCodeAsync(await FollowAsync(browser, mail, owner)) ?? "done"}");
+
+        Assert.True((await UserAsync(host, owner.Email)).EmailConfirmed, string.Join(", ", followed));
+        Assert.True(await stranger.WaysInAsync() is { Count: 0 }, $"The stranger still enters with {string.Join(", ", await stranger.WaysInAsync())}. The owner followed {string.Join(", ", followed)}.");
+        Assert.EndsWith(": done", followed[0]);
+        Assert.All(followed.Skip(1), item => Assert.EndsWith(": INVALID_TOKEN", item));
+        using var signedIn = await SignedInAsync(owner, app);
+    }
+
+    /// <summary>The account is of the stranger, who asks for the address of another person to be the one of it. Its owner has only to follow the link.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AskingForItInAChangeOfAddress_GivesTheStrangerNothing(bool hasPassword)
+    {
+        await using var host = Stranger.WithGoogle(On);
+        var app = await InternalAsync(host);
+        using var stranger = await Stranger.RegisterAsync(app, Newcomer(NewEmail()), hasPassword, withPasskey: false);
+        var owner = Newcomer(NewEmail());
+        var token = await ChangeOfAsync(host, stranger.Person, owner.Email);
+        using var browser = BrowserOf(host);
+
+        await AssertRefusedAsync(await ConfirmChangeAsync(browser, stranger.Person.Id, owner.Email, token), HttpStatusCode.Conflict, "ACCOUNT_PROOF_REQUIRED");
+        await AssertRefusedAsync(await ConfirmChangeAsync(browser, stranger.Person.Id, owner.Email, token, owner.Password),
+            hasPassword ? HttpStatusCode.BadRequest : HttpStatusCode.Conflict, hasPassword ? "INVALID_PASSWORD" : "ACCOUNT_PROOF_REQUIRED");
+
+        Assert.Equal(stranger.Person.Email, (await UserAsync(host, stranger.Person.Email)).Email);
+        // The address is still free for its owner.
+        await DataAsync(await RegisterElsewhereAsync(browser, owner, app));
+        Assert.NotEqual(stranger.Person.Id, (await UserAsync(host, owner.Email)).Id);
+    }
+
+    /// <summary>One that was sent before links stopped confirming: following it would do what its email no longer does.</summary>
+    [Fact]
+    public async Task ALinkSentBefore_NeitherConfirmsNorEnters()
+    {
+        var app = await InternalAsync(On);
+        await ConfigureAsync(app, settings => settings.AllowMagicLink = true);
+        var person = await CreatePersonAsync(On, emailConfirmed: false);
+        await GiveAccessAsync(person, app);
+        await using var scope = On.Services.CreateAsyncScope();
+        var token = scope.ServiceProvider.GetRequiredService<ITokenService>().GenerateMagicLinkToken(person.Id, app.Code);
+        using var browser = BrowserOf(On);
+
+        await AssertRefusedAsync(await browser.PostAsJsonAsync("/ui-api/session/magic-link", new { token }), HttpStatusCode.Unauthorized, "INVALID_MAGIC_LINK_TOKEN");
+
+        Assert.False((await UserAsync(On, person.Email)).EmailConfirmed);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/ui-api/session")).StatusCode);
+    }
+
+    /// <summary>Nobody gets more than before: only where the link would have been sent.</summary>
+    [Fact]
+    public async Task WhoeverHasNoAccessToAnInternalApplication_IsSentNothing()
+    {
+        var app = await InternalAsync(On);
+        await ConfigureAsync(app, settings => settings.AllowMagicLink = true);
+        var person = await CreatePersonAsync(On, emailConfirmed: false);
+        using var browser = BrowserOf(On);
+
+        await AskForTheLinkAsync(browser, person.Email, app.Code);
+
+        Assert.Empty(await MailsAsync(On, person.Email));
+    }
+
     // --- The confirmation, sent again -----------------------------------------------------------
 
     /// <summary>
@@ -178,7 +296,7 @@ public sealed class SquattedAddressTests(ApplicationJoinHosts hosts) : IClassFix
         await DataAsync(await again.PostAsJsonAsync("/ui-api/session/login", Login(owner, elsewhere)));
     }
 
-    /// <summary>AuthCenter's own applications go on as they were.</summary>
+    /// <summary>It is safe now: whoever follows it has to prove that the account is theirs, or takes it.</summary>
     [Fact]
     public async Task FromAnInternalApplication_ItIsStillTheConfirmation()
     {
@@ -226,9 +344,11 @@ public sealed class SquattedAddressTests(ApplicationJoinHosts hosts) : IClassFix
 
     // --- Steps ---------------------------------------------------------------------------------
 
-    private async Task<Company> PasswordlessAsync()
+    private Task<Company> PasswordlessAsync() => PasswordlessAsync(On);
+
+    private static async Task<Company> PasswordlessAsync(WebApplicationFactory<Program> host)
     {
-        var company = await CompanyAsync(On);
+        var company = await CompanyAsync(host);
         await DataAsync(await company.Client.PutAsJsonAsync($"/api/organizations/{company.Organization}/applications/{company.App.Id}/access", new { entry = "Open", allowEmailLink = true }));
         return company;
     }
@@ -236,14 +356,8 @@ public sealed class SquattedAddressTests(ApplicationJoinHosts hosts) : IClassFix
     private static Task<HttpResponseMessage> RegisterElsewhereAsync(HttpClient browser, OrganizationPerson person, ExternalApp app) =>
         browser.PostAsJsonAsync("/ui-api/session/register", new RegisterRequest { FullName = person.FullName, Email = person.Email, Password = person.Password, ApplicationCode = app.Code });
 
-    private static async Task AskForTheLinkAsync(HttpClient browser, string email, string code) =>
-        Assert.True((await browser.PostAsJsonAsync("/api/auth/magic-link/request", new MagicLinkRequest { Email = email, ApplicationCode = code })).IsSuccessStatusCode);
-
-    private static Task<HttpResponseMessage> ResetAsync(HttpClient browser, string email, string token, string password) =>
-        browser.PostAsJsonAsync("/api/auth/reset-password", new ResetPasswordRequest { Email = email, Token = token, NewPassword = password });
-
     /// <summary>Asks for the link and does what the email that arrives says, until it is the link or there is none.</summary>
-    private static async Task FollowAsync(WebApplicationFactory<Program> host, HttpClient browser, OrganizationPerson owner, string code)
+    private static async Task AskUntilTheyEnterAsync(WebApplicationFactory<Program> host, HttpClient browser, OrganizationPerson owner, string code)
     {
         for (var asked = 0; asked < 3; asked++)
         {
@@ -251,15 +365,10 @@ public sealed class SquattedAddressTests(ApplicationJoinHosts hosts) : IClassFix
             await AskForTheLinkAsync(browser, owner.Email, code);
             if ((await MailsAsync(host, owner.Email)).Skip(before).SingleOrDefault() is not { } mail)
                 return;
-            if (mail.Kind == "magic-link")
-            {
-                await DataAsync(await browser.PostAsJsonAsync("/ui-api/session/magic-link", new { Token = mail.Secret }));
-                return;
-            }
-            var followed = mail.Kind == "email-confirmation"
-                ? await browser.PostAsJsonAsync("/api/auth/confirm-email", new ConfirmEmailRequest { Email = owner.Email, Token = mail.Secret })
-                : await ResetAsync(browser, owner.Email, mail.Secret, owner.Password);
+            var followed = await FollowAsync(browser, mail, owner);
             Assert.True(followed.IsSuccessStatusCode, await followed.Content.ReadAsStringAsync());
+            if (mail.Kind == "magic-link")
+                return;
         }
         Assert.Fail("No link arrived.");
     }

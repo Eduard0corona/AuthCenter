@@ -1,5 +1,6 @@
 using AuthCenter.Api.Authorization;
 using AuthCenter.Api.Extensions;
+using AuthCenter.Application.Common;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Contracts.Requests.Auth;
 using AuthCenter.Contracts.Responses;
@@ -444,7 +445,7 @@ public class AuthController : ControllerBase
     {
         var result = await _authService.ConfirmEmailAsync(request, GetIpAddress(), ct);
         if (!result.IsSuccess)
-            return BadRequest(ApiResponse.Fail(result.ErrorCode, result.Message));
+            return AddressNotConfirmed(result);
         return Ok(ApiResponse.Ok("Email has been confirmed successfully."));
     }
 
@@ -582,7 +583,7 @@ public class AuthController : ControllerBase
     {
         var result = await _accountManagementService.ConfirmEmailChangeAsync(request, ct);
         if (!result.IsSuccess)
-            return BadRequest(ApiResponse.Fail(result.ErrorCode, result.Message));
+            return AddressNotConfirmed(result);
         return Ok(ApiResponse.Ok("Email changed successfully."));
     }
 
@@ -600,6 +601,12 @@ public class AuthController : ControllerBase
         if (!result.IsSuccess)
             return BadRequest(ApiResponse.Fail(result.ErrorCode, result.Message));
         return Ok(ApiResponse.Ok("Account deleted successfully."));
+    }
+
+    private ObjectResult AddressNotConfirmed(OperationResult result)
+    {
+        var body = ApiResponse.Fail(result.ErrorCode, result.Message, result.Details.Count > 0 ? result.Details : null);
+        return result.ErrorCode == "ACCOUNT_PROOF_REQUIRED" ? Conflict(body) : BadRequest(body);
     }
 
     private string? GetIpAddress() =>

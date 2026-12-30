@@ -28,6 +28,9 @@ public sealed class LastingCredentials(AuthCenterDbContext db, UserManager<Appli
     /// <summary>Whether the account as it was read is still the one of the session.</summary>
     public bool AreThoseOf(ApplicationUser user) => user.SecurityStamp == ProvedBy(user);
 
+    /// <summary>Whether whoever asks is signed in to this account. What they then change goes through <see cref="TryWriteAsync"/>.</summary>
+    public bool AreInOpenSessionOf(ApplicationUser user) => session.UserId == user.Id;
+
     private string? ProvedBy(ApplicationUser user) => session.UserId == user.Id ? session.SecurityStamp : user.SecurityStamp;
 
     /// <param name="write">

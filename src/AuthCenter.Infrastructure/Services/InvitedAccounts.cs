@@ -106,7 +106,7 @@ public sealed class InvitedAccounts(
         // Another request created it since this one looked, as when it reaches the unique index.
         return created.Errors.Any(error => error.Code is nameof(IdentityErrorDescriber.DuplicateEmail) or nameof(IdentityErrorDescriber.DuplicateUserName))
             ? AccountExists()
-            : Weak(created.Errors);
+            : Weak(created.Errors.Select(error => error.Description).ToList());
     }
 
     private async Task<OperationResult<Guid>> TakeBackAsync(
@@ -122,11 +122,8 @@ public sealed class InvitedAccounts(
             return NeedsRecovery();
         // Always one, whatever the application of the invitation uses: they may have signed in elsewhere with the one that goes.
         var password = request.Password ?? string.Empty;
-        foreach (var validator in users.PasswordValidators)
-        {
-            if (await validator.ValidateAsync(users, account, password) is { Succeeded: false } weak)
-                return Weak(weak.Errors);
-        }
+        if (await UnconfirmedAccount.FindWeaknessesAsync(users, account, password) is { Count: > 0 } weaknesses)
+            return Weak(weaknesses);
 
         await UnconfirmedAccount.EndGrantsAsync(db, refreshTokens, account.Id, ct);
         if (!await UnconfirmedAccount.TryHoldAsync(db, account.Id, clock.UtcNow, ct))
@@ -142,9 +139,6 @@ public sealed class InvitedAccounts(
     private static OperationResult<Guid> NeedsRecovery() =>
         OperationResult<Guid>.Failure("ACCOUNT_NEEDS_RECOVERY", "This email address has an account that is in use. Recover it and open the invitation again.");
 
-    private static OperationResult<Guid> Weak(IEnumerable<IdentityError> errors)
-    {
-        var descriptions = errors.Select(error => error.Description).ToList();
-        return OperationResult<Guid>.Failure("WEAK_PASSWORD", string.Join("; ", descriptions), descriptions);
-    }
+    private static OperationResult<Guid> Weak(List<string> weaknesses) =>
+        OperationResult<Guid>.Failure("WEAK_PASSWORD", string.Join("; ", weaknesses), weaknesses);
 }

@@ -21,8 +21,8 @@ internal static class UnconfirmedAccount
     ];
 
     /// <summary>
-    /// Whether somebody gave the account anything beyond what registering gives to anybody. Then it is not
-    /// taken back, because that skips its second factor: its owner recovers the password, which does not.
+    /// Whether somebody gave the account anything beyond what registering gives to anybody. Then whoever takes
+    /// it with the link of an email does not skip its second factor.
     /// </summary>
     public static Task<bool> WasGivenSomethingAsync(AuthCenterDbContext db, Guid userId, CancellationToken ct) => db.Users.AnyAsync(user => user.Id == userId &&
         (user.GroupMemberships.Any() ||
@@ -31,6 +31,17 @@ internal static class UnconfirmedAccount
         // Where not everybody enters, somebody let them in.
         user.ApplicationAccesses.Any(access => access.IsActive && access.ApplicationSystem.RegistrationSettings!.RegistrationMode != ApplicationRegistrationMode.Open) ||
         db.UserRoles.Any(held => held.UserId == userId && !db.ApplicationRegistrationSettings.Any(registration => registration.DefaultRoleId == held.RoleId))), ct);
+
+    /// <summary>What Identity has against the password, before anything is changed.</summary>
+    public static async Task<List<string>> FindWeaknessesAsync(UserManager<ApplicationUser> users, ApplicationUser account, string password)
+    {
+        foreach (var validator in users.PasswordValidators)
+        {
+            if (await validator.ValidateAsync(users, account, password) is { Succeeded: false } weak)
+                return weak.Errors.Select(error => error.Description).ToList();
+        }
+        return [];
+    }
 
     /// <summary>
     /// Keeps everybody else from changing the account until the transaction of the caller ends. False if it
@@ -57,27 +68,35 @@ internal static class UnconfirmedAccount
     /// Makes it its owner's, with this name and only this password. Everything that signs in or was signed
     /// in goes away, and what a stranger decided for the person. The caller holds the account.
     /// </summary>
+    /// <param name="wasGivenSomething">
+    /// Then its second factor stays, with the places that it knows, which may ask for it: a stolen mailbox must
+    /// not be enough to skip it. So does the profile, which others may have written.
+    /// </param>
     public static async Task TakeBackAsync(
         AuthCenterDbContext db, UserManager<ApplicationUser> users, IRefreshTokenService refreshTokens,
-        ApplicationUser user, string fullName, string password, DateTime now, CancellationToken ct)
+        ApplicationUser user, string fullName, string password, DateTime now, CancellationToken ct, bool wasGivenSomething = false)
     {
         user.FullName = fullName;
         user.EmailConfirmed = true;
         user.PasswordHash = users.PasswordHasher.HashPassword(user, password);
         (user.HasLocalPassword, user.MustChangePassword, user.IsExternalUser) = (true, false, false);
         (user.AccessFailedCount, user.LockoutEnd) = (0, null);
-        (user.PictureUrl, user.PhoneNumber, user.PhoneNumberConfirmed) = (null, null, false);
+        if (!wasGivenSomething)
+            (user.PictureUrl, user.PhoneNumber, user.PhoneNumberConfirmed) = (null, null, false);
         user.UpdatedAt = now;
         user.Version++;
 
         await EndGrantsAsync(db, refreshTokens, user.Id, ct);
         await DeleteAsync(db, db.UserPasskeys.Where(passkey => passkey.UserId == user.Id), ct);
-        await DeleteAsync(db, db.UserMfaCredentials.Where(factor => factor.UserId == user.Id), ct);
         await DeleteAsync(db, db.UserTrustedDevices.Where(device => device.UserId == user.Id), ct);
         await DeleteAsync(db, db.ExternalIdentityProviders.Where(provider => provider.UserId == user.Id), ct);
         await DeleteAsync(db, db.OAuthConsentGrants.Where(consent => consent.UserId == user.Id), ct);
-        // Or the owner would be the one who signs in from an unknown place.
-        await DeleteAsync(db, db.AuthenticationObservations.Where(observation => observation.UserId == user.Id), ct);
+        if (!wasGivenSomething)
+        {
+            await DeleteAsync(db, db.UserMfaCredentials.Where(factor => factor.UserId == user.Id), ct);
+            // Or the owner would be the one who signs in from an unknown place.
+            await DeleteAsync(db, db.AuthenticationObservations.Where(observation => observation.UserId == user.Id), ct);
+        }
         // Some write the id without hyphens.
         var (id, compactId) = (user.Id.ToString("D"), user.Id.ToString("N"));
         await DeleteAsync(db, db.TransientStates.Where(state => PurposesWithAPerson.Contains(state.Purpose) &&

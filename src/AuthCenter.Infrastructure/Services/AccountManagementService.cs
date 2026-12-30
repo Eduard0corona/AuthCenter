@@ -287,19 +287,38 @@ public class AccountManagementService : IAccountManagementService
 
     public async Task<OperationResult> ConfirmEmailChangeAsync(ConfirmEmailChangeRequest request, CancellationToken ct = default)
     {
+        var invalidLink = OperationResult.Failure("EMAIL_CHANGE_FAILED", "The confirmation link is invalid or expired.");
         var user = await _userManager.FindByIdAsync(request.UserId.ToString());
-        if (user is null)
-            return OperationResult.Failure("USER_NOT_FOUND", "User not found.");
+        // First of all: nobody without the link learns anything of the account, nor whether there is one.
+        if (user is not { IsActive: true } || !await _userManager.VerifyUserTokenAsync(
+            user, _userManager.Options.Tokens.ChangeEmailTokenProvider, UserManager<ApplicationUser>.GetChangeEmailTokenPurpose(request.NewEmail), request.Token))
+            return invalidLink;
+
+        // The link proves the inbox, and somebody else may have asked for it to be the one of their account.
+        if (!_credentials.AreInOpenSessionOf(user))
+        {
+            if (!user.HasLocalPassword || user.PasswordHash is null || string.IsNullOrEmpty(request.Password))
+                return AddressProofs.ProofRequired("Prove that the account is yours with its password or its open session.");
+            // It counts the failures: this inbox is not the one of the account yet.
+            var check = await CheckPasswordAsync(user, request.Password, "INVALID_PASSWORD", ct);
+            if (!check.IsSuccess)
+                return check;
+        }
 
         var previousEmail = user.Email;
-        var result = await _userManager.ChangeEmailAsync(user, request.NewEmail, request.Token);
-        if (!result.Succeeded)
-            return OperationResult.Failure("EMAIL_CHANGE_FAILED", "The confirmation link is invalid or expired.");
-
-        // Keep UserName in sync with Email
-        user.UserName = request.NewEmail;
-        user.UpdatedAt = _dateTimeProvider.UtcNow;
-        await _userManager.UpdateAsync(user);
+        var isChanged = await _credentials.TryWriteAsync(user, async () =>
+        {
+            // The account is held, so what others wrote since it was read is not in the way.
+            await _db.Entry(user).ReloadAsync(ct);
+            if (!(await _userManager.ChangeEmailAsync(user, request.NewEmail, request.Token)).Succeeded)
+                return false;
+            // Keep UserName in sync with Email
+            user.UserName = request.NewEmail;
+            user.UpdatedAt = _dateTimeProvider.UtcNow;
+            return (await _userManager.UpdateAsync(user)).Succeeded;
+        }, ct);
+        if (!isChanged)
+            return invalidLink;
 
         await _auditService.LogAsync("CONFIRM_EMAIL_CHANGE", userId: user.Id, ct: ct);
         if (!string.IsNullOrWhiteSpace(previousEmail))
