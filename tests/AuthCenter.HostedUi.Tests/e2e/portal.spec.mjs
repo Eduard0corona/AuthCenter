@@ -262,6 +262,27 @@ test("a sign-out that fails says that the session is still open, and can be trie
   expect((await page.request.get("/ui-api/session")).status()).toBe(401);
 });
 
+test("what happens after a failed sign-out does not cover that the session is still open", async ({ page, request }) => {
+  await openPortal(page, request);
+  await page.setViewportSize({ width: 1000, height: 500 });
+  await page.route("**/ui-api/session/logout", route => route.abort());
+  await page.getByRole("button", { name: "Cerrar sesión" }).click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("Tu sesión sigue abierta");
+
+  await page.getByRole("link", { name: "Seguridad" }).click();
+  await page.locator("#current-password").fill("Whatever-1");
+  await page.locator("#changed-password").fill("Another-One-1");
+  await page.locator("#changed-password-confirm").fill("Something-Else-1");
+  await page.getByRole("button", { name: "Cambiar contraseña" }).click();
+  await expect(statusOf(page)).not.toBeEmpty();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(alert).toBeInViewport({ ratio: 1 });
+  await expect(statusOf(page)).toBeInViewport({ ratio: 1 });
+  const [first, second] = [await alert.boundingBox(), await statusOf(page).boundingBox()];
+  expect(second.y, "one below the other").toBeGreaterThanOrEqual(first.y + first.height);
+});
+
 test("signing out leaves the portal when the session had already ended", async ({ page, request }) => {
   await openPortal(page, request);
   await expect(page.locator("#sessions-list")).toContainText("Esta sesión");

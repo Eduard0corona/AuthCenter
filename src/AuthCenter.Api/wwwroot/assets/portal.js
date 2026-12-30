@@ -456,7 +456,7 @@ async function revokeSession(item) {
 }
 
 async function endSession() {
-  // Emptied first, a second failure is announced again. Only one of the two messages is pinned at a time.
+  // Emptied first, a second failure is announced again. What was said before is over.
   signOutError.textContent = "";
   status(message, "");
   try { await signOut(); }
