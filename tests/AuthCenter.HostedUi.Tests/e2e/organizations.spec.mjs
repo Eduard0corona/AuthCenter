@@ -389,7 +389,8 @@ test("an administrator who came in by an emailed link makes their password when 
   } finally { await panel.dispose(); }
 
   await openPanelSignIn(page);
-  await page.locator("#email").fill(email);
+  // Of the session of the application, which is not one of the panel. Written while the page puts it, it would be there twice.
+  await expect(page.locator("#email")).toHaveValue(email);
   await page.getByRole("button", { name: "Envíame un enlace de acceso" }).click();
   await expect(statusOf(page)).toContainText("te enviamos un enlace");
   await page.goto(linkIn(await waitForMail(email, "Magic link")));
