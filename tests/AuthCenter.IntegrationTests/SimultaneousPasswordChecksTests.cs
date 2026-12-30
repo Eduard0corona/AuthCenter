@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using AuthCenter.Contracts.Requests.Auth;
@@ -127,6 +128,34 @@ public sealed class SimultaneousPasswordChecksTests(ApplicationJoinHosts hosts) 
         }
     }
 
+    /// <summary>The count was written, but its answer never came: the save that is tried again finds its own write.</summary>
+    [RelationalFact]
+    public async Task LosingTheAnswerToItsOwnWrite_CountsAFailureOnce_AndRefusesNoRightPassword()
+    {
+        var lost = new LostAnswer();
+        await using var host = WithInterceptor(lost);
+        var app = await AuthCenterItselfAsync(host);
+
+        var cases = new (string Name, int Before, string? Password, string? Code, int After)[]
+        {
+            ("a wrong password", 1, WrongPassword, "INVALID_CREDENTIALS", 2),
+            ("the wrong password that locks", 4, WrongPassword, "ACCOUNT_LOCKED", 0),
+            ("the right password", 1, null, null, 0)
+        };
+        foreach (var (name, failures, password, code, after) in cases)
+        {
+            var person = await PersonAsync(host, app, failures);
+            lost.Next = true;
+
+            var answer = await SignInAsync(host, person, app, password);
+
+            Assert.False(lost.Next, name);
+            Assert.Equal((name, code), (name, await ErrorCodeAsync(answer)));
+            Assert.Equal((name, code is null), (name, answer.IsSuccessStatusCode));
+            Assert.Equal((name, after), (name, (await StoredAsync(host, person)).AccessFailedCount));
+        }
+    }
+
     [RelationalFact]
     public async Task ConfirmingTheRightPassword_WhileSigningInElsewhere_IsNotRefused()
     {
@@ -233,6 +262,22 @@ public sealed class SimultaneousPasswordChecksTests(ApplicationJoinHosts hosts) 
                 await next();
             }
             return result;
+        }
+    }
+
+    /// <summary>Loses the answer to one update of an account, after it was made.</summary>
+    private sealed class LostAnswer : DbCommandInterceptor
+    {
+        public bool Next { get; set; }
+
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand command, CommandExecutedEventData eventData, DbDataReader result, CancellationToken cancellationToken = default)
+        {
+            if (!Next || !command.CommandText.Contains("UPDATE [AspNetUsers]", StringComparison.Ordinal))
+                return result;
+            Next = false;
+            await result.DisposeAsync();
+            // One of the faults after which EF Core tries again.
+            throw new TimeoutException("The answer to the update was lost.");
         }
     }
 }
