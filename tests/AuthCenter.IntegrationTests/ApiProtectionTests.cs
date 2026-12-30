@@ -330,7 +330,7 @@ public sealed class ApiProtectionTests : IClassFixture<HttpsAuthCenterFactory>
     {
         string[] onlyRead =
         [
-            ".well-known/", "scim/v2/", "api/", "oauth/interactions/", "oauth/consents", "oauth/logout/{logoutId}", "oauth/userinfo",
+            ".well-known/", "scim/v2/", "api/", "oauth/interactions/", "oauth/consents", "oauth/logout/{logoutId}", "oauth/authorize/pending/{responseId}", "oauth/userinfo",
             "saml/idp/metadata", "saml/idp/interactions/", "ui-api/session/login-options", "ui-api/session/federation/linkable"
         ];
         await using var scope = _factory.Services.CreateAsyncScope();

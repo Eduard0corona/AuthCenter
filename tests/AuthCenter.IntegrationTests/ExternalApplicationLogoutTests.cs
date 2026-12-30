@@ -329,9 +329,9 @@ public sealed class ExternalApplicationLogoutTests(ApplicationJoinHosts hosts) :
         using var browser = BrowserOf(On);
 
         // Which session it was is not known, and the others of the person are not its business.
-        await AskedAsync(browser, app, await IdTokenAsync(app, null));
+        await AnswerAsync(browser, await AskedAsync(browser, app, await IdTokenAsync(app, null)), Confirm);
         // An application that they never entered.
-        await AskedAsync(browser, never, await IdTokenAsync(never, SessionOf(tokens)));
+        await AnswerAsync(browser, await AskedAsync(browser, never, await IdTokenAsync(never, SessionOf(tokens))), Confirm);
 
         Assert.Empty(await SignOutRecordsAsync(person));
         Assert.Empty(await NoticesAsync(person, app));
