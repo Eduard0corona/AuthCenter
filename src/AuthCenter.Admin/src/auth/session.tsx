@@ -9,6 +9,8 @@ interface SessionContextValue {
   permissions: ReadonlySet<string>;
   signOut: () => void;
   signingOut: boolean;
+  /** Why the last attempt to sign out failed: the session is still open. */
+  signOutError: Error | null;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -28,6 +30,15 @@ interface SessionProviderProps extends PropsWithChildren {
   signedOutUrl?: string;
 }
 
+/** Resolves once there is no session: ended now, or before (401). With any other answer it may still be open. */
+async function endSession(): Promise<void> {
+  try {
+    await apiRequest<void>("/ui-api/session/logout", { method: "POST" });
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 401)) throw error;
+  }
+}
+
 export function SessionProvider({ applicationCode, texts, signedOutUrl = "/login", children }: SessionProviderProps) {
   const session = useQuery({
     queryKey: ["session"],
@@ -45,9 +56,11 @@ export function SessionProvider({ applicationCode, texts, signedOutUrl = "/login
     staleTime: Number.POSITIVE_INFINITY,
     retry: false
   });
-  const { mutate: mutateLogout, isPending: signingOut } = useMutation({
-    mutationFn: () => apiRequest<void>("/ui-api/session/logout", { method: "POST" }),
-    onSettled: () => window.location.replace(signedOutUrl)
+  const { mutate: mutateLogout, isPending: signingOut, error: signOutError } = useMutation({
+    mutationFn: endSession,
+    // Offline it fails at once. By default it would wait for the connection, and say nothing meanwhile.
+    networkMode: "always",
+    onSuccess: () => window.location.replace(signedOutUrl)
   });
   const value = useMemo<SessionContextValue | null>(() => {
     if (!session.data) return null;
@@ -55,9 +68,10 @@ export function SessionProvider({ applicationCode, texts, signedOutUrl = "/login
       user: session.data.user,
       permissions: new Set(session.data.user.permissions),
       signOut: () => mutateLogout(),
-      signingOut
+      signingOut,
+      signOutError
     };
-  }, [mutateLogout, session.data, signingOut]);
+  }, [mutateLogout, session.data, signingOut, signOutError]);
 
   if (session.isPending) return <PageState title="Validando sesión" detail={texts.waiting} busy />;
   if (session.error instanceof ApiError && session.error.kind === "authentication")

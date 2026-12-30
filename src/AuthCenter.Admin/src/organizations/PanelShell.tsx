@@ -1,13 +1,16 @@
+import { useRef } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
 import { useSession } from "../auth/session";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { GlobalErrorBanner } from "../components/GlobalErrorBanner";
 import { Icon } from "../components/Icon";
+import { SignOutError } from "../components/SignOutError";
 import { describeError, UPDATED_TITLE } from "./organizations";
 
 /** The top bar of every page of the panel. */
 export function PanelShell() {
   const { signOut, signingOut } = useSession();
+  const signOutButton = useRef<HTMLButtonElement>(null);
   const { pathname } = useLocation();
   return (
     <>
@@ -18,8 +21,9 @@ export function PanelShell() {
         </Link>
         <div className="topbar__actions">
           <a className="panel-account" href="/portal">Mi cuenta</a>
-          <button className="button button--secondary" type="button" onClick={signOut} disabled={signingOut}>{signingOut ? "Cerrando…" : "Cerrar sesión"}</button>
+          <button ref={signOutButton} className="button button--secondary" type="button" onClick={signOut} disabled={signingOut}>{signingOut ? "Cerrando…" : "Cerrar sesión"}</button>
         </div>
+        <SignOutError button={signOutButton} />
       </header>
       <main id="main-content" className="content panel-content" tabIndex={-1}>
         <GlobalErrorBanner describe={describeError} />

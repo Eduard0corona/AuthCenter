@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
   addVirtualAuthenticator, adminToken, baseURL, call, createApplication, expectPortal, linkIn, newEmail, newPassword,
-  registerUser, signInInSecondTab, signInWithPassword, signOut, statusOf, waitForMail
+  registerUser, signInInSecondTab, signInWithPassword, signOut, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
 import { totp } from "./totp.mjs";
 
@@ -227,4 +227,65 @@ test("an email confirmation link confirms the address before the first sign-in",
 
   await signInWithPassword(page, user, `/login?application=${confirmApp.code}&return_url=/portal`);
   await expectPortal(page);
+});
+
+test("a sign-out that fails says that the session is still open, and can be tried again", async ({ page, request }) => {
+  await openPortal(page, request);
+  const answers = [
+    route => route.fulfill({ status: 500, json: { success: false, errorCode: "INTERNAL_ERROR", message: "An unexpected error occurred." } }),
+    route => route.abort("internetdisconnected"),
+    route => route.fulfill({ status: 500, json: { success: false, errorCode: "INTERNAL_ERROR", message: "An unexpected error occurred." } })
+  ];
+  await page.route("**/ui-api/session/logout", route => answers.length ? answers.shift()(route) : route.continue());
+  const button = page.getByRole("button", { name: "Cerrar sesión" });
+  const alert = page.getByRole("alert");
+
+  await button.click();
+  await expect(alert).toHaveText("Tu sesión sigue abierta: no pudimos cerrarla. Inténtalo de nuevo antes de dejar este equipo.");
+  await expect(button).toBeFocused();
+  await expect(page).toHaveURL(/\/portal/);
+  expect((await page.request.get("/ui-api/session")).status()).toBe(200);
+
+  await page.keyboard.press("Enter");
+  await expect(alert).toHaveText("Tu sesión sigue abierta: no pudimos cerrarla. Revisa tu conexión e inténtalo de nuevo antes de dejar este equipo.");
+
+  // The same session can be ended from the list, far from the top of the page.
+  await page.getByRole("link", { name: "Sesiones" }).click();
+  const inList = page.getByRole("button", { name: "Cerrar esta sesión" });
+  await inList.click();
+  await expect(alert).toHaveText("Tu sesión sigue abierta: no pudimos cerrarla. Inténtalo de nuevo antes de dejar este equipo.");
+  await expect(alert).toBeInViewport();
+  await expect(inList).toBeFocused();
+
+  await inList.click();
+  await expect(page).toHaveURL("/login");
+  expect((await page.request.get("/ui-api/session")).status()).toBe(401);
+});
+
+test("what happens after a failed sign-out does not cover that the session is still open", async ({ page, request }) => {
+  await openPortal(page, request);
+  await page.setViewportSize({ width: 1000, height: 500 });
+  await page.route("**/ui-api/session/logout", route => route.abort());
+  await page.getByRole("button", { name: "Cerrar sesión" }).click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("Tu sesión sigue abierta");
+
+  await page.getByRole("link", { name: "Seguridad" }).click();
+  await page.locator("#current-password").fill("Whatever-1");
+  await page.locator("#changed-password").fill("Another-One-1");
+  await page.locator("#changed-password-confirm").fill("Something-Else-1");
+  await page.getByRole("button", { name: "Cambiar contraseña" }).click();
+  await expect(statusOf(page)).not.toBeEmpty();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(alert).toBeInViewport({ ratio: 1 });
+  await expect(statusOf(page)).toBeInViewport({ ratio: 1 });
+  const [first, second] = [await alert.boundingBox(), await statusOf(page).boundingBox()];
+  expect(second.y, "one below the other").toBeGreaterThanOrEqual(first.y + first.height);
+});
+
+test("signing out leaves the portal when the session had already ended", async ({ page, request }) => {
+  await openPortal(page, request);
+  await expect(page.locator("#sessions-list")).toContainText("Esta sesión");
+  await signOutInSecondTab(page);
+  await signOut(page);
 });
