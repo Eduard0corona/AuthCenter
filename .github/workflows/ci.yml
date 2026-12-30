@@ -382,7 +382,7 @@ jobs:
             done
           }
 
-          for ui_path in "" desarrolladores guia-empresas login portal login.html portal.html reset-password magic-link invitacion admin-v2/ empresas/; do
+          for ui_path in "" desarrolladores guia-empresas terminos tratamiento-de-datos login portal login.html portal.html reset-password magic-link invitacion admin-v2/ empresas/; do
             fetch "$ui_path" 20
             # The guide for organizations is only published while their self-service is on.
             if [ "$ui_path" = "guia-empresas" ] && [ "$http_status" = "404" ]; then

@@ -20,7 +20,7 @@ de cambio quién lo hizo y cuándo (UTC); nunca pegues secretos, cadenas de cone
 | OPS-16 | Alta de Paquetenvia (aplicación, cliente OAuth y secreto) | Administrador de AuthCenter con MFA; Azure CLI con acceso al Key Vault de Paquetenvia |
 | OPS-17 | Correo saliente de AuthCenter (hecho el 2026-12-23: Azure Communication Services) | Cuenta del proveedor de correo, DNS de `authcenter.info`, operador de App Service |
 | OPS-18 | Activar la revisión automática con Claude (hecho el 2026-12-22) | Administrador del repositorio con suscripción de Claude |
-| OPS-19 | Autoservicio para empresas: sus migraciones están aplicadas y falta encenderlo, con los términos revisados | Revisión legal de los términos, operador de App Service |
+| OPS-19 | Autoservicio para empresas: sus migraciones están aplicadas y falta encenderlo, con los términos ya publicados | Conformidad del dueño con los términos, operador de App Service |
 | OPS-20 | Comprobar que el registro llega a Azure Monitor (hecho el 2026-12-29) | Operador con acceso a App Service y Application Insights |
 | UI-07 | Revisión manual con lectores de pantalla | Persona con NVDA/JAWS/VoiceOver |
 
@@ -456,18 +456,21 @@ Antes de volver a una versión anterior del código, mira qué hay que apagar en
 
 **Para encenderlo:**
 
-1. Redacta los términos del servicio y las condiciones de tratamiento de datos, y pide su revisión
-   legal: AuthCenter guardaría datos de usuarios de terceros.
-2. Publícalos en direcciones `https`.
+1. Lee los [términos del servicio](https://authcenter.info/terminos) y las
+   [condiciones de tratamiento de datos](https://authcenter.info/tratamiento-de-datos), que se publican con el
+   sitio. Son textos de partida, sin revisión de un abogado: AuthCenter guardaría datos de usuarios de terceros.
+2. Comprueba en Azure los tres datos de las condiciones que el código no sabe: la región donde están el App Service y la
+   base de datos, los días que se guardan las copias de Azure SQL y los del registro en Azure Monitor. Corrige la página
+   si no coinciden.
 3. En la consola, **Aplicaciones** → «AuthCenter para empresas» → **Dominios permitidos**: escribe sólo el dominio de
    tus propios correos. Así, al encenderlo, sólo tu gente puede registrarse mientras ensayas.
 4. En *Environment variables* del App Service, y guarda, que lo reinicia:
 
    | Variable | Valor |
    |---|---|
-   | `Organizations__TermsUrl` | dirección `https` de los términos |
-   | `Organizations__DataProcessingUrl` | dirección `https` de las condiciones de tratamiento de datos |
-   | `Organizations__TermsVersion` | versión publicada, por ejemplo `2027-03` (hasta 50 caracteres) |
+   | `Organizations__TermsUrl` | `https://authcenter.info/terminos` |
+   | `Organizations__DataProcessingUrl` | `https://authcenter.info/tratamiento-de-datos` |
+   | `Organizations__TermsVersion` | la versión que muestran las dos páginas, ahora `2027-01` (hasta 50 caracteres) |
    | `Organizations__AdministratorEmail` | un correo que alguien lea: avisa de cada aplicación que pasa a producción y de cada empresa que pierde un dominio |
    | `Organizations__Enabled` | `true` |
 
