@@ -73,7 +73,8 @@ public static class RateLimitingExtensions
             [GitHub] = [PerIp(5, TimeSpan.FromMinutes(1))],
             [Apple] = [PerIp(5, TimeSpan.FromMinutes(1))],
             [ResetPassword] = [PerIp(3, TimeSpan.FromMinutes(5))],
-            [ConfirmEmail] = [PerIp(5, TimeSpan.FromHours(1))],
+            // The two links that confirm an address. Each password that is mistyped there is one more, and an office shares it.
+            [ConfirmEmail] = [PerIp(30, TimeSpan.FromHours(1))],
             [ResendEmailConfirmation] = [PerIp(3, TimeSpan.FromMinutes(10)), PerAccount(3, TimeSpan.FromHours(1))],
             [ChangePassword] = [PerIp(5, TimeSpan.FromMinutes(1))],
             [EmailChangeRequest] = [PerIp(3, TimeSpan.FromHours(1))],
