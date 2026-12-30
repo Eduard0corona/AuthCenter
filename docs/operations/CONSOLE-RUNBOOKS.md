@@ -35,7 +35,7 @@ La página pide la contraseña de la cuenta, porque el enlace sólo demuestra qu
 |---|---|
 | «Esa no es la contraseña de esta cuenta» | Que la escriba otra vez, o que pulse «No la recuerdo, o no creé esta cuenta» y elija una. El mismo enlace sirve. Si al registrarse ya había una cuenta con su correo, la contraseña que escribió entonces no se guardó |
 | «Esta cuenta no tiene contraseña» | Que inicie sesión como siempre lo hace y abra otra vez el enlace en ese navegador. Si elige una contraseña, su cuenta de Google, Microsoft u otra deja de estar vinculada: puede vincularla de nuevo en su portal |
-| «Demasiados intentos» | Son 5 por hora desde una misma conexión, y una oficina comparte la suya. El enlace sigue sirviendo más tarde, o desde otra red |
+| «Demasiados intentos» | Son 30 por hora desde una misma conexión, y una oficina comparte la suya. El enlace sigue sirviendo más tarde, o desde otra red |
 | «Tu cuenta está bloqueada temporalmente» | Sólo al cambiar de correo: falló demasiado la contraseña. Que espere, como al iniciar sesión |
 | «Tu cuenta no tiene contraseña» al cambiar de correo | Que inicie sesión en ese navegador y abra otra vez el enlace |
 | «El enlace no es válido, expiró o ya se usó» | Que pida otro |
@@ -106,6 +106,11 @@ correo en otra cuenta, y sin la contraseña de esa cuenta no cambia nada.
 3. `FEDERATION_ACCESS_DENIED`: el usuario tenía el acceso revocado o pendiente; la federación nunca lo
    devuelve por sí sola.
 4. Un dominio que no enruta al IdP correcto: revisa las **reglas de routing** y su orden.
+5. «Ya existe una cuenta con este correo» (`FEDERATION_LOGIN_FAILED` con `ACCOUNT_LINKING_REQUIRED`): con la
+   vinculación en `Disabled` es siempre así, y la persona vincula su organización desde su portal. Con `VerifiedEmail`
+   es que nadie había confirmado esa cuenta, y pudo crearla otra persona con su correo. Que pulse «¿Olvidaste tu
+   contraseña?» en esa misma página y siga el correo: la cuenta pasa a ser sólo suya, y la próxima vez que entre con su
+   organización se vincula sola.
 
 ## 7. Aplicaciones SAML (AuthCenter como IdP)
 

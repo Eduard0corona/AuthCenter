@@ -470,6 +470,12 @@ Hosted login:
    authenticate again (`prompt=login` / `ForceAuthn="true"`).
 6. A direct sign-in (no authorization request) sends `applicationCode` and a local `returnUrl`;
    any other return URL is dropped.
+7. An identity without a link yet is linked to the account of its verified address only with
+   `AccountLinkingMode` `VerifiedEmail` and if somebody confirmed that account. Otherwise,
+   `ACCOUNT_LINKING_REQUIRED`: a stranger may have created it, and the session of the provider would let its owner
+   confirm the address with the stranger inside. The hosted login offers «¿Olvidaste tu contraseña?», also where the
+   application takes no passwords. Its email makes the account its owner's (Email Confirmation, above) and the next
+   sign-in links it. An account without a password gets the confirmation email instead of the one of recovery.
 
 ### Linking a provider from the portal
 

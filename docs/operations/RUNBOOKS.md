@@ -217,7 +217,8 @@ cerrarle la sesión.
 - Quien no tenga contraseña, en una aplicación que ahora la exige, no puede pedir una hasta que vuelva la nueva.
 - Las entradas de esos días no aparecerán en la actividad ni como última entrada.
 - Vuelve a bastar con el enlace para confirmar un correo, también en las aplicaciones internas, y a ser el enlace de
-  entrar el que lo confirma: si otra persona creó la cuenta con ese correo, sigue pudiendo entrar. Lo que se confirmó
+  entrar el que lo confirma: si otra persona creó la cuenta con ese correo, sigue pudiendo entrar. El proveedor de una
+  organización vuelve a vincularse a cuentas que nadie confirmó. Lo que se confirmó
   con la nueva no cambia. Al volver la nueva, un enlace de entrar enviado por la anterior a quien no había confirmado
   su correo no sirve: que pida otro.
 - Vuelven dos fugas pequeñas: una empresa puede averiguar si quien visita su sitio fue retirado de su aplicación
