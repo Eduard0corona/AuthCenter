@@ -46,7 +46,7 @@ const pages = {
     subtitle: "Tu cuenta empezará a usar esta dirección para iniciar sesión y recibir avisos.",
     detail: `Usar ${emailAddress} como el correo de tu cuenta.`,
     submit: "Confirmar cambio",
-    proof: "Escribe la contraseña de tu cuenta.",
+    proof: "Escribe la contraseña de tu cuenta. Si entras sin contraseña, inicia sesión en este navegador y abre otra vez el enlace.",
     warning: "Si no pediste este cambio, cierra esta página: alguien intentó usar tu correo en su cuenta.",
     wrongPassword: "Esa no es la contraseña de tu cuenta. Escríbela otra vez.",
     done: "Tu cuenta ahora usa el correo nuevo. Úsalo para iniciar sesión.",
@@ -60,13 +60,12 @@ const proof = document.querySelector("#proof");
 const currentPassword = document.querySelector("#current-password");
 const passwordDetail = document.querySelector("#password-detail");
 
+let isSending = false;
 let markReady;
 const ready = new Promise(resolve => { markReady = resolve; });
 
 // The emailed link's token says which account changes, whoever is signed in in this browser.
-passwordForm.addEventListener("submit", async event => {
-  event.preventDefault();
-  await ready;
+onSubmit(passwordForm, async () => {
   const newPassword = document.querySelector("#new-password").value;
   const problem = passwordProblem(newPassword);
   if (problem) return status(message, problem, "error");
@@ -75,8 +74,7 @@ passwordForm.addEventListener("submit", async event => {
   try {
     if (config.kind === "confirm-email") return await confirmEmail({ newPassword });
     await api("/api/auth/reset-password", { method: "POST", anyUser: true, body: JSON.stringify({ email: emailAddress, token, newPassword }) });
-    passwordForm.reset();
-    passwordForm.hidden = true;
+    closeForms();
     const invitation = page === "/reset-password" ? pendingInvitationPath() : null;
     if (invitation) finish(config.done, "success", invitation, "Volver a la invitación");
     else if (page === "/reset-password" && entry) goBackToApplication(entry);
@@ -84,9 +82,7 @@ passwordForm.addEventListener("submit", async event => {
   } catch (error) { fail(error); }
 });
 
-confirmForm.addEventListener("submit", async event => {
-  event.preventDefault();
-  await ready;
+onSubmit(confirmForm, async () => {
   showPasswordProblem("");
   const password = proof.hidden ? undefined : currentPassword.value;
   if (password === "") return showPasswordProblem("Escribe tu contraseña.");
@@ -94,15 +90,36 @@ confirmForm.addEventListener("submit", async event => {
   try {
     if (config.kind === "confirm-email") return await confirmEmail({ password });
     await api("/api/auth/email-change/confirm", { method: "POST", anyUser: true, body: JSON.stringify({ userId, newEmail: emailAddress, token, password }) });
-    confirmForm.hidden = true;
+    closeForms();
     finish(config.done, "success");
   } catch (error) { fail(error); }
 });
 
+// One at a time: the link works once, and the answer to a second submit would say that it is not valid.
+function onSubmit(form, send) {
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (isSending) return;
+    isSending = true;
+    try {
+      await ready;
+      await send();
+    } finally { isSending = false; }
+  });
+}
+
+/** Nobody needs what they typed any more: hidden, it would still be in the page for whoever comes next. */
+function closeForms() {
+  for (const form of [passwordForm, confirmForm]) {
+    form.reset();
+    form.hidden = true;
+  }
+}
+
 /** With the password of the account, a new one that takes it, or nothing when its session is open. */
 async function confirmEmail({ password, newPassword }) {
   await api("/api/auth/confirm-email", { method: "POST", anyUser: true, body: JSON.stringify({ email: emailAddress, token, password, newPassword }) });
-  confirmForm.hidden = passwordForm.hidden = true;
+  closeForms();
   const path = pendingSignInPath();
   const typed = newPassword ?? password;
   status(message, "Tu correo quedó confirmado.", "success");
@@ -161,7 +178,10 @@ function askForNewPassword(paragraphs, canGoBack) {
 }
 
 document.querySelector("#choose-password").addEventListener("click", () =>
-  askForNewPassword(["Elige una contraseña y la cuenta será sólo tuya. Si alguien la creó con tu correo, dejará de poder entrar."], true));
+  askForNewPassword([
+    "Elige una contraseña y la cuenta será sólo tuya. Si alguien la creó con tu correo, dejará de poder entrar.",
+    "Si la creaste tú y entras con otro servicio o con una passkey, inicia sesión primero: al elegir una contraseña dejarán de servir."
+  ], true));
 document.querySelector("#back-to-proof").addEventListener("click", () => {
   passwordForm.reset();
   askForPassword();
@@ -173,11 +193,11 @@ function askForProof() {
   if (proof.hidden) return askForPassword("Tu sesión terminó.", "error");
   if (config.kind === "confirm-email") {
     return askForNewPassword([
-      "Esta cuenta no tiene contraseña. Si la creaste tú entrando con otro servicio, inicia sesión con él en este navegador y abre otra vez el enlace del correo.",
+      "Esta cuenta no tiene contraseña. Si la creaste tú y entras con otro servicio o con una passkey, inicia sesión en este navegador y abre otra vez el enlace del correo.",
       "Si no, elige una y la cuenta será sólo tuya: si alguien la creó con tu correo, dejará de poder entrar."
     ], false);
   }
-  confirmForm.hidden = true;
+  closeForms();
   finish("Tu cuenta no tiene contraseña. Inicia sesión en este navegador y abre otra vez el enlace del correo.", "error");
 }
 
@@ -190,13 +210,12 @@ function fail(error) {
   if (error.status === 429) return status(message, "Demasiados intentos. Espera un momento e inténtalo de nuevo.", "error");
   if (error.code === "WEAK_PASSWORD") return status(message, "Esa contraseña no es segura: es muy común, usa tu nombre o tu correo, o no cumple los requisitos. Elige otra.", "error");
   if (error.code === "VALIDATION_FAILED" && config.kind === "password") return status(message, passwordProblem(""), "error");
-  passwordForm.hidden = true;
-  confirmForm.hidden = true;
+  closeForms();
   finish("El enlace no es válido, expiró o ya se usó. Pide uno nuevo.", "error");
 }
 
 // Whoever chose a password in the middle of a sign-in, or for the application of an organization, goes on where they were.
-function goBackToApplication({ applicationName, allowPasswordLogin }) {
+function goBackToApplication({ applicationName, allowPasswordLogin, allowMagicLink }) {
   const pending = readPendingSignIn();
   const path = pending?.application === applicationCode ? pendingSignInPath() : null;
   if (allowPasswordLogin) {
@@ -206,7 +225,7 @@ function goBackToApplication({ applicationName, allowPasswordLogin }) {
   // They were asked for one only to prove that the address is theirs.
   finish("", "success", path, "Continuar");
   message.append("Tu contraseña quedó guardada y tu correo, confirmado. Para entrar en ", isolated(applicationName),
-    path ? " no la necesitas: continúa y pide otra vez el enlace." : " no la necesitas: vuelve a abrirla y pide otra vez el enlace.");
+    ` no la necesitas: ${path ? "continúa" : "vuelve a abrirla"} y ${allowMagicLink ? "pide otra vez el enlace" : "entra con tu organización"}.`);
   // Signing in from here would leave them out of the application, which this page cannot open.
   document.querySelector("#next").hidden = path === null;
 }
@@ -250,8 +269,8 @@ async function loadEntry() {
   if (!applicationCode || page !== "/reset-password") return;
   try {
     const options = await api(`/ui-api/session/login-options?applicationCode=${encodeURIComponent(applicationCode)}`);
-    // From an internal one, the link of its sign-in also ends here for whoever had not confirmed the address.
-    const cameFromSignIn = readPendingSignIn()?.application === applicationCode || (options.allowMagicLink && !options.allowPasswordLogin);
+    // From an internal one, its emailed link or the provider of an organization also end here for whoever had not confirmed the address.
+    const cameFromSignIn = readPendingSignIn()?.application === applicationCode || !options.allowPasswordLogin;
     if (options.isExternal || applicationCode === PANEL_APPLICATION || cameFromSignIn) entry = options;
   } catch { /* The page goes on as for any other application. */ }
 }

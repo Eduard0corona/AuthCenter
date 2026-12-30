@@ -89,7 +89,9 @@ test("whoever only has the address makes the account theirs with the same link, 
   await page.keyboard.press("Enter");
 
   await expect(page.locator("#new-password")).toBeFocused();
-  await expect(page.locator("#new-password")).toHaveAccessibleDescription("Elige una contraseña y la cuenta será sólo tuya. Si alguien la creó con tu correo, dejará de poder entrar.");
+  await expect(page.locator("#new-password")).toHaveAccessibleDescription(
+    "Elige una contraseña y la cuenta será sólo tuya. Si alguien la creó con tu correo, dejará de poder entrar. " +
+    "Si la creaste tú y entras con otro servicio o con una passkey, inicia sesión primero: al elegir una contraseña dejarán de servir.");
   await expect(page.locator("#account-email")).toHaveValue(stranger.email);
   await expect(page.locator("#password-form")).not.toContainText(stranger.fullName);
   await expectAccessible(page);
@@ -133,7 +135,7 @@ test("an account without a password is said to have none only once the link was 
   await confirmWithPassword(page, newPassword());
 
   await expect(page.locator("#password-detail p")).toHaveText([
-    "Esta cuenta no tiene contraseña. Si la creaste tú entrando con otro servicio, inicia sesión con él en este navegador y abre otra vez el enlace del correo.",
+    "Esta cuenta no tiene contraseña. Si la creaste tú y entras con otro servicio o con una passkey, inicia sesión en este navegador y abre otra vez el enlace del correo.",
     "Si no, elige una y la cuenta será sólo tuya: si alguien la creó con tu correo, dejará de poder entrar."
   ]);
   await expect(page.getByRole("button", { name: "Volver y escribir la que tengo" })).toBeHidden();
@@ -196,6 +198,66 @@ test("too many attempts are said to be so, and the link is not taken for a bad o
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Enlace incompleto");
 });
 
+/** Sends the form twice before the first answer comes, and says how many requests that was. */
+async function submitTwice(page, form, address) {
+  let requests = 0;
+  await page.route(address, route => {
+    requests++;
+    return route.continue();
+  });
+  await page.locator(form).evaluate(element => { element.requestSubmit(); element.requestSubmit(); });
+  return () => requests;
+}
+
+test("pressing twice sends once, and nothing that was typed stays in the page", async ({ page, request }) => {
+  const [person, taken, forgetful] = [await registerUser(request, app.code), await registerUser(request, app.code), await registerUser(request, app.code)];
+  const typed = () => page.locator("input[type=password]").evaluateAll(fields => fields.map(field => field.value).join(""));
+
+  await openConfirmation(page, person);
+  await field(page).fill(person.password);
+  let requests = await submitTwice(page, "#confirm-form", "**/api/auth/confirm-email");
+  await expect(statusOf(page)).toHaveText("Tu correo quedó confirmado. Ya puedes iniciar sesión.");
+  expect([requests(), await typed()]).toEqual([1, ""]);
+
+  await openConfirmation(page, taken);
+  await other(page).click();
+  const chosen = newPassword();
+  await page.locator("#new-password").fill(chosen);
+  await page.locator("#confirm-password").fill(chosen);
+  requests = await submitTwice(page, "#password-form", "**/api/auth/confirm-email");
+  await expect(statusOf(page)).toHaveText("Tu correo quedó confirmado. Ya puedes iniciar sesión.");
+  expect([requests(), await typed()]).toEqual([1, ""]);
+
+  await call(request, "POST", "/api/auth/forgot-password", { data: { email: forgetful.email, applicationCode: app.code } });
+  await page.goto(linkIn(await waitForMail(forgetful.email, "Password reset")));
+  await page.locator("#new-password").fill(chosen);
+  await page.locator("#confirm-password").fill(chosen);
+  requests = await submitTwice(page, "#password-form", "**/api/auth/reset-password");
+  await expect(statusOf(page)).toHaveText("Tu contraseña se cambió. Ya puedes iniciar sesión con ella.");
+  expect([requests(), await typed()]).toEqual([1, ""]);
+});
+
+test("whoever enters with their organization, and finds an account that they did not create, is told how to make it theirs", async ({ page, request }) => {
+  const federated = await createApplication(request, token, { password: false });
+  const stranger = await registerUser(request, app.code);
+  // How the answer of the provider comes back.
+  await page.goto(`/login?application=${federated.code}&return_url=/portal&federation_error=ACCOUNT_LINKING_REQUIRED`);
+  await expect(statusOf(page)).toHaveText("Ya existe una cuenta con este correo. Si es tuya, inicia sesión con ella y vincula tu organización desde tu portal. " +
+    "Si no la creaste tú, usa «¿Olvidaste tu contraseña?» para que sea sólo tuya, y vuelve a entrar con tu organización.");
+  await expectAccessible(page);
+
+  await page.getByRole("button", { name: "¿Olvidaste tu contraseña?" }).click();
+  await page.locator("#forgot-email").fill(stranger.email);
+  await page.getByRole("button", { name: "Enviar enlace" }).click();
+  await expect(statusOf(page)).toHaveText("Si puedes recuperar la cuenta de ese correo, te enviamos un mensaje para que sea sólo tuya. Abre su enlace en este navegador para continuar aquí.");
+
+  await page.goto(linkIn(await waitForMail(stranger.email, "Password reset")));
+  await choosePassword(page, newPassword());
+  await expect(statusOf(page)).toHaveText(`Tu contraseña quedó guardada y tu correo, confirmado. Para entrar en Aplicación ${federated.code} no la necesitas: continúa y entra con tu organización.`);
+  await expect(page.getByRole("link", { name: "Continuar", exact: true })).toHaveAttribute("href", `/login?application=${federated.code}&return_url=%2Fportal`);
+  expect(await canSignIn(request, stranger)).toBe(false);
+});
+
 /** The link that confirms the change, asked for from the portal, with nobody signed in any more. */
 async function askForChange(page, request) {
   const person = await registerUser(request, app.code);
@@ -217,7 +279,7 @@ test("a change of address opened without the session asks for the password of th
   await page.goto(link);
 
   await expect(page.locator("#confirm-detail")).toHaveText(`Usar ${address} como el correo de tu cuenta.`);
-  await expect(page.locator("#proof-hint")).toHaveText("Escribe la contraseña de tu cuenta.");
+  await expect(page.locator("#proof-hint")).toHaveText("Escribe la contraseña de tu cuenta. Si entras sin contraseña, inicia sesión en este navegador y abre otra vez el enlace.");
   await expect(page.locator("#proof-warning")).toHaveText("Si no pediste este cambio, cierra esta página: alguien intentó usar tu correo en su cuenta.");
   await expect(other(page)).toBeHidden();
   await expect(field(page)).toBeFocused();

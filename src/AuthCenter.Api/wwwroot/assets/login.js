@@ -105,6 +105,8 @@ let federationAvailable = false;
 let selfRegistrationAllowed = false;
 let registeredEmail = "";
 let isRegistering = false;
+// Their provider was not enough to enter an account that nobody confirmed.
+let recoversForProvider = false;
 let current = null;
 let markReady;
 const ready = new Promise(resolve => { markReady = resolve; });
@@ -362,7 +364,9 @@ forgotForm.addEventListener("submit", async event => {
     await api("/api/auth/forgot-password", { method: "POST", anyUser: true, body: JSON.stringify({ email: address.value, applicationCode: application.value }) });
     email.value = address.value;
     // There whoever has no password gets their first one, and goes on where they were. Internal applications give none.
-    if (invitation || isOfOrganizations()) saveSignIn();
+    if (invitation || isOfOrganizations() || recoversForProvider) saveSignIn();
+    if (recoversForProvider)
+      return backToLogin("Si puedes recuperar la cuenta de ese correo, te enviamos un mensaje para que sea sólo tuya. Abre su enlace en este navegador para continuar aquí.", "success");
     backToLogin(isOfOrganizations()
       ? "Si hay una cuenta con ese correo que puede usar contraseña, te enviamos un enlace para elegir una nueva. Revisa tu bandeja de entrada."
       : "Si el correo corresponde a una cuenta con contraseña, te enviamos un enlace para restablecerla. Revisa tu bandeja de entrada.", "success");
@@ -813,7 +817,7 @@ const federationMessages = {
   INTERACTION_BINDING_MISMATCH: "Este inicio de sesión se inició en otro navegador. Vuelve a la aplicación e inténtalo de nuevo.",
   FEDERATION_CANCELLED: "Cancelaste el inicio de sesión en tu organización.",
   FEDERATION_EMAIL_NOT_VERIFIED: "Tu organización no confirmó tu correo electrónico, así que no podemos vincular tu cuenta.",
-  ACCOUNT_LINKING_REQUIRED: "Ya existe una cuenta con este correo. Inicia sesión con ella y vincula tu organización desde tu portal.",
+  ACCOUNT_LINKING_REQUIRED: "Ya existe una cuenta con este correo. Si es tuya, inicia sesión con ella y vincula tu organización desde tu portal. Si no la creaste tú, usa «¿Olvidaste tu contraseña?» para que sea sólo tuya, y vuelve a entrar con tu organización.",
   REGISTRATION_CLOSED: "Esta aplicación no permite crear cuentas. Pide acceso a un administrador.",
   JIT_PROVISIONING_DISABLED: "Tu cuenta aún no está habilitada en esta aplicación. Solicita acceso a tu administrador.",
   ACCESS_DENIED: "No tienes acceso a esta aplicación.",
@@ -832,6 +836,10 @@ function showFederationError(code, fallback) {
   const text = federationMessages[code]
     ?? (fallback && !/^(OIDC|SAML|INVALID_SAML|INVALID_OIDC|FEDERATION_UPSTREAM)/.test(code ?? "") ? fallback : "Tu organización no pudo completar el inicio de sesión. Si continúa, contacta a soporte.");
   backToLogin(text, "error");
+  if (code !== "ACCOUNT_LINKING_REQUIRED") return;
+  // An application that only takes the provider does not offer it otherwise.
+  recoversForProvider = true;
+  document.querySelector("#forgot-link").hidden = loginForm.querySelector(".link-row").hidden = false;
 }
 
 // --- Finishing: consent, step-up and the redirect back to the application ------------------
