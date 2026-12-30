@@ -364,6 +364,10 @@ dirección de entrada de una de ellas en una ventana privada, AuthCenter no deja
 que la empresa ya tenía apagadas. Los avisos de cierre ya enviados no se deshacen: la gente vuelve a entrar. Mira antes
 [qué pasa con sus dominios](#una-empresa-suspendida-o-cerrada-vuelve).
 
+**Si la empresa ya estaba cerrada cuando la suspendiste, no vuelve a cerrada: queda activa**, y se encienden también
+las aplicaciones que se apagaron al cerrarla. El evento `ORGANIZATION_SUSPENDED` dice cómo estaba (`from`). Reactívala
+sólo si la empresa quiere volver; si no, déjala suspendida.
+
 ## Una empresa suspendida o cerrada vuelve
 
 Al reactivarla o reabrirla, AuthCenter busca el registro de sus dominios comprobados en la siguiente revisión,
