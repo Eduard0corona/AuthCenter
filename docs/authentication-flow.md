@@ -251,10 +251,19 @@ Client -> GET /oauth/authorize
    client as access_denied. A session below the required assurance gets STEP_UP_REQUIRED without
    consuming the interaction: the hosted login calls POST /oauth/interactions/{id}/step-up, the user
    verifies a second factor (or a passkey) and the same single sign-on session, with the same sid,
-   is strengthened before the request completes.
+   is strengthened before the request completes. An application of AuthCenter's own that does not
+   admit passwords does not accept one written in the panel of organizations or in an application of
+   theirs, even with a second factor: that session counts as none, so the page asks to sign in again
+   (LOGIN_REQUIRED; login_required with prompt=none), and signing in with a passkey, an emailed link
+   or a provider lets the person in. One that admits passwords accepts that session, but if it needs
+   a second factor it asks for the whole sign-in: a step-up would hide where the password was
+   written. SAML applications follow the same rule (NoPassive when the request is passive).
 6. AuthCenter redirects to the exact callback with `code`, original `state` and `iss` (or renders
    an auto-submitted form for response_mode=form_post). Protocol errors use the same callback only
-   after its URI is trusted; client/redirect errors are never redirected.
+   after its URI is trusted; client/redirect errors are never redirected. An error for an
+   organization's application at a host that AuthCenter does not answer for (in testing, or out of
+   its verified domains, but this same computer) goes first to /continuar?id=..., which names the
+   host and waits up to 10 minutes for the person; not when it is asked from a frame or a program.
 7. The client exchanges the single-use code at /oauth/token with the original verifier. A
    confidential client authenticates with HTTP Basic or form credentials; a public client sends
    only client_id.
@@ -418,7 +427,9 @@ An organization's application signs out only of itself:
 ```
 
 If the browser has no AuthCenter session there is nothing to ask: the grants of the session that the ID
-token names end and the browser goes straight back. A request takes one answer. Afterwards, or after
+token names end and the browser goes straight back. If AuthCenter does not answer for the host it goes
+back to (`uncheckedHost`), with a good ID token too, the browser goes to `/logout` first, which names it: a
+link to AuthCenter may have been written only to end there. A request takes one answer. Afterwards, or after
 10 minutes, it is `INVALID_LOGOUT_REQUEST`; an answer that could not be carried out can be given again.
 
 Back-channel logout tokens are posted as `logout_token` to the client's `BackchannelLogoutUri`.

@@ -570,6 +570,102 @@ test("without a session there is only the way back to the application", async ({
   await page.waitForURL(`${shop.postLogoutRedirectUri}?state=bye`);
 });
 
+// --- Where it goes, when AuthCenter does not answer for it ---
+
+const UNKNOWN = "AuthCenter no ha comprobado de quién es ese sitio";
+
+/** An application in testing somewhere else, whose pages only show what they receive. */
+async function applicationElsewhere(page, playwright, host = `${randomBytes(4).toString("hex")}.example.test`) {
+  const app = await createExternalApplication(playwright, token, { url: `https://${host}` });
+  const received = [];
+  await page.route(url => url.hostname === host, route => {
+    received.push(route.request());
+    return route.fulfill({ status: 200, contentType: "text/plain", body: "application" });
+  });
+  return { ...app, host, received };
+}
+
+/** A link that anybody can write: it asks for something that the application cannot have. */
+const failingLink = (app, extra = {}) => `${authorizeUrl(app).replace(/scope=[^&]*/, "scope=admin")}&${new URLSearchParams(extra)}`;
+
+test("without a session, whoever signs out of an application elsewhere reads where it goes", async ({ page, playwright }) => {
+  const app = await applicationElsewhere(page, playwright);
+  await page.goto(logoutUrl(app));
+
+  await expect(page.getByRole("heading", { name: `Salir de ${app.name}`, exact: true })).toBeVisible();
+  await expect(page.locator("#logout-destination")).toHaveText(`Después irás a ${app.host}. ${UNKNOWN}.`);
+  expect(app.received).toHaveLength(0);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: "Continuar" }).click();
+  await page.waitForURL(`${app.postLogoutRedirectUri}?state=bye`);
+});
+
+test("at this computer nothing is said of where it goes", async ({ page, request }) => {
+  await page.goto(logoutUrl(shop));
+  await page.waitForURL(`${shop.postLogoutRedirectUri}?state=bye`);
+
+  await signInWithPassword(page, await createPerson(request, token), authorizeUrl(shop));
+  await expect(title(page, shop.name)).toBeVisible();
+  await page.goto(logoutUrl(shop));
+  await expect(page.locator("#logout-description")).toHaveText(ABOUT_THE_REST);
+  await expect(page.locator("#logout-destination")).toBeHidden();
+});
+
+test("a link that ends in the site of an organization says it first, and then goes on", async ({ page, playwright }) => {
+  const app = await applicationElsewhere(page, playwright);
+  await page.goto(failingLink(app));
+
+  await expect(page).toHaveTitle("Vas a salir de AuthCenter · AuthCenter");
+  await expect(page.getByRole("heading", { name: "Vas a salir de AuthCenter", exact: true })).toBeVisible();
+  await expect(page.locator("#continue-description"))
+    .toHaveText(`No pudimos completar la entrada en ${app.name}. Si continúas, irás a ${app.host}. ${UNKNOWN}: no escribas ahí tu contraseña de AuthCenter.`);
+  await expect(page.getByRole("link", { name: "Ir a tu cuenta" })).toHaveAttribute("href", "/portal");
+  await expectAccessible(page);
+  expect(app.received).toHaveLength(0);
+
+  // Loading it again does not spend it; the keyboard is enough.
+  await page.reload();
+  const go = page.getByRole("link", { name: `Continuar a ${app.host}` });
+  const asked = page.url();
+  // A redirect goes to the network without passing by page.route: what it asks for is enough.
+  const delivery = page.waitForRequest(request => new URL(request.url()).hostname === app.host);
+  await go.focus();
+  await page.keyboard.press("Enter");
+  const answer = new URL((await delivery).url()).searchParams;
+  expect(answer.get("error")).toBe("invalid_scope");
+  expect(answer.get("state")).toMatch(/^[0-9a-f]{16}$/);
+
+  // It was delivered: to come back does not offer it again.
+  await page.goto("about:blank");
+  await page.goto(asked);
+  await expect(statusOf(page)).toHaveText("Este paso ya no está disponible. Vuelve a la aplicación e inténtalo otra vez.");
+  await expect(page.getByRole("link", { name: /^Continuar/ })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Ir a tu cuenta" })).toBeVisible();
+});
+
+test("the answer that goes in a form is delivered too", async ({ page, playwright }) => {
+  const app = await applicationElsewhere(page, playwright);
+  await page.goto(failingLink(app, { response_mode: "form_post" }));
+  await page.getByRole("link", { name: `Continuar a ${app.host}` }).click();
+  await page.waitForURL(app.redirectUri);
+
+  const delivered = app.received.find(request => request.method() === "POST");
+  const fields = new URLSearchParams(delivered.postData());
+  expect(fields.get("error")).toBe("invalid_scope");
+  expect(fields.get("state")).toMatch(/^[0-9a-f]{16}$/);
+});
+
+test("the longest address and name fit on the smallest screen", async ({ page, playwright }) => {
+  const app = await createExternalApplication(playwright, token, { name: LONG_NAME, url: `https://app.${LONG_DOMAIN}` });
+  for (const [url, shown] of [[failingLink(app), "#continue-description"], [logoutUrl(app), "#logout-destination"]]) {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.goto(url);
+    await expect(page.locator(shown)).toContainText(`app.${LONG_DOMAIN}`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    await expectAccessible(page);
+  }
+});
+
 test("an internal application keeps its sign-out page", async ({ page, request }) => {
   const own = await createApplication(request, token);
   const client = await createClient(request, token, own.id);
@@ -582,6 +678,7 @@ test("an internal application keeps its sign-out page", async ({ page, request }
   await expect(page.getByRole("heading", { name: "Cerrar sesión", exact: true })).toBeVisible();
   await expect(page.locator("#logout-description")).toHaveText(`¿Quieres cerrar la sesión de ${person.email} en AuthCenter? La solicitud viene de Cliente E2E.`);
   await expect(logoutPage(page).getByRole("button")).toHaveText(["Cerrar sesión", "Seguir conectado"]);
+  await expect(page.locator("#logout-destination")).toBeHidden();
   await expectAccessible(page);
   await page.getByRole("button", { name: "Seguir conectado" }).click();
   await expectPortal(page);

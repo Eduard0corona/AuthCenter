@@ -351,8 +351,8 @@ public sealed partial class FederationService : IFederationService
         if (!linked)
             return OperationResult<FederationProviderSummary>.Failure(LastingCredentials.ChangedCode, LastingCredentials.ChangedMessage);
         await _audit.LogAsync("FEDERATION_IDENTITY_LINKED", userId, provider.ApplicationSystem.Code, nameof(FederationProvider), provider.Id.ToString(), caller.IpAddress, caller.UserAgent, ct: ct);
-        await _email.SendSecurityNoticeAsync(user.Email!, user.FullName, "Identity provider linked",
-            $"You can now sign in with {provider.Name}. If this was not you, unlink it from your account portal and change your password.", ct);
+        await _email.SendSecurityNoticeAsync(user.Email!, user.FullName, "Nueva forma de entrar en tu cuenta",
+            $"Ahora se puede entrar en tu cuenta con {provider.Name}. Puedes desvincularlo en tu cuenta.", ct);
         return OperationResult<FederationProviderSummary>.Success(new FederationProviderSummary { Id = provider.Id, Name = provider.Name, Protocol = provider.Protocol.ToString() });
     }
 

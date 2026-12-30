@@ -1,4 +1,4 @@
-/* AuthCenter's public site: the landing page and the developers' page. Independent of app.css, whose
+/* AuthCenter's public site: the landing page, the developers' page and the guide for companies. Independent of app.css, whose
    colours belong to each application. */
 @font-face { font-family: "Atkinson Hyperlegible Next"; src: url("fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
 @font-face { font-family: "Atkinson Hyperlegible Mono"; src: url("fonts/atkinson-hyperlegible-mono-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
@@ -116,7 +116,7 @@ button, .button {
 .steps li::before { content: counter(step); color: var(--facade); font-size: 3rem; font-weight: 750; line-height: 1; }
 .contact { display: grid; gap: 1.2rem; color: #fff; background: var(--facade); }
 .contact p { font-size: 1.3rem; }
-.contact a { color: var(--light); font-weight: 700; overflow-wrap: anywhere; }
+.contact a:not(.button) { color: var(--light); font-weight: 700; overflow-wrap: anywhere; }
 
 /* --- Developers ------------------------------------------------------------------------------ */
 
@@ -143,6 +143,10 @@ p code, li code, dd code, td code { overflow-wrap: anywhere; }
 .values { display: grid; gap: .9rem; }
 .values dt { font-weight: 700; }
 .values dd { color: var(--ink-soft); }
+.record { padding: 1.1rem 1.2rem; border-left: 4px solid var(--facade); background: var(--shade); }
+.limits { gap: 0; }
+.limits > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .1rem 2rem; padding: .8rem 0; border-bottom: 1px solid var(--rule); }
+.more { margin-top: 2.5rem; font-weight: 700; }
 h2 + p { margin-top: 1.2rem; }
 .split h2 + p, .intro h2 + p, .contact h2 + p { margin-top: 0; }
 .downloads { display: grid; gap: 2.5rem; margin-top: 2rem; }

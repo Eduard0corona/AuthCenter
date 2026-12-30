@@ -63,7 +63,7 @@ class AccessApi {
     if (area === "domains") return json(route, { domains: [], canAdd: true });
     if (area === "members") return json(route, []);
     if (request.method() === "GET") {
-      if (!id) return json(route, { applications: [this.describe(), { ...this.describe(), id: otherId, name: "Almacén" }], maxPeopleInTesting: 25, canCreate: true });
+      if (!id) return json(route, { applications: [this.describe(), { ...this.describe(), id: otherId, name: "Almacén" }], maxPeopleInTesting: 25, maxApplicationsIncludingInactive: 50, canCreate: true });
       if (part === "people") return json(route, { people: [], total: 0, page: 1, pageSize: 50 });
       return json(route, part === "roles" ? this.roles.map((role) => ({ ...role, isDefault: role.id === this.settings.access.defaultRoleId })) : part === "invitations" ? [] : this.describe());
     }

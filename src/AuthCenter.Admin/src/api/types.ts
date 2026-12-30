@@ -811,6 +811,7 @@ export interface OrganizationApplicationSummary {
 export interface OrganizationApplicationList {
   applications: OrganizationApplicationSummary[];
   maxPeopleInTesting: number;
+  maxApplicationsIncludingInactive: number;
   /** Of whoever asks: also false for a reader and in a suspended organization. */
   canCreate: boolean;
 }

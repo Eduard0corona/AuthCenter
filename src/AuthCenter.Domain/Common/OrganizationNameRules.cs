@@ -34,8 +34,10 @@ public static partial class OrganizationNameRules
             text.Contains("www.", StringComparison.OrdinalIgnoreCase) || DomainLike().IsMatch(text) || ShortDomainLike().IsMatch(text))
             return false;
 
-        var lettersAndDigits = string.Concat(text.Where(char.IsLetterOrDigit));
-        return !lettersAndDigits.Contains("authcenter", StringComparison.OrdinalIgnoreCase);
+        if (LookAlikeLetters.MixesAlphabets(text))
+            return false;
+        var lettersAndDigits = string.Concat(LookAlikeLetters.AsRead(text).Where(char.IsLetterOrDigit));
+        return !lettersAndDigits.Contains("authcenter", StringComparison.Ordinal);
     }
 
     /// <summary>A label of two or more characters, a dot and two or more letters: "acme.com", not "S.A.".</summary>

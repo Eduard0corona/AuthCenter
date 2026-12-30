@@ -42,7 +42,7 @@ public sealed class SsoAccessGate : ISsoAccessGate
         var row = await _db.RefreshTokens.AsNoTracking()
             .Where(token => token.Id == session && token.UserId == user && token.OAuthClientId == null &&
                 token.RevokedAt == null && token.ExpiresAt > now && token.User.IsActive)
-            .Select(token => new { token.AuthenticatedAt, token.CreatedAt, token.AuthenticationMethods, token.AssuranceLevel })
+            .Select(token => new { token.AuthenticatedAt, token.CreatedAt, token.AuthenticationMethods, token.AssuranceLevel, token.ApplicationCode })
             .FirstOrDefaultAsync(ct);
         if (row is null)
             return null;
@@ -54,7 +54,8 @@ public sealed class SsoAccessGate : ISsoAccessGate
             methods.Count > 0 ? methods : [DomainConstants.AuthenticationMethods.Password],
             row.AssuranceLevel is { } level && Enum.IsDefined(typeof(AuthenticationAssuranceLevel), level)
                 ? (AuthenticationAssuranceLevel)level
-                : AuthenticationAssuranceLevel.Password);
+                : AuthenticationAssuranceLevel.Password,
+            row.ApplicationCode);
     }
 
     public async Task<SsoAccessDecision> EvaluateAsync(
@@ -73,6 +74,10 @@ public sealed class SsoAccessGate : ISsoAccessGate
             if (entry == EntryEligibility.NotOpen)
                 return new SsoAccessDecision(SsoAccessOutcome.Denied, session.Assurance, null, "NoApplicationAccess");
         }
+
+        var password = await OutsidePasswordAsync(session, applicationSystemId, ct);
+        if (password == OutsidePassword.Refused)
+            return new SsoAccessDecision(SsoAccessOutcome.SignInAgain, session.Assurance, null, "PasswordFromOutside", entry);
 
         var signals = await _authenticationRisk.AssessAndRecordAsync(session.UserId, ipAddress, userAgent, ct: ct);
         var policy = await _accessPolicies.EvaluateAsync(new AccessPolicyEvaluationContext(
@@ -97,8 +102,35 @@ public sealed class SsoAccessGate : ISsoAccessGate
         if (requestedAssurance is { } requested && requested > required)
             required = requested;
 
-        return session.Assurance >= required
-            ? new SsoAccessDecision(SsoAccessOutcome.Allowed, required, policy, "Allowed", entry)
+        if (session.Assurance >= required)
+            return new SsoAccessDecision(SsoAccessOutcome.Allowed, required, policy, "Allowed", entry);
+        // The stepped-up session would be this application's, as if its password had been written here,
+        // and would then open the applications that admit none.
+        return password == OutsidePassword.Accepted
+            ? new SsoAccessDecision(SsoAccessOutcome.SignInAgain, required, policy, "PasswordFromOutside", entry)
             : new SsoAccessDecision(SsoAccessOutcome.StepUp, required, policy, "StepUpRequired", entry);
+    }
+
+    public async Task<bool> RefusesPasswordAsync(SsoSessionInfo session, Guid applicationSystemId, CancellationToken ct = default) =>
+        await OutsidePasswordAsync(session, applicationSystemId, ct) == OutsidePassword.Refused;
+
+    private enum OutsidePassword { None, Accepted, Refused }
+
+    /// <summary>
+    /// What an application of AuthCenter's own does with a password written where anybody can register.
+    /// None: there is no such password, or the application is one of those where they are written.
+    /// </summary>
+    private async Task<OutsidePassword> OutsidePasswordAsync(SsoSessionInfo session, Guid applicationSystemId, CancellationToken ct)
+    {
+        if (!session.Methods.Contains(DomainConstants.AuthenticationMethods.Password))
+            return OutsidePassword.None;
+        var fromOutside = session.ApplicationCode == DomainConstants.SystemCodes.Organizations ||
+            await _db.ApplicationSystems.AnyAsync(item => item.Code == session.ApplicationCode && item.OrganizationId != null, ct);
+        if (!fromOutside || !await _db.ApplicationSystems.AnyAsync(item =>
+                item.Id == applicationSystemId && item.OrganizationId == null && item.Code != DomainConstants.SystemCodes.Organizations, ct))
+            return OutsidePassword.None;
+        return await _db.ApplicationRegistrationSettings.AnyAsync(item => item.ApplicationSystemId == applicationSystemId && !item.AllowPasswordLogin, ct)
+            ? OutsidePassword.Refused
+            : OutsidePassword.Accepted;
     }
 }

@@ -125,18 +125,18 @@ Lo que hay que apagar en la base depende de cuál es el último de estos pull re
 a la que vuelves. Con su commit, que está en el run de `CI/CD` que la desplegó:
 
 ```bash
-git log --oneline --merges <commit> | grep -E 'pull request #(91|95|98|100) '
+git log --oneline --merges <commit> | grep -E 'pull request #(91|95|98|100|110) '
 ```
 
 Si no sale nada, no contiene ninguno.
 
 | Contiene | Panel de empresas | Aplicaciones de las empresas | Por qué |
 |---|---|---|---|
-| Ninguno de los cuatro | Apágalo | Apágalas | No conoce el panel: cualquiera podría registrarse en él. Trata las aplicaciones como internas |
+| Ninguno de los cinco | Apágalo | Apágalas | No conoce el panel: cualquiera podría registrarse en él. Trata las aplicaciones como internas |
 | El 91, no el 95 | Déjalo | Apágalas | Trata las aplicaciones como internas |
 | El 95, no el 98 | Déjalo | Déjalas, sin sus logos | No conoce los dominios ni el paso a producción, ni lo de la fila siguiente |
 | El 98, no el 100 | Déjalo | Déjalas, sin sus logos | No conoce las invitaciones, y enseña el logo de cada empresa sin protección |
-| El 100 | Déjalo | Déjalas | Lo conoce todo: no hace falta nada de lo que sigue |
+| El 100 | Déjalo | Déjalas | No hay que apagar nada ni tocar la base. Mira sólo «Si contiene el 100 y no el 110» |
 
 **Si dudas entre dos filas, usa la de arriba**: apagar de más sólo deja a gente sin entrar un rato. Tratar las
 aplicaciones como internas es grave: en las abiertas, registrarse da acceso sin aceptar nada y sin límite de
@@ -227,6 +227,17 @@ cerrarle la sesión.
 
 No deshagas la migración: la versión anterior funciona con ella, y deshacerla borraría las invitaciones.
 
+**Si contiene el 100 y no el 110**, no hay nada que apagar: el 110 no cambia la base. Mientras corra esa versión:
+
+- Un enlace de AuthCenter puede volver a llevar a la web de un desconocido sin decir antes a dónde va, al salir o por
+  un error de `/oauth/authorize`.
+- Quien escribió su contraseña en el panel o en la aplicación de una empresa vuelve a entrar con esa sesión en las
+  aplicaciones internas que no admiten contraseñas.
+- Se admiten nombres de empresa que imitan «AuthCenter» con letras parecidas, y no se aplica el máximo de aplicaciones
+  contando las apagadas. Lo que se cree esos días se queda así.
+- Los correos de la cuenta vuelven a salir en inglés, y nadie avisa del primer fallo de un dominio.
+- El sitio público deja de anunciar el autoservicio, aunque siga encendido, y `/guia-empresas` da un 404.
+
 **Si además no contiene el 98**, vale todo lo anterior y esa versión trata las aplicaciones en producción
 como si estuvieran en pruebas, hasta que despliegues otra vez la nueva:
 
@@ -280,6 +291,82 @@ suspendida.
    día vuelve, tendrá que demostrarlo otra vez. Sus aplicaciones en producción se quedan como están: apagadas.
 4. Si no puedes confirmarlo, el dominio sólo se libera al reactivar la suspendida. Decide con el motivo de la
    suspensión delante.
+
+## Suspender a una empresa
+
+Suspender apaga de golpe todas las aplicaciones de una empresa y deja a su equipo mirando sin poder cambiar nada. Se
+puede deshacer.
+
+**Cuándo:** se hace pasar por otra, engaña a la gente que entra en sus aplicaciones, usa las invitaciones para mandar
+correo que nadie pidió, o lo pide una orden legal.
+
+**Cuándo no:**
+
+- A un administrador le robaron la cuenta, y la empresa no tiene la culpa: es
+  [una cuenta comprometida](CONSOLE-RUNBOOKS.md#2-cuenta-comprometida-o-dispositivo-perdido). Suspender dejaría sin
+  entrar a toda su gente.
+- Le falla un dominio: eso no corta nada y se arregla con su registro.
+
+**Antes**, si no hay prisa por cortar el daño, guarda en el incidente lo que se pueda perder o cambiar:
+
+1. En la consola, **Empresas** → la empresa: una captura de la ficha entera, con su equipo, sus dominios y sus
+   aplicaciones.
+2. En **System Log**, los eventos de cada una de sus aplicaciones (filtro *Aplicación*), exportados a CSV. La
+   auditoría se borra sola al cabo de `Retention:AuditLogDays`, 365 días.
+3. Quién avisó y qué contó. Eso va sólo en el incidente.
+
+**Hacerlo:** en la ficha, **Suspender** (`ORGANIZATIONS_WRITE`; pide un motivo y tu contraseña). **El equipo de la
+empresa lee ese motivo en su panel**: escribe qué norma incumplió y a dónde puede contestar, y nunca quién avisó ni
+nada que lo delate. Se puede suspender también una empresa que ya se cerró, para que nadie la reabra.
+
+**Qué pasa en ese momento:**
+
+- Se apagan sus aplicaciones. Nadie puede entrar en ellas ni aceptar una invitación.
+- Quien ya estaba dentro deja de poder renovar su sesión, y AuthCenter avisa a las aplicaciones que registraron una
+  dirección de aviso de cierre. **Un token ya emitido vale hasta que caduca**, 15 minutos como mucho
+  (`Jwt:AccessTokenMinutes`), y lo que la aplicación haga con su propia sesión depende de ella: su web sigue en
+  internet, porque no está en AuthCenter.
+- Su equipo ve la empresa y el motivo, sin poder cambiar nada. Quien la administra no puede crear otra.
+- Ninguna otra empresa puede comprobar un dominio que ella comprobó, ni los que están por encima o por debajo.
+- **AuthCenter no manda ningún correo.** Si hay que avisar a la empresa o a la gente que entró en sus aplicaciones,
+  hazlo tú.
+
+**Lo que no hace: tocar otras empresas de la misma gente.** Si tienen otra, sigue activa y conserva los dominios que
+comprobó antes. Búscalas con el identificador de la que suspendiste, que está en la dirección de su ficha:
+
+```sql
+DECLARE @empresa uniqueidentifier = '<Id de la empresa>';
+
+SELECT DISTINCT o.Id, o.Name, o.Status, u.Email AS EnComun -- 0 activa, 1 suspendida, 2 cerrada
+FROM OrganizationMembers m
+JOIN OrganizationMembers otro ON otro.UserId = m.UserId AND otro.OrganizationId <> m.OrganizationId
+JOIN Organizations o ON o.Id = otro.OrganizationId
+JOIN AspNetUsers u ON u.Id = m.UserId
+WHERE m.OrganizationId = @empresa
+UNION
+SELECT DISTINCT o.Id, o.Name, o.Status, suyo.Name
+FROM OrganizationDomains d
+JOIN OrganizationDomains suyo ON suyo.OrganizationId <> d.OrganizationId AND suyo.VerifiedAt IS NOT NULL
+  AND (suyo.Name = d.Name OR suyo.Name LIKE N'%.' + d.Name OR d.Name LIKE N'%.' + suyo.Name)
+JOIN Organizations o ON o.Id = suyo.OrganizationId
+WHERE d.OrganizationId = @empresa AND d.VerifiedAt IS NOT NULL;
+```
+
+Que compartan a alguien no basta: puede ser quien les hace la web a las dos. Mira la ficha de cada una y suspende
+aparte las que sean de los mismos. La consulta sólo ve el equipo de ahora; quien salió antes está en el System Log
+(`ORGANIZATION_MEMBER_REMOVED`).
+
+**Comprobar que quedó suspendida:** la ficha dice «Suspendida», todas sus aplicaciones salen apagadas y, al abrir la
+dirección de entrada de una de ellas en una ventana privada, AuthCenter no deja entrar. En el System Log está
+`ORGANIZATION_SUSPENDED`, con el motivo y las aplicaciones que se apagaron.
+
+**Volver:** **Reactivar** en la ficha. Se encienden otra vez las aplicaciones que se apagaron al suspenderla, y no las
+que la empresa ya tenía apagadas. Los avisos de cierre ya enviados no se deshacen: la gente vuelve a entrar. Mira antes
+[qué pasa con sus dominios](#una-empresa-suspendida-o-cerrada-vuelve).
+
+**Si la empresa ya estaba cerrada cuando la suspendiste, no vuelve a cerrada: queda activa**, y se encienden también
+las aplicaciones que se apagaron al cerrarla. El evento `ORGANIZATION_SUSPENDED` dice cómo estaba (`from`). Reactívala
+sólo si la empresa quiere volver; si no, déjala suspendida.
 
 ## Una empresa suspendida o cerrada vuelve
 

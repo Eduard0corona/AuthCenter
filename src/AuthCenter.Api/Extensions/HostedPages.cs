@@ -15,8 +15,13 @@ public static class HostedPages
         "/reset-password", "/accept-invitation", "/confirm-email", "/confirm-email-change", MagicLinkPath, OrganizationInvitationPath
     ];
 
-    /// <summary>The public site: the landing page, the developers' page and their documents.</summary>
-    public static readonly string[] SitePaths = ["/", "/index.html", "/desarrolladores", "/desarrolladores.html"];
+    public const string GuidePath = "/guia-empresas";
+
+    /// <summary>The public site: each page and its file. The guide is only there with self-service on.</summary>
+    public static readonly (string Path, string File)[] SitePages =
+    [
+        ("/", "index.html"), ("/desarrolladores", "desarrolladores.html"), (GuidePath, "guia-empresas.html")
+    ];
 
     public const string ConsolePrefix = "/admin-v2";
     public const string OrganizationsPrefix = "/empresas";

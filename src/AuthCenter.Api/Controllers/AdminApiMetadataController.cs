@@ -1,4 +1,5 @@
 using AuthCenter.Contracts.Responses;
+using AuthCenter.Domain.Constants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -7,8 +8,13 @@ namespace AuthCenter.Api.Controllers;
 [ApiController, Route("api/admin-metadata"), Authorize]
 public sealed class AdminApiMetadataController(IHostEnvironment environment, IConfiguration configuration) : ControllerBase
 {
+    /// <summary>For the console alone: the people of the organizations have sessions too, and this names every permission.</summary>
     [HttpGet]
-    public IActionResult Get() => Ok(ApiResponse<object>.Ok(new AdminApiMetadataDto
+    public IActionResult Get() => User.HasClaim(DomainConstants.Claims.Applications, DomainConstants.SystemCodes.AuthCenter)
+        ? Ok(Metadata())
+        : StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail("FORBIDDEN", "Sign in to the administration console to do this."));
+
+    private ApiResponse<object> Metadata() => ApiResponse<object>.Ok(new AdminApiMetadataDto
     {
         MaximumPageSize = 100,
         EnvironmentName = configuration["AdminConsole:EnvironmentName"] is { Length: > 0 } configured ? configured : environment.EnvironmentName,
@@ -25,6 +31,7 @@ public sealed class AdminApiMetadataController(IHostEnvironment environment, ICo
             ["USER_NOT_ELIGIBLE"] = "The person has no active account with a confirmed email.", ["USER_ALREADY_ADMINISTRATOR"] = "The person already administers the organization.",
             ["PANEL_ACCESS_WITHDRAWN"] = "The person's access to the organizations panel was withdrawn; restore it before appointing them.",
             ["APPLICATION_NOT_FOUND"] = "The application does not exist in the organization.", ["APPLICATION_LIMIT_REACHED"] = "The organization has as many active applications as it may.",
+            ["APPLICATION_TOTAL_LIMIT_REACHED"] = "The organization has as many applications as it may, those that are off included.",
             ["APPLICATION_WITHOUT_SECRET"] = "An application in the browser has no secret to rotate.",
             ["APPLICATION_NOT_READY"] = "The application has addresses that production does not admit; the details name them.", ["APPLICATION_INACTIVE"] = "The application is off, and has to be activated first.",
             ["ADDRESS_NOT_IN_VERIFIED_DOMAIN"] = "New addresses in production must use HTTPS in a verified domain of the organization; the details name those that do not.",
@@ -79,5 +86,5 @@ public sealed class AdminApiMetadataController(IHostEnvironment environment, ICo
             ["POST /api/organization-administration/{id}/suspend"] = "AUTHCENTER_ORGANIZATIONS_WRITE", ["POST /api/organization-administration/{id}/reactivate"] = "AUTHCENTER_ORGANIZATIONS_WRITE",
             ["POST /api/organization-administration/{id}/reopen"] = "AUTHCENTER_ORGANIZATIONS_WRITE", ["POST /api/organization-administration/{id}/administrators"] = "AUTHCENTER_ORGANIZATIONS_WRITE"
         }
-    }));
+    });
 }

@@ -392,11 +392,13 @@ try
         ctx.Response.Headers.Append("Referrer-Policy", tokenPage ? "no-referrer" : "strict-origin-when-cross-origin");
         ctx.Response.Headers.Append("Permissions-Policy", "camera=(), geolocation=(), microphone=(), payment=(), usb=()");
         if (tokenPage ||
-            HostedPages.SitePaths.Contains(requestPath.Value, StringComparer.OrdinalIgnoreCase) ||
+            HostedPages.SitePages.Any(page => requestPath.Equals(page.Path, StringComparison.OrdinalIgnoreCase)) ||
             requestPath.StartsWithSegments("/login") ||
             requestPath.Equals("/login.html") ||
             requestPath.Equals("/logout") ||
             requestPath.Equals("/logout.html") ||
+            requestPath.Equals("/continuar") ||
+            requestPath.Equals("/continuar.html") ||
             requestPath.StartsWithSegments("/portal") ||
             requestPath.Equals("/portal.html") ||
             HostedPages.FrontendPrefixes.Any(prefix => requestPath.StartsWithSegments(prefix)) ||
@@ -461,11 +463,24 @@ try
         context.Response.Headers.CacheControl = "no-store";
         return Results.File(Path.Combine(app.Environment.WebRootPath, file), "text/html; charset=utf-8");
     }
-    app.MapMethods("/", HostedPages.ReadMethods, (HttpContext context) => Page(context, "index.html"));
-    app.MapMethods("/desarrolladores", HostedPages.ReadMethods, (HttpContext context) => Page(context, "desarrolladores.html"));
+    // The files of the public site hold the text of both settings, so each one leads to its page.
+    var selfService = app.Services.GetRequiredService<IOptions<OrganizationSettings>>().Value.Enabled;
+    foreach (var (path, file) in HostedPages.SitePages)
+    {
+        app.MapMethods($"/{file}", HostedPages.ReadMethods, () => Results.Redirect(path));
+        if (path == HostedPages.GuidePath && !selfService)
+            continue;
+        var html = SitePages.Render(File.ReadAllText(Path.Combine(app.Environment.WebRootPath, file)), selfService);
+        app.MapMethods(path, HostedPages.ReadMethods, (HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Content(html, "text/html; charset=utf-8");
+        });
+    }
     app.MapSdkFeed();
     app.MapGet("/login", (HttpContext context) => Page(context, "login.html"));
     app.MapGet("/logout", (HttpContext context) => Page(context, "logout.html"));
+    app.MapGet("/continuar", (HttpContext context) => Page(context, "continuar.html"));
     app.MapGet("/portal", (HttpContext context) => Page(context, "portal.html"));
     // Pages that emailed links open when ActionLinks points at AuthCenter itself.
     foreach (var path in HostedPages.ActionPaths)

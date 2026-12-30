@@ -33,6 +33,18 @@ public sealed class OutboundUrlSafetyTests : IClassFixture<AuthCenterWebApplicat
     [InlineData("64:ff9b::a00:1", false)]           // NAT64 form of 10.0.0.1
     [InlineData("2002:a00:1::1", false)]            // 6to4 form of 10.0.0.1
     [InlineData("2001:db8::1", false)]
+    [InlineData("3fff::1", false)]                  // documentation
+    [InlineData("::ffff:0:192.0.2.1", false)]       // IPv4-translated
+    [InlineData("::ffff:0:8.8.8.8", false)]         // the whole range, whatever it embeds
+    [InlineData("100::1", false)]                   // discard only
+    [InlineData("2001:2::1", false)]                // benchmarking
+    [InlineData("2001:20::1", false)]               // ORCHIDv2
+    [InlineData("2001:2f:ffff::1", false)]
+    [InlineData("5f00::1", false)]                  // segment routing
+    [InlineData("2001:2:1::1", true)]
+    [InlineData("2001:30::1", true)]
+    [InlineData("2001:4860:4860::8888", true)]
+    [InlineData("2606:4700::1111", true)]
     public void Addresses_AreClassifiedAsPublicOrNot(string address, bool expected) =>
         Assert.Equal(expected, OutboundUrlSafety.IsPublic(IPAddress.Parse(address)));
 

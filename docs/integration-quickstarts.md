@@ -63,7 +63,8 @@ pedir la contraseña de la cuenta y enviarla con el token (`password`): el enlac
 `409 ACCOUNT_PROOF_REQUIRED`. El portal de cuenta (`/portal`) permite al usuario gestionar contraseña, MFA,
 passkeys, sesiones, aplicaciones y proveedores vinculados.
 
-La aplicación de una empresa no se registra aquí: su equipo la da de alta en `/empresas/`, que propone
+La aplicación de una empresa no se registra aquí: su equipo la da de alta en `/empresas/` (los pasos están en
+la [guía para empresas](https://authcenter.info/guia-empresas), que se publica con el autoservicio encendido), que propone
 esas direcciones, muestra los datos para conectarla y, si es web con servidor, su secreto una sola vez.
 Nace «Sólo con invitación»: para probarla, invítate en «Personas» o elige «Cualquiera con cuenta» en «Acceso».
 Los roles que la empresa crea en «Personas» llegan en el claim `role` del access token, y sólo ahí: no están en el

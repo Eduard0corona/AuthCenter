@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Guía para empresas · AuthCenter</title>
+  <meta name="description" content="Crea tu empresa en AuthCenter, conecta una aplicación, pruébala, demuestra que tu dominio es tuyo y ábrela a todos.">
+  <link rel="canonical" href="https://authcenter.info/guia-empresas">
+  <link rel="icon" href="/assets/site/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/assets/fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/assets/site.css">
+  <script type="module" src="/assets/site.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Saltar al contenido</a>
+  <header class="site-header">
+    <a class="site-name" href="/">AuthCenter</a>
+    <nav aria-label="Principal"><a href="/guia-empresas" aria-current="page">Empresas</a><a href="/desarrolladores">Desarrolladores</a><a href="/login">Iniciar sesión</a></nav>
+  </header>
+  <main id="main" tabindex="-1">
+    <section class="dev-head">
+      <h1>Guía para empresas</h1>
+      <p>Del alta de tu empresa a una aplicación abierta a todos. Lo haces tú en el panel, sin esperar a que nadie lo apruebe.</p>
+      <ul>
+        <li><a class="button light" href="/empresas/">Crear cuenta de empresa</a></li>
+        <li><a class="button outline" href="/empresas/">Entrar al panel</a></li>
+      </ul>
+    </section>
+
+    <section class="band" id="empezar">
+      <div class="guide">
+        <div class="intro">
+          <h2>Conecta tu primera aplicación</h2>
+          <p>Necesitas un correo, un teléfono con una app de autenticación y a quien programa tu aplicación.</p>
+        </div>
+        <ol>
+          <li><h3>Crea tu empresa</h3>
+            <p>Entra en el <a href="/empresas/">panel de empresas</a>. Si no tienes cuenta, créala ahí y confirma tu correo con el enlace que te enviamos. Si ya tienes una cuenta de AuthCenter, úsala.</p>
+            <p>El panel pide siempre un segundo factor: un código de la app de tu teléfono. Después das el nombre de la empresa y aceptas los términos. Quedas como su administrador.</p></li>
+          <li><h3>Da de alta la aplicación</h3>
+            <p>En «Aplicaciones», pulsa «Nueva aplicación». Te pedimos su nombre, su tipo y su dirección:</p>
+            <dl class="values">
+              <div><dt>Web con servidor</dt><dd>Un servidor genera tus páginas y puede guardar un secreto, como ASP.NET, PHP o Node.js.</dd></div>
+              <div><dt>En el navegador</dt><dd>Es sólo JavaScript, sin servidor propio, como React o Vue. No lleva secreto.</dd></div>
+            </dl>
+            <p>El tipo no se puede cambiar después. Si la aplicación lleva secreto, lo verás una sola vez: guárdalo en ese momento, fuera del código.</p></li>
+          <li><h3>Conéctala en tu código</h3>
+            <p>La página de la aplicación muestra su identificador, sus direcciones y los pasos para tu código. En <a href="/desarrolladores">Desarrolladores</a> están nuestros paquetes para .NET y TypeScript. Con otro lenguaje sirve cualquier biblioteca de OpenID Connect.</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="band shade" id="pruebas">
+      <div class="guide">
+        <div class="intro">
+          <h2>Pruébala con tu gente</h2>
+          <p>Toda aplicación empieza en pruebas. Funciona de verdad, con hasta 25 personas, y a quien entra le avisamos de que es una prueba.</p>
+        </div>
+        <ol>
+          <li><h3>Pruébala en tu equipo</h3>
+            <p>En pruebas admite direcciones de <code>localhost</code>, como <code>https://localhost:7001</code>. Las demás tienen que empezar por <code>https://</code>.</p></li>
+          <li><h3>Invita a quien va a probarla</h3>
+            <p>Al principio sólo entra la gente que invitas. En «Personas», pulsa «Invitar a alguien» y escribe su correo. Le llega un enlace que vale 7 días, y entra con una cuenta de ese mismo correo. Si no la tiene, la crea ahí.</p>
+            <p>En «Acceso» puedes abrirla a cualquiera con cuenta, admitir sólo los correos de tus dominios, elegir si se entra con contraseña o con un enlace por correo, y pedir a todos un segundo factor.</p></li>
+          <li><h3>Da roles</h3>
+            <p>En «Personas» creas los roles de la aplicación, como «Ventas», y dices quién tiene cada uno. Tu aplicación recibe el nombre del rol y decide qué puede hacer esa persona.</p></li>
+          <li><h3>Suma a tu equipo</h3>
+            <p>En «Equipo» invitas a quien administra la empresa contigo. Un administrador cambia todo; un lector lo ve sin cambiar nada. Ten al menos dos administradores, por si uno pierde el acceso a su cuenta.</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="band" id="produccion">
+      <div class="guide">
+        <div class="intro">
+          <h2>Ábrela a todos</h2>
+          <p>En producción no hay límite de personas ni aviso de prueba, y se ve tu logo. Antes tienes que demostrar que el dominio de la aplicación es tuyo.</p>
+        </div>
+        <ol>
+          <li><h3>Demuestra tu dominio</h3>
+            <p>En «Dominios», añade el tuyo, como <code>acme.com</code>. Sirve también para sus subdominios. No vale el que te presta una plataforma, como <code>azurewebsites.net</code>.</p>
+            <p>El panel te da un registro para la configuración DNS del dominio, donde lo compraste o lo administras. No cambia tu web ni tu correo. Se parece a este, pero con tu propio valor:</p>
+            <dl class="values record">
+              <div><dt>Tipo</dt><dd><code>TXT</code></dd></div>
+              <div><dt>Nombre</dt><dd><code>_authcenter.acme.com</code></dd></div>
+              <div><dt>Valor</dt><dd><code>authcenter-domain-verification=el-valor-que-te-da-el-panel</code></dd></div>
+            </dl>
+            <p>Algunos proveedores añaden tu dominio al nombre por su cuenta. En ellos escribe sólo <code>_authcenter</code>.</p></li>
+          <li><h3>Compruébalo</h3>
+            <p>Vuelve a «Dominios» y pulsa «Comprobar». El registro puede tardar en verse, a veces unas horas.</p>
+            <p>No lo borres: lo buscamos cada semana. Si un día falta, avisamos por correo a quien administra la empresa. Si falta tres semanas seguidas, el dominio deja de estar comprobado y no podrás usarlo en direcciones nuevas. Lo que ya funciona sigue funcionando.</p></li>
+          <li><h3>Pasa a producción</h3>
+            <p>Todas las direcciones de la aplicación tienen que empezar por <code>https://</code> y estar en un dominio comprobado, también las de su logo y sus enlaces. Si alguna no cumple, la página de la aplicación te dice cuál.</p>
+            <p>Cuando todas cumplan, pulsa «Pasar a producción». El cambio es inmediato y no se puede volver a pruebas. Para seguir trabajando en tu equipo, crea otra aplicación.</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="band shade" id="personas">
+      <div class="split">
+        <div>
+          <h2>Qué ves de cada persona</h2>
+          <p>La cuenta de AuthCenter es de la persona, no de tu empresa: puede usarla también en aplicaciones de otras. Por eso sólo ves lo que hace en las tuyas, y sólo después de que acepte entrar.</p>
+        </div>
+        <dl class="values">
+          <div><dt>Ves</dt><dd>Su nombre, su correo, sus roles, desde cuándo tiene acceso y su última entrada en tu aplicación. En «Actividad», sus entradas y los cambios de tu equipo.</dd></div>
+          <div><dt>No ves</dt><dd>Su contraseña, su segundo factor, desde dónde se conecta ni qué otras aplicaciones usa.</dd></div>
+          <div><dt>Puedes</dt><dd>Cambiar sus roles y quitarle el acceso a tu aplicación. Eso no toca su cuenta ni sus demás aplicaciones.</dd></div>
+          <div><dt>La persona puede</dt><dd>Dejar tu aplicación cuando quiera, desde su cuenta. Entonces desaparece de tu lista.</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="band" id="limites">
+      <div class="split">
+        <div>
+          <h2>Límites</h2>
+          <p>Si alguno se te queda corto, <a href="mailto:hola@eduardocorona.org?subject=L%C3%ADmites%20de%20mi%20empresa">escríbenos</a>.</p>
+        </div>
+        <dl class="values limits">
+          <div><dt>Empresas que administra una persona</dt><dd>3</dd></div>
+          <div><dt>Aplicaciones por empresa</dt><dd>10 activas, y 50 contando las desactivadas</dd></div>
+          <div><dt>Personas en una aplicación en pruebas</dt><dd>25</dd></div>
+          <div><dt>Personas en una aplicación en producción</dt><dd>Sin límite</dd></div>
+          <div><dt>Dominios por empresa</dt><dd>20</dd></div>
+          <div><dt>Personas en el equipo</dt><dd>20, contando las invitaciones pendientes</dd></div>
+          <div><dt>Invitaciones por empresa</dt><dd>50 en 24 horas, contando las reenviadas</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="band shade" id="por-correo">
+      <div class="split">
+        <div>
+          <h2>Lo que todavía no está en el panel</h2>
+          <p>AuthCenter ya lo hace, pero por ahora lo activamos nosotros. <a href="mailto:hola@eduardocorona.org?subject=Activar%20algo%20m%C3%A1s%20para%20mi%20empresa">Escríbenos</a> y vemos si encaja con tu caso.</p>
+        </div>
+        <dl class="values">
+          <div><dt>El proveedor de identidad de tu organización</dt><dd>Que tu gente entre con la cuenta que ya tiene en él, con OpenID Connect o SAML.</dd></div>
+          <div><dt>APIs propias y programas sin usuario</dt><dd>Proteger tu API con tokens de AuthCenter, o conectar un servicio con otro.</dd></div>
+          <div><dt>Aplicaciones con SAML</dt><dd>Conectar un programa que no admite OpenID Connect.</dd></div>
+          <div><dt>Altas y bajas automáticas</dt><dd>Sincronizar las cuentas desde tu directorio, con SCIM.</dd></div>
+          <div><dt>Grupos, y accesos que se piden y se revisan</dt><dd>Dar acceso por grupos, aprobar solicitudes y revisar cada cierto tiempo quién lo necesita.</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="band contact">
+      <h2>¿Te atascaste en algún paso?</h2>
+      <p>Escribe a <a href="mailto:hola@eduardocorona.org?subject=Ayuda%20con%20mi%20empresa">hola@eduardocorona.org</a> y dinos en cuál. No envíes nunca contraseñas ni el secreto de tu aplicación.</p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <span>AuthCenter</span>
+    <nav aria-label="Pie de página"><a href="/">Inicio</a><a href="/desarrolladores">Desarrolladores</a><a href="/login">Iniciar sesión</a><a href="mailto:hola@eduardocorona.org">hola@eduardocorona.org</a></nav>
+  </footer>
+</body>
+</html>

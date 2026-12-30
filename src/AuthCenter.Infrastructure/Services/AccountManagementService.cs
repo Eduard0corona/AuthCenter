@@ -82,8 +82,8 @@ public class AccountManagementService : IAccountManagementService
         await RevokeAllTrustedDevicesAsync(userId, ct);
 
         await _auditService.LogAsync("CHANGE_PASSWORD", userId: userId, ct: ct);
-        await _emailService.SendSecurityNoticeAsync(user.Email!, user.FullName, "Password changed",
-            "The password of your account was changed, and your other sessions and trusted devices were signed out. If this was not you, reset it now.", ct);
+        await _emailService.SendSecurityNoticeAsync(user.Email!, user.FullName, "Tu contraseña cambió",
+            "La contraseña de tu cuenta cambió. Tus otras sesiones se cerraron y tus dispositivos de confianza tendrán que verificarse otra vez.", ct);
         return OperationResult.Success();
     }
 
@@ -278,8 +278,8 @@ public class AccountManagementService : IAccountManagementService
         // link may be opened in a browser that is not signed in.
         var actionUrl = QueryHelpers.AddQueryString(_actionLinkService.GetActionUrl(ActionLinkPurpose.EmailChange), "userId", user.Id.ToString());
         await _emailService.SendEmailChangeConfirmationAsync(newEmail, user.FullName, token, actionUrl, ct);
-        await _emailService.SendSecurityNoticeAsync(user.Email!, user.FullName, "Email change requested",
-            "A change of your account's email address was requested. It only applies once confirmed from the new address; if this was not you, change your password.", ct);
+        await _emailService.SendSecurityNoticeAsync(user.Email!, user.FullName, "Alguien pidió cambiar tu correo",
+            "Alguien pidió cambiar el correo de tu cuenta. Seguirá siendo este hasta que se confirme desde el nuevo.", ct);
 
         await _auditService.LogAsync("REQUEST_EMAIL_CHANGE", userId: userId, ct: ct);
         return OperationResult.Success();
@@ -322,8 +322,8 @@ public class AccountManagementService : IAccountManagementService
 
         await _auditService.LogAsync("CONFIRM_EMAIL_CHANGE", userId: user.Id, ct: ct);
         if (!string.IsNullOrWhiteSpace(previousEmail))
-            await _emailService.SendSecurityNoticeAsync(previousEmail, user.FullName, "Email address changed",
-                "Your account now uses a different email address. If this was not you, contact support right away.", ct);
+            await _emailService.SendSecurityNoticeAsync(previousEmail, user.FullName, "El correo de tu cuenta cambió",
+                "Tu cuenta usa ahora otro correo, y este ya no sirve para entrar. Si no lo pediste y no puedes entrar, avisa cuanto antes a quien administra la aplicación que usas.", ct);
         return OperationResult.Success();
     }
 

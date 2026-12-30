@@ -75,7 +75,7 @@ class PeopleApi {
     if (refused) return json(route, refusal(refused[0]), refused[1]);
     if (area === "members") return json(route, this.members);
     if (area === "invitations") return id ? this.changeInvitation(route, id) : this.answerInvitations(route, "team");
-    if (!id) return json(route, { applications: [this.describe()], maxPeopleInTesting: 25, canCreate: true });
+    if (!id) return json(route, { applications: [this.describe()], maxPeopleInTesting: 25, maxApplicationsIncludingInactive: 50, canCreate: true });
     if (id !== shopId) return json(route, refusal("APPLICATION_NOT_FOUND"), 404);
     if (part === "activate") this.application.isActive = true;
     if (!part || part === "activate") return json(route, this.describe());

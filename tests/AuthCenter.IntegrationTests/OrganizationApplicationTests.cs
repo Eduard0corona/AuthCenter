@@ -222,6 +222,27 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
     }
 
     [Fact]
+    public async Task Create_CountsThoseThatAreOff()
+    {
+        using var host = WithAtMost(Factory, 3);
+        using var panel = await PanelAsync(host);
+        var ids = new List<Guid>();
+        for (var number = 1; number <= 3; number++)
+            ids.Add(Id((await RegisterApplicationAsync(panel.Client, panel.Organization)).Application));
+        foreach (var id in ids.Take(2))
+            await DataAsync(await WithProofAsync(panel, Deactivate, $"{panel.Route}/{id}/deactivate"));
+
+        var list = await DataAsync(await panel.Client.GetAsync(panel.Route));
+        Assert.Equal((false, 3), (list.GetProperty("canCreate").GetBoolean(), list.GetProperty("maxApplicationsIncludingInactive").GetInt32()));
+        await AssertRefusedAsync(await CreateAsync(panel, "La cuarta"), HttpStatusCode.Conflict, "APPLICATION_TOTAL_LIMIT_REACHED");
+        Assert.Equal(3, await CountAsync(host, panel));
+
+        // Turning one on again adds none.
+        await DataAsync(await panel.Client.PostAsync($"{panel.Route}/{ids[0]}/activate", null));
+        Assert.True((await StoredAsync(ids[0])).Application.IsActive);
+    }
+
+    [Fact]
     public async Task Create_IsLimitedPerAddress()
     {
         using var limited = Factory.WithWebHostBuilder(builder => builder.UseSetting("RateLimiting:Enabled", "true"));
@@ -765,6 +786,24 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
         Assert.Equal((10, false), (list.GetProperty("applications").GetArrayLength(), list.GetProperty("canCreate").GetBoolean()));
     }
 
+    [RelationalFact]
+    public async Task SimultaneousCreations_RespectTheTotal()
+    {
+        await using var host = WithAtMost(hosts.SqlServer, 3);
+        using var panel = await PanelAsync(host);
+        for (var number = 1; number <= 2; number++)
+        {
+            var id = Id((await RegisterApplicationAsync(panel.Client, panel.Organization)).Application);
+            await DataAsync(await WithProofAsync(panel, Deactivate, $"{panel.Route}/{id}/deactivate"));
+        }
+
+        var responses = await Task.WhenAll(CreateAsync(panel, "Una"), CreateAsync(panel, "Otra"));
+
+        Assert.Single(responses, response => response.StatusCode == HttpStatusCode.Created);
+        await AssertRefusedAsync(responses.Single(response => response.StatusCode != HttpStatusCode.Created), HttpStatusCode.Conflict, "APPLICATION_TOTAL_LIMIT_REACHED");
+        Assert.Equal(3, await CountAsync(host, panel));
+    }
+
     /// <summary>No foreign key keeps the default role: the lock does.</summary>
     [RelationalFact]
     public async Task ChoosingTheDefaultRole_WhileItIsDeleted_HasOneOutcome()
@@ -794,6 +833,11 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
     }
 
     // --- Requests ------------------------------------------------------------------------------
+
+    /// <summary>The same, where an organization has at most this many applications, active or not.</summary>
+    private static WebApplicationFactory<Program> WithAtMost(WebApplicationFactory<Program> factory, int applications) => factory.WithWebHostBuilder(builder => builder
+        .UseSetting("Organizations:MaxApplications", $"{applications}")
+        .UseSetting("Organizations:MaxApplicationsIncludingInactive", $"{applications}"));
 
     private Task<Panel> PanelAsync(OrganizationPerson? reader = null) => PanelAsync(Factory, reader);
 

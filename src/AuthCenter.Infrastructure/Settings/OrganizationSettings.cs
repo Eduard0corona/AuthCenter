@@ -24,6 +24,9 @@ public sealed class OrganizationSettings
     /// <summary>How many active applications one organization may have.</summary>
     public int MaxApplications { get; set; } = 10;
 
+    /// <summary>How many applications one organization may have in all, those it turned off included: they cannot be deleted.</summary>
+    public int MaxApplicationsIncludingInactive { get; set; } = 50;
+
     /// <summary>How many people may have access to an application while it is in testing.</summary>
     public int MaxPeopleInTesting { get; set; } = 25;
 

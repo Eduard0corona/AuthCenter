@@ -20,6 +20,9 @@ namespace AuthCenter.Infrastructure.Services;
 
 public class TotpService : IMfaService
 {
+    /// <summary>Of a code that turns the email factor on or off; one to sign in lasts what the sign-in does.</summary>
+    private static readonly TimeSpan EmailCodeLifetime = TimeSpan.FromMinutes(10);
+
     private readonly AuthCenterDbContext _db;
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly MfaSettings _settings;
@@ -231,8 +234,8 @@ public class TotpService : IMfaService
         await _db.SaveChangesAsync(ct);
         await _auditService.LogAsync("MFA_DISABLED", userId, ct: ct);
         if (await _userManager.FindByIdAsync(userId.ToString()) is { Email: not null } user)
-            await _emailService.SendSecurityNoticeAsync(user.Email, user.FullName, "Two-step verification disabled",
-                "Two-step verification was turned off for your account. If this was not you, change your password and turn it on again.", ct);
+            await _emailService.SendSecurityNoticeAsync(user.Email, user.FullName, "Verificación en dos pasos desactivada",
+                "La verificación en dos pasos de tu cuenta se desactivó: ahora se entra sin un segundo código. Puedes volver a activarla en tu cuenta.", ct);
 
         return OperationResult.Success();
     }
@@ -320,10 +323,10 @@ public class TotpService : IMfaService
             MfaStatePurposes.EmailOtpSetup,
             userId.ToString(),
             code,
-            _dateTimeProvider.UtcNow.AddMinutes(10),
+            _dateTimeProvider.UtcNow + EmailCodeLifetime,
             ct);
 
-        await _emailService.SendMfaEmailOtpAsync(user.Email!, user.FullName, code, ct);
+        await _emailService.SendMfaEmailOtpAsync(user.Email!, user.FullName, code, EmailCodeLifetime, ct);
         await _auditService.LogAsync("MFA_EMAIL_OTP_SETUP_SENT", userId, ct: ct);
 
         return OperationResult.Success();
@@ -339,8 +342,8 @@ public class TotpService : IMfaService
             return OperationResult.Failure("MFA_NOT_ENABLED", "Email MFA is not enabled.");
 
         var code = GenerateNumericCode();
-        await _transientState.SetAsync(MfaStatePurposes.EmailOtpSetup, userId.ToString(), code, _dateTimeProvider.UtcNow.AddMinutes(10), ct);
-        await _emailService.SendMfaEmailOtpAsync(user.Email!, user.FullName, code, ct);
+        await _transientState.SetAsync(MfaStatePurposes.EmailOtpSetup, userId.ToString(), code, _dateTimeProvider.UtcNow + EmailCodeLifetime, ct);
+        await _emailService.SendMfaEmailOtpAsync(user.Email!, user.FullName, code, EmailCodeLifetime, ct);
         await _auditService.LogAsync("MFA_EMAIL_OTP_VERIFICATION_SENT", userId, ct: ct);
         return OperationResult.Success();
     }
@@ -399,7 +402,7 @@ public class TotpService : IMfaService
             _dateTimeProvider.UtcNow.AddSeconds(_settings.MfaTokenExpirySeconds),
             ct);
 
-        await _emailService.SendMfaEmailOtpAsync(user.Email!, user.FullName, code, ct);
+        await _emailService.SendMfaEmailOtpAsync(user.Email!, user.FullName, code, TimeSpan.FromSeconds(_settings.MfaTokenExpirySeconds), ct);
         await _auditService.LogAsync("MFA_EMAIL_OTP_SENT", userId, ct: ct);
 
         return true;

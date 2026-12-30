@@ -34,11 +34,11 @@ public sealed class OutboxEmailService : IEmailService
     public Task SendEmailChangeConfirmationAsync(string toEmail, string toName, string token, string? callbackBaseUrl, CancellationToken ct = default) =>
         EnqueueAsync(new EmailPayload("email-change", toEmail, toName, token, callbackBaseUrl, null), ct);
 
-    public Task SendMagicLinkAsync(string toEmail, string toName, string token, string? callbackBaseUrl, CancellationToken ct = default) =>
-        EnqueueAsync(new EmailPayload("magic-link", toEmail, toName, token, callbackBaseUrl, null), ct);
+    public Task SendMagicLinkAsync(string toEmail, string toName, string token, string? callbackBaseUrl, TimeSpan? lifetime, CancellationToken ct = default) =>
+        EnqueueAsync(new EmailPayload("magic-link", toEmail, toName, token, callbackBaseUrl, null, Lifetime: lifetime), ct);
 
-    public Task SendMfaEmailOtpAsync(string toEmail, string toName, string code, CancellationToken ct = default) =>
-        EnqueueAsync(new EmailPayload("mfa-otp", toEmail, toName, code, null, null), ct);
+    public Task SendMfaEmailOtpAsync(string toEmail, string toName, string code, TimeSpan? lifetime, CancellationToken ct = default) =>
+        EnqueueAsync(new EmailPayload("mfa-otp", toEmail, toName, code, null, null, Lifetime: lifetime), ct);
 
     // The subject travels in ApplicationName and the detail in Secret, keeping the payload shape stable.
     public Task SendSecurityNoticeAsync(string toEmail, string toName, string subject, string detail, CancellationToken ct = default) =>
@@ -70,8 +70,10 @@ public sealed class OutboxEmailService : IEmailService
         string? ActionUrl,
         string? ApplicationName,
         string? ActionLabel = null,
-        // Emails queued before it existed have none, and are in English.
+        // Notifications queued before it existed have none, and are in English.
         EmailLanguage Language = EmailLanguage.English,
         // Whoever asked to replace their password has none.
-        PasswordEmailReason? PasswordReason = null);
+        PasswordEmailReason? PasswordReason = null,
+        // Only of a link or a code to sign in; those queued before it existed have none.
+        TimeSpan? Lifetime = null);
 }

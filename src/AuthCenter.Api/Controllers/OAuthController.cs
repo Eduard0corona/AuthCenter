@@ -21,6 +21,12 @@ namespace AuthCenter.Api.Controllers;
 [Route("oauth")]
 public class OAuthController : ControllerBase
 {
+    /// <summary>How long a form post response waits for the hosted login, which goes for it at once.</summary>
+    private static readonly TimeSpan FormPostLifetime = TimeSpan.FromMinutes(2);
+
+    /// <summary>And an error, for whoever is told where it goes.</summary>
+    private static readonly TimeSpan DestinationLifetime = TimeSpan.FromMinutes(10);
+
     private readonly IOAuthAuthorizationService _oAuthService;
     private readonly ICurrentUserService _currentUserService;
     private readonly IAuthService _authService;
@@ -100,8 +106,16 @@ public class OAuthController : ControllerBase
             return Redirect("/login?application_unavailable=1");
         if (!result.IsSuccess)
             return BadRequest(ApiResponse<object>.Fail(result.ErrorCode, result.Message));
-        return result.Data!.Response is { } response ? AuthorizationResponseResult.Create(response) : Redirect(result.Data.LoginUrl!);
+        if (result.Data!.Response is not { } response)
+            return Redirect(result.Data.LoginUrl!);
+        if (result.Data.UncheckedHost is null || !IsWholePage())
+            return AuthorizationResponseResult.Create(response);
+        var responseId = await _oAuthService.StorePendingResponseAsync(response, caller.BrowserBinding, result.Data.ApplicationName, DestinationLifetime, ct);
+        return Redirect($"/continuar?id={Uri.EscapeDataString(responseId)}");
     }
+
+    /// <summary>Whether a person sees what this answers: not the frame in which an application asks in silence.</summary>
+    private bool IsWholePage() => AcceptsHtml() && Request.Headers["Sec-Fetch-Dest"].ToString() is "" or "document";
 
     /// <summary>Whether a browser asks for a page, and not a program for data.</summary>
     private bool AcceptsHtml() =>
@@ -170,7 +184,7 @@ public class OAuthController : ControllerBase
             // The hosted login navigates with location.assign; a form post response is rendered by
             // AuthCenter itself so its CSP can allow exactly the client's origin as form action.
             var redirectUrl = response.IsFormPost
-                ? $"/oauth/authorize/response/{Uri.EscapeDataString(await _oAuthService.StorePendingResponseAsync(response, caller.BrowserBinding, ct))}"
+                ? $"/oauth/authorize/response/{Uri.EscapeDataString(await _oAuthService.StorePendingResponseAsync(response, caller.BrowserBinding, null, FormPostLifetime, ct))}"
                 : response.ToRedirectUrl();
             return Ok(ApiResponse<object>.Ok(new { redirectUrl }));
         }
@@ -206,6 +220,17 @@ public class OAuthController : ControllerBase
             "PASSKEY_ENROLLMENT_REQUIRED" => Ok(ApiResponse<object>.Ok(new { stepUpRequired = true, requiresPasskeyEnrollment = true, enrollmentToken = result.Message })),
             _ => BadRequest(ApiResponse<object>.Fail(result.ErrorCode, result.Message))
         };
+    }
+
+    /// <summary>Where the response that waits on /continuar goes, for the browser that asked.</summary>
+    [AllowAnonymous]
+    [HttpGet("authorize/pending/{responseId}")]
+    public async Task<IActionResult> GetPendingDestination(string responseId, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return await _oAuthService.GetPendingDestinationAsync(responseId, BrowserBinding.Read(HttpContext), ct) is { } destination
+            ? Ok(ApiResponse<object>.Ok(destination))
+            : NotFound(ApiResponse<object>.Fail("INVALID_RESPONSE", "The authorization response expired or was already delivered."));
     }
 
     [AllowAnonymous]

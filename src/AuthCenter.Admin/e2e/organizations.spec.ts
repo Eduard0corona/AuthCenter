@@ -62,7 +62,7 @@ class PanelApi {
       const target = this.organizations.find((item) => item.id === organizationId);
       const mine = target?.members.find((item) => item.userId === me);
       if (!target || !mine) return json(route, refusal("ORGANIZATION_NOT_FOUND"), 404);
-      if (method === "GET" && area === "applications") return json(route, { applications: [], maxPeopleInTesting: 25, canCreate: mine.role === "Administrator" && target.status === "Active" });
+      if (method === "GET" && area === "applications") return json(route, { applications: [], maxPeopleInTesting: 25, maxApplicationsIncludingInactive: 50, canCreate: mine.role === "Administrator" && target.status === "Active" });
       if (method === "GET" && area === "invitations") return json(route, []);
       if (method === "GET") return json(route, area === "members" ? target.members : this.describe(target, mine.role));
       if (mine.role !== "Administrator") return json(route, refusal("ORGANIZATION_ROLE_REQUIRED"), 403);
@@ -127,6 +127,24 @@ async function confirmIdentity(page: Page, name: string | RegExp, button: string
 }
 
 const row = (page: Page, name: string) => page.getByRole("listitem").filter({ hasText: name });
+
+test("an organization leads to the public guide, which is only there with self-service on", async ({ page }) => {
+  const api = new PanelApi();
+  api.organizations = [organization(acmeId, "Acme", team())];
+  // Not being able to create another one, for any other reason, does not take the guide away.
+  api.creationBlockedCode = "ORGANIZATION_LIMIT_REACHED";
+  await openPanel(page, acmeId, api);
+  const guide = page.getByRole("link", { name: /Guía para empresas/ });
+  await expect(guide).toHaveAttribute("href", "/guia-empresas");
+  await expectAccessible(page);
+
+  api.creationBlockedCode = "ORGANIZATIONS_DISABLED";
+  const told = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/organizations");
+  await page.reload();
+  await told;
+  await expect(page.getByRole("region", { name: "Datos de la empresa" })).toBeVisible();
+  await expect(guide).toHaveCount(0);
+});
 
 test("creates the first organization and lands on it", async ({ page }) => {
   const api = await openPanel(page);

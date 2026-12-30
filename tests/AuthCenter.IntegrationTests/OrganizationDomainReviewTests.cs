@@ -165,6 +165,108 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
         Assert.Contains("[\"Blog\",\"Tienda\"]", Assert.Single(await AuditAsync(panel), audit => audit.Action == Lost).MetadataJson);
     }
 
+    // --- The first miss ------------------------------------------------------------------------
+
+    [RelationalFact]
+    public async Task FirstMiss_TellsTheAdministratorsOnce()
+    {
+        var (other, reader) = (await PersonAsync(), await PersonAsync());
+        using var panel = await PanelAsync((other, OrganizationMemberRole.Administrator), (reader, OrganizationMemberRole.Reader));
+        var domain = await VerifiedAsync(panel);
+
+        var missed = await NextAsync(domain, DomainRecordResult.Missing);
+
+        var mails = await FirstMissMailsAsync(domain);
+        Assert.Equal(new[] { panel.Administrator.Email, other.Email }.Order(), mails.Select(mail => mail.ToEmail).Order());
+        var organization = await NameAsync(panel);
+        var losesOn = _clock.UtcNow + 2 * Week;
+        Assert.Equal(losesOn, await LosesOnAsync(missed));
+        Assert.All(mails, mail => Assert.Equal(
+            ($"AuthCenter comprueba cada semana que {domain.Name} es de {organization}, y esta vez no encontró el registro. No ha cambiado nada: tus aplicaciones siguen igual. " +
+                $"Si sigue sin aparecer, el {Written(losesOn)} dejará de contar como comprobado y no podrás añadir direcciones suyas.",
+                $"{HttpsAuthCenterFactory.Authority}/empresas/{panel.Organization}/dominios", EmailLanguage.Spanish),
+            (mail.Secret, mail.ActionUrl, mail.Language)));
+
+        await NextAsync(domain, DomainRecordResult.Missing);
+        Assert.Equal((2, 0), ((await FirstMissMailsAsync(domain)).Count, (await LossMailsAsync(domain)).Count));
+
+        // Found again, and missed again: it is another one.
+        await NextAsync(domain, DomainRecordResult.Found);
+        await NextAsync(domain, DomainRecordResult.Missing);
+        Assert.Equal(4, (await FirstMissMailsAsync(domain)).Count);
+
+        await NextAsync(domain, DomainRecordResult.Missing);
+        await NextAsync(domain, DomainRecordResult.Missing);
+        Assert.Equal((4, 3), ((await FirstMissMailsAsync(domain)).Count, (await LossMailsAsync(domain)).Count));
+
+        static string Written(DateTime date) => date.ToString("d 'de' MMMM 'de' yyyy", System.Globalization.CultureInfo.GetCultureInfo("es"));
+    }
+
+    [RelationalFact]
+    public async Task FirstMiss_ByASilence_SaysSo()
+    {
+        using var panel = await PanelAsync();
+        var domain = await VerifiedAsync(panel);
+        hosts.Records.Answer(domain.RecordName, DomainRecordResult.NoAnswer);
+
+        await PassAsync(30 * Day - TimeSpan.FromHours(1), domain);
+        Assert.Empty(await FirstMissMailsAsync(domain));
+        await PassAsync(TimeSpan.FromHours(2), domain);
+
+        var mail = Assert.Single(await FirstMissMailsAsync(domain));
+        Assert.Contains("y el DNS del dominio lleva un mes sin contestar. No ha cambiado nada", mail.Secret);
+        Assert.Contains("Si sigue sin contestar, el ", mail.Secret);
+    }
+
+    [RelationalFact]
+    public async Task FirstMiss_OfADomainThatAnotherOneCovers_TakesNoAddressesAway()
+    {
+        using var panel = await PanelAsync();
+        var above = await VerifiedAsync(panel);
+        var domain = await VerifiedAsync(panel, $"tienda.{above.Name}");
+
+        await SetAsync(above, item => item.NextCheckAt += Day);
+        await NextAsync(domain, DomainRecordResult.Missing);
+
+        Assert.EndsWith(" dejará de contar como comprobado.", Assert.Single(await FirstMissMailsAsync(domain)).Secret);
+    }
+
+    /// <summary>What was counted is kept, whatever happens to the email, and is not told again.</summary>
+    [RelationalFact]
+    public async Task FirstMiss_WithoutEmail_IsStillCounted()
+    {
+        await using var host = hosts.SqlServer.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.Replace(ServiceDescriptor.Scoped<IEmailService>(_ => throw new InvalidOperationException("Unavailable.")))));
+        using var panel = await PanelAsync();
+        var domain = await VerifiedAsync(panel);
+        hosts.Records.Answer(domain.RecordName, DomainRecordResult.Missing);
+        _clock.UtcNow = domain.NextCheckAt!.Value;
+        var log = new ErrorLog();
+
+        Assert.Equal(1, await RunAsync(Review(host, logger: log)));
+
+        Assert.Equal((OrganizationDomainState.Verified, 1), await StateAsync(domain));
+        Assert.Equal([$"Organization {panel.Organization} was not told that the check of the domain {domain.Id} failed."], log.Errors);
+    }
+
+    [RelationalFact]
+    public async Task FirstMiss_WhoseCommitGetsNoAnswer_IsToldOnce()
+    {
+        var lost = new LostCommit();
+        await using var host = hosts.SqlServer.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<AuthCenterDbContext>(options => options.AddInterceptors(lost))));
+        using var panel = await PanelAsync();
+        var domain = await VerifiedAsync(panel);
+        hosts.Records.Answer(domain.RecordName, DomainRecordResult.Missing);
+        lost.Next = db => db.ChangeTracker.Entries<OrganizationDomain>().Any(entry => entry.Entity.FailedChecks == 1);
+
+        await PassAsync(Week, Review(host), domain);
+
+        Assert.Null(lost.Next);
+        Assert.Equal((OrganizationDomainState.Verified, 1), await StateAsync(domain));
+        Assert.Single(await FirstMissMailsAsync(domain));
+    }
+
     [RelationalFact]
     public async Task Loss_OfADomainThatAnotherOneCovers_NamesNoApplication()
     {
@@ -225,9 +327,10 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
         }));
         using var panel = await PanelAsync((await PersonAsync(), OrganizationMemberRole.Administrator));
         var domain = await VerifiedAsync(panel);
+        await SetAsync(domain, item => item.FailedChecks = 2);
         hosts.Records.Answer(domain.RecordName, DomainRecordResult.Missing);
 
-        await PassAsync(3 * Week, Review(host), domain);
+        await PassAsync(Week, Review(host), domain);
 
         Assert.Equal((OrganizationDomainState.Lost, 3), await StateAsync(domain));
         Assert.Equal(2, (await LossMailsAsync(domain)).Select(mail => mail.ToEmail).Distinct().Count());
@@ -869,6 +972,7 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
             _clock.UtcNow = domain.NextCheckAt!.Value + 5 * Week;
             Assert.Equal((0, before), (await RunAsync(), Json(await DomainAsync(domain))));
         }
+        Assert.Empty(await FirstMissMailsAsync(domain));
 
         await ChangeAsync(panel, OrganizationStatusChange.Reactivation);
 
@@ -1263,6 +1367,12 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
 
     private static Task<List<AuditLog>> AuditAsync(Panel panel) =>
         InDatabaseAsync(panel.Factory, db => db.AuditLogs.AsNoTracking().Where(item => item.OrganizationId == panel.Organization).ToListAsync());
+
+    private async Task<IReadOnlyList<OutboxMail>> FirstMissMailsAsync(OrganizationDomain domain)
+    {
+        await using var scope = hosts.SqlServer.Services.CreateAsyncScope();
+        return (await OutboxMail.ReadAsync(scope.ServiceProvider)).Where(mail => mail.ApplicationName == $"No encontramos el registro de {domain.Name}").ToList();
+    }
 
     /// <summary>What was queued about the loss of the domain.</summary>
     private async Task<IReadOnlyList<OutboxMail>> LossMailsAsync(OrganizationDomain domain)

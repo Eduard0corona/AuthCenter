@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
-  adminToken, authorizeUrl, baseURL, call, confirmAddress, createApplication, createClient, expectPortal, linkIn, newPassword,
+  adminToken, authorizeUrl, baseURL, call, confirmAddress, createApplication, createClient, createExternalApplication, createPerson, expectPortal, linkIn, newPassword,
   registerUser, required, signInInSecondTab, signInWithPassword, signOut, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
 import { totp } from "./totp.mjs";
@@ -184,6 +184,32 @@ test("an emailed sign-in link continues where it was requested", async ({ page, 
   await signOut(page);
   await page.goto(link);
   await expect(statusOf(page)).toContainText("ya se usó");
+});
+
+test("a password written for an organization's application does not open one without passwords, and the link does", async ({ page, playwright, request }) => {
+  const shop = await createExternalApplication(playwright, token);
+  const app = await createApplication(request, token, { magicLink: true, password: false });
+  const client = await createClient(request, token, app.id);
+  const person = await createPerson(request, token);
+  await required(request, "POST", `/api/users/${person.id}/applications/${app.id}`, { token });
+  await page.route(url => ["/callback", "/e2e-callback"].includes(url.pathname), route => route.fulfill({ status: 200, contentType: "text/plain", body: "callback" }));
+  await signInWithPassword(page, person, authorizeUrl(shop));
+  await page.getByRole("button", { name: "Aceptar y entrar" }).click();
+  await page.waitForURL(url => url.pathname === "/callback");
+
+  await page.goto(authorizeUrl(client));
+  await expect(statusOf(page)).toHaveText("Por seguridad, vuelve a iniciar sesión para continuar.");
+  await expect(page.locator("#email")).toHaveValue(person.email);
+  await expect(page.locator("#password")).toBeHidden();
+  await page.getByRole("button", { name: "Envíame un enlace de acceso" }).click();
+  await expect(statusOf(page)).toContainText("te enviamos un enlace");
+  await page.goto(linkIn(await waitForMail(person.email, "Magic link")));
+
+  await page.waitForURL(url => url.pathname === "/e2e-callback");
+  expect(new URL(page.url()).searchParams.get("code")).toBeTruthy();
+  // From then on the session opens it without asking.
+  await page.goto(authorizeUrl(client));
+  await page.waitForURL(url => url.pathname === "/e2e-callback");
 });
 
 test("an application that requires MFA guides the enrollment and asks for the factor afterwards", async ({ page, request }) => {

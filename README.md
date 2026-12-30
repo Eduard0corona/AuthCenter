@@ -218,6 +218,7 @@ git-ignored and its values are for local use only.
 | `Organizations:TermsVersion`, `Organizations:TermsUrl`, `Organizations:DataProcessingUrl` | Version (up to 50 characters) and absolute `https` addresses of the terms and data processing conditions that whoever creates an organization accepts. Startup fails if one is missing while self-service is on |
 | `Organizations:MaxPerPerson` | Whoever already administers this many organizations, not counting closed ones, cannot create another (default 3, from 1 to 100) |
 | `Organizations:MaxApplications` | Active applications an organization may have; those it turned off do not count (default 10, from 1 to 1000) |
+| `Organizations:MaxApplicationsIncludingInactive` | Applications an organization may have in all, those it turned off included (default 50, from 1 to 1000 and never less than `Organizations:MaxApplications`) |
 | `Organizations:MaxPeopleInTesting` | People who may be in an application while it is in testing, as every application of an organization is until it goes to production (default 25, from 1 to 1000) |
 | `Organizations:MaxMembers` | People in the team of an organization, counting those with a pending invitation to it (default 20, from 1 to 1000) |
 | `Organizations:MaxInvitationsPerDay` | Invitations an organization may send in 24 hours, to its applications and its team, counting those it sends again (default 50, from 1 to 10000). The same address takes at most 3 of them, which no setting changes |
@@ -371,12 +372,14 @@ dates of a request with their zone too: `Z` or an offset.
 
 | Route | Purpose |
 |---|---|
-| `/` | Public landing page for customers |
+| `/` | Public landing page for customers. With `Organizations:Enabled`, it leads companies to create their account; without it, to write to us |
 | `/desarrolladores` | Public page for integrators: how to install and set up the SDKs, with their downloads |
+| `/guia-empresas` | Public guide for organizations, from creating one to production, with its limits. Only there with `Organizations:Enabled` (404 without it) |
 | `/sdk/nuget/index.json`, `/sdk/npm/` | The published SDK packages: a NuGet v3 source (without search) and the npm registry of the `@authcenter` scope. A published version never changes |
 | `/login` | Hosted sign-in with application branding: password, passkeys (with or without the email), emailed sign-in links, forgotten password, enterprise federation, the second factor (authenticator, emailed code or backup code) and, when the application requires a factor the user lacks, its guided enrollment (authenticator with QR code and backup codes, or a passkey); OAuth consent and step-up; an authorization request that expires tells the user to go back to the application |
 | `/portal` | Account portal: password, two-step verification (authenticator or email, backup codes), passkeys, sessions and trusted devices, applications (**Abrir** signs in to a SAML application that accepts sign-ins started by AuthCenter; access requests with their status), approvals for application owners (access requests and access reviews), linked identity providers (link an organization's provider, unlink), consent grants, email change and account deletion. Sensitive changes ask for the password or a passkey again |
 | `/reset-password`, `/accept-invitation`, `/confirm-email`, `/confirm-email-change`, `/magic-link` | Pages the links in AuthCenter's emails open when `ActionLinks` point at AuthCenter. The single-use token leaves the address bar at once, the pages send no referrer and each action needs a click. The two that confirm an address ask for the password of the account, unless it is signed in there |
+| `/continuar` | Page that an error of `/oauth/authorize` goes through when AuthCenter does not answer for its destination (an application of an organization in testing, or outside its proven domains): names the application and the host, and only a click goes there |
 | `/invitacion` | Page that the invitation of an organization opens, always at AuthCenter whatever `ActionLinks` says: who invites and to what, creating the account or signing in with the invited address, and accepting. Opening it changes nothing |
 | `/admin-v2/` | Administrative console: directory and profile schema, applications (with their owners), OAuth clients and API catalog, SAML applications, lifecycle, federation, roles, permissions and access policies, access governance (requests, reviews, separation of duties), System Log and Event Hooks, and the organizations that manage themselves (**Empresas**). `/admin` redirects here |
 | `/empresas/` | Organizations panel: whoever signs in sees only their own organizations, with their applications (connection, people and roles, access, appearance), their domains, their team, their activity and their status. Creating an account and an organization is offered only while self-service is on (see [Organizations](#organizations)) |
@@ -545,7 +548,8 @@ refresh token grants. Tokens are signed with RS256 and verifiable through the pu
 | GET | `/oauth/interactions/{interactionId}/context` | Application, login hint and freshness for the hosted login; only from the browser that started the request |
 | GET | `/oauth/interactions/{interactionId}` | Read safe application/scope metadata for the authenticated consent UI |
 | POST | `/oauth/authorize/complete` | Grant consent and issue the code. For an organization's application, also the access (see [Organizations](#organizations)) |
-| GET | `/oauth/authorize/response/{responseId}` | One-time `form_post` delivery page for the browser that completed the interaction |
+| GET | `/oauth/authorize/response/{responseId}` | One-time delivery, for the browser that asked, of a `form_post` response or of an error that waited on `/continuar` |
+| GET | `/oauth/authorize/pending/{responseId}` | Which application and host an error that waits on `/continuar` goes to, only for the browser that asked; reading it does not spend it |
 | POST | `/oauth/interactions/{interactionId}/step-up` | Hosted login only: start the MFA or passkey step-up the client's application requires |
 | POST | `/oauth/introspect` | RFC 7662 introspection for confidential clients and the APIs a token was issued for |
 | GET/POST | `/oauth/logout` | OpenID Connect RP-initiated logout (`end_session_endpoint`) |
@@ -675,8 +679,10 @@ suspending or closing the organization turns its applications off.
 
 `AllowPasswordLogin` and the other sign-in methods of an application only decide what its own sign-in
 offers. They do not look at how a single sign-on session was opened: one opened with a password in
-another application, which includes the organizations panel and any open application of an organization,
-also enters an application that forbids passwords, if the person has access to it. An application that
+another internal application also enters an application that forbids passwords, if the person has access
+to it. A password written in the organizations panel or in the application of an organization is the
+exception: an internal application that forbids passwords asks for the sign-in again, with a method it
+admits. An application that
 needs more than a password says so in its [access policy](#application-access-policies), requiring MFA or
 a passkey.
 
@@ -731,8 +737,8 @@ did not exist.
 
 Every member reads; only an administrator changes, and not while the organization is suspended
 (`409 ORGANIZATION_SUSPENDED`). The routes of the applications also answer `404 APPLICATION_NOT_FOUND`,
-`409 APPLICATION_LIMIT_REACHED` (`Organizations:MaxApplications`), `409 APPLICATION_WITHOUT_SECRET` (a
-`Browser` one) and `409 CONCURRENCY_CONFLICT` (it changed after the `version` that was sent).
+`409 APPLICATION_LIMIT_REACHED` (`Organizations:MaxApplications`), `409 APPLICATION_TOTAL_LIMIT_REACHED`
+(`Organizations:MaxApplicationsIncludingInactive`, only on creating), `409 APPLICATION_WITHOUT_SECRET` (a `Browser` one) and `409 CONCURRENCY_CONFLICT` (it changed after the `version` that was sent).
 
 **Going to production.** An application is born in testing: it admits `Organizations:MaxPeopleInTesting`
 people and tells whoever enters that it is a test. In production it has neither the limit nor the notice,
@@ -753,8 +759,9 @@ domain has to be its own: nobody can put the record in `azurewebsites.net`.
 | `409 APPLICATION_INACTIVE` | It is off: activate it before it goes to production, or before inviting to it |
 | `400 ADDRESS_NOT_IN_VERIFIED_DOMAIN` | It is in production, and `details` has a line for each new address that is not admitted |
 
-AuthCenter looks for the record of each proven domain again every week. After three misses in a row the
-domain is lost: it admits no new addresses, and the administrators of the organization and
+AuthCenter looks for the record of each proven domain again every week. At the first miss the
+administrators of the organization get an email with the day the domain will be lost, once for each run of
+misses. After three misses in a row the domain is lost: it admits no new addresses, and the administrators of the organization and
 `Organizations:AdministratorEmail` get an email. The applications that use it go on as they were. When the
 DNS does not answer, it asks again the next day, and that only counts as a miss after 30 days of silence.
 An organization that comes back from being suspended or closed starts again without misses, but a domain
@@ -1176,7 +1183,8 @@ spreadsheet formulas and records `SYSTEM_LOG_EXPORTED`. Administrative successes
 record actor, target, application, result and trace without request bodies or secrets.
 
 Every supported JSON API response exposes `traceId`. `GET /api/admin-metadata` publishes the stable
-error catalog, step-up purposes, maximum page size and required permission for each new operation.
+error catalog, step-up purposes, maximum page size and required permission for each new operation, only
+to a session of the console (`403 FORBIDDEN` otherwise).
 `GET /api/version` is a public, `no-store` deployment manifest containing only the assembly version,
 source commit when available, admin base path and contract version.
 

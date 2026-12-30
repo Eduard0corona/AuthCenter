@@ -65,6 +65,12 @@ public static class WebAddresses
         if ((bytes[0] & 0xFE) == 0xFC) return false;                                   // fc00::/7 unique local
         if (bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x0D && bytes[3] == 0xB8) return false; // 2001:db8::/32 documentation
         if (bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x00 && bytes[3] == 0x00) return false; // 2001::/32 Teredo
+        if (bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x00 && (bytes[3] & 0xF0) == 0x20) return false; // 2001:20::/28 ORCHIDv2
+        if (bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x00 && bytes[3] == 0x02 && bytes[4] == 0x00 && bytes[5] == 0x00) return false; // 2001:2::/48 benchmarking
+        if (bytes[0] == 0x3F && bytes[1] == 0xFF && (bytes[2] & 0xF0) == 0x00) return false; // 3fff::/20 documentation
+        if (bytes[0] == 0x5F && bytes[1] == 0x00) return false;                        // 5f00::/16 segment routing
+        if (bytes[0] == 0x01 && bytes[1..8].All(value => value == 0)) return false;    // 100::/64 discard only
+        if (bytes[..8].All(value => value == 0) && bytes[8] == 0xFF && bytes[9] == 0xFF && bytes[10] == 0x00 && bytes[11] == 0x00) return false; // ::ffff:0:0:0/96 IPv4-translated
         if (bytes[0] == 0x20 && bytes[1] == 0x02) return IsPublicIPv4(bytes[2..6]);    // 2002::/16 6to4 embeds an IPv4 address
         // 64:ff9b::/96 and 64:ff9b:1::/48 translate to IPv4 (NAT64): judge the embedded address.
         if (bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xFF && bytes[3] == 0x9B) return IsPublicIPv4(bytes[12..16]);

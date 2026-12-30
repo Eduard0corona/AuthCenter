@@ -262,10 +262,9 @@ public class AuthService : IAuthService
         var user = await _userManager.FindByEmailAsync(email);
         if (user is null || !user.IsActive || user.DeletedAt is not null)
             return answer;
-        await _emailService.SendSecurityNoticeAsync(user.Email!, user.FullName, "Sign-up attempt with your email",
-            $"Someone tried to create an account for {application?.Name ?? "an application"} with this email address. " +
-            "If it was you, you already have an account: sign in, or reset your password if you do not remember it. " +
-            "Otherwise you can ignore this message.", ct);
+        await _emailService.SendSecurityNoticeAsync(user.Email!, user.FullName, "Alguien intentó crear una cuenta con tu correo",
+            $"Alguien intentó crear una cuenta en {application?.Name ?? "una aplicación"} con este correo, que ya tiene una. No ha cambiado nada en ella. " +
+            "Si fuiste tú, entra con la que ya tienes, o cambia tu contraseña si no la recuerdas.", ct);
         await _auditService.LogAsync("REGISTRATION_ATTEMPT_EXISTING_ACCOUNT", user.Id, application?.Code, ipAddress: ipAddress, ct: ct);
         return answer;
     }
@@ -1323,7 +1322,7 @@ public class AuthService : IAuthService
 
         var token = _tokenService.GenerateMagicLinkToken(user.Id, appSystem.Code);
         var actionUrl = _actionLinkService.GetActionUrl(ActionLinkPurpose.MagicLink, request.ApplicationCode);
-        await _emailService.SendMagicLinkAsync(user.Email!, user.FullName, token, actionUrl, ct);
+        await _emailService.SendMagicLinkAsync(user.Email!, user.FullName, token, actionUrl, TimeSpan.FromMinutes(_tokenService.MagicLinkTokenMinutes), ct);
         await _auditService.LogAsync("MAGIC_LINK_SENT", user.Id, appSystem.Code, null, null, ipAddress, null, ct: ct);
 
         return OperationResult.Success();
@@ -1506,8 +1505,8 @@ public class AuthService : IAuthService
         await _transientState.TakeAsync(EnrollmentPurpose, enrollmentToken, ct);
 
         await _auditService.LogAsync("MFA_ENROLLED_AT_SIGN_IN", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { method = "totp" }, ct);
-        await _emailService.SendSecurityNoticeAsync(user.Email!, user.FullName, "Two-step verification enabled",
-            "An authenticator app was set up for your account while signing in.", ct);
+        await _emailService.SendSecurityNoticeAsync(user.Email!, user.FullName, "Verificación en dos pasos activada",
+            "Al entrar se configuró una app de códigos para tu cuenta.", ct);
 
         // The new authenticator just proved the second factor.
         var gate = await RequireMfaIfNeededAsync(user.Id, appSystem, null, ipAddress, userAgent, ct, enrollment.PrimaryMethod, AuthenticationAssuranceLevel.Mfa);
@@ -1532,7 +1531,7 @@ public class AuthService : IAuthService
         var user = await _userManager.FindByIdAsync(enrollment.UserId.ToString());
         await _auditService.LogAsync("PASSKEY_ENROLLED_AT_SIGN_IN", enrollment.UserId, enrollment.ApplicationCode, null, null, ipAddress, userAgent, ct: ct);
         if (user?.Email is not null)
-            await _emailService.SendSecurityNoticeAsync(user.Email, user.FullName, "Passkey added", "A passkey was registered for your account while signing in.", ct);
+            await _emailService.SendSecurityNoticeAsync(user.Email, user.FullName, "Passkey añadida", "Al entrar se registró una passkey en tu cuenta.", ct);
     }
 
     /// <summary>

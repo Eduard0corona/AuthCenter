@@ -19,7 +19,11 @@ describe("what the list says of an application", () => {
   });
 
   it("counts those who are on for the limit", () => {
-    expect(limitReached([application, { ...application, isActive: false }])).toContain("(1)");
+    const list = { applications: [application, { ...application, isActive: false }], maxPeopleInTesting: 25, maxApplicationsIncludingInactive: 50, canCreate: false };
+    expect(limitReached(list)).toContain("(1)");
+    // To turn one off would not make room.
+    expect(limitReached({ ...list, maxApplicationsIncludingInactive: 2 }))
+      .toBe("La empresa ya creó 2 aplicaciones, contando las desactivadas, y no puede crear más. Reactiva una que ya no uses y cambia sus datos.");
   });
 
   it("warns when nobody else fits", () => {
@@ -48,7 +52,7 @@ it("recognizes what was sent in what is stored", () => {
 });
 
 it("explains the refusals of an application in its own words", () => {
-  for (const code of ["APPLICATION_LIMIT_REACHED", "CONCURRENCY_CONFLICT", "IDEMPOTENCY_KEY_IN_PROGRESS", "APPLICATION_NOT_FOUND", "APPLICATION_INACTIVE"]) {
+  for (const code of ["APPLICATION_LIMIT_REACHED", "APPLICATION_TOTAL_LIMIT_REACHED", "CONCURRENCY_CONFLICT", "IDEMPOTENCY_KEY_IN_PROGRESS", "APPLICATION_NOT_FOUND", "APPLICATION_INACTIVE"]) {
     const text = describeApplicationError(new ApiError(409, code, "An English message.", [], "trace-9"));
     expect(text).toContain("aplicaci");
     expect(text).not.toMatch(/English|equipo|trace-9/);

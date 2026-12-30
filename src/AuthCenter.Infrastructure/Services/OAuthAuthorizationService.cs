@@ -26,7 +26,6 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
     private const string SessionPrefix = "oauth_session";
     private const string ResponsePrefix = "oauth_response";
     private const int AuthorizationLifetimeMinutes = 10;
-    private const int PendingResponseSeconds = 120;
     private const string PromptNone = "none";
     private const string PromptLogin = "login";
     private const string PromptConsent = "consent";
@@ -98,15 +97,26 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         }
 
         // From here on the redirect URI is trusted, so protocol errors go back to the client.
+        var result = await InitiateAsync(request, request.RedirectUri, client, caller, ct);
+        if (result.Data?.Response is not { IsError: true } response || client.ApplicationSystem.OrganizationId is not { } organizationId)
+            return result;
+        // Whoever follows a link of this server to an organization's site has not seen a page of it yet.
+        var host = UncheckedDestinations.HostOf(client.ApplicationSystem, request.RedirectUri, await OrganizationDomains.VerifiedAsync(_db, organizationId, ct));
+        return OperationResult<AuthorizationEndpointResult>.Success(new() { Response = response, UncheckedHost = host, ApplicationName = client.ApplicationSystem.Name });
+    }
+
+    private async Task<OperationResult<AuthorizationEndpointResult>> InitiateAsync(
+        AuthorizeRequest request, string redirectUri, OAuthClient client, AuthorizationCaller caller, CancellationToken ct)
+    {
         var responseMode = string.IsNullOrWhiteSpace(request.ResponseMode) ? AuthorizationResponse.Query : request.ResponseMode;
         if (responseMode is not (AuthorizationResponse.Query or AuthorizationResponse.FormPost) ||
-            (responseMode == AuthorizationResponse.FormPost && !IsWebUri(request.RedirectUri)))
+            (responseMode == AuthorizationResponse.FormPost && !IsWebUri(redirectUri)))
         {
-            return Answer(ErrorResponse(request.RedirectUri, request.State, AuthorizationResponse.Query, "invalid_request", "response_mode must be query, or form_post for an HTTPS redirect URI."));
+            return Answer(ErrorResponse(redirectUri, request.State, AuthorizationResponse.Query, "invalid_request", "response_mode must be query, or form_post for an HTTPS redirect URI."));
         }
 
         AuthorizationEndpointResult Error(string error, string description) =>
-            new() { Response = ErrorResponse(request.RedirectUri, request.State, responseMode, error, description) };
+            new() { Response = ErrorResponse(redirectUri, request.State, responseMode, error, description) };
 
         if (!string.Equals(request.ResponseType, "code", StringComparison.Ordinal))
             return OperationResult<AuthorizationEndpointResult>.Success(Error("unsupported_response_type", "Only response_type=code is supported."));
@@ -137,7 +147,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         if (string.IsNullOrWhiteSpace(request.State))
             return OperationResult<AuthorizationEndpointResult>.Success(new AuthorizationEndpointResult
             {
-                Response = ErrorResponse(request.RedirectUri, null, responseMode, "invalid_request", "state is required.")
+                Response = ErrorResponse(redirectUri, null, responseMode, "invalid_request", "state is required.")
             });
 
         if (requestedScopes.Contains(DomainConstants.OAuthScopes.OpenId) && string.IsNullOrWhiteSpace(request.Nonce))
@@ -214,7 +224,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             ApplicationSystemId = client.ApplicationSystemId,
             ApplicationCode = client.ApplicationSystem.Code,
             ClientId = client.ClientId,
-            RedirectUri = request.RedirectUri,
+            RedirectUri = redirectUri,
             Scopes = requestedScopes,
             Resources = resolution.Resources.Select(resource => resource.Identifier).ToList(),
             State = request.State,
@@ -249,6 +259,9 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             return OperationResult<AuthorizationEndpointResult>.Success(Error("consent_required", "The user must grant consent."));
         }
         var decision = sessionUsable ? await EvaluateTargetAsync(session, client, existing!, caller, ct) : null;
+        // For this application there is no session: a silent request gets login_required, any other the login.
+        if (decision?.Outcome == SsoAccessOutcome.SignInAgain)
+            decision = null;
         if (decision?.Outcome == SsoAccessOutcome.Denied && !prompt.Contains(PromptLogin) && !prompt.Contains(PromptSelectAccount))
             return Answer(await DenyAsync(session, client, existing!.UserId, decision, ct));
 
@@ -376,6 +389,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             // Nothing to ask whoever cannot enter: completing the request gives the application the refusal.
             RequiresConsent = entry != EntryEligibility.NotOpen && await RequiresConsentAsync(session, client, caller.UserId.Value, entry, ct),
             RequiresReauthentication = existing is null || RequiresReauthentication(session, existing, _dateTimeProvider.UtcNow) ||
+                await _accessGate.RefusesPasswordAsync(existing, client.ApplicationSystemId, ct) ||
                 (session.IdTokenHintSubject is not null && !string.Equals(session.IdTokenHintSubject, caller.UserId.Value.ToString(), StringComparison.OrdinalIgnoreCase)),
             External = organizationName is null ? null : new ExternalInteractionResponse
             {
@@ -431,6 +445,8 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         // A stronger sign-in keeps the interaction, so the hosted login can step up and complete
         // the same request; a denial is final and goes back to the client.
         var decision = await EvaluateTargetAsync(session, client, existing, caller, ct);
+        if (decision.Outcome == SsoAccessOutcome.SignInAgain)
+            return OperationResult<AuthorizationResponse>.Failure("LOGIN_REQUIRED", "Sign in again to continue with this application.");
         var requiresConsent = await RequiresConsentAsync(session, client, existing.UserId, decision.Entry, ct);
         // To an organization, no is no, even if they had accepted before.
         var declines = !request.Consent && (requiresConsent || isExternal);
@@ -497,6 +513,8 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         }
 
         var decision = await EvaluateTargetAsync(session, client, existing, caller, ct);
+        if (decision.Outcome == SsoAccessOutcome.SignInAgain)
+            return OperationResult<StepUpRequirement>.Failure("LOGIN_REQUIRED", "Sign in again to continue with this application.");
         if (decision.Outcome == SsoAccessOutcome.Denied)
             return OperationResult<StepUpRequirement>.Failure("ACCESS_DENIED", "The application's access policy does not allow this sign-in.");
 
@@ -555,30 +573,41 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
                 : "The application's access policy does not allow this sign-in.");
     }
 
-    public async Task<string> StorePendingResponseAsync(AuthorizationResponse response, string? browserBinding, CancellationToken ct = default)
+    public async Task<string> StorePendingResponseAsync(AuthorizationResponse response, string? browserBinding, string? applicationName, TimeSpan lifetime, CancellationToken ct = default)
     {
         var id = GenerateCode();
-        var pending = new PendingAuthorizationResponse(response.RedirectUri, response.ResponseMode, response.Parameters.ToDictionary(item => item.Key, item => item.Value), HashBinding(browserBinding));
-        await _transientState.SetAsync(ResponsePrefix, id, JsonSerializer.Serialize(pending), _dateTimeProvider.UtcNow.AddSeconds(PendingResponseSeconds), ct);
+        var pending = new PendingAuthorizationResponse(
+            response.RedirectUri, response.ResponseMode, response.Parameters.ToDictionary(item => item.Key, item => item.Value), HashBinding(browserBinding), applicationName);
+        await _transientState.SetAsync(ResponsePrefix, id, JsonSerializer.Serialize(pending), _dateTimeProvider.UtcNow + lifetime, ct);
         return id;
     }
+
+    public async Task<PendingDestination?> GetPendingDestinationAsync(string responseId, string? browserBinding, CancellationToken ct = default) =>
+        ReadPendingResponse(await _transientState.GetAsync(ResponsePrefix, responseId, ct), browserBinding) is { ApplicationName: { } name } pending
+            ? new PendingDestination(name, new Uri(pending.RedirectUri).IdnHost)
+            : null;
 
     public async Task<AuthorizationResponse?> TakePendingResponseAsync(string responseId, string? browserBinding, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(responseId))
             return null;
-        var stored = await _transientState.TakeAsync(ResponsePrefix, responseId, ct);
+        return ReadPendingResponse(await _transientState.TakeAsync(ResponsePrefix, responseId, ct), browserBinding) is { } pending
+            ? new AuthorizationResponse { RedirectUri = pending.RedirectUri, ResponseMode = pending.ResponseMode, Parameters = pending.Parameters.ToList() }
+            : null;
+    }
+
+    /// <summary>The response that was stored, if it is of this browser.</summary>
+    private static PendingAuthorizationResponse? ReadPendingResponse(string? stored, string? browserBinding)
+    {
         if (string.IsNullOrWhiteSpace(stored))
             return null;
         PendingAuthorizationResponse? pending;
         try { pending = JsonSerializer.Deserialize<PendingAuthorizationResponse>(stored); }
         catch (JsonException) { return null; }
-        if (pending is null || !BindingMatches(pending.BindingHash, browserBinding))
-            return null;
-        return new AuthorizationResponse { RedirectUri = pending.RedirectUri, ResponseMode = pending.ResponseMode, Parameters = pending.Parameters.ToList() };
+        return pending is not null && BindingMatches(pending.BindingHash, browserBinding) ? pending : null;
     }
 
-    private sealed record PendingAuthorizationResponse(string RedirectUri, string ResponseMode, Dictionary<string, string> Parameters, string? BindingHash);
+    private sealed record PendingAuthorizationResponse(string RedirectUri, string ResponseMode, Dictionary<string, string> Parameters, string? BindingHash, string? ApplicationName);
 
     private Task<SsoSessionInfo?> ResolveSessionAsync(AuthorizationCaller caller, CancellationToken ct) =>
         _accessGate.ResolveSessionAsync(caller.UserId, caller.SessionId, ct);
