@@ -4,6 +4,7 @@ import { describeError, organizationKey } from "../organizations";
 
 export const applicationsKey = (organizationId: string) => [...organizationKey(organizationId), "applications"];
 export const applicationKey = (organizationId: string, applicationId: string) => [...applicationsKey(organizationId), applicationId];
+export const rolesKey = (organizationId: string, applicationId: string) => [...applicationKey(organizationId, applicationId), "roles"];
 export const applicationsUrl = (organizationId: string) => `/api/organizations/${organizationId}/applications`;
 
 export const typeLabel = (type: ApplicationType) => type === "Web" ? "Web con servidor" : "En el navegador";

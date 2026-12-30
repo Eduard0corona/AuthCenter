@@ -3,7 +3,8 @@ import { apiRequest, ApiError } from "../../api/client";
 import type { ApplicationPeople, ApplicationPerson, ApplicationRole } from "../../api/types";
 import { buildQuery } from "../../utils/format";
 import { useOrganization, type useOrganizationChanges } from "../useOrganization";
-import { peopleKey, peopleUrl, rolesKey, rolesUrl } from "./people";
+import { rolesKey } from "../applications/applications";
+import { peopleKey, peopleUrl, rolesUrl } from "./people";
 
 /** One page of those who are in, with what was looked for. What was on screen stays until the next one arrives. */
 export function usePeopleList(applicationId: string, search: string, page: number) {

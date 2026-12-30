@@ -2,11 +2,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { apiRequest, ApiError, isSigningIn } from "../../api/client";
-import type { OrganizationApplication, OrganizationApplicationList } from "../../api/types";
+import type { ApplicationRole, OrganizationApplication, OrganizationApplicationList } from "../../api/types";
 import { organizationKey } from "../organizations";
 import { useSession } from "../../auth/session";
 import { type OrganizationContext, useOrganization, useOrganizationChanges } from "../useOrganization";
-import { applicationKey, applicationsKey, applicationsUrl, describeApplicationError, isStored } from "./applications";
+import { applicationKey, applicationsKey, applicationsUrl, describeApplicationError, isStored, rolesKey } from "./applications";
 
 /** What the pages of an application get, besides what those of its organization do. */
 export interface ApplicationContext extends OrganizationContext {
@@ -78,6 +78,14 @@ export function useApplicationChanges(applicationId: string, describe = describe
       // A reading that began before would bring the previous one back.
       await queryClient.cancelQueries({ queryKey: key, exact: true });
       queryClient.setQueryData(key, changed);
+      if (action === "/access") {
+        // Whoever invites somebody right after has to see the role that they will get.
+        const { defaultRoleId } = changed.access;
+        const roles = rolesKey(organization.id, applicationId);
+        await queryClient.cancelQueries({ queryKey: roles });
+        queryClient.setQueryData<ApplicationRole[]>(roles, (list) => list?.map((role) => ({ ...role, isDefault: role.id === defaultRoleId })));
+        void queryClient.invalidateQueries({ queryKey: roles });
+      }
       void queryClient.invalidateQueries({ queryKey: applicationsKey(organization.id), exact: true });
     });
     const latest = queryClient.getQueryData<OrganizationApplication>(key);

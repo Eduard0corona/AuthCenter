@@ -5,7 +5,6 @@ import { describeInvitationError } from "../invitations/invitations";
 
 export const peopleKey = (organizationId: string, applicationId: string) => [...applicationKey(organizationId, applicationId), "people"];
 export const peopleUrl = (organizationId: string, applicationId: string) => `${applicationsUrl(organizationId)}/${applicationId}/people`;
-export const rolesKey = (organizationId: string, applicationId: string) => [...applicationKey(organizationId, applicationId), "roles"];
 export const rolesUrl = (organizationId: string, applicationId: string) => `${applicationsUrl(organizationId)}/${applicationId}/roles`;
 
 /** «1 persona», «3,000 personas». */

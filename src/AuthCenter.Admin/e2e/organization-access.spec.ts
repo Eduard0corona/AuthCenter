@@ -65,7 +65,7 @@ class AccessApi {
     if (request.method() === "GET") {
       if (!id) return json(route, { applications: [this.describe(), { ...this.describe(), id: otherId, name: "Almacén" }], maxPeopleInTesting: 25, canCreate: true });
       if (part === "people") return json(route, { people: [], total: 0, page: 1, pageSize: 50 });
-      return json(route, part === "roles" ? this.roles : part === "invitations" ? [] : this.describe());
+      return json(route, part === "roles" ? this.roles.map((role) => ({ ...role, isDefault: role.id === this.settings.access.defaultRoleId })) : part === "invitations" ? [] : this.describe());
     }
     const body = request.postDataJSON() as Record<string, unknown> & { version: number };
     this.changes.push({ path: part!, body });
@@ -250,6 +250,26 @@ test("a role that was deleted meanwhile is not given", async ({ page }) => {
   await expect(role.locator("option:checked")).toHaveText("Un rol que se borró");
   await role.selectOption("Ninguno");
   await expect(accessForm(page).getByRole("alert")).toHaveCount(0);
+});
+
+test("whoever is invited right after changing the usual role is offered the new one", async ({ page }) => {
+  const settings = signInSettings("Tienda web", "InviteOnly");
+  await open(page, accessPath, { settings: { ...settings, access: { ...settings.access, defaultRoleId: "70707070-0000-4000-8000-000000000001" } } });
+  await page.getByLabel("Rol habitual").selectOption("Gerente");
+  // From here the roles are not answered: what is seen has to be right before they are.
+  let asked = 0;
+  await page.route((url) => url.pathname.endsWith("/roles"), () => { asked += 1; });
+  await saveAccess(page).click();
+  await expect(accessForm(page).getByRole("status")).toHaveText("Guardado.");
+
+  await tab(page, "Personas").click();
+  await page.getByRole("button", { name: "Invitar a alguien" }).click();
+  const options = page.getByRole("form", { name: "Invitar a alguien" }).getByLabel("Rol").locator("option");
+  await expect(options).toHaveCount(2);
+  expect(await options.allTextContents()).toEqual(["Gerente (el habitual)", "Cajero"]);
+  await expect(page.getByRole("listitem").filter({ hasText: "Lo recibe quien entra" })).toContainText("Gerente");
+  // They are read again, too.
+  expect(asked).toBeGreaterThan(0);
 });
 
 test("says how many fit, and how to have roles", async ({ page }) => {
