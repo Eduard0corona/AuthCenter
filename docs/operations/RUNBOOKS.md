@@ -112,8 +112,8 @@ az webapp config set -g <resource-group> -n <app-name> `
    avisos no cierran nada y no se repiten. AuthCenter ya retiró los permisos de renovar, así que la
    aplicación pierde a la persona cuando intenta renovar o cuando caduca su propia sesión. Esa instancia
    tampoco sabe entregar los avisos que la nueva guarda para las empresas: anota un intento fallido y la
-   nueva los entrega en el siguiente. Lo mismo pasa con los correos de invitación en una instancia anterior al
-   PR 100.
+   nueva los entrega en el siguiente. Lo mismo pasa, en una instancia anterior al PR 100, con los correos de
+   invitación y con los que piden elegir una contraseña a quien no la tenía o no había confirmado su correo.
 
 ### Volver a una versión anterior
 
@@ -206,8 +206,8 @@ cerrarle la sesión.
   pide segundo factor se pide, los dominios de correo se respetan, y quien fue retirado no vuelve.
 - Los accesos y los roles ya dados siguen valiendo, y los roles llegan a las aplicaciones.
 - Los enlaces de invitación dan un 404 y nadie puede aceptar una. Cuando vuelva la nueva sirven otra vez, si no
-  pasaron sus 7 días. Los correos de invitación que estaban en la cola tampoco salen: esa versión no sabe
-  enviarlos y los reintenta (`Failed to dispatch outbox message`), hasta que la nueva los envía.
+  pasaron sus 7 días. Los correos de invitación que estaban en la cola tampoco salen, ni los que piden elegir
+  una contraseña a quien no la tenía o no había confirmado su correo: esa versión no sabe enviarlos y los reintenta (`Failed to dispatch outbox message`), hasta que la nueva los envía.
 - El panel no enseña personas, roles, invitaciones, apariencia ni actividad: la empresa no puede invitar ni
   retirar a nadie. Si alguien tiene que salir con urgencia, puede desactivar la aplicación entera.
 - Quien no tenga contraseña, en una aplicación que ahora la exige, no puede pedir una hasta que vuelva la nueva.

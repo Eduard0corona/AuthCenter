@@ -286,6 +286,18 @@ test("application detail preserves the complete branding contract", async ({ pag
   });
 });
 
+test("the branding preview shows nothing in the place of a logo that fails", async ({ page }) => {
+  await page.route("https://assets.example.test/**", (route) => route.fulfill({ status: 404 }));
+  await page.goto(`/admin-v2/applications/${applicationId}`);
+  const failed = page.waitForResponse("https://assets.example.test/tiendit.svg");
+  await page.getByRole("button", { name: "Editar branding" }).click();
+  await failed;
+
+  const preview = page.getByRole("region", { name: "Vista previa del branding" });
+  await expect(preview.locator(".brand-preview__placeholder")).toBeVisible();
+  await expect(preview.locator("img")).toBeHidden();
+});
+
 test("creates an application with explicit secure registration defaults", async ({ page }) => {
   let createPayload: Record<string, unknown> | null = null;
   await page.route("**/api/applications", async (route) => {
