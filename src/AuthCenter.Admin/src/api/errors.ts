@@ -38,6 +38,15 @@ export function errorMessage(error: unknown, messages: Record<string, string> = 
   return error.traceId && error.kind !== "validation" ? `${text} Referencia: ${error.traceId}` : text;
 }
 
+/** What to do about a sign-out that failed, in either frontend. The hosted portal says the same (portal.js). */
+export function signOutFailure(error: unknown): string {
+  if (isNetworkError(error)) return "Revisa tu conexión e inténtalo de nuevo antes de dejar este equipo.";
+  if (error instanceof ApiError && error.code === "SESSION_CHANGED") return "La sesión cambió en otra pestaña: recarga la página para cerrarla antes de dejar este equipo.";
+  if (error instanceof ApiError && error.status === 429) return "Hay demasiadas solicitudes: espera un momento e inténtalo de nuevo antes de dejar este equipo.";
+  const text = "Inténtalo de nuevo antes de dejar este equipo.";
+  return error instanceof ApiError && error.traceId ? `${text} Referencia: ${error.traceId}` : text;
+}
+
 /** fetch rejects with a TypeError when the network fails (wording differs per browser). */
 export function isNetworkError(error: unknown): boolean {
   return error instanceof TypeError && !isStaleBuildError(error) && /fetch|network|load failed/i.test(error.message);

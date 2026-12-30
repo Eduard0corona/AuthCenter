@@ -1,5 +1,5 @@
 import { ApiError } from "./client";
-import { errorMessage, isStaleBuildError } from "./errors";
+import { errorMessage, isStaleBuildError, signOutFailure } from "./errors";
 
 describe("errorMessage", () => {
   it("lists validation details without a trace reference", () => {
@@ -37,5 +37,18 @@ describe("errorMessage", () => {
     expect(isStaleBuildError(new TypeError("Failed to fetch dynamically imported module: /admin-v2/assets/UsersPage-abc.js"))).toBe(true);
     expect(isStaleBuildError(new Error("Cannot read properties of undefined"))).toBe(false);
     expect(errorMessage(new TypeError("Failed to fetch dynamically imported module: /admin-v2/assets/UsersPage-abc.js"))).toMatch(/Recarga la página/);
+  });
+});
+
+describe("signOutFailure", () => {
+  it("says what to do about it, never with the server's English text", () => {
+    expect(signOutFailure(new ApiError(500, "INTERNAL_ERROR", "Boom", [], "trace-9"))).toBe("Inténtalo de nuevo antes de dejar este equipo. Referencia: trace-9");
+    expect(signOutFailure(new ApiError(400, "INVALID_CSRF_TOKEN", "A valid same-origin CSRF token is required."))).toBe("Inténtalo de nuevo antes de dejar este equipo.");
+    expect(signOutFailure(new ApiError(429, "RATE_LIMIT_EXCEEDED", "Too many requests."))).toBe("Hay demasiadas solicitudes: espera un momento e inténtalo de nuevo antes de dejar este equipo.");
+    expect(signOutFailure(new TypeError("Failed to fetch"))).toBe("Revisa tu conexión e inténtalo de nuevo antes de dejar este equipo.");
+  });
+
+  it("asks for a reload when somebody else signed in from another tab: trying again would never end that session", () => {
+    expect(signOutFailure(new ApiError(409, "SESSION_CHANGED", "La sesión cambió en otra pestaña."))).toBe("La sesión cambió en otra pestaña: recarga la página para cerrarla antes de dejar este equipo.");
   });
 });
