@@ -11,6 +11,7 @@ using AuthCenter.Infrastructure.Settings;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace AuthCenter.IntegrationTests;
 
@@ -149,7 +150,7 @@ public sealed class PublicSiteTests(HttpsAuthCenterFactory factory, SelfServiceS
     public async Task Guide_NamesTheLimitsThatApply()
     {
         using var client = selfService.CreateAuthCenterClient();
-        var limits = new OrganizationSettings();
+        var limits = selfService.Services.GetRequiredService<IOptions<OrganizationSettings>>().Value;
 
         var guide = await client.GetStringAsync("/guia-empresas");
 
