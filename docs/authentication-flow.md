@@ -35,17 +35,31 @@ Client -> POST /api/auth/register
 
 ```
 Client -> POST /api/auth/confirm-email
-         { email, token }
+         { email, token, password?, newPassword? }
 
-1. Load user by email.
-2. Confirm email with UserManager.ConfirmEmailAsync.
-3. Record audit log.
-4. User can now sign in when application access is active.
+1. Check the token of the link, without spending it. Whatever is wrong with it, or if there is no such
+   account, INVALID_TOKEN: nobody without the link learns anything.
+2. With newPassword, take the account (below) and confirm. A weak one: WEAK_PASSWORD.
+3. Otherwise the caller proves that the account is theirs, with its open session (the cookie of the browser
+   or a first-party access token) or with its password. A wrong one: INVALID_PASSWORD, and it does not count
+   to lock the account. None, or an account without a password: ACCOUNT_PROOF_REQUIRED (409).
+4. Confirm, only if the credentials of the account are still those that were proved.
+5. Record audit log: EMAIL_CONFIRMED, after ACCOUNT_TAKEN_BACK if it was taken.
+6. User can now sign in when application access is active.
 ```
 
-Confirming keeps the password of the account, chosen by whoever registered with the address: perhaps not its
-owner. The applications of organizations and the panel take care of it when the link is asked for again (point 9 of
-how they are entered, below).
+The link proves the inbox and not who created the account: anybody could have registered with the address of
+somebody else, and be waiting for them to confirm it. Until 3 or 2 is met nothing changes and the link still serves.
+A link of an address that is already confirmed changes nothing either.
+
+Taking the account leaves it with only the new password: sessions, codes not yet redeemed, passkeys, trusted devices,
+linked providers and consents end, and so does the second factor, unless somebody gave the account something (as in
+the invitation, below), because a stolen mailbox must not be enough to skip it. `POST /api/auth/reset-password` does
+the same with an account that nobody confirmed; that of a confirmed one keeps passkeys, providers and second factor.
+
+A change of address (`POST /api/auth/email-change/confirm`, `{ userId, newEmail, token, password? }`) asks for the same
+proof, without the way of taking the account: whoever has the new inbox may not be who asked for it. Its wrong
+passwords do count, as at sign-in (ACCOUNT_LOCKED), and a link that is not good is EMAIL_CHANGE_FAILED.
 
 ## Invitation
 
@@ -68,10 +82,10 @@ AuthCenter, the links in its emails open hosted pages:
 
 | Link | Page action |
 |---|---|
-| `/reset-password?token&email&application` | New password → `POST /api/auth/reset-password` (confirms the address, closes every session and forgets trusted devices). From an organization's application, or the panel, it goes on, in the same browser, with the sign-in where it was asked for |
+| `/reset-password?token&email&application` | New password → `POST /api/auth/reset-password` (confirms the address, closes every session and forgets trusted devices). It goes on, in the same browser, with the sign-in where it was asked for, if that was from an organization's application, the panel or the emailed link of any application |
 | `/accept-invitation?token&email&application` | First password → `POST /api/auth/reset-password` |
-| `/confirm-email?token&email&application` | Confirm → `POST /api/auth/confirm-email` |
-| `/confirm-email-change?token&email&userId` | Confirm → `POST /api/auth/email-change/confirm` |
+| `/confirm-email?token&email&application` | The password of the account, or a new one → `POST /api/auth/confirm-email`. With the sign-in under way in the same browser it signs in with it and goes on. Signed in to that account, only a button |
+| `/confirm-email-change?token&email&userId` | The password of the account → `POST /api/auth/email-change/confirm`. Signed in to that account, only a button |
 | `/magic-link?token&email&application` | Sign in → `POST /ui-api/session/magic-link {token}` |
 | `/invitacion?token` | An organization's invitation, always at AuthCenter: `POST /ui-api/session/invitation/describe`, then `register` or a sign-in, then `accept` |
 
@@ -319,12 +333,11 @@ organization's. It is only a notice: whoever could enter still can.
    whoever is in, it works as always and counts as their last entry, but the activity does not show it.
 9. The organization decides how people sign in: password, emailed link or both; a second factor; the domains
    of the addresses. Without passwords nobody creates an account by themselves, only from an invitation;
-   signing in with one answers `PASSWORD_LOGIN_DISABLED`. Asking there for the link, or in the panel, with
-   an address that nobody confirmed sends an email to choose the password: somebody else may have chosen the one
-   it has, and confirming the address would let them in with it. Choosing it confirms the address and ends the sessions, but keeps
-   passkeys, linked providers and the second factor. An account without a password gets its confirmation again.
-   The page says the same in every case. So does, and for the same reason, asking for the confirmation again from
-   any application of an organization or from the panel.
+   signing in with one answers `PASSWORD_LOGIN_DISABLED`. Asking there for the link, in the panel or in an
+   internal application, with an address that nobody confirmed sends an email to choose the password: somebody else
+   may have chosen the one it has. Choosing it takes the account (see Email Confirmation). An account without a password
+   gets its confirmation again. The page says the same in every case. So does, and for the same reason, asking for the
+   confirmation again from any application of an organization or from the panel.
    «¿Olvidaste tu contraseña?» also gives one to a confirmed account that has none, from an application that takes
    passwords and from the panel, which asks for it before every change that matters. The account needs
    something of an organization (an access or a membership, or an invitation, even if they ended) and nothing outside

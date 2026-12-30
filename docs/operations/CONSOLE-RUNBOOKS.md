@@ -27,6 +27,31 @@ escritura de su área, y varias operaciones piden reautenticación (step-up).
 4. Si la aplicación exige MFA y el usuario no tiene factor, el login hospedado lo guía a inscribirlo;
    no hace falta intervenir.
 
+### Alguien no puede confirmar su correo
+
+La página pide la contraseña de la cuenta, porque el enlace sólo demuestra que el buzón es suyo.
+
+| Qué dice | Qué hacer |
+|---|---|
+| «Esa no es la contraseña de esta cuenta» | Que la escriba otra vez, o que pulse «No la recuerdo, o no creé esta cuenta» y elija una. El mismo enlace sirve. Si al registrarse ya había una cuenta con su correo, la contraseña que escribió entonces no se guardó |
+| «Esta cuenta no tiene contraseña» | Que inicie sesión como siempre lo hace y abra otra vez el enlace en ese navegador. Si elige una contraseña, su cuenta de Google, Microsoft u otra deja de estar vinculada: puede vincularla de nuevo en su portal |
+| «Demasiados intentos» | Son 5 por hora desde una misma conexión, y una oficina comparte la suya. El enlace sigue sirviendo más tarde, o desde otra red |
+| «Tu cuenta está bloqueada temporalmente» | Sólo al cambiar de correo: falló demasiado la contraseña. Que espere, como al iniciar sesión |
+| «Tu cuenta no tiene contraseña» al cambiar de correo | Que inicie sesión en ese navegador y abra otra vez el enlace |
+| «El enlace no es válido, expiró o ya se usó» | Que pida otro |
+
+A quien le llega «Confirm your new email address» sin haberlo pedido, que cierre la página: alguien intentó usar su
+correo en otra cuenta, y sin la contraseña de esa cuenta no cambia nada.
+
+### Alguien dice que otra persona creó la cuenta con su correo
+
+- **Si nadie la ha confirmado:** cualquiera de los correos sirve. En «Confirma tu correo» pulsa «No la recuerdo, o no
+  creé esta cuenta» y elige una contraseña: la otra persona deja de poder entrar. Queda como `ACCOUNT_TAKEN_BACK`.
+- **Si ya estaba confirmada:** pudo confirmarla sin saberlo, con una versión anterior al PR 100, que sólo pedía el
+  enlace. «¿Olvidaste tu contraseña?» cierra las sesiones, pero no quita las passkeys, las cuentas vinculadas ni el
+  segundo factor. Que entre y quite en su portal lo que no sea suyo. El segundo factor se lo quitas tú (§2), después de
+  comprobar quién es.
+
 ## 2. Cuenta comprometida o dispositivo perdido
 
 - **Restablecer MFA** (ficha del usuario, `USERS_WRITE`, step-up `admin.mfa.reset`): borra sus factores;
@@ -165,12 +190,12 @@ se lo dice a propósito.
 
 ### Alguien recibe «Elige una contraseña para confirmar tu correo» y no la pidió así
 
-Es normal si pidió un enlace para entrar en el panel o en una aplicación que sólo se abre con enlace, o si pidió otra vez el correo
-de confirmación. Había una cuenta con su correo que nadie había confirmado, y
-pudo crearla otra persona: al elegir contraseña, la cuenta pasa a ser sólo suya. Después vuelve a la aplicación y
-pide otra vez el enlace, o entra con la contraseña. Que revise en su portal que las passkeys y las cuentas vinculadas sean suyas: elegir
-contraseña no las quita. Si le pide un código de una app que no tiene, lo puso quien creó la cuenta: comprueba quién
-es y quítaselo (§2).
+Es normal si pidió un enlace para entrar sin haber confirmado su correo, en cualquier aplicación o en el panel, o si
+pidió otra vez el correo de confirmación desde una aplicación de una empresa o el panel. Había una cuenta con su correo
+que nadie había confirmado, y pudo crearla otra persona: al elegir contraseña, la cuenta pasa a ser sólo suya, y las
+passkeys, las cuentas vinculadas y las sesiones que hubiera desaparecen. Después vuelve a la aplicación y pide otra vez
+el enlace, o entra con la contraseña. Si le pide un código de una app que no tiene, es que esa cuenta ya tenía accesos y
+no se le quita el segundo factor: comprueba quién es y quítaselo (§2).
 
 ### Retiraron a alguien por error
 

@@ -114,6 +114,10 @@ az webapp config set -g <resource-group> -n <app-name> `
    tampoco sabe entregar los avisos que la nueva guarda para las empresas: anota un intento fallido y la
    nueva los entrega en el siguiente. Lo mismo pasa, en una instancia anterior al PR 100, con los correos de
    invitación y con los que piden elegir una contraseña a quien no la tenía o no había confirmado su correo.
+5. Una instancia anterior al PR 100 confirma un correo sólo con el enlace, sin mirar la contraseña que le mande la
+   página nueva. Quien en esos minutos elige una contraseña ahí puede leer que su correo quedó confirmado y no poder
+   entrar con ella: que pulse «¿Olvidaste tu contraseña?». Si además dice que él no creó la cuenta, sigue
+   [estos pasos](CONSOLE-RUNBOOKS.md#alguien-dice-que-otra-persona-creó-la-cuenta-con-su-correo).
 
 ### Volver a una versión anterior
 
@@ -212,6 +216,10 @@ cerrarle la sesión.
   retirar a nadie. Si alguien tiene que salir con urgencia, puede desactivar la aplicación entera.
 - Quien no tenga contraseña, en una aplicación que ahora la exige, no puede pedir una hasta que vuelva la nueva.
 - Las entradas de esos días no aparecerán en la actividad ni como última entrada.
+- Vuelve a bastar con el enlace para confirmar un correo, también en las aplicaciones internas, y a ser el enlace de
+  entrar el que lo confirma: si otra persona creó la cuenta con ese correo, sigue pudiendo entrar. Lo que se confirmó
+  con la nueva no cambia. Al volver la nueva, un enlace de entrar enviado por la anterior a quien no había confirmado
+  su correo no sirve: que pida otro.
 - Vuelven dos fugas pequeñas: una empresa puede averiguar si quien visita su sitio fue retirado de su aplicación
   o podría entrar (`prompt=none`), y su aplicación recibe los roles de AuthCenter que no son de ninguna
   aplicación, si la persona tiene alguno.

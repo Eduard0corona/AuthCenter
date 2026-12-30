@@ -210,7 +210,7 @@ git-ignored and its values are for local use only.
 | `Seed:AdminPassword` | Initial admin user password |
 | `Seed:AdminFullName` | Initial admin user full name |
 | `ActionLinks:DefaultBaseUrl` | Origin the links in AuthCenter's emails point to (password reset, invitation, email confirmation and change, magic link). Point it at AuthCenter's public origin to use the hosted pages, or at an application that hosts its own |
-| `ActionLinks:ApplicationBaseUrls:{code}` | Per-application origin for those links. The paths are `ActionLinks:*Path` (defaults `/reset-password`, `/accept-invitation`, `/confirm-email`, `/confirm-email-change`, `/magic-link`, the hosted pages) |
+| `ActionLinks:ApplicationBaseUrls:{code}` | Per-application origin for those links. The paths are `ActionLinks:*Path` (defaults `/reset-password`, `/accept-invitation`, `/confirm-email`, `/confirm-email-change`, `/magic-link`, the hosted pages). An application with its own pages has to ask for the password in the two that confirm an address, and send it with the token |
 | `Governance:AccessRequestLifetimeDays` | Days a portal access request waits for a decision before it expires (default 30, from 1 to 365) |
 | `Governance:MaxPendingRequestsPerUser` | Portal requests a user may have waiting at once (default 10) |
 | `Governance:MaintenanceIntervalMinutes` | Minutes between the runs that expire requests and complete or repeat access reviews (default 15); `Governance:MaintenanceEnabled` turns them off |
@@ -376,7 +376,7 @@ dates of a request with their zone too: `Z` or an offset.
 | `/sdk/nuget/index.json`, `/sdk/npm/` | The published SDK packages: a NuGet v3 source (without search) and the npm registry of the `@authcenter` scope. A published version never changes |
 | `/login` | Hosted sign-in with application branding: password, passkeys (with or without the email), emailed sign-in links, forgotten password, enterprise federation, the second factor (authenticator, emailed code or backup code) and, when the application requires a factor the user lacks, its guided enrollment (authenticator with QR code and backup codes, or a passkey); OAuth consent and step-up; an authorization request that expires tells the user to go back to the application |
 | `/portal` | Account portal: password, two-step verification (authenticator or email, backup codes), passkeys, sessions and trusted devices, applications (**Abrir** signs in to a SAML application that accepts sign-ins started by AuthCenter; access requests with their status), approvals for application owners (access requests and access reviews), linked identity providers (link an organization's provider, unlink), consent grants, email change and account deletion. Sensitive changes ask for the password or a passkey again |
-| `/reset-password`, `/accept-invitation`, `/confirm-email`, `/confirm-email-change`, `/magic-link` | Pages the links in AuthCenter's emails open when `ActionLinks` point at AuthCenter. The single-use token leaves the address bar at once, the pages send no referrer and each action needs a click |
+| `/reset-password`, `/accept-invitation`, `/confirm-email`, `/confirm-email-change`, `/magic-link` | Pages the links in AuthCenter's emails open when `ActionLinks` point at AuthCenter. The single-use token leaves the address bar at once, the pages send no referrer and each action needs a click. The two that confirm an address ask for the password of the account, unless it is signed in there |
 | `/invitacion` | Page that the invitation of an organization opens, always at AuthCenter whatever `ActionLinks` says: who invites and to what, creating the account or signing in with the invited address, and accepting. Opening it changes nothing |
 | `/admin-v2/` | Administrative console: directory and profile schema, applications (with their owners), OAuth clients and API catalog, SAML applications, lifecycle, federation, roles, permissions and access policies, access governance (requests, reviews, separation of duties), System Log and Event Hooks, and the organizations that manage themselves (**Empresas**). `/admin` redirects here |
 | `/empresas/` | Organizations panel: whoever signs in sees only their own organizations, with their applications (connection, people and roles, access, appearance), their domains, their team, their activity and their status. Creating an account and an organization is offered only while self-service is on (see [Organizations](#organizations)) |
@@ -407,10 +407,10 @@ the SDK packages: `./scripts/release-sdk.sh` builds a new version into `src/Auth
 | POST | `/api/auth/logout` | Logout (revoke refresh token) |
 | POST | `/api/auth/revoke-token` | Revoke a specific refresh token |
 | GET | `/api/auth/me` | Get current authenticated user |
-| POST | `/api/auth/confirm-email` | Confirm email with token |
+| POST | `/api/auth/confirm-email` | Confirm the address with the `token` of the link and a proof that the account is theirs: its `password`, its open session, or a `newPassword`, which takes the account and ends every other way in. See [the codes](#proving-that-the-account-is-yours) |
 | POST | `/api/auth/resend-email-confirmation` | Resend email confirmation. From an organization's application or the panel, an account with a password gets an email to choose another, which confirms it too: somebody else may have registered with the address |
 | POST | `/api/auth/forgot-password` | Send password reset token. From an organization's application or from the panel, also to whoever has no password yet, if nothing outside the organizations governs their account |
-| POST | `/api/auth/reset-password` | Reset password or accept invitation |
+| POST | `/api/auth/reset-password` | Reset password or accept invitation. On an account that nobody had confirmed it does the same as confirming with a `newPassword` |
 | POST | `/api/auth/change-password` | Change the current user's password: ends the other sessions and their application grants, forgets trusted devices and tells the owner by email |
 | GET | `/api/auth/applications` | Applications the current user can use, directly or through groups |
 | POST | `/api/auth/forced-change-password` | Complete a forced password change |
@@ -423,8 +423,8 @@ depends on the application:
   It still receives the confirmation link, and its ID tokens carry `email_verified=false` until the
   user follows it.
 - **With `RequireEmailConfirmation`:** the page asks the user to check their email. It remembers the
-  request in the browser. The confirmation page, opened in that browser while the request lasts
-  (10 minutes), continues the request after the user signs in.
+  request in the browser. The confirmation page asks for the password and, opened in that browser while
+  the request lasts (10 minutes), signs in with it and continues the request.
 - **With `ApprovalRequired`:** the page says an administrator must approve the access.
 
 An email that already has an account gets the answer a new account would get ("check your email",
@@ -433,6 +433,29 @@ notice about the attempt, and the account itself is not changed. Without require
 approval this does not fully hold: a new account enters at once, but an existing one gets "check
 your email". The endpoint shares the `/api/auth/register` rate limits.
 
+#### Proving that the account is yours
+
+The link of an email proves who has the inbox, not who created the account: anybody can register with the
+address of somebody else and wait for its owner to confirm it. So `/api/auth/confirm-email` and
+`/api/auth/email-change/confirm` ask for more than the link:
+
+| Code | Meaning |
+|------|---------|
+| `400 INVALID_TOKEN` (`EMAIL_CHANGE_FAILED` in the change) | The link is not good. It is checked first and the answer is always the same, so nobody without it learns whether there is an account or what it has |
+| `409 ACCOUNT_PROOF_REQUIRED` | Neither a password nor an open session of that account, or a password for an account that has none |
+| `400 INVALID_PASSWORD` | The password is not that of the account |
+| `400 WEAK_PASSWORD` | The `newPassword` is not accepted |
+| `400 ACCOUNT_LOCKED` | Only in the change: too many wrong passwords, counted as at sign-in, because the new inbox does not prove anything about the account |
+
+None of them changes anything, and the link still serves. The open session is the hosted cookie of the browser, with its
+CSRF token, or the first-party access token of the request; that of another account proves nothing.
+
+A `newPassword` leaves the account with only that password: its sessions, trusted devices, passkeys, linked
+providers and consents end. Its second factor ends too, unless somebody had given the account something (a role that
+is not a default one, a group, a team, an access): then it stays, because a stolen mailbox must not be enough to skip it.
+An emailed sign-in link confirms nothing: whoever asks for it without having confirmed the address gets the email to
+choose a password instead, or the confirmation if the account has none.
+
 ### Social and passwordless login
 
 | Method | Endpoint | Description |
@@ -440,7 +463,7 @@ your email". The endpoint shares the `/api/auth/register` rate limits.
 | POST | `/api/auth/microsoft` | Login with Microsoft ID Token |
 | POST | `/api/auth/github` | Login with a GitHub access token issued to AuthCenter's GitHub app |
 | POST | `/api/auth/apple` | Login with Apple ID Token |
-| POST | `/api/auth/magic-link/request` | Send a magic login link by email |
+| POST | `/api/auth/magic-link/request` | Send a magic login link by email. Whoever has not confirmed the address gets the email to confirm it instead |
 | POST | `/api/auth/magic-link/verify` | Complete a magic-link login |
 | GET | `/api/auth/external-providers` | List linked external providers |
 | POST | `/api/auth/external-providers/link` | Link a social account with the same email; needs an `account.link-provider` reauthentication proof |
@@ -506,7 +529,7 @@ persisted before tokens are issued.
 | DELETE | `/api/auth/trusted-devices/{deviceId}` | Remove one trusted device |
 | DELETE | `/api/auth/trusted-devices` | Remove every trusted device |
 | POST | `/api/auth/email-change/request` | Request an email change (the current address is warned; the link names the account) |
-| POST | `/api/auth/email-change/confirm` | Confirm an email change (the previous address is told) |
+| POST | `/api/auth/email-change/confirm` | Confirm an email change (the previous address is told), with the `password` of the account or its open session. See [the codes](#proving-that-the-account-is-yours) |
 | DELETE | `/api/auth/account` | Delete the current user's account. The only administrator of an active organization gets `409 SOLE_ORGANIZATION_ADMINISTRATOR`, with those organizations in the details: they appoint another one or close it first |
 
 ### OAuth 2.0 / OpenID Connect provider
@@ -619,8 +642,8 @@ by default and registration rejects lifetimes above one hour. See
 
 `email_verified` in ID tokens and UserInfo is `true` only for a verified address. Either its owner
 proved control of the inbox, or a trusted source asserted it:
-- **The owner proved it:** by following a confirmation, magic-link, password-reset or email-change
-  link, or by entering an emailed code.
+- **The owner proved it:** by following a confirmation or email-change link and proving that the account
+  is theirs, by choosing a password with a password-reset link, or by accepting the invitation of an organization.
 - **A trusted source asserted it:**
   - an administrator who created or invited the user;
   - SCIM provisioning;

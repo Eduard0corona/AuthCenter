@@ -139,7 +139,8 @@ Cuando exista el dominio del frontend (por ejemplo `https://app.example.com`):
    `Cors__AllowedOrigins__1=https://app.example.com` (sin barra final). El índice 0 es el host de
    Azure configurado en el despliegue inicial: no lo reemplaces.
 2. Si el frontend hospeda sus propias páginas de enlaces: `ActionLinks__ApplicationBaseUrls__<CODIGO>`
-   con su origen; si no, deja `ActionLinks__DefaultBaseUrl` en el origen público de AuthCenter.
+   con su origen; si no, deja `ActionLinks__DefaultBaseUrl` en el origen público de AuthCenter. Sus páginas para
+   confirmar el correo y su cambio tienen que pedir la contraseña y enviarla con el token.
 3. En su cliente OAuth: redirect URIs exactas, `PostLogoutRedirectUris` y, si es una SPA,
    `AllowedCorsOrigins` con el mismo origen.
 4. **Comprobación:** una petición `OPTIONS` desde el origen nuevo a `/api/auth/me` recibe
@@ -408,7 +409,11 @@ puede pasar el tiempo que quieras. Sigue el orden:
    ```
 
    Si alguna dice `0`, no fusiones el PR: guarda lo que escribió `sqlcmd` y pide ayuda con ello.
-6. Fusiona el PR #100 y espera a que el run de `CI/CD` de `main` termine en verde. No cambies ninguna variable:
+6. Mira en *Environment variables* del App Service si `ActionLinks__DefaultBaseUrl` o alguna
+   `ActionLinks__ApplicationBaseUrls__<CODIGO>` apunta a otro sitio que `https://authcenter.info`. Si no, sigue. Si
+   alguna lo hace, esa aplicación tiene sus propias páginas de enlaces: antes de fusionar, tiene que pedir la contraseña
+   al confirmar un correo o su cambio y enviarla con el token. Si no, nadie podrá confirmar su correo ahí.
+7. Fusiona el PR #100 y espera a que el run de `CI/CD` de `main` termine en verde. No cambies ninguna variable:
    `Organizations__Enabled` sigue sin estar, o en `false`.
 - **Comprobación:** `/health/ready` responde 200 con `database-schema: Healthy`,
   `https://authcenter.info/empresas/` lleva a un inicio de sesión de «AuthCenter para empresas» que no
@@ -427,18 +432,6 @@ gente), pero faltan el sitio público, las guías y el procedimiento para suspen
 cambiar el código de `GET /api/admin-metadata`: hoy responde a cualquier cuenta con sesión, así que lo vería la gente de las
 empresas. Da nombres de permisos y códigos de error, ningún dato de clientes, pero debería exigir una
 sesión de la consola.
-
-Y falta cerrar una puerta: alguien puede crear una cuenta con el correo de otra persona. Cuando esa persona pide
-un enlace para entrar en el panel o en una aplicación de una empresa sin contraseñas, o pide que le reenviemos la
-confirmación desde el panel o una aplicación de una empresa, ya elige su propia contraseña y la del desconocido
-deja de valer. **No lo encienda nadie hasta decidir qué hacer en los otros casos**, porque cerrarlos cambia también las
-aplicaciones internas:
-
-- El correo «Confirm your email» que sale al crear la cuenta, el que se reenvía desde una aplicación interna y el
-  enlace para entrar en una aplicación interna confirman la dirección sin cambiar la contraseña. Quien los abre
-  sin haber creado la cuenta deja dentro al desconocido, con ese correo ya confirmado.
-- Elegir otra contraseña no quita las passkeys ni las cuentas vinculadas que el desconocido hubiera añadido.
-  Aceptar una invitación sí.
 
 **Límites de cada empresa.** Se cambian en *Environment variables*:
 
