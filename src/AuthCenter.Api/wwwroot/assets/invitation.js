@@ -160,7 +160,7 @@ export function createInvitation(page) {
     catch (error) {
       await page.useApplication();
       if (ended[error.code]) showEnded(error.code);
-      else showFailure(error);
+      else showFailure(error, text, type);
       return null;
     }
     const isRead = await page.useApplication(offer.applicationCode);
@@ -168,7 +168,7 @@ export function createInvitation(page) {
     else if (offer.isSignedIn) showOffer();
     else if (session && !isChangingAccount) showAnotherAccount();
     // Without them the page would offer ways of signing in that may not be those of the application.
-    else if (!isRead) showFailure({});
+    else if (!isRead) showFailure({}, text, type);
     else showAccount(text, type);
     return asked;
   }
@@ -196,8 +196,10 @@ export function createInvitation(page) {
 
   const OPENING = { progress: "Abriendo tu invitación…" };
 
-  function showFailure(error) {
+  /** The text is what became of what they had just done, which is not what this says. */
+  function showFailure(error, text, type) {
     show(["No pudimos abrir tu invitación"], [paragraph(failureText(error))], [button("Volver a intentarlo", () => open(), OPENING)]);
+    status(message, text, type);
   }
 
   function showEnded(code) {
@@ -252,8 +254,6 @@ export function createInvitation(page) {
     setHeading(whoInvites(), ["Inicia sesión con ", isolated(offer.email), ` para verla. ${how}`]);
   }
 
-  function showRegistration() {
-    const isTakenBack = offer.account === "Unconfirmed";
   function howWithoutPassword(canContinue) {
     if (offer.canGetPassword)
       return `${page.canSendLink() ? "pulsa «Continuar» y te enviaremos un enlace" : "entra con una passkey, si la tienes"}, o crea una contraseña con «¿Olvidaste tu contraseña?».`;
@@ -262,6 +262,8 @@ export function createInvitation(page) {
     return "usa una passkey, o inicia sesión donde siempre lo haces y vuelve a abrir esta invitación. Si te enviaron un correo para activar tu cuenta, ábrelo primero.";
   }
 
+  function showRegistration() {
+    const isTakenBack = offer.account === "Unconfirmed";
     setHeading(whoInvites(), ["Para verla, crea tu cuenta de AuthCenter, el servicio que comprueba quién eres al entrar."]);
     const form = page.registerForm;
     form.classList.add("titled");

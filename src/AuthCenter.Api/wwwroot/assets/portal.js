@@ -1,6 +1,6 @@
 import {
   api, copyText, createPasskey, downloadText, forgetSignIns, formatDate, getPasskey, groupSecret, passkeyErrorMessage,
-  passwordProblem, requireSessionState, serializeCredential, signOut, status
+  passwordProblem, requireSessionState, serializeCredential, signOut, status, whenSeen
 } from "./shared.js";
 import { qrSvg } from "./qr.js";
 
@@ -378,12 +378,13 @@ function renderList(containerId, items, describe, actions, emptyText, logo) {
     if (detail) text.append(element("p", "detail", detail));
     const logoUrl = logo?.(item);
     if (logoUrl) {
+      // As on the sign-in: the shield, until it loads.
+      const shield = document.querySelector(".brand-mark").cloneNode(true);
       const image = element("img", "app-logo");
-      // As on the sign-in: the shield, if it does not load.
-      image.onerror = () => image.replaceWith(document.querySelector(".brand-mark").cloneNode(true));
-      image.src = logoUrl;
       image.alt = "";
-      card.append(image);
+      whenSeen(image, () => shield.replaceWith(image));
+      image.src = logoUrl;
+      card.append(shield);
     }
     const buttons = element("div", "actions");
     buttons.append(...actions(item));

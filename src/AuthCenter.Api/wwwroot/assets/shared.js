@@ -113,11 +113,16 @@ export const PANEL_APPLICATION = "AUTHCENTER_ORGANIZATIONS";
 /** The application's logo, whose address its company chose. Until it loads, if it ever does, the shield is in its place. */
 export function showLogo({ logoUrl, displayName }) {
   const logo = document.querySelector("#brand-logo");
-  logo.hidden = !logoUrl;
+  logo.hidden = true;
   if (!logoUrl) return logo.removeAttribute("src");
-  logo.onerror = () => { logo.hidden = true; };
   logo.alt = `Logo de ${displayName}`;
+  whenSeen(logo, () => { logo.hidden = false; });
   logo.src = logoUrl;
+}
+
+/** Once the image has something to see: a drawing without a size loads too, and takes up nothing. */
+export function whenSeen(image, show) {
+  image.onload = () => { if (image.naturalWidth && image.naturalHeight) show(); };
 }
 
 export function formatDate(value) {

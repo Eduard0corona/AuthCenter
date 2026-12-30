@@ -710,7 +710,10 @@ const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQ
 
 for (const [what, answer] of [
   ["is not there", { status: 404, contentType: "text/html", body: "<h1>Not found</h1>" }],
-  ["is not an image", { contentType: "image/png", body: "This is not an image." }]
+  ["is not an image", { contentType: "image/png", body: "This is not an image." }],
+  ["has no size", { contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0"/>' }],
+  // Whoever waits for it for minutes sees the shield meanwhile.
+  ["never answers", null]
 ])
   test(`a logo that ${what} leaves the shield in its place on every page`, async ({ page, playwright, request }) => {
     const domain = `shop-${randomBytes(4).toString("hex")}.test`;
@@ -722,7 +725,9 @@ for (const [what, answer] of [
       const person = await createPerson(request, token);
       const link = await invite(panel, app.panel.organizationId, { applicationId: app.id, email: person.email });
       let loads = false;
-      await page.route(url => url.hostname === domain, route => route.fulfill(loads ? { contentType: "image/png", body: PIXEL } : answer));
+      await page.route(url => url.hostname === domain, route => {
+        if (loads || answer) return route.fulfill(loads ? { contentType: "image/png", body: PIXEL } : answer);
+      });
 
       const brand = page.locator(".brand");
       const shield = brand.locator(".brand-mark");
@@ -731,11 +736,13 @@ for (const [what, answer] of [
         await expect(shield).toBeVisible();
         await expect(brand.getByRole("img")).toHaveCount(0);
       };
-      await page.goto(authorizeUrl(app));
+      // The page is not loaded while its logo does not answer.
+      const open = address => page.goto(address, { waitUntil: "domcontentloaded" });
+      await open(authorizeUrl(app));
       await expectShield();
       const reset = `/reset-password?token=none&email=${encodeURIComponent(person.email)}&application=${await page.locator("#application").inputValue()}`;
       for (const address of [reset, link]) {
-        await page.goto(address);
+        await open(address);
         await expectShield();
       }
       await page.locator("#password").fill(person.password);
@@ -743,7 +750,7 @@ for (const [what, answer] of [
       await page.getByRole("button", { name: "Aceptar", exact: true }).click();
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Ya tienes acceso a ${app.name}`);
       await expectShield();
-      await page.goto("/portal#applications");
+      await open("/portal#applications");
       const listed = page.locator("#applications-list .item", { hasText: app.name });
       await expect(listed.locator(".brand-mark")).toBeVisible();
       await expect(listed.locator("img")).toHaveCount(0);

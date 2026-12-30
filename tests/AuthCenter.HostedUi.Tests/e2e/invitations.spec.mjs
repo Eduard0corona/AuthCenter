@@ -771,6 +771,28 @@ test("the emailed link is used even if the invitation cannot be read", async ({ 
   }
 });
 
+test("an emailed link that failed is told even if the invitation cannot be read either", async ({ page, request }) => {
+  const person = await createPerson(request, token);
+  await page.goto(await inviteToTeam(person.email));
+  await button(page, "Envíame un enlace de acceso").click();
+  await expect(statusOf(page)).toContainText("te enviamos un enlace");
+  const link = linkIn(await waitForMail(person.email, "Magic link"));
+  await required(request, "POST", "/ui-api/session/magic-link", { data: { token: new URL(link).searchParams.get("token") } });
+
+  const tab = await page.context().newPage();
+  await refusing(tab, "describe", 429, "RATE_LIMITED");
+  await tab.goto(link);
+  await expect(heading(tab)).toHaveText("No pudimos abrir tu invitación");
+  await expect(step(tab)).toContainText("Demasiados intentos seguidos. Espera un minuto y vuelve a intentarlo.");
+  await expect(statusOf(tab)).toHaveText("Este enlace de acceso ya se usó. Pide uno nuevo.");
+  await expectAccessible(tab);
+  // Once it is read, there is where to ask for it.
+  await tab.unrouteAll();
+  await button(tab, "Volver a intentarlo").click();
+  await expectInvited(tab, TEAM);
+  await expect(button(tab, "Envíame un enlace de acceso")).toBeVisible();
+});
+
 // --- Whose the application is ------------------------------------------------------------------------
 
 test("in production, people read whose the application is, whatever way its names are written", async ({ page, playwright, request }) => {
