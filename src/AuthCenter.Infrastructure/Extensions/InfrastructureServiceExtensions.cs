@@ -123,7 +123,8 @@ public static class InfrastructureServiceExtensions
         })
         .AddPasswordValidator<CommonPasswordValidator>()
         .AddEntityFrameworkStores<AuthCenterDbContext>()
-        .AddDefaultTokenProviders();
+        .AddDefaultTokenProviders()
+        .AddSignInManager<AccountSignInManager>();
 
         // PBKDF2-HMAC-SHA512 at the work factor OWASP recommends; Identity's default is 100,000. A
         // password stored with fewer iterations is hashed again the next time it signs in.
