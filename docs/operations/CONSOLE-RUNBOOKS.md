@@ -159,17 +159,31 @@ se lo dice a propósito.
 | «Ya había una cuenta con este correo, pero nadie lo confirmó» | Es normal: elige una contraseña y la cuenta pasa a ser suya. Queda como `ACCOUNT_TAKEN_BACK` |
 | «Ya tienes una cuenta con este correo, pero falta confirmarlo» | Esa cuenta ya tiene accesos: recibe ahí mismo un correo para elegir contraseña y vuelve a abrir la invitación |
 | «…no podemos confirmarla aquí. Pide ayuda a quien administra tu cuenta» | Le toca a la consola: esa cuenta no tiene contraseña propia y nadie confirmó su correo. Comprueba quién es e invítala en **Usuarios → Invitar usuario** a una aplicación que ya tenga; con ese correo elige contraseña, y después abre la invitación de la empresa |
-| «Tu cuenta no tiene contraseña» | Entra con una passkey, o inicia sesión donde siempre lo hace y vuelve a abrir la invitación |
+| «Tu cuenta no tiene contraseña: …» | Que haga lo que sigue en esa frase, que cambia según la aplicación y la cuenta: pulsar «Continuar» (le llega un enlace, o entra con su organización), usar una passkey, crear una contraseña con «¿Olvidaste tu contraseña?» o iniciar sesión donde siempre lo hace y volver a abrir la invitación. Si no le ofrece crear una contraseña es que la aplicación no las usa, o que la cuenta la lleva un directorio, un proveedor o una aplicación interna: ahí se la da quien la administra |
+| «No pudimos abrir tu invitación» | No es de la invitación: demasiados intentos en un minuto o un fallo de conexión. «Volver a intentarlo» |
 | «…ya llegó a su límite de personas» | 25 en una aplicación en pruebas, 20 en un equipo. La empresa quita a alguien o pasa la aplicación a producción. La invitación sigue valiendo |
+
+### Alguien recibe «Elige una contraseña para confirmar tu correo» y no la pidió así
+
+Es normal si pidió un enlace para entrar en una aplicación que sólo se abre con enlace, o si pidió otra vez el correo
+de confirmación. Había una cuenta con su correo que nadie había confirmado, y
+pudo crearla otra persona: al elegir contraseña, la cuenta pasa a ser sólo suya. Después vuelve a la aplicación y
+pide otra vez el enlace, o entra con la contraseña. Que revise en su portal que las passkeys y las cuentas vinculadas sean suyas: elegir
+contraseña no las quita. Si le pide un código de una app que no tiene, lo puso quien creó la cuenta: comprueba quién
+es y quítaselo (§2).
 
 ### Retiraron a alguien por error
 
 1. En System Log, `ORGANIZATION_PERSON_REMOVED` (de una aplicación) o `ORGANIZATION_MEMBER_REMOVED` (del equipo)
-   dice quién lo hizo y cuándo. `APPLICATION_LEFT` es que la persona se fue sola.
+   dice quién lo hizo y cuándo. `APPLICATION_LEFT` es que la persona se fue sola o que **se borró su cuenta**, y
+   entonces sus metadatos dicen `"reason": "AccountDeleted"`. Para saber quién la borró, busca en System Log los
+   eventos de esa cuenta a la misma hora: `DELETE_ACCOUNT` es ella misma, y `USER_ANONYMIZED`, un administrador.
 2. La consola no puede deshacerlo. La empresa la invita otra vez, y vuelve cuando acepta. No recupera sus roles,
    sólo el de la invitación o el habitual: la empresa se los da después en «Cambiar roles». Los de antes pueden
    estar en los metadatos de su último `ORGANIZATION_PERSON_ROLES_CHANGED` o `APPLICATION_JOINED`.
-3. Su cuenta de AuthCenter y sus otras aplicaciones siguieron igual. Lo que la aplicación guardaba de ella depende
+3. Puede seguir dentro un rato, si tenía la aplicación abierta: hasta que la aplicación reciba el aviso o vuelva a
+   comprobarlo. A quien salió del equipo se le anulan también las invitaciones al equipo que tuviera pendientes.
+4. Su cuenta de AuthCenter y sus otras aplicaciones siguieron igual. Lo que la aplicación guardaba de ella depende
    de la empresa.
 
 ### Una empresa se quedó fuera
@@ -177,6 +191,10 @@ se lo dice a propósito.
 - **De una de sus aplicaciones** (apagó la contraseña y no llegan los enlaces, puso un dominio equivocado…): su
   panel no depende de eso. Un administrador entra en `/empresas/`, con contraseña o enlace y su segundo factor, y
   lo cambia en «Acceso». El evento `ORGANIZATION_APPLICATION_ACCESS_CHANGED` guarda lo que había antes (`from`).
+- **Un administrador entra con enlace y no tiene contraseña:** el panel se la pide antes de lo importante. La crea
+  él mismo: cierra sesión y, en la entrada del panel, pulsa «¿Olvidaste tu contraseña?». Si no le llega el correo, a
+  su cuenta la lleva un directorio, un proveedor o una aplicación interna (`FORGOT_PASSWORD_NOOP`, con
+  `NoLocalPassword`): invítalo en **Usuarios → Invitar usuario** al panel.
 - **Su único administrador perdió el segundo factor o la contraseña:** es una cuenta como cualquier otra (§1 y
   §2). Comprueba quién es por otro canal antes de restablecer nada: detrás está toda la empresa.
 - **No queda nadie que pueda administrarla** (su cuenta se borró, se desactivó o perdió el acceso al panel):

@@ -193,9 +193,12 @@ cerrarle la sesión.
    FROM ApplicationBrandingSettings b JOIN ApplicationSystems a ON a.Id = b.ApplicationSystemId
    WHERE a.OrganizationId IS NOT NULL AND b.LogoUrl IS NOT NULL;
    ```
-2. Cuando la versión anterior esté en todas las instancias, repite las dos: alguna empresa pudo guardar otro
-   mientras tanto. Los navegadores pueden seguir enseñando el que ya tenían hasta 5 minutos.
-3. Cuando vuelva la nueva, ejecuta las órdenes que guardaste.
+2. Cuando la versión anterior esté en todas las instancias, repite las dos y guarda aparte lo que devuelva esta
+   vez la primera: alguna empresa pudo guardar otro mientras tanto. Los navegadores pueden seguir enseñando el que
+   ya tenían hasta 5 minutos.
+3. Cuando vuelva la nueva, ejecuta las órdenes que guardaste. Si tienes dos listas, **primero la segunda**: cada
+   orden sólo pone un logo donde no hay ninguno, así que vale la primera que se ejecuta, y la segunda lista tiene
+   los más recientes.
 
 **Qué pasa mientras corre una versión con el 98 y sin el 100:**
 

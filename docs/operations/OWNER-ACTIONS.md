@@ -371,25 +371,30 @@ puede pasar el tiempo que quieras. Sigue el orden:
    ```
 
    Lo primero que hace la migración es crear un índice en esa tabla. Mientras tanto espera todo lo que escribe
-   en ella, también los inicios de sesión: unos **6 segundos por cada millón de filas** (`rows`). Lo que espera
-   más de 30 segundos falla. Elige un momento con poco uso.
+   en ella, también los inicios de sesión, y **lo que espera más de 30 segundos falla**. En nuestras pruebas, con
+   un disco rápido, fueron 6 segundos por cada millón de filas (`rows`), pero una base pequeña de Azure SQL puede
+   tardar muchas veces más. Por eso el paso 3 empieza en 100.000 filas. Elige un momento con poco uso.
 2. Descarga el script: en GitHub, *Actions → CI/CD*, el último run en verde del PR #100, artefacto
    `database-migrations`. Dentro del zip está `migrations.sql`.
-3. **Sólo si hay más de dos millones de filas**, haz que el índice se cree sin que nadie espere. Abre
-   `migrations.sql`, busca `IX_AuditLogs_OrganizationId_ApplicationCode_CreatedAt`, que sale una sola vez, y
-   cambia el final de esa línea:
+3. **Si hay 100.000 filas o más**, haz que el índice se cree sin que nadie espere. Abre `migrations.sql`,
+   busca `IX_AuditLogs_OrganizationId_ApplicationCode_CreatedAt`, que sale una sola vez, y cambia el final de esa
+   línea:
 
    ```text
    antes:    ... WHERE [OrganizationId] IS NOT NULL');
    después:  ... WHERE [OrganizationId] IS NOT NULL WITH (ONLINE = ON)');
    ```
+
+   Así tarda más: en nuestras pruebas, entre 11 y 16 veces más (de 65 a 99 segundos con millón y medio de filas), y
+   en una base pequeña pueden ser **muchos minutos**. Mientras tanto la gente sigue entrando con normalidad, así
+   que déjalo terminar aunque parezca parado. Si se corta, no deja nada a medias: vuelve a ejecutarlo.
 4. Ejecútalo. `-I` es necesario (OPS-03) y `-b` lo detiene en el primer error:
 
    ```bash
    sqlcmd -S <servidor>.database.windows.net -d <base> -G -I -b -i migrations.sql
    ```
 
-   Si se corta a la mitad, vuelve a ejecutarlo: sólo aplica lo que falte.
+   Si se corta a la mitad, no queda nada a medias: vuelve a ejecutarlo y aplica lo que falte.
 5. Comprueba que quedó entera. Las cinco columnas tienen que decir `1`:
 
    ```sql

@@ -43,6 +43,10 @@ Client -> POST /api/auth/confirm-email
 4. User can now sign in when application access is active.
 ```
 
+Confirming keeps the password of the account, chosen by whoever registered with the address: perhaps not its
+owner. The applications of organizations and the panel take care of it when the link is asked for again (point 9 of
+how they are entered, below).
+
 ## Invitation
 
 ```
@@ -64,7 +68,7 @@ AuthCenter, the links in its emails open hosted pages:
 
 | Link | Page action |
 |---|---|
-| `/reset-password?token&email&application` | New password → `POST /api/auth/reset-password` (closes every session and forgets trusted devices) |
+| `/reset-password?token&email&application` | New password → `POST /api/auth/reset-password` (confirms the address, closes every session and forgets trusted devices). From an organization's application, or the panel, it goes on, in the same browser, with the sign-in where it was asked for |
 | `/accept-invitation?token&email&application` | First password → `POST /api/auth/reset-password` |
 | `/confirm-email?token&email&application` | Confirm → `POST /api/auth/confirm-email` |
 | `/confirm-email-change?token&email&userId` | Confirm → `POST /api/auth/email-change/confirm` |
@@ -85,7 +89,7 @@ Email -> /invitacion?token=...   (7 days; sending it again makes another link an
 
 POST /ui-api/session/invitation/describe  { token }
      -> { organizationName, applicationName, applicationCode, memberRole, email, scopes, inTesting,
-          verifiedDomain, redirectHost, account, hasPassword, asksPassword, isSignedIn, isAccepted, accepted }
+          verifiedDomain, redirectHost, account, hasPassword, canGetPassword, asksPassword, isSignedIn, isAccepted, accepted }
 POST /ui-api/session/invitation/register  { token, fullName, password }   any of the steps of a sign-in
 POST /ui-api/session/invitation/accept    { token }                       { applicationUrl } or { organizationId }
 ```
@@ -96,7 +100,8 @@ POST /ui-api/session/invitation/accept    { token }                       { appl
 2. `account` says what comes next: `None` or `Unconfirmed`, they register; `Ready`, they sign in, to the
    application or, for the team, to the panel; `NeedsRecovery`, the page sends them an email to choose
    another password and they open the invitation again; `NeedsAdministrator`, only AuthCenter's
-   administrator can help them.
+   administrator can help them. `canGetPassword` says that a `Ready` account without a password may make one with
+   `forgot-password`, where the application takes passwords.
 3. Registering an `Unconfirmed` account gives it back to the owner of the address: anybody could have
    created it. The password is replaced, and its sessions, passkeys, second factor, trusted devices, linked
    providers and consents go (`ACCOUNT_TAKEN_BACK`). An account to which somebody gave something (a role
@@ -314,21 +319,27 @@ organization's. It is only a notice: whoever could enter still can.
    whoever is in, it works as always and counts as their last entry, but the activity does not show it.
 9. The organization decides how people sign in: password, emailed link or both; a second factor; the domains
    of the addresses. Without passwords nobody creates an account by themselves, only from an invitation;
-   signing in with one answers `PASSWORD_LOGIN_DISABLED`, and asking for the link with an address that
-   nobody confirmed sends its confirmation again. Where passwords are used, «Olvidé mi contraseña» also
-   gives one to a confirmed account that has none, unless something outside organizations governs it: a
-   linked provider, SCIM, or an access, a role or a group of an internal application.
+   signing in with one answers `PASSWORD_LOGIN_DISABLED`. Asking there for the link with an address that nobody
+   confirmed sends an email to choose the password: somebody else may have chosen the one it has, and confirming
+   the address would let them in with it. Choosing it confirms the address and ends the sessions, but keeps
+   passkeys, linked providers and the second factor. An account without a password gets its confirmation again.
+   The page says the same in every case. So does, and for the same reason, asking for the confirmation again from
+   any application of an organization or from the panel.
+   «¿Olvidaste tu contraseña?» also gives one to a confirmed account that has none, from an application that takes
+   passwords and from the panel, which asks for it before every change that matters. The account needs
+   something of an organization (an access or a membership, or an invitation, even if they ended) and nothing outside
+   them that governs it: a linked provider, SCIM, or an access, a role or a group of an internal application.
 10. When the organization withdraws somebody or changes their roles, only the grants of that application end.
     It learns by the back-channel notice, if it has a public address for it, or when it renews: the refresh
     token is refused. An access token already given lasts until it expires (`Jwt:AccessTokenMinutes`, 15)
     for whoever validates it alone; that of somebody withdrawn is refused at once by introspection and
     `/oauth/userinfo`. A session that the application keeps by itself, without renewing nor receiving the
-    notice, is up to the application.
+    notice, is up to the application: the panel says that they may go on inside until it checks again.
 
 The logo of an application is an address that its organization chose. `/oauth/authorize`, `/oauth/logout`,
 the SAML pages and the answers of a sign-in refuse with `400 INVALID_REQUEST` what the browser loads as an
 image, a style, a script, a font, audio or video (`Sec-Fetch-Dest`), so that a logo that redirects there
-neither signs anybody in nor out. The hosted pages show their shield instead of a logo that does not load.
+neither signs anybody in nor out. The hosted pages show their shield until the logo loads, if it ever does.
 
 ## APIs, token exchange and introspection
 

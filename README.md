@@ -201,7 +201,7 @@ git-ignored and its values are for local use only.
 | `Cors:AllowedOrigins` | Origins of first-party frontends allowed to call `/api/*` with credentials. OAuth clients register their own browser origins (`AllowedCorsOrigins`) for the token, revocation and UserInfo endpoints; discovery and JWKS are public; the hosted UI (`/ui-api/*`, `/oauth/authorize`, pages) never answers cross-origin |
 | `RateLimiting:Enabled` | Turns rate limiting on or off (default on, except in the `Testing` environment) |
 | `RateLimiting:DistributedEnabled` | Shares the counters of every instance in SQL Server instead of memory |
-| `RateLimiting:Rules:{policy}` | Replaces a policy's rules: an array of `{ Dimension, PermitLimit, WindowSeconds }`, with `Dimension` `Ip` (IPv4 address or IPv6 `/64` network, so a home or office on IPv6 counts as one), `Account` (email in the body), `Client` (OAuth client), `AnonymousIp` (the same as `Ip`, only when no client is named) or `Person` (whoever is signed in). Defaults: login 5/min per address and 20/15 min per account; password reset and magic links also per account; `/oauth/token`, `/oauth/revoke` and `/oauth/introspect` 1200/min per client and 60/min per address without a client; federation discovery 30/min per address and 10/min per email, federation start and completion 20/min per address and the providers' answers (`federation-callback`) 60/min; `/oauth/authorize` 300/min per address; the SAML identity provider endpoints (`saml-idp`) 60/min per address; an organization's applications, 20 new ones an hour per address and 60 changes an hour per person (`organization-application-change`); the people of its applications, withdrawn or given roles, 600 an hour per person (`organization-people-change`); its domains, 60 changes or checks an hour per person (`organization-domain-change`); its invitations, sent, sent again or canceled, 100 an hour per person (`organization-invitation`); its activity, 30 pages a minute per person (`organization-activity`); the page of an invitation, 30 readings a minute per address (`auth-invitation-describe`), 3 registrations (`auth-invitation-register`) and 3 acceptances (`auth-invitation-accept`) |
+| `RateLimiting:Rules:{policy}` | Replaces a policy's rules: an array of `{ Dimension, PermitLimit, WindowSeconds }`, with `Dimension` `Ip` (IPv4 address or IPv6 `/64` network, so a home or office on IPv6 counts as one), `Account` (email in the body), `Client` (OAuth client), `AnonymousIp` (the same as `Ip`, only when no client is named) or `Person` (whoever is signed in). Defaults: login 5/min per address and 20/15 min per account; password reset and magic links also per account; `/oauth/token`, `/oauth/revoke` and `/oauth/introspect` 1200/min per client and 60/min per address without a client; federation discovery 30/min per address and 10/min per email, federation start and completion 20/min per address and the providers' answers (`federation-callback`) 60/min; `/oauth/authorize` 300/min per address; the SAML identity provider endpoints (`saml-idp`) 60/min per address; an organization's applications, 20 new ones an hour per address and 60 changes an hour per person (`organization-application-change`); the people of its applications, withdrawn or given roles, 600 an hour per person (`organization-people-change`); its domains, 60 changes or checks an hour per person (`organization-domain-change`); its invitations, sent, sent again or canceled, 100 an hour per person (`organization-invitation`); its activity, 30 pages a minute per person (`organization-activity`); the page of an invitation, 30 readings a minute per address (`auth-invitation-describe`), and 3 registrations (`auth-invitation-register`), and 3 acceptances a minute per person (`auth-invitation-accept`) |
 | `AllowedHosts` | Host header allow-list. `*` by default; narrow it to your public hostnames when deploying |
 | `Database:MigrateOnStartup` | Apply pending EF Core migrations at startup, creating the database if it does not exist (default: on only in Development). Instances starting together serialize on a SQL Server application lock |
 | `AzureMonitor:ConnectionString` | Versionless Key Vault reference for the Application Insights connection string; mandatory outside Development/Testing |
@@ -408,8 +408,8 @@ the SDK packages: `./scripts/release-sdk.sh` builds a new version into `src/Auth
 | POST | `/api/auth/revoke-token` | Revoke a specific refresh token |
 | GET | `/api/auth/me` | Get current authenticated user |
 | POST | `/api/auth/confirm-email` | Confirm email with token |
-| POST | `/api/auth/resend-email-confirmation` | Resend email confirmation |
-| POST | `/api/auth/forgot-password` | Send password reset token |
+| POST | `/api/auth/resend-email-confirmation` | Resend email confirmation. From an organization's application or the panel, an account with a password gets an email to choose another, which confirms it too: somebody else may have registered with the address |
+| POST | `/api/auth/forgot-password` | Send password reset token. From an organization's application or from the panel, also to whoever has no password yet, if nothing outside the organizations governs their account |
 | POST | `/api/auth/reset-password` | Reset password or accept invitation |
 | POST | `/api/auth/change-password` | Change the current user's password: ends the other sessions and their application grants, forgets trusted devices and tells the owner by email |
 | GET | `/api/auth/applications` | Applications the current user can use, directly or through groups |
@@ -675,12 +675,12 @@ did not exist.
 | GET | `/api/organizations/{id}` | Read an organization |
 | GET | `/api/organizations/{id}/members` | List its team |
 | PUT | `/api/organizations/{id}/members/{userId}` | Change what a member can do (`organization.member.change` proof) |
-| DELETE | `/api/organizations/{id}/members/{userId}` | Remove a member (`organization.member.change` proof) |
+| DELETE | `/api/organizations/{id}/members/{userId}` | Remove a member (`organization.member.change` proof). The pending invitations to the team for their address end too |
 | GET | `/api/organizations/{id}/invitations` | List the invitations to its team |
 | POST | `/api/organizations/{id}/invitations` | Invite to its team (`email`, `role` `Administrator` or `Reader`; `organization.member.change` proof) |
 | POST | `/api/organizations/{id}/invitations/{invitationId}/resend` | Send one again, to the team or to an application: another link and 7 more days, and the link before stops working |
 | DELETE | `/api/organizations/{id}/invitations/{invitationId}` | Cancel one that nobody accepted, to the team or to an application |
-| GET | `/api/organizations/{id}/activity` | What happened, the newest first, 50 at a time (`applicationId`, `before`): the changes of the team and who entered the applications |
+| GET | `/api/organizations/{id}/activity` | What happened, the newest first, 50 at a time (`applicationId`, `before`): the changes of the team and who entered the applications. It reaches as far back as the audit is kept (`Retention:AuditLogDays`) |
 | POST | `/api/organizations/{id}/close` | Close the organization (`organization.close` proof) |
 | GET | `/api/organizations/{id}/applications` | List its applications, with how many people are in each |
 | POST | `/api/organizations/{id}/applications` | Register one (`name`, `type` `Web` or `Browser`, `url`) with its addresses proposed. The secret of a `Web` one comes only in this answer; repeating the request with its `Idempotency-Key` gives it again. 20 an hour per address (`organization-application-create`) |
@@ -697,7 +697,7 @@ did not exist.
 | PUT | `/api/organizations/{id}/applications/{applicationId}/people/{userId}/roles` | Replace their roles (`roleIds`, and `expectedRoleIds`, those they had where it was decided) |
 | DELETE | `/api/organizations/{id}/applications/{applicationId}/people/{userId}` | Withdraw them: their roles, their consent, their grants there and their pending invitations to it end, and only another invitation lets them back in |
 | GET | `/api/organizations/{id}/applications/{applicationId}/roles` | List its roles, with how many people have each |
-| POST | `/api/organizations/{id}/applications/{applicationId}/roles` | Create one (`name`, up to 50 characters, which the application receives in the claim `role` and does not change), up to 20 |
+| POST | `/api/organizations/{id}/applications/{applicationId}/roles` | Create one (`name`, up to 50 characters, which the application receives in the claim `role` of the access token, and in no other, and does not change), up to 20 |
 | DELETE | `/api/organizations/{id}/applications/{applicationId}/roles/{roleId}` | Delete one that nobody has |
 | GET | `/api/organizations/{id}/applications/{applicationId}/invitations` | List the invitations to it |
 | POST | `/api/organizations/{id}/applications/{applicationId}/invitations` | Invite somebody to it (`email`, `roleId` or none). An address may only have what an account admits: ASCII letters, digits and `-._+` before the `@` |
@@ -740,7 +740,7 @@ Whoever administers the organization recovers a lost domain by checking it again
 
 **An invitation gives nothing until it is accepted.** It lasts 7 days, and until then the organization sees
 only the address it wrote and `Pending`, `Accepted` or `Expired`: neither whether the address had an account
-nor who the person is. Opening the link neither spends the invitation nor creates anything. It is accepted
+nor who the person is. Whatever became of it, it disappears 30 days after the day it expired. Opening the link neither spends the invitation nor creates anything. It is accepted
 with an account of the invited address, which the link confirms. Whoever already has one with the address
 confirmed may also go straight to the application and accept there, without the link. It lets in somebody
 whom the organization had withdrawn, with none of the roles they had, but it opens neither an application in testing that is
@@ -1189,7 +1189,8 @@ curl -X POST https://localhost:7001/api/auth/google \
 - **Roles** are assigned to users via `/api/users/{id}/roles/{roleId}`.
 - **Permissions** are assigned to roles via `/api/roles/{roleId}/permissions/{permissionId}`.
 - Access tokens include `role`, `permissions`, and `applications` claims scoped to the application
-  used for login, and carry the RFC 9068 header `typ: at+jwt` so resource servers can reject ID
+  used for login. Neither the ID token nor `/oauth/userinfo` has them: `AuthCenter.Client` takes the roles
+  from the access token. They carry the RFC 9068 header `typ: at+jwt` so resource servers can reject ID
   tokens presented as bearer tokens. Tokens issued before this contract used the .NET URI
   `http://schemas.microsoft.com/ws/2008/06/identity/claims/role`; `AuthCenter.Client` accepts both.
 - Endpoints are protected with `[Authorize(Policy = "PERMISSION_CODE")]`. AuthCenter's own
