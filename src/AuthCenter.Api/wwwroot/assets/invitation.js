@@ -328,8 +328,7 @@ export function createInvitation(page) {
       if (await open() === "NeedsRecovery") status(message, "Todavía no has elegido la contraseña nueva. Abre el enlace del correo.", "error");
     }, { progress: "Comprobándolo…" });
     show(whoInvites(), [
-      paragraph("Ya tienes una cuenta con este correo, pero falta confirmarlo. Elige una contraseña nueva y vuelve a abrir esta invitación."),
-      paragraph("Después, revisa en tu portal que las passkeys y las cuentas vinculadas sean tuyas.")
+      paragraph("Ya tienes una cuenta con este correo, pero falta confirmarlo. Elige una contraseña nueva y vuelve a abrir esta invitación.")
     ], [...(isRecoverySent ? [again] : []), send]);
   }
 

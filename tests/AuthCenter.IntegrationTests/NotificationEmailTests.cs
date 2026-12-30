@@ -73,6 +73,9 @@ public sealed class NotificationEmailTests : IDisposable
         Assert.Contains("vale 24 horas", html);
         Assert.DoesNotContain("Hello", html);
         Assert.DoesNotContain("Reset", html);
+        // Whoever did not ask is told that they can leave it, and nobody is sent to look for what is already gone.
+        Assert.Contains("Si no pediste nada, ign", html);
+        Assert.DoesNotContain("passkeys", html);
     }
 
     [RelationalFact]
