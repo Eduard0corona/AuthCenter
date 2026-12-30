@@ -152,6 +152,23 @@ public sealed class OrganizationSettingsValidatorTests
         }
     }
 
+    [Theory]
+    [InlineData(0, 50, "Organizations:MaxMembers")]
+    [InlineData(1001, 50, "Organizations:MaxMembers")]
+    [InlineData(20, 0, "Organizations:MaxInvitationsPerDay")]
+    [InlineData(20, 10001, "Organizations:MaxInvitationsPerDay")]
+    [InlineData(1, 1, null)]
+    [InlineData(1000, 10000, null)]
+    public void LimitsOfInvitations_AreInRange(int members, int invitations, string? setting)
+    {
+        Assert.Equal((20, 50), (new OrganizationSettings().MaxMembers, new OrganizationSettings().MaxInvitationsPerDay));
+        var result = Validate(new OrganizationSettings { MaxMembers = members, MaxInvitationsPerDay = invitations });
+
+        Assert.Equal(setting is null, result.Succeeded);
+        if (setting is not null)
+            Assert.Contains(setting, result.FailureMessage);
+    }
+
     private static Microsoft.Extensions.Options.ValidateOptionsResult Validate(OrganizationSettings settings) =>
         new OrganizationSettingsValidator().Validate(null, settings);
 }

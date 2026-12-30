@@ -790,27 +790,37 @@ public sealed class OrganizationAdministrationTests(ApplicationJoinHosts hosts) 
             OAuthClientId = application.ClientId, TokenFamilyId = family, CreatedAt = DateTime.UtcNow, ExpiresAt = DateTime.UtcNow.AddDays(1),
             RevokedAt = revoked ? DateTime.UtcNow : null
         };
-        var rotated = Token("ffffffffffff");
-        await InDatabaseAsync(factory, db =>
+        await using var strategy = factory.Services.CreateAsyncScope();
+
+        // Tried again from the start after a transient fault: with contexts of its own, and without what the attempt before left.
+        await strategy.ServiceProvider.GetRequiredService<AuthCenterDbContext>().Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
+            await using var scope = factory.Services.CreateAsyncScope();
+            await using var revoking = factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>();
+            await db.RefreshTokens.Where(token => token.OAuthClientId == application.ClientId).ExecuteDeleteAsync();
+            var rotated = Token("ffffffffffff");
             // Older ones between both, which it has already passed when it waits.
             db.RefreshTokens.AddRange([rotated, .. Enumerable.Range(0, 5).Select(index => Token($"88888888888{index}", revoked: true))]);
-            return db.SaveChangesAsync();
-        });
-        await using var scope = factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>();
-        await using var revoking = factory.Services.CreateAsyncScope();
-
-        await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
-        {
-            await using var transaction = await db.Database.BeginTransactionAsync();
-            await db.RefreshTokens.Where(token => token.Id == rotated.Id).ExecuteUpdateAsync(setters => setters.SetProperty(token => token.RevokedAt, DateTime.UtcNow));
-            var revocation = revoking.ServiceProvider.GetRequiredService<IRefreshTokenService>().RevokeApplicationGrantsAsync(application.Id);
-            Assert.NotSame(revocation, await Task.WhenAny(revocation, Task.Delay(TimeSpan.FromSeconds(3))));
-            db.RefreshTokens.Add(Token("000000000000"));
             await db.SaveChangesAsync();
-            await transaction.CommitAsync();
-            await revocation;
+
+            Task? revocation = null;
+            try
+            {
+                await using var transaction = await db.Database.BeginTransactionAsync();
+                await db.RefreshTokens.Where(token => token.Id == rotated.Id).ExecuteUpdateAsync(setters => setters.SetProperty(token => token.RevokedAt, DateTime.UtcNow));
+                revocation = revoking.ServiceProvider.GetRequiredService<IRefreshTokenService>().RevokeApplicationGrantsAsync(application.Id);
+                Assert.NotSame(revocation, await Task.WhenAny(revocation, Task.Delay(TimeSpan.FromSeconds(3))));
+                db.RefreshTokens.Add(Token("000000000000"));
+                await db.SaveChangesAsync();
+                await transaction.CommitAsync();
+            }
+            finally
+            {
+                // Once the transaction is over, which it waits for.
+                if (revocation is not null)
+                    await revocation;
+            }
         });
 
         Assert.Equal((7, 0), await InDatabaseAsync(factory, async stored => (

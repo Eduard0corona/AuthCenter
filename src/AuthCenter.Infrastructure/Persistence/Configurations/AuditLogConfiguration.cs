@@ -23,6 +23,10 @@ public class AuditLogConfiguration : IEntityTypeConfiguration<AuditLog>
         builder.HasIndex(a => a.UserId);
         // No foreign key: the audit trail outlives what it describes.
         builder.HasIndex(a => new { a.OrganizationId, a.CreatedAt });
+        // For the activity of one application, with what tells which events are of it and shown, or each would be
+        // looked up in the table. What belongs to no organization pays nothing for it.
+        builder.HasIndex(a => new { a.OrganizationId, a.ApplicationCode, a.CreatedAt })
+            .IncludeProperties(a => new { a.Action, a.EntityId }).HasFilter("[OrganizationId] IS NOT NULL");
         builder.HasIndex(a => a.Action);
         builder.HasIndex(a => a.TraceId).HasFilter("[TraceId] IS NOT NULL");
     }

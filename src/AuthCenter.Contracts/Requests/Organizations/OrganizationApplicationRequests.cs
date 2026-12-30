@@ -11,17 +11,6 @@ public sealed class CreateOrganizationApplicationRequest
     public string Url { get; init; } = string.Empty;
 }
 
-public sealed class UpdateOrganizationApplicationRequest
-{
-    public string Name { get; init; } = string.Empty;
-
-    /// <summary>Who enters: Open, whoever has an account, or InviteOnly.</summary>
-    public string Entry { get; init; } = string.Empty;
-
-    /// <summary>The version the caller loaded; when sent, an application changed since then is not overwritten (409).</summary>
-    public long? Version { get; init; }
-}
-
 /// <summary>Replaces every address of the connection. At most 20 of each kind.</summary>
 public sealed class UpdateApplicationConnectionRequest
 {

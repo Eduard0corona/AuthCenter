@@ -1,6 +1,9 @@
+using System.Net.Mail;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using AuthCenter.Contracts.Requests.Organizations;
 using AuthCenter.Domain.Common;
+using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using FluentValidation;
 
@@ -18,11 +21,42 @@ public sealed class ChangeOrganizationMemberRequestValidator : AbstractValidator
 {
     public ChangeOrganizationMemberRequestValidator()
     {
-        // By name: a number that parses as the enum is not a role.
-        RuleFor(request => request.Role)
-            .Must(role => Enum.GetNames<OrganizationMemberRole>().Contains(role, StringComparer.Ordinal))
-            .WithMessage("The role must be Administrator or Reader.");
+        RuleFor(request => request.Role).IsMemberRole();
     }
+}
+
+public sealed class InviteToTeamRequestValidator : AbstractValidator<InviteToTeamRequest>
+{
+    public InviteToTeamRequestValidator()
+    {
+        RuleFor(request => request.Email).IsInvitedAddress();
+        RuleFor(request => request.Role).IsMemberRole();
+    }
+}
+
+public sealed class InviteToApplicationRequestValidator : AbstractValidator<InviteToApplicationRequest>
+{
+    public InviteToApplicationRequestValidator() => RuleFor(request => request.Email).IsInvitedAddress();
+}
+
+public sealed class SetPersonRolesRequestValidator : AbstractValidator<SetPersonRolesRequest>
+{
+    public SetPersonRolesRequestValidator()
+    {
+        RuleFor(request => request.RoleIds).Must(IsList).WithMessage(ListRule("roles"));
+        RuleFor(request => request.ExpectedRoleIds).Must(IsList).WithMessage(ListRule("expected roles"));
+    }
+
+    private static bool IsList(IReadOnlyList<Guid>? roleIds) => roleIds is { Count: <= OrganizationRoleNames.MaxPerApplication };
+
+    private static string ListRule(string roles) => $"The {roles} are required, even if there are none, and are at most {OrganizationRoleNames.MaxPerApplication}.";
+}
+
+public sealed class CreateOrganizationRoleRequestValidator : AbstractValidator<CreateOrganizationRoleRequest>
+{
+    public CreateOrganizationRoleRequestValidator() => RuleFor(request => request.Name)
+        .Must(name => OrganizationRoleNames.Normalize(name) is not null)
+        .WithMessage($"The name must have 1 to {OrganizationRoleNames.MaxLength} letters, digits, spaces, - or _, without repeated spaces.");
 }
 
 public sealed class CreateOrganizationApplicationRequestValidator : AbstractValidator<CreateOrganizationApplicationRequest>
@@ -42,15 +76,46 @@ public sealed class CreateOrganizationApplicationRequestValidator : AbstractVali
     }
 }
 
-public sealed class UpdateOrganizationApplicationRequestValidator : AbstractValidator<UpdateOrganizationApplicationRequest>
+public sealed class UpdateApplicationAccessRequestValidator : AbstractValidator<UpdateApplicationAccessRequest>
 {
-    public UpdateOrganizationApplicationRequestValidator()
+    private const int MaxDomains = 20;
+
+    // What fits in their column, where they are stored one after the other.
+    private const int MaxStoredDomains = 1000;
+
+    public UpdateApplicationAccessRequestValidator()
+    {
+        RuleFor(request => request.Entry).IsEntry();
+        RuleFor(request => request.AllowPassword)
+            .Must((request, allowsPassword) => allowsPassword || request.AllowEmailLink)
+            .WithMessage("People need a way to sign in: the password, the emailed link or both.");
+        RuleFor(request => request.EmailDomains)
+            .Must(domains => domains is { Count: <= MaxDomains } && domains.All(domain => DomainNames.Normalize(domain) is not null) && EmailDomains.Join(domains).Length <= MaxStoredDomains)
+            .WithMessage($"The domains must be at most {MaxDomains}, such as acme.com, and not be too long together.");
+    }
+}
+
+public sealed class UpdateApplicationAppearanceRequestValidator : AbstractValidator<UpdateApplicationAppearanceRequest>
+{
+    private const int MaxStoredAddress = 500;
+
+    public UpdateApplicationAppearanceRequestValidator()
     {
         RuleFor(request => request.Name).IsAllowedName();
-        RuleFor(request => request.Entry)
-            .Must(entry => entry is nameof(ApplicationRegistrationMode.Open) or nameof(ApplicationRegistrationMode.InviteOnly))
-            .WithMessage("Who enters must be Open or InviteOnly.");
+        RuleFor(request => request.PrimaryColor)
+            .Must((request, primary) => BrandColors.AreReadable(primary, request.BackgroundColor))
+            .WithMessage("The colours must be #RRGGBB and let people read white text on the primary one, and the text and the links of the pages on the background, at 4.5:1.");
+        RuleFor(request => request.LogoUrl).Must(IsPublished).WithMessage(AddressRule("logo"));
+        RuleFor(request => request.SupportUrl).Must(IsPublished).WithMessage(AddressRule("support page"));
+        RuleFor(request => request.PrivacyUrl).Must(IsPublished).WithMessage(AddressRule("privacy page"));
+        RuleFor(request => request.TermsUrl).Must(IsPublished).WithMessage(AddressRule("terms page"));
     }
+
+    /// <summary>Only links: unlike the addresses of the connection, they may point to a part of a page.</summary>
+    private static bool IsPublished(string? address) => string.IsNullOrWhiteSpace(address) ||
+        (WebAddresses.IsWellFormed(address) && new Uri(address) is { Scheme: "https", UserInfo: "" } && WebAddresses.WithAsciiHost(address).Length <= MaxStoredAddress);
+
+    private static string AddressRule(string what) => $"The address of the {what} must use HTTPS, without user info, and have at most {MaxStoredAddress} characters.";
 }
 
 public sealed class UpdateApplicationConnectionRequestValidator : AbstractValidator<UpdateApplicationConnectionRequest>
@@ -97,7 +162,11 @@ public sealed class UpdateApplicationConnectionRequestValidator : AbstractValida
 
 public sealed class PromoteApplicationRequestValidator : AbstractValidator<PromoteApplicationRequest>
 {
-    public PromoteApplicationRequestValidator() => RuleFor(request => request.ConnectionVersion).NotNull();
+    public PromoteApplicationRequestValidator()
+    {
+        RuleFor(request => request.ConnectionVersion).NotNull();
+        RuleFor(request => request.Version).NotNull();
+    }
 }
 
 public sealed class AddOrganizationDomainRequestValidator : AbstractValidator<AddOrganizationDomainRequest>
@@ -122,6 +191,33 @@ public sealed class AppointOrganizationAdministratorRequestValidator : AbstractV
         RuleFor(request => request.Email).NotEmpty().EmailAddress();
         RuleFor(request => request.Reason).IsReason();
     }
+}
+
+internal static partial class OrganizationMemberRules
+{
+    /// <summary>By name: a number that parses as the enum is not a role.</summary>
+    public static void IsMemberRole<T>(this IRuleBuilder<T, string> rule) => rule
+        .Must(role => Enum.GetNames<OrganizationMemberRole>().Contains(role, StringComparer.Ordinal))
+        .WithMessage("The role must be Administrator or Reader.");
+
+    /// <summary>One address, without a name before it, that whoever gets the invitation can have an account with.</summary>
+    public static void IsInvitedAddress<T>(this IRuleBuilder<T, string> rule) => rule
+        .Must(email => email?.Trim() is { Length: <= OrganizationInvitation.EmailMaxLength } address && PlainAddress().IsMatch(address) && MailAddress.TryCreate(address, out _))
+        .WithMessage($"The email must be one address, such as ana@acme.com, with only letters without accents, digits and -._+ before the @, and have at most {OrganizationInvitation.EmailMaxLength} characters.");
+
+    /// <summary>
+    /// What an account admits: the address is also its user name, where Identity accepts only these
+    /// characters (its default AllowedUserNameCharacters). None of them can be read as something else.
+    /// </summary>
+    [GeneratedRegex(@"\A[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\z", RegexOptions.CultureInvariant)]
+    private static partial Regex PlainAddress();
+}
+
+internal static class ApplicationEntryRules
+{
+    public static void IsEntry<T>(this IRuleBuilder<T, string> rule) => rule
+        .Must(entry => entry is nameof(ApplicationRegistrationMode.Open) or nameof(ApplicationRegistrationMode.InviteOnly))
+        .WithMessage("Who enters must be Open or InviteOnly.");
 }
 
 internal static class OrganizationAddressRules

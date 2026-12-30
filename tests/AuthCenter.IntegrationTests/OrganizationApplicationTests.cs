@@ -126,7 +126,7 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
 
         var (application, _) = await RegisterApplicationAsync(panel.Client, panel.Organization, "Tienda");
 
-        Assert.Equal("InviteOnly", Text(application, "entry"));
+        Assert.Equal("InviteOnly", Text(application.GetProperty("access"), "entry"));
         var stored = (await StoredAsync(Id(application))).Application;
         Assert.Equal((panel.Organization, "Tienda"), (stored.OrganizationId, stored.BrandingSettings!.DisplayName));
         var settings = stored.RegistrationSettings!;
@@ -241,7 +241,7 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
         using var colleague = await PanelClientAsync(limited, await CreatePersonAsync(limited));
         var application = $"/api/organizations/{Guid.NewGuid()}/applications/{Guid.NewGuid()}";
         (HttpMethod Method, string Path)[] changes =
-            [(HttpMethod.Put, ""), (HttpMethod.Put, "/connection"), (HttpMethod.Post, "/rotate-secret"), (HttpMethod.Post, "/activate"), (HttpMethod.Post, "/deactivate")];
+            [(HttpMethod.Put, "/connection"), (HttpMethod.Put, "/access"), (HttpMethod.Put, "/appearance"), (HttpMethod.Post, "/rotate-secret"), (HttpMethod.Post, "/activate"), (HttpMethod.Post, "/deactivate")];
 
         for (var attempt = 0; attempt < 60; attempt++)
             await AssertRefusedAsync(await ChangeAsync(busy, changes[attempt % changes.Length]), HttpStatusCode.NotFound, "ORGANIZATION_NOT_FOUND");
@@ -256,33 +256,160 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
             client.SendAsync(new HttpRequestMessage(change.Method, application + change.Path) { Content = JsonContent.Create(new { }) });
     }
 
-    // --- Name and who enters -------------------------------------------------------------------
+    // --- How people sign in --------------------------------------------------------------------
 
     [Fact]
-    public async Task Update_ChangesTheNameWhereverItIsShown_AndWhoEnters()
+    public async Task Access_IsReplaced_AndSaysWhatItWas()
+    {
+        using var panel = await PanelAsync();
+        var (application, _) = await RegisterApplicationAsync(panel.Client, panel.Organization);
+        var (id, version) = (Id(application), application.GetProperty("version").GetInt64());
+        var role = await RoleAsync(panel, id, "Ventas");
+        Assert.Equal("""{"entry":"InviteOnly","allowPassword":true,"allowEmailLink":false,"requireMfa":false,"emailDomains":[],"defaultRoleId":null}""", application.GetProperty("access").GetRawText());
+        Assert.Equal(ApplicationRegistrationMode.InviteOnly, await SignInModeAsync(id));
+
+        var changed = await DataAsync(await ChangeAsync(Access("Open", password: false, link: true, mfa: true, ["Acme.example", "peñafiel.example", "acme.example."], role, version)));
+
+        Assert.Equal(ApplicationRegistrationMode.Open, await SignInModeAsync(id));
+        Assert.Equal($$"""{"entry":"Open","allowPassword":false,"allowEmailLink":true,"requireMfa":true,"emailDomains":["acme.example","xn--peafiel-5za.example"],"defaultRoleId":"{{role}}"}""", changed.GetProperty("access").GetRawText());
+        Assert.Equal(version + 1, changed.GetProperty("version").GetInt64());
+        var stored = (await StoredAsync(id)).Application.RegistrationSettings!;
+        Assert.Equal((false, true, true, "acme.example,xn--peafiel-5za.example", role),
+            (stored.AllowPasswordLogin, stored.AllowMagicLink, stored.RequireMfa, stored.AllowedEmailDomains, stored.DefaultRoleId!.Value));
+        var audit = (await AuditAsync(Factory, panel)).Last();
+        Assert.Equal("ORGANIZATION_APPLICATION_ACCESS_CHANGED", audit.Action);
+        var (from, to) = FromTo(audit);
+        Assert.Equal(("InviteOnly", true, 0, null), (Text(from, "Entry"), from.GetProperty("AllowPassword").GetBoolean(), from.GetProperty("EmailDomains").GetArrayLength(), Text(from, "DefaultRole")));
+        Assert.Equal(("Open", false, 2, "Ventas"), (Text(to, "Entry"), to.GetProperty("AllowPassword").GetBoolean(), to.GetProperty("EmailDomains").GetArrayLength(), Text(to, "DefaultRole")));
+
+        // Whoever loaded it before, from this form or from the other one, overwrites nothing.
+        await AssertRefusedAsync(await ChangeAsync(Access(version: version)), HttpStatusCode.Conflict, "CONCURRENCY_CONFLICT");
+        await AssertRefusedAsync(await panel.Client.PutAsJsonAsync($"{panel.Route}/{id}/appearance", Appearance(version: version)), HttpStatusCode.Conflict, "CONCURRENCY_CONFLICT");
+
+        changed = await DataAsync(await ChangeAsync(Access(version: version + 1)));
+        Assert.Equal(application.GetProperty("access").GetRawText(), changed.GetProperty("access").GetRawText());
+        Assert.Equal((null, null), ((await StoredAsync(id)).Application.RegistrationSettings!.AllowedEmailDomains, (await StoredAsync(id)).Application.RegistrationSettings!.DefaultRoleId));
+
+        Task<HttpResponseMessage> ChangeAsync(object access) => panel.Client.PutAsJsonAsync($"{panel.Route}/{id}/access", access);
+    }
+
+    [Fact]
+    public async Task Access_NeedsAWayIn()
+    {
+        using var panel = await PanelAsync();
+        var id = Id((await RegisterApplicationAsync(panel.Client, panel.Organization)).Application);
+        var before = JsonSerializer.Serialize(await DataAsync(await panel.Client.GetAsync($"{panel.Route}/{id}")));
+        string[] twentyOne = [.. Enumerable.Range(1, 21).Select(number => $"a{number}.example")];
+        string[] tooLong = [.. Enumerable.Range(1, 20).Select(number => $"a{number}.{new string('a', 50)}.example")];
+
+        foreach (var (reason, access) in new Dictionary<string, object>
+        {
+            ["neither the password nor the link"] = Access(password: false),
+            ["nobody enters"] = Access("Closed"),
+            ["a number"] = Access("1"),
+            ["with approval"] = Access("ApprovalRequired"),
+            ["an address"] = Access(domains: ["ana@acme.example"]),
+            ["two in one"] = Access(domains: ["acme.example,other.example"]),
+            ["an empty one"] = Access(domains: [""]),
+            ["a missing one"] = Access(domains: [null!]),
+            ["one label"] = Access(domains: ["localhost"]),
+            ["no list"] = new { entry = "Open", allowPassword = true, emailDomains = (string[]?)null },
+            ["more than 20"] = Access(domains: twentyOne),
+            ["more than fits"] = Access(domains: tooLong)
+        })
+        {
+            var refused = await panel.Client.PutAsJsonAsync($"{panel.Route}/{id}/access", access);
+            Assert.True(refused.StatusCode == HttpStatusCode.BadRequest, $"{reason}: {(int)refused.StatusCode}");
+        }
+        Assert.Equal(before, JsonSerializer.Serialize(await DataAsync(await panel.Client.GetAsync($"{panel.Route}/{id}"))));
+        Assert.Equal(20, (await DataAsync(await panel.Client.PutAsJsonAsync($"{panel.Route}/{id}/access", Access(domains: twentyOne[..20])))).GetProperty("access").GetProperty("emailDomains").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task DefaultRole_OfAnotherApplication_IsRefused()
+    {
+        using var panel = await PanelAsync();
+        using var another = await PanelAsync();
+        var id = Id((await RegisterApplicationAsync(panel.Client, panel.Organization)).Application);
+        var sibling = Id((await RegisterApplicationAsync(panel.Client, panel.Organization)).Application);
+        var foreign = Id((await RegisterApplicationAsync(another.Client, another.Organization)).Application);
+        var administrators = await InDatabaseAsync(Factory, db => db.Roles.Where(role => role.IsSystemRole).Select(role => role.Id).FirstAsync());
+
+        foreach (var role in new[] { await RoleAsync(panel, sibling, "Ventas"), await RoleAsync(another, foreign, "Ventas"), administrators, Guid.NewGuid() })
+            await AssertRefusedAsync(await ChooseAsync(role), HttpStatusCode.NotFound, "ROLE_NOT_FOUND");
+
+        var stored = (await StoredAsync(id)).Application;
+        Assert.Equal((null, 0L), (stored.RegistrationSettings!.DefaultRoleId, stored.Version));
+        var own = await RoleAsync(panel, id, "Ventas");
+        await DataAsync(await ChooseAsync(own));
+        await AssertRefusedAsync(await panel.Client.DeleteAsync($"{panel.Route}/{id}/roles/{own}"), HttpStatusCode.Conflict, "ROLE_IN_USE");
+
+        Task<HttpResponseMessage> ChooseAsync(Guid role) => panel.Client.PutAsJsonAsync($"{panel.Route}/{id}/access", Access(role: role));
+    }
+
+    // --- How it looks --------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Appearance_IsReplaced_WhereverItIsShown()
     {
         using var panel = await PanelAsync();
         var (application, _) = await RegisterApplicationAsync(panel.Client, panel.Organization, "Tienda");
-        var id = Id(application);
-        var version = application.GetProperty("version").GetInt64();
-        // Read before, so that the answer in memory has to be renewed.
-        Assert.Equal(ApplicationRegistrationMode.InviteOnly, await SignInModeAsync(id));
+        var (id, version) = (Id(application), application.GetProperty("version").GetInt64());
+        Assert.Equal("""{"name":"Tienda","primaryColor":"#2563EB","backgroundColor":"#F8FAFC","logoUrl":null,"supportUrl":null,"privacyUrl":null,"termsUrl":null}""", application.GetProperty("appearance").GetRawText());
 
-        var updated = await DataAsync(await UpdateAsync("  Tienda nueva ", "Open", version));
+        var changed = await DataAsync(await ChangeAsync(Appearance("  Tienda nueva ", "#0b5d3b", "#fffdf5", "https://cdn.other.example/logo.png", "https://peñafiel.example/Ayuda?a=1", "https://acme.example/legal#privacidad", " ", version)));
 
-        Assert.Equal(("Tienda nueva", "Open"), (Text(updated, "name"), Text(updated, "entry")));
-        Assert.True(updated.GetProperty("version").GetInt64() > version);
+        Assert.Equal(("Tienda nueva", version + 1), (Text(changed, "name"), changed.GetProperty("version").GetInt64()));
+        var shown = changed.GetProperty("appearance");
+        Assert.Equal(["Tienda nueva", "#0B5D3B", "#FFFDF5", "https://cdn.other.example/logo.png", "https://xn--peafiel-5za.example/Ayuda?a=1", "https://acme.example/legal#privacidad", null],
+            shown.EnumerateObject().Select(property => property.Value.GetString()));
         var stored = await StoredAsync(id);
         Assert.Equal(("Tienda nueva", "Tienda nueva", "Tienda nueva"), (stored.Application.Name, stored.Application.BrandingSettings!.DisplayName, stored.Client.DisplayName));
-        Assert.Equal(ApplicationRegistrationMode.Open, await SignInModeAsync(id));
+        using var anybody = Factory.CreateClient();
+        var branding = await DataAsync(await anybody.GetAsync($"/api/applications/branding/{stored.Application.Code}"));
+        Assert.Equal(("Tienda nueva", "#0B5D3B", "https://acme.example/legal#privacidad"), (Text(branding, "displayName"), Text(branding, "primaryColor"), Text(branding, "privacyUrl")));
+        var audit = (await AuditAsync(Factory, panel)).Last();
+        Assert.Equal("ORGANIZATION_APPLICATION_APPEARANCE_CHANGED", audit.Action);
+        var (from, to) = FromTo(audit);
+        Assert.Equal(("Tienda", "#2563EB", null), (Text(from, "Name"), Text(from, "PrimaryColor"), Text(from, "LogoUrl")));
+        Assert.Equal(("Tienda nueva", "#0B5D3B", "https://cdn.other.example/logo.png"), (Text(to, "Name"), Text(to, "PrimaryColor"), Text(to, "LogoUrl")));
 
-        await AssertRefusedAsync(await UpdateAsync("Otra", "InviteOnly", version), HttpStatusCode.Conflict, "CONCURRENCY_CONFLICT");
-        foreach (var (name, entry) in new[] { ("Tienda", "Closed"), ("Tienda", "1"), ("Tienda", ""), ("AuthCenter", "Open") })
-            await AssertRefusedAsync(await UpdateAsync(name, entry), HttpStatusCode.BadRequest, "VALIDATION_FAILED");
-        stored = await StoredAsync(id);
-        Assert.Equal(("Tienda nueva", ApplicationRegistrationMode.Open), (stored.Application.Name, stored.Application.RegistrationSettings!.RegistrationMode));
+        await AssertRefusedAsync(await ChangeAsync(Appearance(version: version)), HttpStatusCode.Conflict, "CONCURRENCY_CONFLICT");
 
-        Task<HttpResponseMessage> UpdateAsync(string name, string entry, long? version = null) => panel.Client.PutAsJsonAsync($"{panel.Route}/{id}", new { name, entry, version });
+        Task<HttpResponseMessage> ChangeAsync(object appearance) => panel.Client.PutAsJsonAsync($"{panel.Route}/{id}/appearance", appearance);
+    }
+
+    [Fact]
+    public async Task Appearance_OnlyTakesWhatPeopleCanReadAndOpen()
+    {
+        using var panel = await PanelAsync();
+        var id = Id((await RegisterApplicationAsync(panel.Client, panel.Organization)).Application);
+        var before = JsonSerializer.Serialize(await DataAsync(await panel.Client.GetAsync($"{panel.Route}/{id}")));
+
+        var refused = new Dictionary<string, object>
+        {
+            ["a name that passes for AuthCenter"] = Appearance("AuthCenter"),
+            ["a name with a link"] = Appearance("Entra en acme.com"),
+            ["white on yellow"] = Appearance(primary: "#FACC15"),
+            ["dark on dark"] = Appearance(background: "#111827"),
+            ["a colour by its name"] = Appearance(primary: "black"),
+            ["a colour that closes the style"] = Appearance(primary: "#000;}"),
+            ["no colour"] = new { name = "Tienda" }
+        };
+        // In testing too: they are links of a page that is served with HTTPS.
+        foreach (var address in new[] { "http://acme.example/", "http://localhost/", "javascript:alert(1)", "data:image/png;base64,AA==", "//acme.example/", "https://user@acme.example/", "https://ñ-.com/", $"https://acme.example/{new string('a', 500)}" })
+        {
+            refused[$"logo {address}"] = Appearance(logo: address);
+            refused[$"support {address}"] = Appearance(support: address);
+            refused[$"privacy {address}"] = Appearance(privacy: address);
+            refused[$"terms {address}"] = Appearance(terms: address);
+        }
+        foreach (var (reason, appearance) in refused)
+        {
+            var response = await panel.Client.PutAsJsonAsync($"{panel.Route}/{id}/appearance", appearance);
+            Assert.True(response.StatusCode == HttpStatusCode.BadRequest && await ErrorCodeAsync(response) == "VALIDATION_FAILED", $"{reason}: {(int)response.StatusCode}");
+        }
+        Assert.Equal(before, JsonSerializer.Serialize(await DataAsync(await panel.Client.GetAsync($"{panel.Route}/{id}"))));
     }
 
     // --- Connection ----------------------------------------------------------------------------
@@ -568,22 +695,23 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
         var id = Id(application);
         var path = $"{panel.Route}/{id}";
         var firstHash = (await ClientAsync(id)).HashedClientSecret!;
-        await DataAsync(await panel.Client.PutAsJsonAsync(path, new { name = "Tienda", entry = "Open" }));
         await DataAsync(await panel.Client.PutAsJsonAsync($"{path}/connection", Connection(["https://nueva.acme.example/callback"])));
         var second = Text(await DataAsync(await WithProofAsync(panel, RotateSecret, $"{path}/rotate-secret")), "clientSecret")!;
         await DataAsync(await WithProofAsync(panel, Deactivate, $"{path}/deactivate"));
         await DataAsync(await panel.Client.PostAsync($"{path}/activate", null));
+        await DataAsync(await panel.Client.PutAsJsonAsync($"{path}/access", Access(domains: ["acme.example"])));
+        await DataAsync(await panel.Client.PutAsJsonAsync($"{path}/appearance", Appearance(primary: "#111827")));
 
         var audits = await AuditAsync(Factory, panel);
 
         Assert.Equal(
         [
-            "ORGANIZATION_APPLICATION_CREATED", "ORGANIZATION_APPLICATION_UPDATED", "ORGANIZATION_APPLICATION_CONNECTION_CHANGED",
-            "ORGANIZATION_APPLICATION_SECRET_ROTATED", "ORGANIZATION_APPLICATION_DEACTIVATED", "ORGANIZATION_APPLICATION_ACTIVATED"
+            "ORGANIZATION_APPLICATION_CREATED", "ORGANIZATION_APPLICATION_CONNECTION_CHANGED",
+            "ORGANIZATION_APPLICATION_SECRET_ROTATED", "ORGANIZATION_APPLICATION_DEACTIVATED", "ORGANIZATION_APPLICATION_ACTIVATED",
+            "ORGANIZATION_APPLICATION_ACCESS_CHANGED", "ORGANIZATION_APPLICATION_APPEARANCE_CHANGED"
         ], audits.Select(audit => audit.Action));
         Assert.All(audits, audit => Assert.Equal((panel.Administrator.Id, nameof(ApplicationSystem), id.ToString()), (audit.UserId!.Value, audit.EntityName, audit.EntityId)));
-        Assert.Contains("\"Open\"", audits[1].MetadataJson);
-        Assert.Contains("https://nueva.acme.example/callback", audits[2].MetadataJson);
+        Assert.Contains("https://nueva.acme.example/callback", audits[1].MetadataJson);
         var recorded = JsonSerializer.Serialize(await InDatabaseAsync(Factory, db => db.AuditLogs.AsNoTracking().Where(item => item.UserId == panel.Administrator.Id).ToListAsync()));
         AssertHasNoSecret(recorded, first!, firstHash, second, (await ClientAsync(id)).HashedClientSecret!);
     }
@@ -637,6 +765,34 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
         Assert.Equal((10, false), (list.GetProperty("applications").GetArrayLength(), list.GetProperty("canCreate").GetBoolean()));
     }
 
+    /// <summary>No foreign key keeps the default role: the lock does.</summary>
+    [RelationalFact]
+    public async Task ChoosingTheDefaultRole_WhileItIsDeleted_HasOneOutcome()
+    {
+        using var panel = await PanelAsync(hosts.SqlServer);
+        var id = Id((await RegisterApplicationAsync(panel.Client, panel.Organization)).Application);
+        for (var round = 0; round < 8; round++)
+        {
+            var role = await RoleAsync(panel, id, $"Rol {round}");
+            var choose = () => panel.Client.PutAsJsonAsync($"{panel.Route}/{id}/access", Access(role: role));
+            var delete = () => panel.Client.DeleteAsync($"{panel.Route}/{id}/roles/{role}");
+
+            Task<HttpResponseMessage> choosing, deleting;
+            if (round % 2 == 0)
+                (choosing, deleting) = (choose(), delete());
+            else
+                (deleting, choosing) = (delete(), choose());
+            await Task.WhenAll(choosing, deleting);
+
+            if ((await choosing).IsSuccessStatusCode)
+                await AssertRefusedAsync(await deleting, HttpStatusCode.Conflict, "ROLE_IN_USE");
+            else
+                await AssertRefusedAsync(await choosing, HttpStatusCode.NotFound, "ROLE_NOT_FOUND");
+            Assert.NotEqual((await choosing).IsSuccessStatusCode, (await deleting).IsSuccessStatusCode);
+            await DataAsync(await panel.Client.PutAsJsonAsync($"{panel.Route}/{id}/access", Access()));
+        }
+    }
+
     // --- Requests ------------------------------------------------------------------------------
 
     private Task<Panel> PanelAsync(OrganizationPerson? reader = null) => PanelAsync(Factory, reader);
@@ -664,6 +820,17 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
         backchannelLogoutUri = notice,
         version
     };
+
+    /// <summary>As an application is created, unless told otherwise.</summary>
+    private static object Access(string entry = "InviteOnly", bool password = true, bool link = false, bool mfa = false, string[]? domains = null, Guid? role = null, long? version = null) =>
+        new { entry, allowPassword = password, allowEmailLink = link, requireMfa = mfa, emailDomains = domains ?? [], defaultRoleId = role, version };
+
+    private static object Appearance(
+        string name = "Tienda", string primary = "#2563EB", string background = "#F8FAFC", string? logo = null, string? support = null, string? privacy = null, string? terms = null, long? version = null) =>
+        new { name, primaryColor = primary, backgroundColor = background, logoUrl = logo, supportUrl = support, privacyUrl = privacy, termsUrl = terms, version };
+
+    private static async Task<Guid> RoleAsync(Panel panel, Guid applicationId, string name) =>
+        Id(await DataAsync(await panel.Client.PostAsJsonAsync($"{panel.Route}/{applicationId}/roles", new { name })));
 
     private static async Task<HttpResponseMessage> WithProofAsync(Panel panel, string purpose, string path)
     {
@@ -710,6 +877,12 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
         Assert.DoesNotContain(JsonSerializer.Serialize(secret).Trim('"'), text);
     });
 
+    private static (JsonElement From, JsonElement To) FromTo(AuditLog audit)
+    {
+        var recorded = JsonDocument.Parse(audit.MetadataJson!).RootElement;
+        return (recorded.GetProperty("from"), recorded.GetProperty("to"));
+    }
+
     private static Guid Id(JsonElement item) => item.GetProperty("id").GetGuid();
     private static string? Text(JsonElement item, string property) => item.GetProperty(property).GetString();
     private static string[] Texts(JsonElement item, string property) => [.. item.GetProperty(property).EnumerateArray().Select(value => value.GetString()!)];
@@ -725,7 +898,7 @@ public sealed class OrganizationApplicationTests(ApplicationJoinHosts hosts) : I
         return (application, Assert.Single(application.OAuthClients));
     });
 
-    /// <summary>What signing in to the application reads, which is kept in memory for some minutes.</summary>
+    /// <summary>What signing in to the application reads.</summary>
     private async Task<ApplicationRegistrationMode> SignInModeAsync(Guid applicationId)
     {
         var code = (await StoredAsync(applicationId)).Application.Code;

@@ -80,7 +80,7 @@ test("every panel of the portal is accessible", async ({ page, request }) => {
 
 test("the pages the emailed links open are accessible", async ({ page }) => {
   // Without a token each page explains that the link is not valid.
-  for (const path of ["/reset-password", "/accept-invitation", "/confirm-email", "/confirm-email-change", "/magic-link"]) {
+  for (const path of ["/reset-password", "/accept-invitation", "/confirm-email", "/confirm-email-change", "/magic-link", "/invitacion"]) {
     await page.goto(path);
     await expect(page.locator("main")).toBeVisible();
     await page.waitForLoadState("networkidle");

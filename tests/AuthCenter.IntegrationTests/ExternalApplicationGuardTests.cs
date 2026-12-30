@@ -498,7 +498,8 @@ public sealed class ExternalApplicationGuardTests(AuthCenterWebApplicationFactor
     private static readonly Dictionary<string, string> ReferencesNotFollowed = new()
     {
         ["AccessRequest.RequestedRoleId"] = "Requests are created only with a role of the application they are for, which is followed.",
-        ["ApplicationAccessPolicyRule.PolicyVersionId+ApplicationSystemId"] = "The key itself makes the version one of the application the rule names, which is followed."
+        ["ApplicationAccessPolicyRule.PolicyVersionId+ApplicationSystemId"] = "The key itself makes the version one of the application the rule names, which is followed.",
+        ["OrganizationInvitation.RoleId"] = "Invitations are created only with a role of the application they are for, which is followed."
     };
 
     [Fact]

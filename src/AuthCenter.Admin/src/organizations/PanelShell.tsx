@@ -5,6 +5,7 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import { GlobalErrorBanner } from "../components/GlobalErrorBanner";
 import { Icon } from "../components/Icon";
 import { SignOutError } from "../components/SignOutError";
+import { leaveWith } from "./historyGuard";
 import { describeError, UPDATED_TITLE } from "./organizations";
 
 /** The top bar of every page of the panel. */
@@ -21,7 +22,7 @@ export function PanelShell() {
         </Link>
         <div className="topbar__actions">
           <a className="panel-account" href="/portal">Mi cuenta</a>
-          <button ref={signOutButton} className="button button--secondary" type="button" onClick={signOut} disabled={signingOut}>{signingOut ? "Cerrando…" : "Cerrar sesión"}</button>
+          <button ref={signOutButton} className="button button--secondary" type="button" onClick={() => leaveWith(signOut)} disabled={signingOut}>{signingOut ? "Cerrando…" : "Cerrar sesión"}</button>
         </div>
         <SignOutError button={signOutButton} />
       </header>

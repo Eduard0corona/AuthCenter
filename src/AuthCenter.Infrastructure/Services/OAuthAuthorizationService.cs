@@ -241,6 +241,13 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         var sessionUsable = existing is not null &&
             !RequiresReauthentication(session, existing, now) &&
             (hintSubject is null || string.Equals(hintSubject, existing.UserId.ToString(), StringComparison.OrdinalIgnoreCase));
+        // An organization can ask this of anybody who visits its site, without them noticing. Of somebody who
+        // is not in its application it learns only that: neither whether they could enter nor why not.
+        if (prompt.Contains(PromptNone) && sessionUsable && client.ApplicationSystem.OrganizationId is not null &&
+            !await _userAccessService.HasActiveAccessAsync(existing!.UserId, client.ApplicationSystemId, ct))
+        {
+            return OperationResult<AuthorizationEndpointResult>.Success(Error("consent_required", "The user must grant consent."));
+        }
         var decision = sessionUsable ? await EvaluateTargetAsync(session, client, existing!, caller, ct) : null;
         if (decision?.Outcome == SsoAccessOutcome.Denied && !prompt.Contains(PromptLogin) && !prompt.Contains(PromptSelectAccount))
             return Answer(await DenyAsync(session, client, existing!.UserId, decision, ct));
@@ -672,8 +679,12 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             AuthenticationMethods = authentication.Methods.Count == 0 ? null : string.Join(' ', authentication.Methods),
             AssuranceLevel = (int?)authentication.Assurance
         });
-        AddAudit("OAUTH_AUTHORIZATION_GRANTED", existing.UserId, client, metadata: new { scopes = session.Scopes, sessionId = existing.SessionId });
+        // An organization sees who enters its application, but not what the application asks in silence.
+        AddAudit("OAUTH_AUTHORIZATION_GRANTED", existing.UserId, client, metadata: new { scopes = session.Scopes, sessionId = existing.SessionId },
+            organizationId: session.Prompt.Contains(PromptNone) ? null : client.ApplicationSystem.OrganizationId);
         await _db.SaveChangesAsync(ct);
+        if (client.ApplicationSystem.OrganizationId is not null)
+            await RecordLastEntryAsync(existing.UserId, client.ApplicationSystemId, now, ct);
         await RecordSessionClientAsync(existing, client, now, ct);
 
         return SuccessResponse(session.RedirectUri, session.State, session.ResponseMode, rawCode);
@@ -692,6 +703,23 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
                 [],
                 request.AcrValues.Select(AuthenticationContext.AssuranceFor).FirstOrDefault(level => level <= session.Assurance),
                 session.SessionId);
+
+    /// <summary>
+    /// What the organization sees of when the person last entered, silent requests included. Written on the
+    /// row, whatever it had: two tabs that enter at once are two entries, and neither fails for the other.
+    /// </summary>
+    private async Task RecordLastEntryAsync(Guid userId, Guid applicationId, DateTime now, CancellationToken ct)
+    {
+        var access = _db.UserApplicationAccesses.Where(item => item.UserId == userId && item.ApplicationSystemId == applicationId && item.IsActive);
+        if (_db.Database.IsRelational())
+        {
+            await access.ExecuteUpdateAsync(setters => setters.SetProperty(item => item.LastEntryAt, now), ct);
+            return;
+        }
+        foreach (var item in await access.ToListAsync(ct))
+            item.LastEntryAt = now;
+        await _db.SaveChangesAsync(ct);
+    }
 
     /// <summary>
     /// Remembers that the client received tokens through this session, so ending the session can
@@ -867,6 +895,8 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
                 ApplicationCode = item.OAuthClient.ApplicationSystem.Code,
                 ApplicationName = item.OAuthClient.ApplicationSystem.Name,
                 OrganizationName = _db.Organizations.Where(organization => organization.Id == item.OAuthClient.ApplicationSystem.OrganizationId).Select(organization => organization.Name).FirstOrDefault(),
+                NeedsInvitation = item.OAuthClient.ApplicationSystem.OrganizationId != null &&
+                    item.OAuthClient.ApplicationSystem.RegistrationSettings!.RegistrationMode != ApplicationRegistrationMode.Open,
                 item.ScopesJson,
                 item.GrantedAt,
                 item.UpdatedAt
@@ -880,6 +910,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             ApplicationCode = item.ApplicationCode,
             ApplicationName = item.ApplicationName,
             OrganizationName = item.OrganizationName,
+            NeedsInvitation = item.NeedsInvitation,
             Scopes = DeserializeValues(item.ScopesJson),
             GrantedAt = item.GrantedAt,
             UpdatedAt = item.UpdatedAt
@@ -1317,8 +1348,11 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
                 .ToListAsync(ct);
             var entitled = accessToken.ClientId == client.ClientId ||
                 accessToken.Audiences.Any(audience => audience == client.ClientId || callerApis.Contains(audience, StringComparer.Ordinal));
-            if (!entitled || !await IsSubjectActiveAsync(accessToken, ct))
+            if (!entitled || !await IsSubjectActiveAsync(accessToken, ct) ||
+                (Guid.TryParse(accessToken.Subject, out var userId) && !await IsInTheApplicationOfAsync(client, userId, ct)))
+            {
                 return OperationResult<OAuthIntrospectionResponse>.Success(OAuthIntrospectionResponse.Inactive);
+            }
 
             return OperationResult<OAuthIntrospectionResponse>.Success(new OAuthIntrospectionResponse
             {
@@ -1342,7 +1376,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             .Where(token => token.TokenHash == hash && token.OAuthClientId == client.ClientId)
             .Select(token => new { token.UserId, token.GrantedScopes, token.CreatedAt, token.ExpiresAt, token.RevokedAt, UserActive = token.User.IsActive })
             .FirstOrDefaultAsync(ct);
-        if (refresh is null || refresh.RevokedAt is not null || refresh.ExpiresAt <= now || !refresh.UserActive)
+        if (refresh is null || refresh.RevokedAt is not null || refresh.ExpiresAt <= now || !refresh.UserActive || !await IsInTheApplicationOfAsync(client, refresh.UserId, ct))
             return OperationResult<OAuthIntrospectionResponse>.Success(OAuthIntrospectionResponse.Inactive);
         return OperationResult<OAuthIntrospectionResponse>.Success(new OAuthIntrospectionResponse
         {
@@ -1374,6 +1408,13 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             return new ClientAuthentication(null, new ProtocolError("INVALID_CLIENT_CREDENTIALS", "Invalid client_id or client_secret."));
         return new ClientAuthentication(client, null);
     }
+
+    /// <summary>
+    /// For an organization, whoever left its application or was withdrawn has no token that is good, although
+    /// it has minutes left. A client of an internal application is not told: it learns of it when it renews.
+    /// </summary>
+    private async Task<bool> IsInTheApplicationOfAsync(OAuthClient client, Guid userId, CancellationToken ct) =>
+        client.ApplicationSystem.OrganizationId is null || await _userAccessService.HasActiveAccessAsync(userId, client.ApplicationSystemId, ct);
 
     /// <summary>A user token stays active only while its user does and until its session is ended.</summary>
     private async Task<bool> IsSubjectActiveAsync(ValidatedAccessToken token, CancellationToken ct)
@@ -1582,13 +1623,14 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             candidate.RevokedAt = now;
     }
 
-    private void AddAudit(string action, Guid? userId, OAuthClient client, object? metadata = null)
+    private void AddAudit(string action, Guid? userId, OAuthClient client, object? metadata = null, Guid? organizationId = null)
     {
         _db.AuditLogs.Add(new AuditLog
         {
             Id = Guid.NewGuid(),
             UserId = userId,
             ApplicationCode = client.ApplicationSystem.Code,
+            OrganizationId = organizationId,
             Action = action,
             EntityName = nameof(OAuthClient),
             EntityId = client.ClientId,

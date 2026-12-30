@@ -8,7 +8,10 @@ namespace AuthCenter.Infrastructure.Services.Organizations;
 /// until the caller's transaction ends. Whoever needs several takes <see cref="SuperAdminInvariantLock"/>
 /// first, then the person, then the organizations in order of id. Making someone a member of an
 /// organization needs two: theirs before the organization's, in the order that deleting their account
-/// takes them, or each would wait for the other. Entering an application, or leaving it, takes only that of its people.
+/// takes them, or each would wait for the other. The people of an application come last, in order of id too. Entering it, leaving
+/// it and being given a code take only theirs, so which of accepting an invitation and ending it came first
+/// is decided on its row (<see cref="OrganizationInvitations.TryAcceptAsync"/>). The organization, to withdraw
+/// somebody or to change the roles, takes its own and then theirs.
 /// </summary>
 public static class OrganizationLock
 {
@@ -19,7 +22,7 @@ public static class OrganizationLock
     public static Task AcquireForPersonAsync(AuthCenterDbContext db, Guid userId, CancellationToken ct = default) =>
         AcquireAsync(db, $"AuthCenter.OrganizationsOfPerson.{userId:N}", ct);
 
-    /// <summary>For what is counted per application: the people who have access to it.</summary>
+    /// <summary>For what is decided on who is in the application and what they have there.</summary>
     public static Task AcquireForPeopleOfApplicationAsync(AuthCenterDbContext db, Guid applicationSystemId, CancellationToken ct = default) =>
         AcquireAsync(db, PeopleOfApplication(applicationSystemId), ct);
 

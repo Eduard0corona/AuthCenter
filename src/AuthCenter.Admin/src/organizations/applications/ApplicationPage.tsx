@@ -1,108 +1,40 @@
-import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { apiRequest, ApiError } from "../../api/client";
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { ApiError } from "../../api/client";
 import type { OrganizationApplication } from "../../api/types";
-import { Breadcrumbs } from "../../components/Breadcrumbs";
-import { PageHeader } from "../../components/PageHeader";
-import { PageState } from "../../components/PageState";
 import { IdentityDialog } from "../IdentityDialog";
-import { LoadError } from "../LoadError";
-import { isIdentifier, mayHaveBeenCreated } from "../organizations";
-import { useMembershipLoss, useOrganization } from "../useOrganization";
-import { AccessForm } from "./AccessForm";
-import { applicationKey, applicationState, applicationsUrl, describeApplicationError, nobodyEnters, typeLabel } from "./applications";
+import { pendingCount } from "../invitations/invitations";
+import { useInvitationList } from "../invitations/useInvitations";
+import { mayHaveBeenCreated } from "../organizations";
+import { Result } from "../Result";
+import { useOrganization } from "../useOrganization";
+import { nobodyEnters } from "./applications";
 import { ConnectionForm } from "./ConnectionForm";
 import { Instructions } from "./Instructions";
 import { LeaveQuestion } from "./LeaveQuestion";
 import { NewSecretDialog } from "./NewSecretDialog";
-import { ProductionSection, UnprovenNotice } from "./ProductionSection";
-import { useApplicationChanges, useGone } from "./useApplications";
+import { ProductionSection } from "./ProductionSection";
+import { useApplicationChanges, useGone, useOpenApplication } from "./useApplications";
 
+/** «Conexión»: how to connect the application and taking it to production. */
 export default function ApplicationPage() {
-  const { applicationId } = useParams();
-  return isIdentifier(applicationId) ? <StoredApplication key={applicationId} applicationId={applicationId} /> : <NotFound />;
-}
-
-function StoredApplication({ applicationId }: { applicationId: string }) {
-  const { organization } = useOrganization();
-  const query = useQuery({
-    queryKey: applicationKey(organization.id, applicationId),
-    queryFn: ({ signal }) => apiRequest<OrganizationApplication>(`${applicationsUrl(organization.id)}/${applicationId}`, { signal })
-  });
-  const lost = useMembershipLoss(query.error);
-
-  if (query.isPending || lost) return <PageState title="Abriendo la aplicación" busy />;
-  if (query.error instanceof ApiError && query.error.code === "APPLICATION_NOT_FOUND") return <NotFound />;
-  if (!query.data) return <LoadError title="No pudimos abrir la aplicación" error={query.error} onRetry={() => void query.refetch()} />;
-  return <OpenApplication application={query.data} />;
-}
-
-function NotFound() {
-  const { organization } = useOrganization();
-  return <PageState tone="forbidden" title="No encontramos esta aplicación" detail="La aplicación no existe o no es de esta empresa." action={<Link className="button" to={`/${organization.id}`}>Ver las aplicaciones</Link>} />;
-}
-
-function OpenApplication({ application }: { application: OrganizationApplication }) {
-  const { organization, canManage, secret, showSecret } = useOrganization();
+  const { application, canManage, secret, showSecret, onTurnedOff } = useOpenApplication();
   const { change, rotateSecret, refusal } = useApplicationChanges(application.id);
   const [deactivating, setDeactivating] = useState(false);
-  const [activating, setActivating] = useState(false);
-  const [unsavedAddresses, setUnsavedAddresses] = useState(false);
-  const [failure, setFailure] = useState("");
-  /** What it was turned to here. */
-  const [turned, setTurned] = useState<boolean | null>(null);
-  const state = useRef<HTMLDivElement>(null);
-  const problem = useRef<HTMLParagraphElement>(null);
-  const entryChoice = useRef<HTMLFieldSetElement>(null);
-  const problemText = refusal || failure;
-  // The button that turned it on or off is gone, so the focus goes to the result.
-  useEffect(() => { if (turned === application.isActive) state.current?.focus(); }, [turned, application.isActive]);
-  // It is above the button that failed, which may be gone too.
-  useEffect(() => { if (problemText) problem.current?.focus(); }, [problemText]);
-
-  async function activate(): Promise<void> {
-    setActivating(true);
-    setFailure("");
-    try {
-      if (await change("/activate", { method: "POST" })) setTurned(true);
-    } catch (error) {
-      setFailure(describeApplicationError(error));
-    } finally {
-      setActivating(false);
-    }
-  }
 
   async function deactivate(proofToken: string): Promise<void> {
-    if (await change("/deactivate", { method: "POST", headers: { "X-AuthCenter-Reauthentication": proofToken } })) setTurned(false);
+    if (await change("/deactivate", { method: "POST", headers: { "X-AuthCenter-Reauthentication": proofToken } })) onTurnedOff();
     setDeactivating(false);
   }
 
   return (
     <>
-      <Breadcrumbs items={[{ label: "Aplicaciones", to: `/${organization.id}` }, { label: application.name }]} />
-      <PageHeader title={application.name} description={`${typeLabel(application.type)} · ${applicationState(application, application.maxPeopleInTesting)}`} />
-      {problemText ? <p className="alert alert--error panel-focus" role="alert" ref={problem} tabIndex={-1}>{problemText}</p> : null}
-      {application.isActive
-        ? turned ? <div className="alert alert--success panel-focus" role="status" ref={state} tabIndex={-1}>Vuelve a funcionar, con la misma configuración de antes.</div> : null
-        : (
-          <div className="alert alert--warning save-error panel-focus" role="status" ref={state} tabIndex={-1}>
-            <p><strong>Esta aplicación está desactivada.</strong> Nadie puede entrar en ella.</p>
-            {canManage ? <button className="button button--small" type="button" disabled={activating} onClick={() => void activate()}>{activating ? "Reactivando…" : "Reactivar"}</button> : null}
-          </div>
-        )}
-      {!application.inTesting && application.productionProblems.length ? <UnprovenNotice application={application} /> : null}
-      {canManage && nobodyEnters(application) ? (
-        <div className="alert alert--warning save-error panel-closed">
-          <p>Todavía no puede entrar nadie. Las invitaciones aún no están disponibles: para {application.inTesting ? "probarla" : "que entre gente"}, elige «Cualquiera con cuenta» y guarda.</p>
-          <button className="button button--small button--secondary" type="button" onClick={() => entryChoice.current?.focus()}>Ir a «Quién entra»</button>
-        </div>
-      ) : null}
+      {refusal ? <Result key={refusal} text={refusal} failed /> : null}
+      <NobodyEntersNotice />
       <div className="panel-sections">
         <Instructions application={application} />
-        <AccessForm application={application} entryChoice={entryChoice} />
-        <ConnectionForm application={application} onUnsaved={setUnsavedAddresses} />
-        <ProductionSection application={application} unsavedAddresses={unsavedAddresses} />
+        <ConnectionForm />
+        <ProductionSection />
         {application.type === "Web" && canManage ? <SecretSection application={application} rotateSecret={rotateSecret} /> : null}
         {canManage && application.isActive ? (
           <section className="settings-panel panel-close" aria-labelledby="deactivate-title">
@@ -120,6 +52,21 @@ function OpenApplication({ application }: { application: OrganizationApplication
       ) : null}
       {secret?.applicationId === application.id ? <NewSecretDialog name={application.name} secret={secret.value} onClose={() => showSecret(null)} /> : null}
     </>
+  );
+}
+
+/** Whoever has just registered it has to know that nobody can enter, and what to do about it. */
+function NobodyEntersNotice() {
+  const { organization, canManage, application } = useOpenApplication();
+  const closed = canManage && nobodyEnters(application);
+  const invitations = useInvitationList(application.id, closed);
+  if (!closed || !invitations.data || pendingCount(invitations.data)) return null;
+  const base = `/${organization.id}/aplicaciones/${application.id}`;
+  return (
+    <div className="alert alert--warning save-error panel-closed">
+      <p>Todavía no puede entrar nadie. Invita a la primera persona o, en <Link to={`${base}/acceso`}>Acceso</Link>, elige «Cualquiera con cuenta» y guarda.</p>
+      <Link className="button button--small button--secondary" to={`${base}/personas`}>Invitar a alguien</Link>
+    </div>
   );
 }
 

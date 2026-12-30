@@ -41,6 +41,14 @@ export function nameError(name: string): string | null {
   return length >= 2 && length <= 100 ? null : NAME_RULE;
 }
 
+/** Letters written from right to left, and the marks that turn the text around. */
+const TURNS_TEXT = /[\u0590-\u08ff\u200f\u202a-\u202e\u2066-\u2069\ufb1d-\ufeff]/;
+
+/** Somebody else's name inside a sentence, whose order it must not change. */
+export function inSentence(name: string): string {
+  return TURNS_TEXT.test(name) ? `\u2068${name.replace(/[\u202a-\u202e\u2066-\u2069]/g, "")}\u2069` : name;
+}
+
 export interface CreationAttempt {
   body: string;
   key: string;
@@ -75,7 +83,8 @@ export function isNoLongerMember(error: unknown): boolean {
 
 const OUTDATED = [
   "ORGANIZATION_ROLE_REQUIRED", "ORGANIZATION_SUSPENDED", "ORGANIZATION_MEMBER_NOT_FOUND", "LAST_ORGANIZATION_ADMINISTRATOR", "CONCURRENCY_CONFLICT",
-  "APPLICATION_NOT_FOUND", "APPLICATION_LIMIT_REACHED", "APPLICATION_NOT_READY", "APPLICATION_INACTIVE", "DOMAIN_NOT_FOUND", "DOMAIN_LIMIT_REACHED"
+  "APPLICATION_NOT_FOUND", "APPLICATION_LIMIT_REACHED", "APPLICATION_NOT_READY", "APPLICATION_INACTIVE", "DOMAIN_NOT_FOUND", "DOMAIN_LIMIT_REACHED",
+  "INVITATION_NOT_FOUND", "PERSON_NOT_FOUND", "ROLE_NOT_FOUND"
 ];
 
 /** Whether the change was refused because the page no longer shows how things are. */

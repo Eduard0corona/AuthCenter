@@ -49,6 +49,7 @@ function OpenOrganization({ organizationId, onDepart }: { organizationId: string
           <NavLink to={`/${organizationId}`} end className={({ isActive }) => isActive || pathname.startsWith(`/${organizationId}/aplicaciones`) ? "active" : ""}>Aplicaciones</NavLink>
           <NavLink to={`/${organizationId}/equipo`}>Equipo</NavLink>
           <NavLink to={`/${organizationId}/dominios`}>Dominios</NavLink>
+          <NavLink to={`/${organizationId}/actividad`}>Actividad</NavLink>
         </div>
         <Link to={ORGANIZATION_LIST}>Cambiar de empresa</Link>
       </nav>

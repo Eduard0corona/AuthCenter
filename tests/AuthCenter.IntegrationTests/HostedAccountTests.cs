@@ -34,6 +34,8 @@ public sealed class HostedAccountTests : IClassFixture<HttpsAuthCenterFactory>
     [InlineData("/confirm-email-change", "/assets/account.js")]
     [InlineData("/magic-link", "/assets/login.js")]
     [InlineData("/magic-link/", "/assets/login.js")]
+    [InlineData("/invitacion", "/assets/login.js")]
+    [InlineData("/invitacion/", "/assets/login.js")]
     public async Task EmailedLinkPages_AreServedWithoutLeakingTheirTokens(string path, string script)
     {
         using var browser = CreateBrowser();
@@ -69,8 +71,11 @@ public sealed class HostedAccountTests : IClassFixture<HttpsAuthCenterFactory>
     {
         using var admin = await CreateAdminClientAsync();
         var application = await CreateApplicationAsync(admin, magicLink: true);
-        var (email, _) = await RegisterAsync(application.Code);
+        var (email, password) = await RegisterAsync(application.Code);
         using var browser = CreateBrowser();
+        // A link no longer enters an account that nobody confirmed.
+        var confirmation = await LatestMailAsync(email, "email-confirmation");
+        Assert.Equal(HttpStatusCode.OK, (await browser.PostAsJsonAsync("/api/auth/confirm-email", new ConfirmEmailRequest { Email = email, Token = confirmation.Secret, Password = password })).StatusCode);
 
         var request = await browser.PostAsJsonAsync("/api/auth/magic-link/request", new MagicLinkRequest { Email = email, ApplicationCode = application.Code });
         Assert.Equal(HttpStatusCode.OK, request.StatusCode);
@@ -188,7 +193,7 @@ public sealed class HostedAccountTests : IClassFixture<HttpsAuthCenterFactory>
         Assert.Equal("EMAIL_NOT_CONFIRMED", await ErrorCodeAsync(early));
 
         using var api = _factory.CreateAuthCenterClient();
-        var confirmed = await api.PostAsJsonAsync("/api/auth/confirm-email", new ConfirmEmailRequest { Email = email, Token = confirmation.Secret });
+        var confirmed = await api.PostAsJsonAsync("/api/auth/confirm-email", new ConfirmEmailRequest { Email = email, Token = confirmation.Secret, Password = password });
         Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
         var signedIn = await ReadDataAsync(await browser.PostAsJsonAsync("/ui-api/session/login", new LoginRequest { Email = email, Password = password, ApplicationCode = application.Code }));
         Assert.Equal(email, signedIn.GetProperty("user").GetProperty("email").GetString());

@@ -27,6 +27,31 @@ escritura de su área, y varias operaciones piden reautenticación (step-up).
 4. Si la aplicación exige MFA y el usuario no tiene factor, el login hospedado lo guía a inscribirlo;
    no hace falta intervenir.
 
+### Alguien no puede confirmar su correo
+
+La página pide la contraseña de la cuenta, porque el enlace sólo demuestra que el buzón es suyo.
+
+| Qué dice | Qué hacer |
+|---|---|
+| «Esa no es la contraseña de esta cuenta» | Que la escriba otra vez, o que pulse «No la recuerdo, o no creé esta cuenta» y elija una. El mismo enlace sirve. Si al registrarse ya había una cuenta con su correo, la contraseña que escribió entonces no se guardó |
+| «Esta cuenta no tiene contraseña» | Que inicie sesión como siempre lo hace y abra otra vez el enlace en ese navegador. Si elige una contraseña, su cuenta de Google, Microsoft u otra deja de estar vinculada: puede vincularla de nuevo en su portal |
+| «Demasiados intentos» | Son 30 por hora desde una misma conexión, y una oficina comparte la suya. El enlace sigue sirviendo más tarde, o desde otra red |
+| «Tu cuenta está bloqueada temporalmente» | Sólo al cambiar de correo: falló demasiado la contraseña. Que espere, como al iniciar sesión |
+| «Tu cuenta no tiene contraseña» al cambiar de correo | Que inicie sesión en ese navegador y abra otra vez el enlace |
+| «El enlace no es válido, expiró o ya se usó» | Que pida otro |
+
+A quien le llega «Confirm your new email address» sin haberlo pedido, que cierre la página: alguien intentó usar su
+correo en otra cuenta, y sin la contraseña de esa cuenta no cambia nada.
+
+### Alguien dice que otra persona creó la cuenta con su correo
+
+- **Si nadie la ha confirmado:** cualquiera de los correos sirve. En «Confirma tu correo» pulsa «No la recuerdo, o no
+  creé esta cuenta» y elige una contraseña: la otra persona deja de poder entrar. Queda como `ACCOUNT_TAKEN_BACK`.
+- **Si ya estaba confirmada:** pudo confirmarla sin saberlo, con una versión anterior al PR 100, que sólo pedía el
+  enlace. «¿Olvidaste tu contraseña?» cierra las sesiones, pero no quita las passkeys, las cuentas vinculadas ni el
+  segundo factor. Que entre y quite en su portal lo que no sea suyo. El segundo factor se lo quitas tú (§2), después de
+  comprobar quién es.
+
 ## 2. Cuenta comprometida o dispositivo perdido
 
 - **Restablecer MFA** (ficha del usuario, `USERS_WRITE`, step-up `admin.mfa.reset`): borra sus factores;
@@ -81,6 +106,11 @@ escritura de su área, y varias operaciones piden reautenticación (step-up).
 3. `FEDERATION_ACCESS_DENIED`: el usuario tenía el acceso revocado o pendiente; la federación nunca lo
    devuelve por sí sola.
 4. Un dominio que no enruta al IdP correcto: revisa las **reglas de routing** y su orden.
+5. «Ya existe una cuenta con este correo» (`FEDERATION_LOGIN_FAILED` con `ACCOUNT_LINKING_REQUIRED`): con la
+   vinculación en `Disabled` es siempre así, y la persona vincula su organización desde su portal. Con `VerifiedEmail`
+   es que nadie había confirmado esa cuenta, y pudo crearla otra persona con su correo. Que pulse «¿Olvidaste tu
+   contraseña?» en esa misma página y siga el correo: la cuenta pasa a ser sólo suya, y la próxima vez que entre con su
+   organización se vincula sola.
 
 ## 7. Aplicaciones SAML (AuthCenter como IdP)
 
@@ -127,6 +157,83 @@ escritura de su área, y varias operaciones piden reautenticación (step-up).
   aplicar el cambio; nunca se sobrescribe en silencio.
 - *"Confirma tu identidad"*: la operación requiere reautenticación (contraseña o passkey) de un solo uso.
 - *"La consola se actualizó mientras estaba abierta"*: recarga la página.
+
+## 12. Empresas que deciden quién entra en sus aplicaciones
+
+La consola **sólo mira** lo que hay dentro de las aplicaciones de una empresa (`EXTERNAL_APPLICATION_READ_ONLY`):
+invitar, dar roles o retirar a alguien lo hace un administrador de la empresa en `/empresas/`. En la consola están
+su estado, su equipo y sus dominios (**Empresas**, `ORGANIZATIONS_READ`) y lo que pasó (**System Log**,
+`AUDIT_LOGS_READ`, por *Acción* y *Aplicación*). No le digas a una empresa si un correo ya tenía cuenta: el panel no
+se lo dice a propósito.
+
+### No llega una invitación
+
+1. Que la empresa mire la invitación en su panel, en «Equipo» o en «Personas» de la aplicación: si el correo está
+   bien escrito, y si está pendiente o caducó (dura 7 días).
+2. Que la persona mire en el correo no deseado. El asunto es «*{Empresa}* te invita a *{aplicación}*», o «a su
+   equipo».
+3. En System Log, `ORGANIZATION_INVITATION_SENT` dice cuándo y quién la envió. No dice a qué correo: eso sólo lo ve
+   la empresa. Si el evento está, el correo quedó en la cola: mira si sale con [«Correo»](RUNBOOKS.md#correo).
+4. «Reenviar» manda otro enlace y el anterior deja de servir: que abra **el último** correo. A la misma dirección
+   le llegan como mucho 3 al día desde cada empresa, y cada empresa envía 50.
+5. Sin correo también se puede: si ya tiene cuenta con esa dirección confirmada, que vaya directamente a la
+   aplicación, inicie sesión y acepte allí. Para entrar en el equipo sí hace falta el enlace.
+
+### Alguien no puede aceptar
+
+| La página dice | Qué pasa y qué hacer |
+|---|---|
+| «Esta invitación caducó» | Que la empresa la reenvíe |
+| «Esta invitación ya no sirve» | La reenviaron (vale el último correo), la cancelaron, retiraron a la persona, la aplicación está apagada o no admite el dominio de su correo, o la empresa no está activa. También si su cuenta está desactivada o, para el equipo, si se le retiró el acceso al panel: devuélveselo en su ficha de usuario |
+| «Esta invitación es para … y ahora usas …» | Tiene abierta otra cuenta: «Cambiar de cuenta». Si quiere usar ésa, que la inviten a ese correo |
+| «Ya había una cuenta con este correo, pero nadie lo confirmó» | Es normal: elige una contraseña y la cuenta pasa a ser suya. Queda como `ACCOUNT_TAKEN_BACK` |
+| «Ya tienes una cuenta con este correo, pero falta confirmarlo» | Esa cuenta ya tiene accesos: recibe ahí mismo un correo para elegir contraseña y vuelve a abrir la invitación |
+| «…no podemos confirmarla aquí. Pide ayuda a quien administra tu cuenta» | Le toca a la consola: esa cuenta no tiene contraseña propia y nadie confirmó su correo. Comprueba quién es e invítala en **Usuarios → Invitar usuario** a una aplicación que ya tenga; con ese correo elige contraseña, y después abre la invitación de la empresa |
+| «Tu cuenta no tiene contraseña: …» | Que haga lo que sigue en esa frase, que cambia según la aplicación y la cuenta: pulsar «Continuar» (le llega un enlace, o entra con su organización), usar una passkey, crear una contraseña con «¿Olvidaste tu contraseña?» o iniciar sesión donde siempre lo hace y volver a abrir la invitación. Si no le ofrece crear una contraseña es que la aplicación no las usa, o que la cuenta la lleva un directorio, un proveedor o una aplicación interna: ahí se la da quien la administra |
+| «No pudimos abrir tu invitación» | No es de la invitación: demasiados intentos en un minuto o un fallo de conexión. «Volver a intentarlo» |
+| «…ya llegó a su límite de personas» | 25 en una aplicación en pruebas, 20 en un equipo. La empresa quita a alguien o pasa la aplicación a producción. La invitación sigue valiendo |
+
+### Alguien recibe «Elige una contraseña para confirmar tu correo» y no la pidió así
+
+Es normal si pidió un enlace para entrar sin haber confirmado su correo, en cualquier aplicación o en el panel, o si
+pidió otra vez el correo de confirmación desde una aplicación de una empresa o el panel. Había una cuenta con su correo
+que nadie había confirmado, y pudo crearla otra persona: al elegir contraseña, la cuenta pasa a ser sólo suya, y las
+passkeys, las cuentas vinculadas y las sesiones que hubiera desaparecen. Después vuelve a la aplicación y pide otra vez
+el enlace, o entra con la contraseña. Si le pide un código de una app que no tiene, es que esa cuenta ya tenía accesos y
+no se le quita el segundo factor: comprueba quién es y quítaselo (§2).
+
+### Retiraron a alguien por error
+
+1. En System Log, `ORGANIZATION_PERSON_REMOVED` (de una aplicación) o `ORGANIZATION_MEMBER_REMOVED` (del equipo)
+   dice quién lo hizo y cuándo. `APPLICATION_LEFT` es que la persona se fue sola o que **se borró su cuenta**, y
+   entonces sus metadatos dicen `"reason": "AccountDeleted"`. Para saber quién la borró, busca en System Log los
+   eventos de esa cuenta a la misma hora: `DELETE_ACCOUNT` es ella misma, y `USER_ANONYMIZED`, un administrador.
+2. La consola no puede deshacerlo. La empresa la invita otra vez, y vuelve cuando acepta. No recupera sus roles,
+   sólo el de la invitación o el habitual: la empresa se los da después en «Cambiar roles». Los de antes pueden
+   estar en los metadatos de su último `ORGANIZATION_PERSON_ROLES_CHANGED` o `APPLICATION_JOINED`.
+3. Puede seguir dentro un rato, si tenía la aplicación abierta: hasta que la aplicación reciba el aviso o vuelva a
+   comprobarlo. A quien salió del equipo se le anulan también las invitaciones al equipo que tuviera pendientes.
+4. Su cuenta de AuthCenter y sus otras aplicaciones siguieron igual. Lo que la aplicación guardaba de ella depende
+   de la empresa.
+
+### Una empresa se quedó fuera
+
+- **De una de sus aplicaciones** (apagó la contraseña y no llegan los enlaces, puso un dominio equivocado…): su
+  panel no depende de eso. Un administrador entra en `/empresas/`, con contraseña o enlace y su segundo factor, y
+  lo cambia en «Acceso». El evento `ORGANIZATION_APPLICATION_ACCESS_CHANGED` guarda lo que había antes (`from`).
+- **Un administrador entra con enlace y no tiene contraseña:** el panel se la pide antes de lo importante. La crea
+  él mismo: cierra sesión y, en la entrada del panel, pulsa «¿Olvidaste tu contraseña?». Si no le llega el correo, a
+  su cuenta la lleva un directorio, un proveedor o una aplicación interna (`FORGOT_PASSWORD_NOOP`, con
+  `NoLocalPassword`): invítalo en **Usuarios → Invitar usuario** al panel.
+- **Su único administrador perdió el segundo factor o la contraseña:** es una cuenta como cualquier otra (§1 y
+  §2). Comprueba quién es por otro canal antes de restablecer nada: detrás está toda la empresa.
+- **No queda nadie que pueda administrarla** (su cuenta se borró, se desactivó o perdió el acceso al panel):
+  **Empresas** → filtro «Sin administrador» → la empresa → **Nombrar administrador** (`ORGANIZATIONS_WRITE`, motivo y contraseña). La persona
+  necesita una cuenta activa con el correo confirmado. Confirma con la empresa, por un canal que no sea quien lo
+  pide, que puede administrarla: todo el equipo recibe un correo con su nombre.
+- **La cerraron sin querer:** **Reabrir** en su ficha. Vuelven a encenderse las aplicaciones que se apagaron al
+  cerrarla. Mira antes [qué pasa con sus dominios](RUNBOOKS.md#una-empresa-suspendida-o-cerrada-vuelve).
+- **Está suspendida:** su equipo lo ve con el motivo. Sólo se arregla con **Reactivar**.
 
 ## Escalamiento
 

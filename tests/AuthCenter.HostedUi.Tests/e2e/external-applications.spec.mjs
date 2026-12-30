@@ -1,17 +1,19 @@
-import AxeBuilder from "@axe-core/playwright";
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:https";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { expect, test } from "@playwright/test";
 import {
-  addVirtualAuthenticator, adminToken, authorizationRequest, authorizeUrl, baseURL, call, changeInConsole, createApplication, createClient, createExternalApplication, createPerson,
-  enterExternalApplication, exchangeForIdToken, expectPortal, fillCredentials, linkIn, logoutUrl, newEmail, newPassword, openInConsole, promote, registerUser, required, signInWithPassword, signOutInSecondTab, statusOf, waitForMail
+  addVirtualAuthenticator, adminToken, authorizationRequest, authorizeUrl, baseURL, call, changeAccess, changeAppearance, changeInConsole, choosePassword, confirmWithPassword, createApplication, createClient, createExternalApplication, createPerson,
+  enterExternalApplication, exchangeForIdToken, expectAccessible, expectInOrder, expectPortal, fillCredentials, invite, linkIn, logoutUrl, LONG_NAME, LONG_ORGANIZATION, newEmail, newPassword, openInConsole, openPanel, promote, registerUser, required, routeOnce, routeUntilTold, signInWithPassword, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
 
 // Entering the application of an organization: the hosted login says whose it is and what it would
 // get, and nothing happens until the person accepts.
 
 const TESTING = "Aplicación en pruebas. AuthCenter todavía no ha comprobado de quién es.";
-// As long as they may be, and with nowhere to break the line.
-const LONG_NAME = `Reservas y pedidos del restaurante ${"W".repeat(65)}`;
-const LONG_ORGANIZATION = `Comercializadora ${"Ñ".repeat(60)} S.A. de C.V.`;
 // The address of a new application, https://app. before it and / after it, has at most 200 characters.
 const LONG_DOMAIN = `${[63, 63, 54].map(length => "w".repeat(length)).join(".")}.test`;
 
@@ -33,16 +35,6 @@ test.beforeEach(async ({ page }) => {
 const entry = page => page.locator("#entry-view");
 const title = (page, name) => page.getByRole("heading", { name: `Entrar a ${name}`, exact: true });
 
-/** axe and nothing out of the page, on a phone and on a desktop. */
-async function expectAccessible(page) {
-  for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
-    await page.setViewportSize(viewport);
-    const { violations } = await new AxeBuilder({ page }).options({ rules: { "target-size": { enabled: true } } }).analyze();
-    expect(violations.map(violation => `${viewport.width} · ${violation.id}: ${violation.nodes.map(node => node.target.join(" ")).join(", ")}`)).toEqual([]);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth), `width at ${viewport.width}`).toBeLessThanOrEqual(viewport.width);
-  }
-}
-
 const origin = page => page.locator("#entry-title + p");
 
 /** Whose the application is: right after the title, which keeps the focus and says it too. */
@@ -52,23 +44,6 @@ async function expectOrigin(page, name, text) {
   await expect(origin(page)).toBeVisible();
   await expect(origin(page)).toHaveText(text);
   await expect(page.getByText(TESTING).filter({ visible: true })).toHaveCount(text === TESTING ? 1 : 0);
-}
-
-/** The end of whose the application is, seen on the screen character after character. */
-async function expectInOrder(page, end) {
-  const seen = await origin(page).evaluate((paragraph, length) => {
-    const characters = [];
-    const texts = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
-    while (texts.nextNode()) for (let at = 0; at < texts.currentNode.length; at++) {
-      const range = document.createRange();
-      range.setStart(texts.currentNode, at);
-      range.setEnd(texts.currentNode, at + 1);
-      const { top, left } = range.getBoundingClientRect();
-      characters.push({ character: range.toString(), top: Math.round(top), left });
-    }
-    return characters.slice(-length).sort((one, other) => one.top - other.top || one.left - other.left).map(({ character }) => character).join("");
-  }, end.length);
-  expect(seen).toBe(end);
 }
 
 /** As the server answers once the weekly review loses the domain, which takes three weeks. */
@@ -126,11 +101,7 @@ test("a new person signs up from the application and enters", async ({ page }) =
   await page.getByRole("button", { name: "Crear cuenta", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Revisa tu correo" })).toBeVisible();
   await page.goto(linkIn(await waitForMail(email, "Email confirmation")));
-  await page.getByRole("button", { name: "Confirmar correo" }).click();
-  await page.getByRole("link", { name: "Continuar e iniciar sesión" }).click();
-  await page.locator("#email").fill(email);
-  await page.locator("#password").fill(password);
-  await page.getByRole("button", { name: "Continuar", exact: true }).click();
+  await confirmWithPassword(page, password);
 
   await expect(entry(page).getByRole("listitem")).toHaveText(["Tu nombre", `Tu correo, ${email}`]);
   await page.getByRole("button", { name: "Aceptar y entrar" }).click();
@@ -178,12 +149,12 @@ test("a name written from right to left does not disorder the address after it",
   await promote(playwright, app, "123.example.test");
   await signInWithPassword(page, await createPerson(request, token), authorizeUrl(app));
   await expectOrigin(page, app.name, `AuthCenter comprobó que ${app.organization} controla 123.example.test.`);
-  await expectInOrder(page, " controla 123.example.test.");
+  await expectInOrder(origin(page), " controla 123.example.test.");
 
   await loseDomain(page, "123.example.test");
   await page.goto(authorizeUrl(app));
   await expectOrigin(page, app.name, `AuthCenter ya no puede comprobar que esta dirección sea de ${app.organization}: 123.example.test.`);
-  await expectInOrder(page, ": 123.example.test.");
+  await expectInOrder(origin(page), ": 123.example.test.");
 });
 
 test("somebody declines and goes back to the application", async ({ page, request }) => {
@@ -295,11 +266,11 @@ test("what one person accepts is not taken from another who signs in for the ste
 test("what the person never answered is asked, not taken for accepted", async ({ page, request }) => {
   const person = await createPerson(request, token);
   // As if there had been nothing to ask when the page looked: the consent was withdrawn right after.
-  await page.route(/\/oauth\/interactions\/[^/]+$/, async route => {
+  await routeOnce(page, /\/oauth\/interactions\/[^/]+$/, async route => {
     const response = await route.fetch();
     const body = await response.json();
     await route.fulfill({ response, json: { ...body, data: { ...body.data, requiresConsent: false } } });
-  }, { times: 1 });
+  });
 
   await signInWithPassword(page, person, authorizeUrl(shop));
 
@@ -565,20 +536,20 @@ test("an answer that fails is said in Spanish and can be given again", async ({ 
   const idToken = await enterWithIdToken(page, request, await createPerson(request, token), shop);
   await page.goto(logoutUrl(shop, idToken));
   const answers = /\/oauth\/logout\/[^/]+\/(confirm|keep)$/;
-  await page.route(answers, route => route.fulfill({ status: 500, json: { success: false, errorCode: "INTERNAL_ERROR", message: "An unexpected error occurred." } }));
+  const fail = await routeUntilTold(page, answers, route => route.fulfill({ status: 500, json: { success: false, errorCode: "INTERNAL_ERROR", message: "An unexpected error occurred." } }));
 
   for (const name of ["Cerrar también AuthCenter", "Seguir conectado"]) {
     await page.getByRole("button", { name }).click();
     await expect(statusOf(page)).toHaveText("No pudimos completar la salida. Inténtalo de nuevo.");
     await expect(page.getByRole("button", { name })).toBeFocused();
   }
-  await page.unroute(answers);
+  fail();
 
   // What is known about the connection is said as everywhere else.
-  await page.route(answers, route => route.abort());
+  const cut = await routeUntilTold(page, answers, route => route.abort());
   await page.getByRole("button", { name: "Seguir conectado" }).click();
   await expect(statusOf(page)).toHaveText("No pudimos conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.");
-  await page.unroute(answers);
+  cut();
   await page.getByRole("button", { name: "Seguir conectado" }).click();
   await page.waitForURL(`${shop.postLogoutRedirectUri}?state=bye`);
 });
@@ -637,4 +608,245 @@ test("the console and an internal application keep their sign-in", async ({ page
   await expect(statusOf(page)).toBeEmpty();
   await page.getByRole("button", { name: "Permitir" }).click();
   expect((await answerOf(page, client)).get("code")).toBeTruthy();
+});
+
+// --- What its organization changes, and what it may not -------------------------------------------------
+
+test("whoever has the page open when passwords are turned off goes on with the emailed link", async ({ page, playwright, request }) => {
+  const app = await createExternalApplication(playwright, token);
+  const panel = await openPanel(playwright, app);
+  try {
+    const person = await createPerson(request, token);
+    await page.goto(authorizeUrl(app));
+    await expect(page.locator("#password")).toBeVisible();
+    await changeAccess(panel, app, { entry: "Open", allowEmailLink: true });
+
+    await fillCredentials(page, person);
+    await expect(statusOf(page)).toHaveText("Esta aplicación ya no usa contraseñas. Pulsa «Continuar» y te enviaremos un enlace.");
+    await expect(page.locator("#password")).toBeHidden();
+    await expect(page.locator("#register-prompt")).toBeHidden();
+    await expect(page.locator("#email")).toHaveValue(person.email);
+    await expectAccessible(page);
+    await page.getByRole("button", { name: "Continuar", exact: true }).click();
+    await expect(statusOf(page)).toContainText("te enviamos un enlace");
+    await page.goto(linkIn(await waitForMail(person.email, "Magic link")));
+    await expect(title(page, app.name)).toBeVisible();
+  } finally { await panel.dispose(); }
+});
+
+test("whoever has the address chooses the password of an account that a stranger made with it, and enters", async ({ page, playwright, request }) => {
+  const app = await createExternalApplication(playwright, token);
+  const elsewhere = await createApplication(request, token);
+  const panel = await openPanel(playwright, app);
+  try {
+    await changeAccess(panel, app, { entry: "Open", allowEmailLink: true });
+    const stranger = await registerUser(request, elsewhere.code, { fullName: "No Soy Ana" });
+    const { url, verifier } = authorizationRequest(app);
+    const askForTheLink = async tab => {
+      await tab.locator("#email").fill(stranger.email);
+      await tab.getByRole("button", { name: "Continuar", exact: true }).click();
+      // The same for everybody.
+      await expect(statusOf(tab)).toContainText("Si hay una cuenta con ese correo que puede entrar en esta aplicación, te enviamos un enlace. Ábrelo en este navegador para continuar aquí.");
+    };
+    await page.goto(url);
+    await askForTheLink(page);
+
+    const mail = await waitForMail(stranger.email, "Password reset");
+    expect(mail.subject).toBe("Elige una contraseña para confirmar tu correo - AuthCenter");
+    await page.setContent(mail.html);
+    await expect(page.locator("body")).toContainText(`Pediste un enlace para entrar en ${app.name}.`);
+    await expect(page.locator("body")).toContainText(`Después vuelve a ${app.name} y pide otra vez el enlace para entrar.`);
+    await expect(page.locator("body")).not.toContainText(stranger.fullName);
+
+    const tab = await page.context().newPage();
+    await tab.route(address => address.pathname === "/callback", route => route.fulfill({ status: 200, contentType: "text/plain", body: "callback" }));
+    await tab.goto(linkIn(mail));
+    await expect(tab.getByRole("heading", { level: 1 })).toHaveText("Crea una contraseña nueva");
+    const password = newPassword();
+    await choosePassword(tab, password);
+    await expect(statusOf(tab)).toHaveText(`Tu contraseña quedó guardada y tu correo, confirmado. Para entrar en ${app.name} no la necesitas: continúa y pide otra vez el enlace.`);
+    await expectAccessible(tab);
+    await tab.getByRole("link", { name: "Continuar", exact: true }).click();
+    await expect(tab.locator("#brand-name")).toHaveText(app.name);
+    await askForTheLink(tab);
+    await tab.goto(linkIn(await waitForMail(stranger.email, "Magic link")));
+    await expect(title(tab, app.name)).toBeVisible();
+    await tab.locator("#entry-accept").click();
+    const idToken = await exchangeForIdToken(request, app, (await answerOf(tab, app)).get("code"), verifier);
+    const claims = JSON.parse(Buffer.from(idToken.split(".")[1], "base64url"));
+    expect([claims.email, claims.email_verified]).toEqual([stranger.email, true]);
+
+    const login = data => call(request, "POST", "/api/auth/login", { data: { email: stranger.email, applicationCode: elsewhere.code, ...data } });
+    expect([(await login({ password: stranger.password })).ok, (await login({ password })).ok]).toEqual([false, true]);
+  } finally { await panel.dispose(); }
+});
+
+test("whoever registers with an address that a stranger took first gets the account, and the stranger nothing", async ({ page, request }) => {
+  const elsewhere = await createApplication(request, token);
+  const stranger = await registerUser(request, elsewhere.code);
+  const [password, chosen] = [newPassword(), newPassword()];
+  await page.goto(authorizeUrl(shop));
+  await page.getByRole("button", { name: "Crear cuenta" }).click();
+  await page.getByLabel("Nombre completo").fill("Ana Prueba");
+  await page.locator("#register-email").fill(stranger.email);
+  await page.locator("#register-password").fill(password);
+  await page.locator("#register-confirm").fill(password);
+  await page.getByRole("button", { name: "Crear cuenta", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Revisa tu correo" })).toBeVisible();
+  await page.getByRole("button", { name: "Reenviar el correo" }).click();
+  await expect(statusOf(page)).toHaveText("Si tu correo aún no está confirmado, te enviamos otro mensaje para confirmarlo.");
+
+  const mail = await waitForMail(stranger.email, "Password reset");
+  expect(mail.html.replaceAll("&#xF1;", "ñ")).toContain(`Pediste desde ${shop.name} otro mensaje para confirmar tu correo.`);
+  await page.goto(linkIn(mail));
+  await choosePassword(page, chosen);
+  await expect(statusOf(page)).toHaveText("Tu contraseña quedó guardada. Ya puedes iniciar sesión con ella.");
+  await page.getByRole("link", { name: "Continuar e iniciar sesión" }).click();
+  await fillCredentials(page, { email: stranger.email, password: chosen });
+  await page.locator("#entry-accept").click();
+  expect((await answerOf(page, shop)).get("code")).toBeTruthy();
+  expect((await call(request, "POST", "/api/auth/login", { data: { email: stranger.email, password: stranger.password, applicationCode: elsewhere.code } })).ok).toBe(false);
+});
+
+test("whoever chooses the password in another browser is told to go back to the application", async ({ page, playwright, request }) => {
+  const app = await createExternalApplication(playwright, token);
+  const panel = await openPanel(playwright, app);
+  try {
+    await changeAccess(panel, app, { entry: "Open", allowEmailLink: true });
+    const { email } = await registerUser(request, (await createApplication(request, token)).code);
+    await page.goto(authorizeUrl(app));
+    await expect(page.locator("#brand-name")).toHaveText(app.name);
+    const applicationCode = await page.locator("#application").inputValue();
+    await required(request, "POST", "/api/auth/magic-link/request", { data: { email, applicationCode } });
+
+    await page.goto(linkIn(await waitForMail(email, "Password reset")));
+    await choosePassword(page, newPassword());
+
+    await expect(statusOf(page)).toHaveText(`Tu contraseña quedó guardada y tu correo, confirmado. Para entrar en ${app.name} no la necesitas: vuelve a abrirla y pide otra vez el enlace.`);
+    // From here they would only get into AuthCenter.
+    await expect(page.locator("#next")).toBeHidden();
+    await expectAccessible(page);
+  } finally { await panel.dispose(); }
+});
+
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+
+for (const [what, answer] of [
+  ["is not there", { status: 404, contentType: "text/html", body: "<h1>Not found</h1>" }],
+  ["is not an image", { contentType: "image/png", body: "This is not an image." }],
+  ["has no size", { contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0"/>' }],
+  // Whoever waits for it for minutes sees the shield meanwhile.
+  ["never answers", null]
+])
+  test(`a logo that ${what} leaves the shield in its place on every page`, async ({ page, playwright, request }) => {
+    const domain = `shop-${randomBytes(4).toString("hex")}.test`;
+    const app = await createExternalApplication(playwright, token, { url: `https://${domain}` });
+    const panel = await openPanel(playwright, app);
+    try {
+      await changeAppearance(panel, app, { logoUrl: `https://${domain}/logo.png` });
+      await promote(playwright, app, domain);
+      const person = await createPerson(request, token);
+      const link = await invite(panel, app.panel.organizationId, { applicationId: app.id, email: person.email });
+      let loads = false;
+      await page.route(url => url.hostname === domain, route => {
+        if (loads || answer) return route.fulfill(loads ? { contentType: "image/png", body: PIXEL } : answer);
+      });
+
+      const brand = page.locator(".brand");
+      const shield = brand.locator(".brand-mark");
+      const expectShield = async () => {
+        await expect(brand).toContainText(app.name);
+        await expect(shield).toBeVisible();
+        await expect(brand.getByRole("img")).toHaveCount(0);
+      };
+      // The page is not loaded while its logo does not answer.
+      const open = address => page.goto(address, { waitUntil: "domcontentloaded" });
+      await open(authorizeUrl(app));
+      await expectShield();
+      const reset = `/reset-password?token=none&email=${encodeURIComponent(person.email)}&application=${await page.locator("#application").inputValue()}`;
+      for (const address of [reset, link]) {
+        await open(address);
+        await expectShield();
+      }
+      await page.locator("#password").fill(person.password);
+      await page.getByRole("button", { name: "Continuar", exact: true }).click();
+      await page.getByRole("button", { name: "Aceptar", exact: true }).click();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Ya tienes acceso a ${app.name}`);
+      await expectShield();
+      await open("/portal#applications");
+      const listed = page.locator("#applications-list .item", { hasText: app.name });
+      await expect(listed.locator(".brand-mark")).toBeVisible();
+      await expect(listed.locator("img")).toHaveCount(0);
+
+      // One that loads is the one that is seen.
+      loads = true;
+      await page.reload();
+      await expect(listed.locator("img")).toBeVisible();
+      await expect(listed.locator(".brand-mark")).toHaveCount(0);
+      await page.goto(reset);
+      await expect(brand.getByRole("img", { name: `Logo de ${app.name}` })).toBeVisible();
+      await expect(shield).toBeHidden();
+    } finally { await panel.dispose(); }
+  });
+
+/** The site of an organization, with HTTPS and its own logo, which answers with a redirect. */
+async function organizationSite(redirectOfTheLogo) {
+  const directory = mkdtempSync(path.join(tmpdir(), "authcenter-site-"));
+  const [key, cert] = ["key.pem", "certificate.pem"].map(file => path.join(directory, file));
+  let options;
+  try {
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert, "-days", "2", "-subj", "/CN=An organization"], { stdio: "ignore" });
+    options = { key: readFileSync(key), cert: readFileSync(cert) };
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+  const visits = [];
+  const server = createServer(options, (request, response) => {
+    const url = new URL(request.url, "https://site.invalid");
+    visits.push({ path: url.pathname, code: url.searchParams.get("code"), error: url.searchParams.get("error") });
+    if (url.pathname === "/logo.png") return response.writeHead(302, { Location: redirectOfTheLogo(), "Cache-Control": "no-store" }).end();
+    return response.writeHead(200, { "Content-Type": "text/plain" }).end("site");
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  return { visits, port: server.address().port, close: () => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }) };
+}
+
+test("a logo that redirects to the sign-in tells its organization nothing of who opens the portal", async ({ browser, playwright, request }) => {
+  let app;
+  const site = await organizationSite(() => `${baseURL}${authorizeUrl(app)}&prompt=none`);
+  // Browsers take whatever ends in .localhost to this computer.
+  const domain = `shop-${randomBytes(4).toString("hex")}.localhost`;
+  const context = await browser.newContext({ baseURL, ignoreHTTPSErrors: true });
+  let panel;
+  try {
+    app = await createExternalApplication(playwright, token, { url: `https://${domain}:${site.port}` });
+    panel = await openPanel(playwright, app);
+    await changeAppearance(panel, app, { logoUrl: `https://${domain}:${site.port}/logo.png` });
+    await promote(playwright, app, domain);
+    const person = await createPerson(request, token);
+    const page = await context.newPage();
+    // Its logo is on the sign-in too, where nobody is signed in yet.
+    await signInWithPassword(page, person, authorizeUrl(app));
+    await page.locator("#entry-accept").click();
+    expect((await answerOf(page, app)).get("code")).toBeTruthy();
+    const lastEntry = async () => (await required(panel, "GET", `/api/organizations/${app.panel.organizationId}/applications/${app.id}/people`)).people[0].lastEntryAt;
+    const [entered, before] = [await lastEntry(), site.visits.length];
+    expect(entered).toBeTruthy();
+
+    const asked = page.waitForResponse(response => new URL(response.url()).pathname === "/oauth/authorize");
+    await page.goto("/portal");
+    const answer = await asked;
+
+    // It did come with the session, as an image.
+    const headers = await answer.request().allHeaders();
+    expect([headers["sec-fetch-dest"], Boolean(headers.cookie)]).toEqual(["image", true]);
+    expect(answer.status()).toBe(400);
+    expect(site.visits.slice(before).map(visit => visit.path)).toEqual(["/logo.png"]);
+    expect(await lastEntry()).toBe(entered);
+    // The same address still answers whoever goes to it.
+    await page.goto(`${authorizeUrl(app)}&prompt=none`);
+    expect((await answerOf(page, app)).get("code")).toBeTruthy();
+  } finally {
+    await panel?.dispose();
+    await context.close();
+    await site.close();
+  }
 });

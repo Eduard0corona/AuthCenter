@@ -2,6 +2,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useEffect } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import type { ApplicationSummary } from "../../api/types";
+import { Logo } from "../../components/Logo";
 import { useModalDialog } from "../../hooks/useModalDialog";
 import { brandingSchema, contrastRatio, type BrandingFormValues } from "./branding";
 
@@ -54,7 +55,7 @@ export function BrandingDialog({ application, busy, error, onSave, onClose }: Br
           <section className="brand-preview" style={{ backgroundColor: values.backgroundColor }} aria-label="Vista previa del branding">
             <p>Vista previa</p>
             <div className="brand-preview__card">
-              {values.logoUrl ? <img src={values.logoUrl} alt="" /> : <span className="brand-preview__placeholder" aria-hidden="true">A</span>}
+              <Logo src={values.logoUrl}><span className="brand-preview__placeholder" aria-hidden="true">A</span></Logo>
               <h3>{values.displayName || "Nombre de aplicación"}</h3>
               <button type="button" style={{ backgroundColor: values.primaryColor }}>Continuar</button>
               <div>{values.privacyUrl ? <a href={values.privacyUrl} target="_blank" rel="noreferrer noopener">Privacidad</a> : null}{values.termsUrl ? <a href={values.termsUrl} target="_blank" rel="noreferrer noopener">Términos</a> : null}</div>

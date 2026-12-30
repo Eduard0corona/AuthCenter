@@ -127,6 +127,19 @@ internal static class ExternalApplicationSteps
         return await backend.PostAsync("/oauth/token", new FormUrlEncodedContent(form));
     }
 
+    /// <summary>What the application's own server is told of a token that it received.</summary>
+    public static async Task<JsonElement> IntrospectAsync(ExternalApp app, string token)
+    {
+        using var backend = app.Host.CreateClient();
+        var response = await backend.PostAsync("/oauth/introspect", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["client_id"] = app.ClientId, ["client_secret"] = app.Secret!, ["token"] = token
+        }));
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.True(response.IsSuccessStatusCode, body);
+        return JsonDocument.Parse(body).RootElement.Clone();
+    }
+
     public static async Task<string?> TokenErrorAsync(HttpResponseMessage response)
     {
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
@@ -156,6 +169,35 @@ internal static class ExternalApplicationSteps
         var id = await db.ApplicationSystems.Where(item => item.Id == app.Id).Select(item => item.OrganizationId).SingleAsync();
         return select(await db.Organizations.SingleAsync(item => item.Id == id));
     });
+
+    public static Task ConnectAsync(ExternalApp app, params string[] redirectUris) => InDatabaseAsync(app.Host, async db =>
+    {
+        (await db.OAuthClients.SingleAsync(item => item.ApplicationSystemId == app.Id)).RedirectUrisJson = JsonSerializer.Serialize(redirectUris);
+        return await db.SaveChangesAsync();
+    });
+
+    public static Task SetProductionAsync(ExternalApp app) => InDatabaseAsync(app.Host, async db =>
+    {
+        (await db.ApplicationSystems.SingleAsync(item => item.Id == app.Id)).ProductionAt = DateTime.UtcNow;
+        return await db.SaveChangesAsync();
+    });
+
+    /// <summary>Leaves the domains of the application's organization in this state, adding those it did not have.</summary>
+    public static async Task SetDomainsAsync(ExternalApp app, OrganizationDomainState state, params string[] names)
+    {
+        var organization = await OrganizationOfAsync(app, item => item.Id);
+        await InDatabaseAsync(app.Host, async db =>
+        {
+            foreach (var name in names)
+            {
+                var domain = await db.OrganizationDomains.SingleOrDefaultAsync(item => item.OrganizationId == organization && item.Name == name)
+                    ?? db.OrganizationDomains.Add(new OrganizationDomain { Id = Guid.NewGuid(), OrganizationId = organization, Name = name, Token = "unused", CreatedAt = DateTime.UtcNow }).Entity;
+                domain.VerifiedAt = state == OrganizationDomainState.Pending ? null : DateTime.UtcNow;
+                domain.LostAt = state == OrganizationDomainState.Lost ? DateTime.UtcNow : null;
+            }
+            return await db.SaveChangesAsync();
+        });
+    }
 
     /// <summary>The sessions of the person that the application was told have ended: null when it was told of the person, whatever the session.</summary>
     public static async Task<List<Guid?>> NoticesAsync(OrganizationPerson person, ExternalApp app)

@@ -306,6 +306,56 @@ public sealed class SamlIdentityProviderTests : IClassFixture<FederationAuthCent
         Assert.Equal(HttpStatusCode.Redirect, afterwards.StatusCode);
     }
 
+    /// <summary>An image that is redirected here comes with the session: it neither signs in nor out, nor uses up the request.</summary>
+    [Theory]
+    [InlineData("sso")]
+    [InlineData("sso/posted")]
+    [InlineData("sso/initiate")]
+    [InlineData("slo")]
+    [InlineData("slo/posted")]
+    public async Task AnImage_NeitherSignsInNorOut(string action)
+    {
+        using var admin = await CreateAdminClientAsync();
+        var provider = await CreateProviderAsync(admin, allowIdpInitiated: true);
+        using var browser = CreateBrowser();
+        await SignInAsync(browser);
+        var message = action.StartsWith("sso")
+            ? AuthnRequest(provider.EntityId, $"_{Guid.NewGuid():N}")
+            : $"""<samlp:LogoutRequest xmlns:samlp="{Protocol}" xmlns:saml="{Assertion}" ID="_{Guid.NewGuid():N}" Version="2.0" IssueInstant="{DateTime.UtcNow:yyyy-MM-ddTHH:mm:ssZ}" Destination="{SingleLogout}"><saml:Issuer>{provider.EntityId}</saml:Issuer><saml:NameID Format="{EmailFormat}">{AuthCenterWebApplicationFactory.AdminEmail}</saml:NameID></samlp:LogoutRequest>""";
+        var address = action switch
+        {
+            "sso" or "slo" => $"/saml/idp/{action}?{RedirectQuery(message, null)}",
+            "sso/initiate" => $"/saml/idp/sso/initiate/{provider.Id}",
+            // The binding by POST goes on as it was, whatever loads it.
+            _ => (await browser.SendAsync(As("image", HttpMethod.Post, $"/saml/idp/{action[..3]}", new FormUrlEncodedContent(
+                new Dictionary<string, string> { ["SAMLRequest"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(message)) })))).Headers.Location!.OriginalString
+        };
+        var before = await RecordedAsync();
+
+        var refused = await browser.SendAsync(As("image", HttpMethod.Get, address));
+
+        Assert.Equal((HttpStatusCode.BadRequest, "INVALID_REQUEST"), (refused.StatusCode, await ErrorCodeAsync(refused)));
+        Assert.Equal(before, await RecordedAsync());
+        Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync("/ui-api/session")).StatusCode);
+
+        // The very same request is good for whoever goes there.
+        await FormAsync(await browser.SendAsync(As("document", HttpMethod.Get, address)));
+        Assert.NotEqual(before, await RecordedAsync());
+        Assert.Equal(action.StartsWith("sso") ? HttpStatusCode.OK : HttpStatusCode.Unauthorized, (await browser.GetAsync("/ui-api/session")).StatusCode);
+
+        async Task<int> RecordedAsync()
+        {
+            await using var scope = _factory.Services.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>().AuditLogs.CountAsync(item => item.EntityId == provider.Id.ToString());
+        }
+        static HttpRequestMessage As(string destination, HttpMethod method, string address, HttpContent? content = null)
+        {
+            var request = new HttpRequestMessage(method, address) { Content = content };
+            request.Headers.Add("Sec-Fetch-Dest", destination);
+            return request;
+        }
+    }
+
     [Fact]
     public async Task Administration_ValidatesRegistrations_AndReadsMetadata()
     {

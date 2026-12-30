@@ -20,7 +20,7 @@ de cambio quién lo hizo y cuándo (UTC); nunca pegues secretos, cadenas de cone
 | OPS-16 | Alta de Paquetenvia (aplicación, cliente OAuth y secreto) | Administrador de AuthCenter con MFA; Azure CLI con acceso al Key Vault de Paquetenvia |
 | OPS-17 | Correo saliente de AuthCenter (hecho el 2026-12-23: Azure Communication Services) | Cuenta del proveedor de correo, DNS de `authcenter.info`, operador de App Service |
 | OPS-18 | Activar la revisión automática con Claude (hecho el 2026-12-22) | Administrador del repositorio con suscripción de Claude |
-| OPS-19 | Autoservicio para empresas (`AddOrganizations`, hecho el 2026-12-28): aplicar `AddOrganizationDomains` y, más adelante, encenderlo | Administrador Microsoft Entra de la base, operador de App Service, revisión legal de los términos |
+| OPS-19 | Autoservicio para empresas (`AddOrganizations` y `AddOrganizationDomains`, hechas): aplicar `AddOrganizationInvitations` **antes** de fusionar el PR #100 y, más adelante, encenderlo | Administrador Microsoft Entra de la base, operador de App Service, revisión legal de los términos |
 | OPS-20 | Comprobar que el registro llega a Azure Monitor (hecho el 2026-12-29) | Operador con acceso a App Service y Application Insights |
 | UI-07 | Revisión manual con lectores de pantalla | Persona con NVDA/JAWS/VoiceOver |
 
@@ -139,7 +139,8 @@ Cuando exista el dominio del frontend (por ejemplo `https://app.example.com`):
    `Cors__AllowedOrigins__1=https://app.example.com` (sin barra final). El índice 0 es el host de
    Azure configurado en el despliegue inicial: no lo reemplaces.
 2. Si el frontend hospeda sus propias páginas de enlaces: `ActionLinks__ApplicationBaseUrls__<CODIGO>`
-   con su origen; si no, deja `ActionLinks__DefaultBaseUrl` en el origen público de AuthCenter.
+   con su origen; si no, deja `ActionLinks__DefaultBaseUrl` en el origen público de AuthCenter. Sus páginas para
+   confirmar el correo y su cambio tienen que pedir la contraseña y enviarla con el token.
 3. En su cliente OAuth: redirect URIs exactas, `PostLogoutRedirectUris` y, si es una SPA,
    `AllowedCorsOrigins` con el mismo origen.
 4. **Comprobación:** una petición `OPTIONS` desde el origen nuevo a `/api/auth/me` recibe
@@ -356,25 +357,91 @@ siguen funcionando.
 **Hecho:** el 2026-12-28 se aplicó `AddOrganizations` en producción y se desplegó el PR #91, con el
 autoservicio apagado. En otra base, aplícala en una ventana con poco uso si `AuditLogs` es grande (`EXEC
 sp_spaceused 'AuditLogs';`): mientras crea un índice en ella los inicios de sesión esperan. Despliega
-**enseguida**, porque la versión anterior deja que cualquiera se registre en el panel.
+**enseguida**, porque la versión anterior deja que cualquiera se registre en el panel. También está aplicada
+`AddOrganizationDomains`, y desplegado el PR #98.
 
-**Falta, para los dominios y el paso a producción:**
+**Falta, para las invitaciones, los roles y el acceso:** aplicar `AddOrganizationInvitations` **antes de
+fusionar el PR #100**, porque fusionarlo despliega. La versión que está en marcha funciona igual con la base ya
+cambiada (`/health/ready` dirá `database-schema: Degraded`, que es lo esperado), así que entre un paso y otro
+puede pasar el tiempo que quieras. Sigue el orden:
 
-1. Aplica `AddOrganizationDomains` **antes** de desplegar, como indica OPS-03. Sólo crea una tabla vacía y
-   una columna.
-2. Despliega, con el autoservicio todavía apagado.
+1. Mira cuántas filas tiene `AuditLogs`, con el administrador Entra de la base:
+
+   ```sql
+   EXEC sp_spaceused 'AuditLogs';
+   ```
+
+   Lo primero que hace la migración es crear un índice en esa tabla. Mientras tanto espera todo lo que escribe
+   en ella, también los inicios de sesión, y **lo que espera más de 30 segundos falla**. En nuestras pruebas, con
+   un disco rápido, fueron 6 segundos por cada millón de filas (`rows`), pero una base pequeña de Azure SQL puede
+   tardar muchas veces más. Por eso el paso 3 empieza en 100.000 filas. Elige un momento con poco uso.
+2. Descarga el script: en GitHub, *Actions → CI/CD*, el último run en verde del PR #100, artefacto
+   `database-migrations`. Dentro del zip está `migrations.sql`.
+3. **Si hay 100.000 filas o más**, haz que el índice se cree sin que nadie espere. Abre `migrations.sql`,
+   busca `IX_AuditLogs_OrganizationId_ApplicationCode_CreatedAt`, que sale una sola vez, y cambia el final de esa
+   línea:
+
+   ```text
+   antes:    ... WHERE [OrganizationId] IS NOT NULL');
+   después:  ... WHERE [OrganizationId] IS NOT NULL WITH (ONLINE = ON)');
+   ```
+
+   Así tarda más: en nuestras pruebas, entre 11 y 16 veces más (de 65 a 99 segundos con millón y medio de filas), y
+   en una base pequeña pueden ser **muchos minutos**. Mientras tanto la gente sigue entrando con normalidad, así
+   que déjalo terminar aunque parezca parado. Si se corta, no deja nada a medias: vuelve a ejecutarlo.
+4. Ejecútalo. `-I` es necesario (OPS-03) y `-b` lo detiene en el primer error:
+
+   ```bash
+   sqlcmd -S <servidor>.database.windows.net -d <base> -G -I -b -i migrations.sql
+   ```
+
+   Si se corta a la mitad, no queda nada a medias: vuelve a ejecutarlo y aplica lo que falte.
+5. Comprueba que quedó entera. Las cinco columnas tienen que decir `1`:
+
+   ```sql
+   SELECT
+     (SELECT COUNT(*) FROM __EFMigrationsHistory WHERE MigrationId = '20261229092441_AddOrganizationInvitations') AS Migracion,
+     (SELECT COUNT(*) FROM sys.indexes WHERE name = 'IX_AuditLogs_OrganizationId_ApplicationCode_CreatedAt') AS Indice,
+     (SELECT COUNT(*) FROM sys.tables WHERE name = 'OrganizationInvitations') AS Tabla,
+     (SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('UserApplicationAccesses') AND name = 'LastEntryAt') AS Columna,
+     (SELECT COUNT(*) FROM ApplicationRegistrationSettings s JOIN ApplicationSystems a ON a.Id = s.ApplicationSystemId
+      WHERE a.Code = 'AUTHCENTER_ORGANIZATIONS' AND s.AllowMagicLink = 1) AS Panel;
+   ```
+
+   Si alguna dice `0`, no fusiones el PR: guarda lo que escribió `sqlcmd` y pide ayuda con ello.
+6. Mira en *Environment variables* del App Service si `ActionLinks__DefaultBaseUrl` o alguna
+   `ActionLinks__ApplicationBaseUrls__<CODIGO>` apunta a otro sitio que `https://authcenter.info`. Si no, sigue. Si
+   alguna lo hace, esa aplicación tiene sus propias páginas de enlaces: antes de fusionar, tiene que pedir la contraseña
+   al confirmar un correo o su cambio y enviarla con el token. Si no, nadie podrá confirmar su correo ahí.
+7. Si alguna aplicación tiene un proveedor de identidad que vincula por correo verificado, mira si unió a alguien con
+   una cuenta que nadie había confirmado:
+
+   ```sql
+   SELECT u.Email, p.Provider, p.LinkedAt
+   FROM AspNetUsers u JOIN ExternalIdentityProviders p ON p.UserId = u.Id
+   WHERE u.EmailConfirmed = 0 AND u.IsActive = 1 AND p.IsActive = 1 AND p.Provider LIKE 'Federation:%';
+   ```
+
+   Lo normal es que no salga ninguna fila. Si sale alguna, esa cuenta pudo crearla otra persona con su correo: después
+   de fusionar, pide a cada una que use «¿Olvidaste tu contraseña?» y elija una nueva. Quien la hubiera creado se queda
+   fuera, y su organización se vincula sola la próxima vez que entre con ella.
+8. Fusiona el PR #100 y espera a que el run de `CI/CD` de `main` termine en verde. No cambies ninguna variable:
+   `Organizations__Enabled` sigue sin estar, o en `false`.
 - **Comprobación:** `/health/ready` responde 200 con `database-schema: Healthy`,
   `https://authcenter.info/empresas/` lleva a un inicio de sesión de «AuthCenter para empresas» que no
-  ofrece crear cuenta, y la consola muestra «Empresas» a un SuperAdmin.
+  ofrece crear cuenta, `https://authcenter.info/invitacion` dice «Enlace incompleto», y la consola muestra
+  «Empresas» a un SuperAdmin.
+- **Si lo fusionaste sin aplicar la migración**, el despliegue falla en su verificación y `/health/ready`
+  responde 503. Haz los pasos 1 a 5 y después, en ese run, *Re-run failed jobs*.
 
 Antes de volver a una versión anterior del código, mira qué hay que apagar en
 [«Volver a una versión anterior»](RUNBOOKS.md#volver-a-una-versión-anterior).
 
 **Antes de encenderlo.** No conviene hacerlo antes de la entrega 5 del
 [diseño](../superpowers/specs/2026-12-27-organization-self-service-design.md): hasta entonces una empresa
-puede registrarse, conectar una aplicación y pasarla a producción, pero no tiene todo lo que necesita para
-trabajar sola: por ejemplo, todavía no puede invitar a nadie. Antes también hay que cambiar el código de
-`GET /api/admin-metadata`: hoy responde a cualquier cuenta con sesión, así que lo vería la gente de las
+ya puede hacerlo todo desde el panel (registrarse, conectar una aplicación, pasarla a producción e invitar a su
+gente), pero faltan el sitio público, las guías y el procedimiento para suspender a una. Antes también hay que
+cambiar el código de `GET /api/admin-metadata`: hoy responde a cualquier cuenta con sesión, así que lo vería la gente de las
 empresas. Da nombres de permisos y códigos de error, ningún dato de clientes, pero debería exigir una
 sesión de la consola.
 
@@ -386,6 +453,10 @@ sesión de la consola.
 - `Organizations__MaxPeopleInTesting`: 25 personas en cada aplicación mientras esté en pruebas. El
   límite desaparece cuando la empresa demuestra que el dominio es suyo y la pasa a producción. Una persona
   entra, y ocupa plaza, cuando acepta qué datos recibe la empresa. Hasta entonces la empresa no la ve.
+- `Organizations__MaxMembers`: 20 personas en el equipo de cada empresa, contando las que tienen una
+  invitación pendiente.
+- `Organizations__MaxInvitationsPerDay`: 50 invitaciones por empresa cada 24 horas, contando las que reenvía. A
+  una misma dirección le llegan como mucho 3, y eso no se puede cambiar.
 - `Organizations__MaxDomains`: 20 dominios por empresa, comprobados o no.
 
 **Para encenderlo:**

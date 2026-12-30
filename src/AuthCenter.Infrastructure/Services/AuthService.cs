@@ -49,6 +49,9 @@ public class AuthService : IAuthService
     private readonly OrganizationSettings _organizations;
     private readonly ExternalApplicationEntry _entry;
     private readonly SignInChannel _channel;
+    private readonly InvitedAccounts _invitedAccounts;
+    private readonly LastingCredentials _credentials;
+    private readonly AddressProofs _addressProofs;
 
     public AuthService(
         UserManager<ApplicationUser> userManager,
@@ -77,7 +80,10 @@ public class AuthService : IAuthService
         IApplicationJoinService joins,
         IOptions<OrganizationSettings> organizations,
         ExternalApplicationEntry entry,
-        SignInChannel channel)
+        SignInChannel channel,
+        InvitedAccounts invitedAccounts,
+        LastingCredentials credentials,
+        AddressProofs addressProofs)
     {
         _userManager = userManager;
         _signInManager = signInManager;
@@ -106,6 +112,9 @@ public class AuthService : IAuthService
         _organizations = organizations.Value;
         _entry = entry;
         _channel = channel;
+        _invitedAccounts = invitedAccounts;
+        _credentials = credentials;
+        _addressProofs = addressProofs;
     }
 
     public async Task<OperationResult<AuthResponse>> RegisterAsync(RegisterRequest request, string? ipAddress, string? userAgent, CancellationToken ct = default)
@@ -219,6 +228,29 @@ public class AuthService : IAuthService
         return policyResult ?? await BuildAuthResponseAsync(registered, appSystem.Id, appSystem.Code, ipAddress, userAgent, ct);
     }
 
+    public async Task<OperationResult<AuthResponse>> RegisterInvitedAsync(RegisterInvitedRequest request, string? ipAddress, string? userAgent, CancellationToken ct = default)
+    {
+        var registered = await _invitedAccounts.RegisterAsync(request, ipAddress, userAgent, ct);
+        if (!registered.IsSuccess)
+            return OperationResult<AuthResponse>.Failure(registered.ErrorCode, registered.Message, registered.Details);
+
+        var (user, appSystem, isToTeam) = registered.Data!;
+        // They accept both on the page of the invitation: they are not asked first about the panel.
+        if (isToTeam)
+            await _joins.AcceptInvitedAsync(user.Id, appSystem, ct);
+
+        // Where no passwords are used, what proves who they are is the emailed link.
+        var authentication = appSystem.RegistrationSettings!.AllowPasswordLogin ? AuthenticationContext.Password : AuthenticationContext.OneTimeLink;
+        if (await RequireAccessAsync(user, appSystem, authentication, ipAddress, userAgent, ct) is { } notAdmitted)
+            return notAdmitted;
+        if (await RequireMfaIfNeededAsync(user.Id, appSystem, null, ipAddress, userAgent, ct, authentication.Methods[0]) is { } gate)
+            return gate;
+
+        await _userManager.RecordSignInAsync(_db, user, _dateTimeProvider.UtcNow, ct);
+        await _auditService.LogAsync("LOGIN_SUCCESS", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { invited = true, amr = authentication.MethodsValue }, ct);
+        return await BuildAuthResponseAsync(user, appSystem.Id, appSystem.Code, ipAddress, userAgent, null, authentication, ct);
+    }
+
     public async Task<string> NotifyRegistrationAttemptAsync(string email, string applicationCode, string? ipAddress, CancellationToken ct = default)
     {
         var application = await _applicationService.GetByCodeWithSettingsAsync(applicationCode, ct);
@@ -245,7 +277,7 @@ public class AuthService : IAuthService
         var appSystem = await _applicationService.GetByCodeWithSettingsAsync(request.ApplicationCode, ct);
         if (appSystem?.RegistrationSettings is { AllowPasswordLogin: false })
         {
-            await _auditService.LogAsync("LOGIN_FAILED", null, request.ApplicationCode, null, null, ipAddress, userAgent, new { reason = "PasswordLoginDisabled" }, ct);
+            await LogUnnamedFailureAsync(request, appSystem, "PasswordLoginDisabled", ipAddress, userAgent, ct);
             return OperationResult<AuthResponse>.Failure("PASSWORD_LOGIN_DISABLED", "Password sign-in is not allowed for this application.");
         }
 
@@ -254,7 +286,7 @@ public class AuthService : IAuthService
         if (user is null || !user.IsActive)
         {
             PasswordDecoy.Verify(_userManager.PasswordHasher, request.Password);
-            await _auditService.LogAsync("LOGIN_FAILED", null, request.ApplicationCode, null, null, ipAddress, userAgent, new { reason = "UserNotFound" }, ct);
+            await LogUnnamedFailureAsync(request, appSystem, "UserNotFound", ipAddress, userAgent, ct);
             return OperationResult<AuthResponse>.Failure("INVALID_CREDENTIALS", "Invalid email or password.");
         }
 
@@ -268,32 +300,32 @@ public class AuthService : IAuthService
 
         if (passwordResult.IsLockedOut)
         {
-            await _auditService.LogAsync("LOGIN_LOCKED_OUT", user.Id, request.ApplicationCode, null, null, ipAddress, userAgent, ct: ct);
+            await LogFailedSignInAsync("LOGIN_LOCKED_OUT", user, appSystem, request.ApplicationCode, ipAddress, userAgent, null, ct);
             return OperationResult<AuthResponse>.Failure("ACCOUNT_LOCKED", "Account temporarily locked due to repeated failed sign-in attempts.");
         }
 
         if (!passwordResult.Succeeded)
         {
-            await _auditService.LogAsync("LOGIN_FAILED", user.Id, request.ApplicationCode, null, null, ipAddress, userAgent, new { reason = "InvalidPassword" }, ct);
+            await LogFailedSignInAsync("LOGIN_FAILED", user, appSystem, request.ApplicationCode, ipAddress, userAgent, new { reason = "InvalidPassword" }, ct);
             return OperationResult<AuthResponse>.Failure("INVALID_CREDENTIALS", "Invalid email or password.");
         }
 
         if (appSystem is null || !appSystem.IsActive)
         {
-            await _auditService.LogAsync("LOGIN_FAILED", user.Id, request.ApplicationCode, null, null, ipAddress, userAgent, new { reason = "AppNotFound" }, ct);
+            await LogFailedSignInAsync("LOGIN_FAILED", user, appSystem, request.ApplicationCode, ipAddress, userAgent, new { reason = "AppNotFound" }, ct);
             return OperationResult<AuthResponse>.Failure("APP_NOT_FOUND", "Application not found or inactive.");
         }
 
         if (appSystem.RegistrationSettings?.RequireEmailConfirmation == true && !user.EmailConfirmed)
         {
-            await _auditService.LogAsync("LOGIN_FAILED", user.Id, request.ApplicationCode, null, null, ipAddress, userAgent, new { reason = "EmailNotConfirmed" }, ct);
+            await LogFailedSignInAsync("LOGIN_FAILED", user, appSystem, request.ApplicationCode, ipAddress, userAgent, new { reason = "EmailNotConfirmed" }, ct);
             return OperationResult<AuthResponse>.Failure("EMAIL_NOT_CONFIRMED", "Please confirm your email before signing in.");
         }
 
         if (await RequireAccessAsync(user, appSystem, AuthenticationContext.Password, ipAddress, userAgent, ct) is { } notAdmitted)
         {
             if (notAdmitted.ErrorCode == "ACCESS_DENIED")
-                await _auditService.LogAsync("LOGIN_FAILED", user.Id, request.ApplicationCode, null, null, ipAddress, userAgent, new { reason = "NoAccess" }, ct);
+                await LogFailedSignInAsync("LOGIN_FAILED", user, appSystem, request.ApplicationCode, ipAddress, userAgent, new { reason = "NoAccess" }, ct);
             return notAdmitted;
         }
 
@@ -308,6 +340,34 @@ public class AuthService : IAuthService
 
         await _auditService.LogAsync("LOGIN_SUCCESS", user.Id, request.ApplicationCode, null, null, ipAddress, userAgent, ct: ct);
         return await BuildAuthResponseAsync(user, appSystem.Id, appSystem.Code, ipAddress, userAgent, ct);
+    }
+
+    /// <summary>
+    /// Records a sign-in that failed. An organization is told only of whoever is in its application: of anybody
+    /// else, it would learn that they have an account. It is looked up for everybody and
+    /// whatever the reason, so that the time of the answer does not say it either.
+    /// </summary>
+    private async Task LogFailedSignInAsync(
+        string action, ApplicationUser user, ApplicationSystem? application, string applicationCode, string? ipAddress, string? userAgent, object? metadata, CancellationToken ct)
+    {
+        var organizationId = application?.OrganizationId is null
+            ? null
+            : await OrganizationActivity.ThatSeesFailuresOfAsync(_db, application.Id, user.Id, ct);
+        await _auditService.LogAsync(action, user.Id, applicationCode, null, null, ipAddress, userAgent, metadata, ct, organizationId);
+    }
+
+    /// <summary>
+    /// The same for a sign-in that failed before it was anybody's. The person goes in the metadata and not as the
+    /// user of the event: failures raise the risk of their user, and nothing stops whoever knows an address from
+    /// causing these.
+    /// </summary>
+    private async Task LogUnnamedFailureAsync(LoginRequest request, ApplicationSystem? application, string reason, string? ipAddress, string? userAgent, CancellationToken ct)
+    {
+        var seen = application?.OrganizationId is null
+            ? null
+            : await OrganizationActivity.ThatSeesFailuresOfAsync(_db, application.Id, _userManager.NormalizeEmail(request.Email), ct);
+        await _auditService.LogAsync("LOGIN_FAILED", null, request.ApplicationCode, null, null, ipAddress, userAgent,
+            seen is null ? new { reason } : new { reason, userId = seen.UserId }, ct, seen?.OrganizationId);
     }
 
     public async Task<OperationResult<AuthResponse>> GoogleLoginAsync(GoogleLoginRequest request, string? ipAddress, string? userAgent, CancellationToken ct = default)
@@ -561,7 +621,7 @@ public class AuthService : IAuthService
 
         if (settings.RequireEmailConfirmation && !user.EmailConfirmed)
         {
-            await _auditService.LogAsync("LOGIN_FAILED", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { reason = "EmailNotConfirmed", provider }, ct);
+            await LogFailedSignInAsync("LOGIN_FAILED", user, appSystem, appSystem.Code, ipAddress, userAgent, new { reason = "EmailNotConfirmed", provider }, ct);
             return OperationResult<AuthResponse>.Failure("EMAIL_NOT_CONFIRMED", "Please confirm your email before signing in.");
         }
 
@@ -611,6 +671,8 @@ public class AuthService : IAuthService
         var user = await _userManager.FindByIdAsync(pending.UserId.ToString());
         if (user is null || !user.IsActive || user.DeletedAt is not null)
             return OperationResult<AuthResponse>.Failure("USER_INACTIVE", "User account is inactive.");
+        if (!CredentialMark.IsCurrent(user, pending.CredentialMark))
+            return OperationResult<AuthResponse>.Failure("INVALID_MFA_TOKEN", "MFA token is invalid or expired.");
 
         var appSystem = await _applicationService.GetByCodeAsync(pending.ApplicationCode, ct);
         if (appSystem is null || !appSystem.IsActive)
@@ -628,7 +690,7 @@ public class AuthService : IAuthService
         // own limit alone would let whoever knows the password keep guessing codes.
         if (!await SecondFactorAttempts.TryReserveAsync(_transientState, user.Id, _dateTimeProvider.UtcNow, ct))
         {
-            await _auditService.LogAsync("LOGIN_LOCKED_OUT", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { reason = "SecondFactor" }, ct);
+            await LogFailedSignInAsync("LOGIN_LOCKED_OUT", user, appSystem, appSystem.Code, ipAddress, userAgent, new { reason = "SecondFactor" }, ct);
             return OperationResult<AuthResponse>.Failure("ACCOUNT_LOCKED", "Account temporarily locked due to repeated failed sign-in attempts.");
         }
 
@@ -697,7 +759,7 @@ public class AuthService : IAuthService
         await _auditService.LogAsync("LOGIN_SUCCESS", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { mfa = true }, ct);
         string? deviceToken = null;
         if (request.TrustDevice)
-            deviceToken = await CreateTrustedDeviceAsync(user.Id, userAgent, ct);
+            deviceToken = await CreateTrustedDeviceAsync(user, userAgent, ct);
 
         return await BuildAuthResponseAsync(user, appSystem.Id, appSystem.Code, ipAddress, userAgent, deviceToken, AuthenticationContext.WithSecondFactor(pending.PrimaryMethod), ct);
     }
@@ -745,7 +807,7 @@ public class AuthService : IAuthService
 
         // The pending token carries the session's primary method, so the verified step-up records
         // both factors (for example pwd + otp) on the continued single sign-on session.
-        var pendingToken = _tokenService.GenerateMfaPendingToken(userId, appSystem.Code, primaryMethod);
+        var pendingToken = _tokenService.GenerateMfaPendingToken(userId, appSystem.Code, primaryMethod, await CredentialMarkAsync(userId));
         await _auditService.LogAsync("MFA_STEP_UP_REQUIRED", userId, appSystem.Code, null, null, ipAddress, userAgent, ct: ct);
         return OperationResult<AuthResponse>.Failure("MFA_REQUIRED", pendingToken);
     }
@@ -769,7 +831,7 @@ public class AuthService : IAuthService
         if (await RequireAccessAsync(user, appSystem, authentication, ipAddress, userAgent, ct) is { } notAdmitted)
         {
             if (notAdmitted.ErrorCode == "ACCESS_DENIED")
-                await _auditService.LogAsync("LOGIN_FAILED", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { reason = "NoAccess", method = "federated" }, ct);
+                await LogFailedSignInAsync("LOGIN_FAILED", user, appSystem, appSystem.Code, ipAddress, userAgent, new { reason = "NoAccess", method = "federated" }, ct);
             return notAdmitted;
         }
 
@@ -793,6 +855,8 @@ public class AuthService : IAuthService
         var user = await _userManager.FindByIdAsync(offer.UserId.ToString());
         if (user is null || !user.IsActive || user.DeletedAt is not null)
             return OperationResult<AuthResponse>.Failure("USER_INACTIVE", "User account is inactive.");
+        if (!CredentialMark.IsCurrent(user, offer.CredentialMark))
+            return OperationResult<AuthResponse>.Failure("INVALID_JOIN_TOKEN", "The offer to join expired or was already used. Sign in again.");
 
         var appSystem = await _applicationService.GetByCodeWithSettingsAsync(offer.ApplicationCode, ct);
         if (appSystem is null || !appSystem.IsActive)
@@ -841,7 +905,7 @@ public class AuthService : IAuthService
 
     private async Task<OperationResult<AuthResponse>> RequirePasswordChangeAsync(ApplicationUser user, ApplicationSystem appSystem, string? ipAddress, string? userAgent, CancellationToken ct)
     {
-        var forcedToken = _tokenService.GenerateForcedChangePendingToken(user.Id, appSystem.Code);
+        var forcedToken = _tokenService.GenerateForcedChangePendingToken(user.Id, appSystem.Code, CredentialMark.Of(user));
         await _auditService.LogAsync("PASSWORD_CHANGE_REQUIRED", user.Id, appSystem.Code, null, null, ipAddress, userAgent, ct: ct);
         return OperationResult<AuthResponse>.Failure("PASSWORD_CHANGE_REQUIRED", forcedToken);
     }
@@ -864,6 +928,9 @@ public class AuthService : IAuthService
         var user = await _userManager.FindByIdAsync(pending.UserId.ToString());
         if (user is null || !user.IsActive || user.DeletedAt is not null)
             return OperationResult<AuthResponse>.Failure("USER_INACTIVE", "User account is inactive.");
+
+        if (!CredentialMark.IsCurrent(user, pending.CredentialMark))
+            return OperationResult<AuthResponse>.Failure("INVALID_FORCED_CHANGE_TOKEN", "Password change token is invalid or expired.");
 
         if (!user.HasLocalPassword)
             return OperationResult<AuthResponse>.Failure("NO_LOCAL_PASSWORD", "Account uses external login; password cannot be changed.");
@@ -1059,6 +1126,14 @@ public class AuthService : IAuthService
     {
         var user = await _userManager.FindByEmailAsync(request.Email);
 
+        // Without a password to recover, what makes an account that nobody confirmed theirs is its confirmation,
+        // where they choose one. Anybody may ask for it anyway.
+        if (user is { IsActive: true, EmailConfirmed: false } and ({ HasLocalPassword: false } or { IsExternalUser: true }))
+        {
+            await SendEmailConfirmationAgainAsync(user, request.ApplicationCode, ipAddress, ct);
+            return OperationResult.Success();
+        }
+
         // Always return success — never reveal whether the email exists
         if (user is null || !user.IsActive || user.IsExternalUser)
         {
@@ -1068,7 +1143,10 @@ public class AuthService : IAuthService
 
         if (!user.HasLocalPassword)
         {
-            await _auditService.LogAsync("FORGOT_PASSWORD_NOOP", user.Id, request.ApplicationCode, null, null, ipAddress, null, new { reason = "NoLocalPassword" }, ct);
+            if (await FindWhereToGetPasswordAsync(user, request.ApplicationCode, ct) is { } application)
+                await SendPasswordResetAsync(user, application, PasswordEmailReason.FirstPassword, ipAddress, ct);
+            else
+                await _auditService.LogAsync("FORGOT_PASSWORD_NOOP", user.Id, request.ApplicationCode, null, null, ipAddress, null, new { reason = "NoLocalPassword" }, ct);
             return OperationResult.Success();
         }
 
@@ -1081,30 +1159,62 @@ public class AuthService : IAuthService
         return OperationResult.Success();
     }
 
+    /// <summary>
+    /// The application, if there this account without a password may get one. An organization may ask for
+    /// passwords where it did not, and the panel asks for it before every change that matters: whoever created
+    /// their account without one, for an application, could do neither. An internal application gives none.
+    /// </summary>
+    private async Task<ApplicationSystem?> FindWhereToGetPasswordAsync(ApplicationUser user, string applicationCode, CancellationToken ct) =>
+        await _applicationService.GetByCodeWithSettingsAsync(applicationCode, ct) is { IsActive: true } application && IsOfOrganizations(application) &&
+        await OrganizationOnlyAccounts.MayGetPasswordAsync(_db, user.Id, ct)
+            ? application
+            : null;
+
     public async Task<OperationResult> ResetPasswordAsync(ResetPasswordRequest request, string? ipAddress, CancellationToken ct = default)
     {
         var user = await _userManager.FindByEmailAsync(request.Email);
+        // Before anything that depends on the account: neither the answer nor the work tells whether somebody confirmed it.
+        if (user is not { IsActive: true } || !await _addressProofs.IsResetAsync(user, request.Token))
+            return InvalidResetLink();
+        if (!user.EmailConfirmed)
+        {
+            // Whoever created it may not be who recovers it.
+            var taken = await _addressProofs.TakeWithResetAsync(user.Id, request, ipAddress, ct);
+            if (taken is { IsSuccess: true })
+                await _auditService.LogAsync("PASSWORD_RESET", user.Id, null, null, null, ipAddress, null, ct: ct);
+            if (taken is not null)
+                return taken.ErrorCode == "INVALID_TOKEN" ? InvalidResetLink() : taken;
+            // Somebody has just confirmed it: from here it is like any other.
+            user = await _userManager.FindByEmailAsync(request.Email);
+        }
         if (user is null || !user.IsActive)
-            return OperationResult.Failure("INVALID_TOKEN", "Password reset failed. The link may be expired or invalid.");
+            return InvalidResetLink();
 
         var result = await _userManager.ResetPasswordAsync(user, request.Token, request.NewPassword);
+        // Whoever signs in with the old password writes the account too, and must not stop it from changing.
+        for (var attempt = 1; attempt < MaximumResetAttempts && result.Errors.Any(error => error.Code == nameof(IdentityErrorDescriber.ConcurrencyFailure)); attempt++)
+        {
+            await _db.Entry(user).ReloadAsync(ct);
+            result = await _userManager.ResetPasswordAsync(user, request.Token, request.NewPassword);
+        }
         if (!result.Succeeded)
         {
             var errors = result.Errors.Select(e => e.Description).ToList();
             _logger.LogWarning("Password reset failed for {Email}: {Errors}", request.Email, string.Join("; ", errors));
             // Identity checks the token before the password, so policy errors mean a valid link.
             return result.Errors.Any(error => error.Code == nameof(IdentityErrorDescriber.InvalidToken))
-                ? OperationResult.Failure("INVALID_TOKEN", "Password reset failed. The link may be expired or invalid.")
+                ? InvalidResetLink()
                 : OperationResult.Failure("WEAK_PASSWORD", string.Join(" ", errors));
         }
 
-        await _userManager.UpdateSecurityStampAsync(user);
-        user.HasLocalPassword = true;
-        // Receiving a password reset proves inbox ownership — treat as equivalent to email confirmation
-        if (!user.EmailConfirmed)
-            user.EmailConfirmed = true;
-        user.UpdatedAt = _dateTimeProvider.UtcNow;
-        await _userManager.UpdateAsync(user);
+        for (var attempt = 0; attempt < MaximumResetAttempts; attempt++)
+        {
+            user.HasLocalPassword = true;
+            user.UpdatedAt = _dateTimeProvider.UtcNow;
+            if ((await _userManager.UpdateSecurityStampAsync(user)).Succeeded)
+                break;
+            await _db.Entry(user).ReloadAsync(ct);
+        }
         await _refreshTokenService.RevokeAllForUserAsync(user.Id, ct);
         await ForgetTrustedDevicesAsync(user.Id, ct);
         await _auditService.LogAsync("PASSWORD_RESET", user.Id, null, null, null, ipAddress, null, ct: ct);
@@ -1112,19 +1222,11 @@ public class AuthService : IAuthService
         return OperationResult.Success();
     }
 
-    public async Task<OperationResult> ConfirmEmailAsync(ConfirmEmailRequest request, string? ipAddress, CancellationToken ct = default)
-    {
-        var user = await _userManager.FindByEmailAsync(request.Email);
-        if (user is null)
-            return OperationResult.Failure("INVALID_TOKEN", "Email confirmation failed.");
+    private static OperationResult InvalidResetLink() =>
+        OperationResult.Failure("INVALID_TOKEN", "Password reset failed. The link may be expired or invalid.");
 
-        var result = await _userManager.ConfirmEmailAsync(user, request.Token);
-        if (!result.Succeeded)
-            return OperationResult.Failure("INVALID_TOKEN", "Email confirmation failed.");
-
-        await _auditService.LogAsync("EMAIL_CONFIRMED", user.Id, ipAddress: ipAddress, ct: ct);
-        return OperationResult.Success();
-    }
+    public Task<OperationResult> ConfirmEmailAsync(ConfirmEmailRequest request, string? ipAddress, CancellationToken ct = default) =>
+        _addressProofs.ConfirmAsync(request, ipAddress, ct);
 
     public async Task<OperationResult> ResendEmailConfirmationAsync(ResendEmailConfirmationRequest request, string? ipAddress, CancellationToken ct = default)
     {
@@ -1136,11 +1238,44 @@ public class AuthService : IAuthService
         if (appSystem is null || !appSystem.IsActive)
             return OperationResult.Success();
 
-        var token = await _userManager.GenerateEmailConfirmationTokenAsync(user);
-        var actionUrl = _actionLinkService.GetActionUrl(ActionLinkPurpose.EmailConfirmation, request.ApplicationCode);
-        await _emailService.SendEmailConfirmationAsync(user.Email!, user.FullName, token, actionUrl, ct);
-        await _auditService.LogAsync("EMAIL_CONFIRMATION_RESENT", user.Id, request.ApplicationCode, ipAddress: ipAddress, ct: ct);
+        if (IsOfOrganizations(appSystem))
+            await AskToProveAddressAsync(user, appSystem, PasswordEmailReason.ConfirmationRequested, ipAddress, ct);
+        else
+            await SendEmailConfirmationAgainAsync(user, request.ApplicationCode, ipAddress, ct);
         return OperationResult.Success();
+    }
+
+    /// <summary>The application of an organization, or the panel where organizations manage theirs.</summary>
+    private static bool IsOfOrganizations(ApplicationSystem application) =>
+        application.OrganizationId is not null || application.Code == DomainConstants.SystemCodes.Organizations;
+
+    /// <summary>
+    /// Tells somebody that nobody confirmed the address of their account. Whoever has the address may not be
+    /// whoever chose the password, not even after registering: a second one with the same address is answered
+    /// the same. So they are asked to choose theirs, which confirms it too, and not for one that they may not know.
+    /// </summary>
+    private async Task AskToProveAddressAsync(ApplicationUser user, ApplicationSystem application, PasswordEmailReason reason, string? ipAddress, CancellationToken ct)
+    {
+        if (user.HasLocalPassword)
+            await SendPasswordResetAsync(user, application, reason, ipAddress, ct);
+        else
+            await SendEmailConfirmationAgainAsync(user, application.Code, ipAddress, ct);
+    }
+
+    private async Task SendPasswordResetAsync(ApplicationUser user, ApplicationSystem application, PasswordEmailReason reason, string? ipAddress, CancellationToken ct)
+    {
+        var token = await _userManager.GeneratePasswordResetTokenAsync(user);
+        var actionUrl = _actionLinkService.GetActionUrl(ActionLinkPurpose.PasswordReset, application.Code);
+        await _emailService.SendPasswordResetAsync(user.Email!, application.Name, token, actionUrl, reason, ct);
+        await _auditService.LogAsync("FORGOT_PASSWORD_SENT", user.Id, application.Code, null, null, ipAddress, null, new { reason = reason.ToString() }, ct);
+    }
+
+    private async Task SendEmailConfirmationAgainAsync(ApplicationUser user, string applicationCode, string? ipAddress, CancellationToken ct)
+    {
+        var token = await _userManager.GenerateEmailConfirmationTokenAsync(user);
+        var actionUrl = _actionLinkService.GetActionUrl(ActionLinkPurpose.EmailConfirmation, applicationCode);
+        await _emailService.SendEmailConfirmationAsync(user.Email!, user.FullName, token, actionUrl, ct);
+        await _auditService.LogAsync("EMAIL_CONFIRMATION_RESENT", user.Id, applicationCode, ipAddress: ipAddress, ct: ct);
     }
 
     public async Task<OperationResult> SendMagicLinkAsync(MagicLinkRequest request, string? ipAddress, CancellationToken ct = default)
@@ -1160,6 +1295,15 @@ public class AuthService : IAuthService
             return OperationResult.Success();
         }
 
+        // The link would enter an account that somebody else may have created. In an organization's application without
+        // passwords nothing else would tell them that their address is not confirmed.
+        if (!user.EmailConfirmed && (appSystem.Code == DomainConstants.SystemCodes.Organizations ||
+            appSystem is { OrganizationId: not null, RegistrationSettings.AllowPasswordLogin: false }))
+        {
+            await AskToProveAddressAsync(user, appSystem, PasswordEmailReason.SignInLinkRequested, ipAddress, ct);
+            return OperationResult.Success();
+        }
+
         // The link may also end in the offer to join. That one is made, and audited, when it is opened.
         // Asking for it is not signing in: the hosted login does it here, also for an organization's application.
         var mayEnter = appSystem.OrganizationId is null
@@ -1168,6 +1312,12 @@ public class AuthService : IAuthService
         if (!mayEnter)
         {
             await _auditService.LogAsync("MAGIC_LINK_NOOP", user.Id, request.ApplicationCode, null, null, ipAddress, null, new { reason = "NoAccess" }, ct);
+            return OperationResult.Success();
+        }
+
+        if (!user.EmailConfirmed)
+        {
+            await AskToProveAddressAsync(user, appSystem, PasswordEmailReason.SignInLinkRequested, ipAddress, ct);
             return OperationResult.Success();
         }
 
@@ -1197,6 +1347,9 @@ public class AuthService : IAuthService
         var user = await _userManager.FindByIdAsync(pending.UserId.ToString());
         if (user is null || !user.IsActive || user.DeletedAt is not null)
             return OperationResult<AuthResponse>.Failure("USER_INACTIVE", "User account is inactive.");
+        // It was sent before links stopped confirming.
+        if (!user.EmailConfirmed)
+            return OperationResult<AuthResponse>.Failure("INVALID_MAGIC_LINK_TOKEN", "Magic link is invalid or expired.");
 
         var appSystem = await _applicationService.GetByCodeWithSettingsAsync(pending.ApplicationCode, ct);
         if (appSystem is null || !appSystem.IsActive || appSystem.RegistrationSettings?.AllowMagicLink != true)
@@ -1209,7 +1362,7 @@ public class AuthService : IAuthService
         if (mfaResult is not null)
             return mfaResult;
 
-        await _userManager.RecordSignInAsync(_db, user, _dateTimeProvider.UtcNow, ct, account => account.EmailConfirmed = true);
+        await _userManager.RecordSignInAsync(_db, user, _dateTimeProvider.UtcNow, ct);
 
         await _auditService.LogAsync("LOGIN_MAGIC_LINK_SUCCESS", user.Id, appSystem.Code, null, null, ipAddress, userAgent, ct: ct);
         return await BuildAuthResponseAsync(user, appSystem.Id, appSystem.Code, ipAddress, userAgent, null, AuthenticationContext.OneTimeLink, ct);
@@ -1317,7 +1470,7 @@ public class AuthService : IAuthService
             }
         }
 
-        var pendingToken = _tokenService.GenerateMfaPendingToken(userId, appSystem.Code, primaryMethod);
+        var pendingToken = _tokenService.GenerateMfaPendingToken(userId, appSystem.Code, primaryMethod, await CredentialMarkAsync(userId));
         await _auditService.LogAsync("MFA_REQUIRED", userId, appSystem.Code, null, null, ipAddress, userAgent, ct: ct);
         return OperationResult<AuthResponse>.Failure("MFA_REQUIRED", pendingToken);
     }
@@ -1392,11 +1545,15 @@ public class AuthService : IAuthService
         await _transientState.SetAsync(
             EnrollmentPurpose,
             token,
-            System.Text.Json.JsonSerializer.Serialize(new PendingEnrollment(userId, applicationCode, primaryMethod, kind)),
+            System.Text.Json.JsonSerializer.Serialize(new PendingEnrollment(userId, applicationCode, primaryMethod, kind, await CredentialMarkAsync(userId))),
             _dateTimeProvider.UtcNow.AddSeconds(_mfaSettings.MfaTokenExpirySeconds * 2),
             ct);
         return token;
     }
+
+    /// <summary>The mark of the account as this request read it, which is when it proved the credential.</summary>
+    private async Task<string?> CredentialMarkAsync(Guid userId) =>
+        await _userManager.FindByIdAsync(userId.ToString()) is { } user ? CredentialMark.Of(user) : null;
 
     private async Task<PendingEnrollment?> ReadEnrollmentAsync(string token, string kind, CancellationToken ct)
     {
@@ -1408,7 +1565,10 @@ public class AuthService : IAuthService
         try
         {
             var enrollment = System.Text.Json.JsonSerializer.Deserialize<PendingEnrollment>(json);
-            return enrollment?.Kind == kind ? enrollment : null;
+            return enrollment?.Kind == kind &&
+                await _userManager.FindByIdAsync(enrollment.UserId.ToString()) is { } user && CredentialMark.IsCurrent(user, enrollment.CredentialMark)
+                    ? enrollment
+                    : null;
         }
         catch (System.Text.Json.JsonException)
         {
@@ -1416,7 +1576,7 @@ public class AuthService : IAuthService
         }
     }
 
-    private const string EnrollmentPurpose = "sign_in_enrollment";
+    internal const string EnrollmentPurpose = "sign_in_enrollment";
 
     private static class EnrollmentKinds
     {
@@ -1424,7 +1584,7 @@ public class AuthService : IAuthService
         public const string Passkey = "passkey";
     }
 
-    private sealed record PendingEnrollment(Guid UserId, string ApplicationCode, string PrimaryMethod, string Kind);
+    private sealed record PendingEnrollment(Guid UserId, string ApplicationCode, string PrimaryMethod, string Kind, string? CredentialMark = null);
 
     private async Task<OperationResult<AuthResponse>> BuildAuthResponseAsync(ApplicationUser user, Guid appSystemId, string appCode, string? ipAddress, string? userAgent, CancellationToken ct)
     {
@@ -1436,28 +1596,40 @@ public class AuthService : IAuthService
         return await _sessionIssuer.IssueAsync(user, appSystemId, appCode, ipAddress, userAgent, deviceToken, authentication, ct);
     }
 
-    private async Task<string> CreateTrustedDeviceAsync(Guid userId, string? userAgent, CancellationToken ct)
+    /// <summary>Null if the credentials changed since they were proved: this sign-in gets no session either.</summary>
+    private async Task<string?> CreateTrustedDeviceAsync(ApplicationUser user, string? userAgent, CancellationToken ct)
     {
         var rawToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         var now = _dateTimeProvider.UtcNow;
 
-        _db.UserTrustedDevices.Add(new UserTrustedDevice
+        var device = new UserTrustedDevice
         {
             Id = Guid.NewGuid(),
-            UserId = userId,
+            UserId = user.Id,
             TokenHash = _tokenService.HashToken(rawToken),
             DeviceName = DeriveDeviceName(userAgent),
             CreatedAt = now,
             ExpiresAt = now.AddDays(30)
-        });
-        await _db.SaveChangesAsync(ct);
-        await _auditService.LogAsync("TRUSTED_DEVICE_CREATED", userId, ct: ct);
+        };
+        var created = await _credentials.TryWriteAsync(user, async () =>
+        {
+            // The answer to the commit of the attempt before may have been lost.
+            if (await _db.UserTrustedDevices.AnyAsync(item => item.Id == device.Id, ct))
+                return true;
+            _db.UserTrustedDevices.Add(device);
+            await _db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        if (!created)
+            return null;
+        await _auditService.LogAsync("TRUSTED_DEVICE_CREATED", user.Id, ct: ct);
 
         return rawToken;
     }
 
     private const string MfaAttemptsPurpose = "mfa_attempts";
     private const int MaximumMfaAttempts = 5;
+    private const int MaximumResetAttempts = 5;
 
     private static class SingleUsePurposes
     {

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
-  adminToken, authorizeUrl, baseURL, createApplication, createClient, expectPortal, linkIn, newEmail, newPassword,
+  adminToken, authorizeUrl, baseURL, confirmWithPassword, createApplication, createClient, expectPortal, linkIn, newEmail, newPassword,
   registerUser, statusOf, waitForMail
 } from "./support.mjs";
 
@@ -50,13 +50,9 @@ test("a new account confirms its email and returns to the application that asked
 
   // The link opens in the same browser, which continues the authorization request.
   await page.goto(linkIn(await waitForMail(email, "Email confirmation")));
-  await page.getByRole("button", { name: "Confirmar correo" }).click();
-  await expect(statusOf(page)).toContainText("Tu correo quedó confirmado");
-  await page.getByRole("link", { name: "Continuar e iniciar sesión" }).click();
-  await expect(page).toHaveURL(/\/login\?interaction_id=/);
-  await page.locator("#email").fill(email);
-  await page.locator("#password").fill(password);
-  await page.getByRole("button", { name: "Continuar", exact: true }).click();
+  await expect(page.locator("#proof-hint")).toHaveText("Escribe la contraseña que elegiste al crear la cuenta.");
+  // Having typed it here, they are not asked for it again.
+  await confirmWithPassword(page, password);
 
   await page.waitForURL(url => url.pathname === "/e2e-callback");
   expect(new URL(page.url()).searchParams.get("code")).toBeTruthy();

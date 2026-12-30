@@ -169,20 +169,29 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
     }
 
     [Fact]
-    public async Task Promote_NeedsProofAndTheConnectionThatWasSeen()
+    public async Task Promote_NeedsProofAndWhatWasSeen()
     {
         using var panel = await PanelAsync();
         var app = await RegisterAsync(panel);
         await VerifiedAsync(panel, "example.test");
-        var seen = (await ReadAsync(panel, app)).GetProperty("connectionVersion").GetInt64();
+        var seen = await SeenAsync(panel, app);
 
-        await AssertRefusedAsync(await panel.Client.PostAsJsonAsync(PromoteRoute(panel, app), new { connectionVersion = seen }), HttpStatusCode.Forbidden, "REAUTHENTICATION_REQUIRED");
+        await AssertRefusedAsync(await panel.Client.PostAsJsonAsync(PromoteRoute(panel, app), seen), HttpStatusCode.Forbidden, "REAUTHENTICATION_REQUIRED");
         await panel.Client.AddReauthenticationProofAsync(panel.Administrator.Password, Deactivate);
-        await AssertRefusedAsync(await panel.Client.PostAsJsonAsync(PromoteRoute(panel, app), new { connectionVersion = seen }), HttpStatusCode.Forbidden, "REAUTHENTICATION_REQUIRED");
-        await AssertRefusedAsync(await PromoteAsync(panel, app, new { }), HttpStatusCode.BadRequest, "VALIDATION_FAILED");
+        await AssertRefusedAsync(await panel.Client.PostAsJsonAsync(PromoteRoute(panel, app), seen), HttpStatusCode.Forbidden, "REAUTHENTICATION_REQUIRED");
+        foreach (var incomplete in new object[] { new { }, new { seen.ConnectionVersion }, new { seen.Version } })
+            await AssertRefusedAsync(await PromoteAsync(panel, app, incomplete), HttpStatusCode.BadRequest, "VALIDATION_FAILED");
         // Good for production too, but not what was seen.
         await ConnectedAsync(panel, app, Connection([$"{Address}/other"]));
-        await AssertRefusedAsync(await PromoteAsync(panel, app, new { connectionVersion = seen }), HttpStatusCode.Conflict, Conflict);
+        await AssertRefusedAsync(await PromoteAsync(panel, app, seen), HttpStatusCode.Conflict, Conflict);
+        // Also how it looks, and how people sign in, which leave the connection as it was.
+        seen = await SeenAsync(panel, app);
+        await DataAsync(await ChangeAppearanceAsync(panel, app, new { logoUrl = $"{Address}/logo.png" }));
+        await AssertRefusedAsync(await PromoteAsync(panel, app, (await SeenAsync(panel, app)) with { Version = seen.Version }), HttpStatusCode.Conflict, Conflict);
+        seen = await SeenAsync(panel, app);
+        await DataAsync(await panel.Client.PutAsJsonAsync($"{panel.Route}/applications/{app.Id}/access", new { entry = "InviteOnly", allowPassword = true }));
+        Assert.Equal(seen.ConnectionVersion, (await SeenAsync(panel, app)).ConnectionVersion);
+        await AssertRefusedAsync(await PromoteAsync(panel, app, seen), HttpStatusCode.Conflict, Conflict);
 
         Assert.True((await ReadAsync(panel, app)).GetProperty("inTesting").GetBoolean());
         await PromotedAsync(panel, app);
@@ -210,15 +219,15 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
         using var panel = await PanelAsync();
         var app = await RegisterAsync(panel);
         var domain = await VerifiedAsync(panel, "example.test");
-        var seen = (await ReadAsync(panel, app)).GetProperty("connectionVersion").GetInt64();
+        var seen = await SeenAsync(panel, app);
         var first = await PromotedAsync(panel, app);
 
-        Assert.Equal(first.GetRawText(), (await DataAsync(await PromoteAsync(panel, app, new { connectionVersion = seen }))).GetRawText());
+        Assert.Equal(first.GetRawText(), (await DataAsync(await PromoteAsync(panel, app, seen))).GetRawText());
         // Whatever happened since then: its connection changed, its domain was lost or it was turned off.
         await ConnectedAsync(panel, app, Connection([$"{Address}/other"]));
         await SetLostAsync(panel, domain);
         await DeactivatedAsync(panel, app);
-        var again = await DataAsync(await PromoteAsync(panel, app, new { connectionVersion = seen }));
+        var again = await DataAsync(await PromoteAsync(panel, app, seen));
 
         Assert.Equal((first.GetProperty("productionAt").GetDateTime(), false), (again.GetProperty("productionAt").GetDateTime(), again.GetProperty("isActive").GetBoolean()));
         Assert.Single(await AuditedAsync(panel), Promoted);
@@ -283,7 +292,7 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
         await using var scope = host.Services.CreateAsyncScope();
 
         var promoted = await scope.ServiceProvider.GetRequiredService<IOrganizationApplicationService>().PromoteAsync(
-            new OrganizationAccess(panel.Organization, panel.Administrator.Id, OrganizationMemberRole.Administrator), app.Id, new PromoteApplicationRequest { ConnectionVersion = 0 });
+            new OrganizationAccess(panel.Organization, panel.Administrator.Id, OrganizationMemberRole.Administrator), app.Id, new PromoteApplicationRequest { ConnectionVersion = 0, Version = 0 });
 
         Assert.True(promoted.IsSuccess, promoted.ErrorCode);
         Assert.False(scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>().ChangeTracker.HasChanges());
@@ -384,6 +393,79 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
         var refused = await ConnectAsync(panel, app, new { redirectUris = new[] { "http://localhost/callback" }, version = 7 });
 
         await AssertRefusedAsync(refused, HttpStatusCode.Conflict, Conflict);
+    }
+
+    [Fact]
+    public async Task Appearance_InProduction_NeedsAVerifiedDomain()
+    {
+        using var panel = await PanelAsync();
+        var app = await RegisterAsync(panel);
+        var domain = await VerifiedAsync(panel, "example.test");
+        // In testing any address will do, and going to production asks about it.
+        await DataAsync(await ChangeAsync(new { logoUrl = "https://other.example/logo.png" }));
+        await AssertRefusedAsync(await PromoteAsync(panel, app), HttpStatusCode.Conflict, "APPLICATION_NOT_READY", "https://other.example/logo.png");
+        await DataAsync(await ChangeAsync(new { logoUrl = $"{Address}/logo.png", supportUrl = $"{Address}/help" }));
+        await PromotedAsync(panel, app);
+
+        await AssertRefusedAsync(await ChangeAsync(new { logoUrl = "https://other.example/logo.png", supportUrl = $"{Address}/help", privacyUrl = $"{Address}/privacy", termsUrl = "https://example.test.malo.net/" }),
+            HttpStatusCode.BadRequest, NotVerified, "https://other.example/logo.png", "https://example.test.malo.net/");
+        Assert.Equal($"{Address}/logo.png", (await ReadAsync(panel, app)).GetProperty("appearance").GetProperty("logoUrl").GetString());
+
+        // With the domain lost, what was there stays and the rest can still be changed.
+        await SetLostAsync(panel, domain);
+        var changed = await DataAsync(await ChangeAsync(new { primaryColor = "#0B5D3B", logoUrl = $"{Address}/logo.png", supportUrl = $"{Address}/help" }));
+        Assert.Equal("#0B5D3B", changed.GetProperty("appearance").GetProperty("primaryColor").GetString());
+        // In another field it is a new one.
+        await AssertRefusedAsync(await ChangeAsync(new { logoUrl = $"{Address}/logo.png", termsUrl = $"{Address}/help" }), HttpStatusCode.BadRequest, NotVerified, $"{Address}/help");
+        await DataAsync(await ChangeAsync(new { supportUrl = $"{Address}/help" }));
+        await AssertRefusedAsync(await ChangeAsync(new { logoUrl = $"{Address}/logo.png", supportUrl = $"{Address}/help" }), HttpStatusCode.BadRequest, NotVerified, $"{Address}/logo.png");
+
+        Task<HttpResponseMessage> ChangeAsync(object change) => ChangeAppearanceAsync(panel, app, change);
+    }
+
+    [Fact] public Task Logo_IsNotShownInTesting() => CheckLogoAsync(Factory);
+    [RelationalFact] public Task Logo_IsNotShownInTesting_OnSqlServer() => CheckLogoAsync(hosts.SqlServer);
+
+    private async Task CheckLogoAsync(WebApplicationFactory<Program> factory)
+    {
+        const string Logo = $"{Address}/marca-de-acme.png";
+        using var panel = await PanelAsync(factory);
+        var app = await RegisterAsync(panel);
+        await VerifiedAsync(panel, "example.test");
+        await DataAsync(await ChangeAppearanceAsync(panel, app, new { logoUrl = Logo, supportUrl = $"{Address}/help" }));
+        var person = await CreatePersonAsync(factory);
+        using var browser = await SignedInAsync(person, app);
+        var interaction = InteractionId(await AuthorizeAsync(browser, app));
+        await DataAsync(await CompleteAsync(browser, InteractionId(await AuthorizeAsync(browser, app))));
+
+        var (shown, others) = await SeenAsync();
+        Assert.Equal((null, null), shown);
+        Assert.DoesNotContain(others, answer => answer.Contains(Logo));
+        Assert.Equal(Logo, (await ReadAsync(panel, app)).GetProperty("appearance").GetProperty("logoUrl").GetString());
+        // Nor is it hidden from whoever reviews the application in the console.
+        await using (var scope = factory.Services.CreateAsyncScope())
+            Assert.Equal(Logo, (await scope.ServiceProvider.GetRequiredService<IApplicationService>().GetByIdAsync(app.Id))!.Branding!.LogoUrl);
+
+        await PromotedAsync(panel, app);
+
+        (shown, _) = await SeenAsync();
+        Assert.Equal((Logo, Logo), shown);
+
+        async Task<((string? Public, string? Portal) Shown, string[] Others)> SeenAsync()
+        {
+            var branding = await DataAsync(await browser.GetAsync($"/api/applications/branding/{app.Code}"));
+            var listed = Assert.Single((await DataAsync(await browser.GetAsync("/api/auth/applications"))).EnumerateArray());
+            // What is there besides the logo is shown from the first day.
+            Assert.All(new[] { branding, listed }, item => Assert.Equal($"{Address}/help", item.GetProperty("supportUrl").GetString()));
+            return (
+                (branding.GetProperty("logoUrl").GetString(), listed.GetProperty("logoUrl").GetString()),
+                [
+                    await browser.GetStringAsync($"/ui-api/session/login-options?applicationCode={app.Code}"),
+                    await browser.GetStringAsync($"/oauth/interactions/{interaction}/context"),
+                    await browser.GetStringAsync($"/oauth/interactions/{interaction}"),
+                    await browser.GetStringAsync("/oauth/consents")
+                ]);
+        }
     }
 
     [Fact]
@@ -494,7 +576,7 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
             var domain = await VerifiedAsync(panel, name);
             await panel.Client.AddReauthenticationProofAsync(panel.Administrator.Password, Promote);
 
-            Func<Task<HttpResponseMessage>> promote = () => panel.Client.PostAsJsonAsync(PromoteRoute(panel, app), new { connectionVersion = 0 });
+            Func<Task<HttpResponseMessage>> promote = () => panel.Client.PostAsJsonAsync(PromoteRoute(panel, app), new { connectionVersion = 0, version = 0 });
             Func<Task<HttpResponseMessage>> remove = () => RemoveAsync(panel, domain);
             var promotesFirst = round % 2 == 0;
             var first = (promotesFirst ? promote : remove)();
@@ -523,7 +605,7 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
         for (var number = 0; number < 5; number++)
         {
             await panel.Client.AddReauthenticationProofAsync(panel.Administrator.Password, Promote);
-            var request = new HttpRequestMessage(HttpMethod.Post, PromoteRoute(panel, app)) { Content = JsonContent.Create(new { connectionVersion = 0 }) };
+            var request = new HttpRequestMessage(HttpMethod.Post, PromoteRoute(panel, app)) { Content = JsonContent.Create(new { connectionVersion = 0, version = 0 }) };
             request.Headers.Add("X-AuthCenter-Reauthentication", panel.Client.DefaultRequestHeaders.GetValues("X-AuthCenter-Reauthentication"));
             requests.Add(request);
         }
@@ -542,7 +624,7 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
     {
         for (var round = 0; round < 5; round++)
         {
-            foreach (var change in new[] { "connection", "deactivation", "suspension" })
+            foreach (var change in new[] { "connection", "appearance", "deactivation", "suspension" })
             {
                 using var panel = await PanelAsync(hosts.SqlServer);
                 // One of its own: nobody else can verify it once the organization is suspended.
@@ -553,10 +635,11 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
                 await other.AddReauthenticationProofAsync(panel.Administrator.Password, Deactivate);
                 await panel.Client.AddReauthenticationProofAsync(panel.Administrator.Password, Promote);
 
-                var promoting = panel.Client.PostAsJsonAsync(PromoteRoute(panel, app), new { connectionVersion = 0 });
+                var promoting = panel.Client.PostAsJsonAsync(PromoteRoute(panel, app), new { connectionVersion = 0, version = 0 });
                 var changing = change switch
                 {
                     "connection" => ErrorOfAsync(other.PutAsJsonAsync($"{panel.Route}/applications/{app.Id}/connection", Connection(["http://localhost/callback"]))),
+                    "appearance" => ErrorOfAsync(ChangeAppearanceAsync(panel with { Client = other }, app, new { logoUrl = "https://cdn.other.example/logo.png" })),
                     "deactivation" => ErrorOfAsync(other.PostAsync($"{panel.Route}/applications/{app.Id}/deactivate", null)),
                     _ => SuspendAsync()
                 };
@@ -565,13 +648,13 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
 
                 (string?, string?)[] expected = change switch
                 {
-                    "connection" => [(null, NotVerified), (Conflict, null)],
+                    "connection" or "appearance" => [(null, NotVerified), (Conflict, null)],
                     "deactivation" => [(null, null), ("APPLICATION_INACTIVE", null)],
                     _ => [(null, null), ("ORGANIZATION_SUSPENDED", null)]
                 };
                 Assert.Contains((promotion, changed), expected);
                 var stored = await InDatabaseAsync(panel.Factory, db => db.ApplicationSystems.AsNoTracking().SingleAsync(item => item.Id == app.Id));
-                Assert.Equal((promotion is null, change == "connection"), (stored.ProductionAt is not null, stored.IsActive));
+                Assert.Equal((promotion is null, change is "connection" or "appearance"), (stored.ProductionAt is not null, stored.IsActive));
 
                 async Task<string?> SuspendAsync()
                 {
@@ -602,7 +685,7 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
         await panel.Client.AddReauthenticationProofAsync(panel.Administrator.Password, Promote);
 
         var entering = waiting.Select(EnterAsync).ToList();
-        var promotion = await panel.Client.PostAsJsonAsync(PromoteRoute(panel, app), new { connectionVersion = 0 });
+        var promotion = await panel.Client.PostAsJsonAsync(PromoteRoute(panel, app), new { connectionVersion = 0, version = 0 });
         var outcomes = await Task.WhenAll(entering);
 
         await DataAsync(promotion);
@@ -671,10 +754,19 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
 
     private static string PromoteRoute(Panel panel, ExternalApp app) => $"{panel.Route}/applications/{app.Id}/promote";
 
-    /// <summary>Asks for it with proof and, unless told otherwise, with the connection as it is.</summary>
+    /// <summary>What goes to production: the connection, how people sign in and how it looks.</summary>
+    private sealed record Seen(long ConnectionVersion, long Version);
+
+    private static async Task<Seen> SeenAsync(Panel panel, ExternalApp app)
+    {
+        var application = await ReadAsync(panel, app);
+        return new Seen(application.GetProperty("connectionVersion").GetInt64(), application.GetProperty("version").GetInt64());
+    }
+
+    /// <summary>Asks for it with proof and, unless told otherwise, as the application is.</summary>
     private static async Task<HttpResponseMessage> PromoteAsync(Panel panel, ExternalApp app, object? body = null)
     {
-        body ??= new { connectionVersion = (await ReadAsync(panel, app)).GetProperty("connectionVersion").GetInt64() };
+        body ??= await SeenAsync(panel, app);
         await panel.Client.AddReauthenticationProofAsync(panel.Administrator.Password, Promote);
         return await panel.Client.PostAsJsonAsync(PromoteRoute(panel, app), body);
     }
@@ -693,6 +785,15 @@ public sealed class OrganizationProductionTests(OrganizationProductionHosts host
         panel.Client.PutAsJsonAsync($"{panel.Route}/applications/{app.Id}/connection", connection);
 
     private static async Task ConnectedAsync(Panel panel, ExternalApp app, object connection) => await DataAsync(await ConnectAsync(panel, app, connection));
+
+    /// <summary>With the name and the colours that it is created with, unless told otherwise.</summary>
+    private static Task<HttpResponseMessage> ChangeAppearanceAsync(Panel panel, ExternalApp app, object change)
+    {
+        var appearance = new Dictionary<string, object?> { ["name"] = "Tienda", ["primaryColor"] = "#2563EB", ["backgroundColor"] = "#F8FAFC" };
+        foreach (var property in JsonSerializer.SerializeToElement(change).EnumerateObject())
+            appearance[property.Name] = property.Value;
+        return panel.Client.PutAsJsonAsync($"{panel.Route}/applications/{app.Id}/appearance", appearance);
+    }
 
     private static async Task<JsonElement> AddedAsync(Panel panel, string name) => await DataAsync(await panel.Client.PostAsJsonAsync($"{panel.Route}/domains", new { name }));
 

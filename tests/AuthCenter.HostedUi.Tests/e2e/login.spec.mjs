@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
-  adminToken, authorizeUrl, baseURL, call, createApplication, createClient, expectPortal, linkIn, newPassword,
+  adminToken, authorizeUrl, baseURL, call, confirmAddress, createApplication, createClient, expectPortal, linkIn, newPassword,
   registerUser, required, signInInSecondTab, signInWithPassword, signOut, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
 import { totp } from "./totp.mjs";
@@ -33,6 +33,18 @@ test("a wrong password is explained without leaving the form", async ({ page, re
 
   await expect(statusOf(page)).toHaveText("El correo o la contraseña no son correctos.");
   await expect(page.locator("#login-form")).toBeVisible();
+});
+
+test("an application of AuthCenter's own without passwords asks for the link with its button", async ({ page, request }) => {
+  const app = await createApplication(request, token, { magicLink: true, password: false });
+  await page.goto(`/login?application=${app.code}`);
+  await expect(page.locator("#password")).toBeHidden();
+  await page.locator("#email").fill("ana@e2e.test");
+
+  await page.getByRole("button", { name: "Continuar", exact: true }).click();
+  await expect(statusOf(page)).toHaveText("Esta aplicación no usa contraseñas. Pide un enlace de acceso a tu correo.");
+  await page.getByRole("button", { name: "Envíame un enlace de acceso" }).click();
+  await expect(statusOf(page)).toHaveText("Si el correo tiene acceso a esta aplicación, te enviamos un enlace. Ábrelo en este navegador para continuar aquí.");
 });
 
 test("a revealed password is hidden again when its step is left", async ({ page }) => {
@@ -156,6 +168,7 @@ test("a sign-out page opened without a session does not end one started from a s
 
 test("an emailed sign-in link continues where it was requested", async ({ page, request }) => {
   const user = await registerUser(request, openApp.code);
+  await confirmAddress(request, user);
   await page.goto(`/login?application=${openApp.code}&return_url=${encodeURIComponent("/portal#security")}`);
   await page.locator("#email").fill(user.email);
   await page.getByRole("button", { name: "Envíame un enlace de acceso" }).click();

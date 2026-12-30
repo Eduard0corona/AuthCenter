@@ -48,10 +48,16 @@ public sealed class OrganizationApplicationsController(IOrganizationApplicationS
     }
 
     [EnableRateLimiting(RateLimitingExtensions.OrganizationApplicationChange)]
-    [HttpPut("{applicationId:guid}")]
+    [HttpPut("{applicationId:guid}/access")]
     [OrganizationAccess(OrganizationAccessLevel.Administrator)]
-    public async Task<IActionResult> Update(Guid applicationId, [FromBody] UpdateOrganizationApplicationRequest request, CancellationToken ct) =>
-        Answer(await applications.UpdateAsync(HttpContext.GetOrganizationAccess(), applicationId, request, ct));
+    public async Task<IActionResult> UpdateAccess(Guid applicationId, [FromBody] UpdateApplicationAccessRequest request, CancellationToken ct) =>
+        Answer(await applications.UpdateAccessAsync(HttpContext.GetOrganizationAccess(), applicationId, request, ct));
+
+    [EnableRateLimiting(RateLimitingExtensions.OrganizationApplicationChange)]
+    [HttpPut("{applicationId:guid}/appearance")]
+    [OrganizationAccess(OrganizationAccessLevel.Administrator)]
+    public async Task<IActionResult> UpdateAppearance(Guid applicationId, [FromBody] UpdateApplicationAppearanceRequest request, CancellationToken ct) =>
+        Answer(await applications.UpdateAppearanceAsync(HttpContext.GetOrganizationAccess(), applicationId, request, ct));
 
     [EnableRateLimiting(RateLimitingExtensions.OrganizationApplicationChange)]
     [HttpPut("{applicationId:guid}/connection")]

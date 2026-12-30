@@ -33,6 +33,13 @@ public sealed class AdminApiMetadataController(IHostEnvironment environment, ICo
             ["DOMAIN_LIMIT_REACHED"] = "The organization has as many domains as it may.", ["DOMAIN_RECORD_NOT_FOUND"] = "The DNS does not have the record that proves the domain.",
             ["DOMAIN_RECORD_NAME_REPEATED"] = "The record is in the DNS with the domain twice in its name; the details give the name that has to be typed at the provider.",
             ["DOMAIN_LOOKUP_FAILED"] = "The DNS did not answer; nothing is known about the record.", ["DOMAIN_UNAVAILABLE"] = "The domain cannot be verified in this organization at the moment.",
+            ["INVITATION_NOT_FOUND"] = "The organization does not have the invitation, or it was canceled or replaced.", ["ALREADY_INVITED"] = "The address has a pending invitation to the same; send it again instead.",
+            ["ALREADY_IN_APPLICATION"] = "The person is already in the application.", ["ALREADY_A_MEMBER"] = "The person is already in the team of the organization.",
+            ["ROLE_NOT_FOUND"] = "The application does not have the role, or it cannot be given.", ["EMAIL_DOMAIN_NOT_ALLOWED"] = "The application does not accept addresses of that domain.",
+            ["MEMBER_LIMIT_REACHED"] = "The team has as many people as it may, those who are invited included.",
+            ["INVITATION_LIMIT_REACHED"] = "The organization sent as many invitations as it may in 24 hours.", ["INVITATION_RECIPIENT_LIMIT"] = "The organization sent the address as many invitations as it may in 24 hours.",
+            ["PERSON_NOT_FOUND"] = "The person is not in the application.", ["ROLE_EXISTS"] = "The application already has a role with that name.",
+            ["ROLE_IN_USE"] = "Somebody has the role, or would get it by entering or by accepting an invitation.", ["ROLE_LIMIT_REACHED"] = "The application has as many roles as it may.",
             ["INTERNAL_ERROR"] = "An unexpected server error occurred; provide traceId to support."
         },
         StepUpPurposes = new Dictionary<string, string>(StringComparer.Ordinal)

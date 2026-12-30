@@ -8,6 +8,7 @@ import type { ApplicationBranding, ApplicationSummary, PagedResult } from "../..
 import { useSession } from "../../auth/session";
 import { OwnerLabel } from "../../components/ExternalApplicationNotice";
 import { OrganizationFilter } from "../../components/OrganizationFilter";
+import { Logo } from "../../components/Logo";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
 import { Pagination } from "../../components/Pagination";
@@ -69,7 +70,7 @@ export default function ApplicationsPage() {
       {applications.data && applications.data.items.length === 0 ? <PageState title="No hay aplicaciones" detail={organizationId ? "Esta empresa no tiene aplicaciones." : "Registra la primera aplicación."} /> : null}
       {applications.data?.items.length ? <><div className="application-grid">{applications.data.items.map((application) => (
         <article className="application-card" key={application.id}>
-          <div className="application-card__heading"><span className="application-logo" style={{ background: application.branding?.backgroundColor ?? "#f8fafc", color: application.branding?.primaryColor ?? "#2563eb" }}>{application.branding?.logoUrl ? <img src={application.branding.logoUrl} alt="" /> : application.code.slice(0, 2)}</span><StatusBadge active={application.isActive} activeLabel="Activa" inactiveLabel="Inactiva" /></div>
+          <div className="application-card__heading"><span className="application-logo" style={{ background: application.branding?.backgroundColor ?? "#f8fafc", color: application.branding?.primaryColor ?? "#2563eb" }}><Logo src={application.branding?.logoUrl}>{application.code.slice(0, 2)}</Logo></span><StatusBadge active={application.isActive} activeLabel="Activa" inactiveLabel="Inactiva" /></div>
           <div><p className="eyebrow">{application.code}</p><h2>{application.branding?.displayName ?? application.name}</h2><p>{application.description ?? "Sin descripción"}</p><OwnerLabel owner={applicationOwner(application)} /></div>
           <div className="application-card__links">{application.branding?.privacyUrl ? <span>Privacidad ✓</span> : <span>Privacidad pendiente</span>}{application.branding?.termsUrl ? <span>Términos ✓</span> : <span>Términos pendientes</span>}</div>
           <div className="application-card__actions"><Link className="button button--secondary" to={`/applications/${application.id}`}>Ver configuración</Link>{canWrite && !applicationOwner(application) ? <button className="button button--quiet" type="button" onClick={() => { updateBranding.reset(); setSelected(application); }}>Branding</button> : null}</div>

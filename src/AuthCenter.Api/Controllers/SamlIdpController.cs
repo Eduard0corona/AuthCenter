@@ -1,5 +1,6 @@
 using AuthCenter.Api.Authorization;
 using AuthCenter.Api.Extensions;
+using AuthCenter.Api.Filters;
 using AuthCenter.Api.Middleware;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Application.Models;
@@ -36,6 +37,7 @@ public sealed class SamlIdpController : ControllerBase
     }
 
     [AllowAnonymous]
+    [RefusesPageResources]
     [HttpGet("sso")]
     [EnableRateLimiting(RateLimitingExtensions.SamlIdentityProvider)]
     public async Task<IActionResult> SingleSignOn(CancellationToken ct) =>
@@ -60,6 +62,7 @@ public sealed class SamlIdpController : ControllerBase
     }
 
     [AllowAnonymous]
+    [RefusesPageResources]
     [HttpGet("sso/posted/{key}")]
     [EnableRateLimiting(RateLimitingExtensions.SamlIdentityProvider)]
     public async Task<IActionResult> SingleSignOnPosted(string key, CancellationToken ct)
@@ -72,6 +75,7 @@ public sealed class SamlIdpController : ControllerBase
 
     /// <summary>A sign-in started from AuthCenter (the portal) for an application that allows it.</summary>
     [AllowAnonymous]
+    [RefusesPageResources]
     [HttpGet("sso/initiate/{serviceProviderId:guid}")]
     [EnableRateLimiting(RateLimitingExtensions.SamlIdentityProvider)]
     public async Task<IActionResult> Initiate(Guid serviceProviderId, CancellationToken ct) =>
@@ -122,6 +126,7 @@ public sealed class SamlIdpController : ControllerBase
     }
 
     [AllowAnonymous]
+    [RefusesPageResources]
     [HttpGet("response/{responseId}")]
     public async Task<IActionResult> PendingResponse(string responseId, CancellationToken ct)
     {
@@ -132,6 +137,7 @@ public sealed class SamlIdpController : ControllerBase
     }
 
     [AllowAnonymous]
+    [RefusesPageResources]
     [HttpGet("slo")]
     [EnableRateLimiting(RateLimitingExtensions.SamlIdentityProvider)]
     public async Task<IActionResult> SingleLogout(CancellationToken ct) =>
@@ -152,6 +158,7 @@ public sealed class SamlIdpController : ControllerBase
     }
 
     [AllowAnonymous]
+    [RefusesPageResources]
     [HttpGet("slo/posted/{key}")]
     [EnableRateLimiting(RateLimitingExtensions.SamlIdentityProvider)]
     public async Task<IActionResult> SingleLogoutPosted(string key, CancellationToken ct)

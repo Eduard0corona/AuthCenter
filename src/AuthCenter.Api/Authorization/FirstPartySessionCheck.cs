@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace AuthCenter.Api.Authorization;
@@ -25,13 +26,16 @@ public static class FirstPartySessionCheck
         var session = await db.RefreshTokens.AsNoTracking()
             .Where(token => token.Id == sessionId && token.UserId == userId && token.RevokedAt == null &&
                 token.ExpiresAt > now && token.User.IsActive)
-            .Select(token => new { token.ApplicationCode, AuthenticatedAt = token.AuthenticatedAt ?? token.CreatedAt })
+            .Select(token => new { token.ApplicationCode, AuthenticatedAt = token.AuthenticatedAt ?? token.CreatedAt, token.User.SecurityStamp })
             .FirstOrDefaultAsync(http.RequestAborted);
 
         // The application tells apart sign-ins of the same second, the precision of an issue time; the
         // time tells apart two sign-ins to the same application with another one between them.
-        return session is not null &&
+        var isCurrent = session is not null &&
             principal.HasClaim(DomainConstants.Claims.Applications, session.ApplicationCode) &&
             issuedAt?.ToUnixTimeSeconds() >= new DateTimeOffset(session.AuthenticatedAt).ToUnixTimeSeconds();
+        if (isCurrent)
+            http.RequestServices.GetRequiredService<OpenSession>().Set(userId, session!.SecurityStamp);
+        return isCurrent;
     }
 }

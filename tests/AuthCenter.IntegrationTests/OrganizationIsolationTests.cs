@@ -9,6 +9,7 @@ using AuthCenter.Application.Models;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services.Organizations;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -16,6 +17,7 @@ using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using static AuthCenter.IntegrationTests.ExternalApplicationTestData;
 using static AuthCenter.IntegrationTests.OrganizationTestClients;
 
 namespace AuthCenter.IntegrationTests;
@@ -41,38 +43,55 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
     /// <summary>
     /// A valid request for a resource of an organization: its other route values, its body and the
     /// proof it needs; and how the resource is stored, to see whether a request changed it. A read that
-    /// shows one resource at a time says in <c>AlsoRead</c> which other one to look at for leaks.
+    /// shows one resource at a time says in <c>AlsoRead</c> which other one to look at for leaks, and a body
+    /// that names something of the organization is made by <c>BodyOf</c>.
     /// </summary>
     private sealed record NestedResource(
         Func<TestOrganization, Dictionary<string, string>> RouteValues,
         Func<AuthCenterDbContext, TestOrganization, Task<object?>> Describe,
         object? Body = null,
         string? ProofPurpose = null,
-        Func<TestOrganization, Dictionary<string, string>>? AlsoRead = null);
+        Func<TestOrganization, Dictionary<string, string>>? AlsoRead = null,
+        Func<TestOrganization, object>? BodyOf = null);
 
     // Only what the route names is found here. A route that takes the id of another organization's
     // resource in its query or its body needs a test of its own.
     private static readonly Dictionary<string, NestedResource> NestedResources = new(StringComparer.OrdinalIgnoreCase)
     {
         ["PUT api/organizations/{organizationId:guid}/members/{userId:guid}"] =
-            new(ReaderInRoute, DescribeReaderAsync, new { role = "Administrator" }, "organization.member.change"),
+            new(ReaderInRoute, DescribeReaderAsync, new { role = "Administrator" }, MemberChangePurpose),
         ["DELETE api/organizations/{organizationId:guid}/members/{userId:guid}"] =
-            new(ReaderInRoute, DescribeReaderAsync, ProofPurpose: "organization.member.change"),
+            new(ReaderInRoute, DescribeReaderAsync, ProofPurpose: MemberChangePurpose),
         [$"GET {Application}"] = new(ActiveInRoute, DescribeApplicationsAsync, AlsoRead: InactiveInRoute),
-        [$"PUT {Application}"] = new(ActiveInRoute, DescribeApplicationsAsync, new { name = "Renamed", entry = "Open" }),
+        [$"PUT {Application}/access"] = new(ActiveInRoute, DescribeApplicationsAsync, new { entry = "Open", allowPassword = true }),
+        [$"PUT {Application}/appearance"] = new(ActiveInRoute, DescribeApplicationsAsync, new { name = "Renamed", primaryColor = "#2563EB", backgroundColor = "#F8FAFC" }),
         [$"PUT {Application}/connection"] =
             new(ActiveInRoute, DescribeApplicationsAsync, new { redirectUris = new[] { "https://other.example.test/callback" }, postLogoutRedirectUris = Array.Empty<string>(), allowedOrigins = Array.Empty<string>() }),
         [$"POST {Application}/activate"] = new(InactiveInRoute, DescribeApplicationsAsync),
         [$"POST {Application}/rotate-secret"] = new(ActiveInRoute, DescribeApplicationsAsync, ProofPurpose: "organization.application.rotate-secret"),
         [$"POST {Application}/deactivate"] = new(ActiveInRoute, DescribeApplicationsAsync, ProofPurpose: DeactivatePurpose),
-        // The connection of an application that never changed is the version 0.
-        [$"POST {Application}/promote"] = new(ActiveInRoute, DescribeApplicationsAsync, new { connectionVersion = 0 }, "organization.application.promote"),
+        // An application that never changed is the version 0, and so is its connection.
+        [$"POST {Application}/promote"] = new(ActiveInRoute, DescribeApplicationsAsync, new { connectionVersion = 0, version = 0 }, "organization.application.promote"),
         [$"POST {Domain}/check"] = new(DomainInRoute, DescribeDomainAsync),
-        [$"DELETE {Domain}"] = new(DomainInRoute, DescribeDomainAsync)
+        [$"DELETE {Domain}"] = new(DomainInRoute, DescribeDomainAsync),
+        [$"GET {Application}/invitations"] = new(ActiveInRoute, DescribeInvitationsAsync),
+        [$"POST {Application}/invitations"] = new(ActiveInRoute, DescribeInvitationsAsync, new { email = "somebody@example.com" }),
+        [$"POST {Invitation}/resend"] = new(ToApplicationInRoute, DescribeInvitationsAsync),
+        [$"DELETE {Invitation}"] = new(ToTeamInRoute, DescribeInvitationsAsync),
+        [$"GET {Application}/people"] = new(ActiveInRoute, DescribePeopleAsync),
+        [$"GET {Person}"] = new(CustomerInRoute, DescribePeopleAsync),
+        [$"DELETE {Person}"] = new(CustomerInRoute, DescribePeopleAsync),
+        [$"PUT {Person}/roles"] = new(CustomerInRoute, DescribePeopleAsync, BodyOf: organization => new { roleIds = Array.Empty<Guid>(), expectedRoleIds = new[] { organization.HeldRole.Id } }),
+        [$"GET {Application}/roles"] = new(ActiveInRoute, DescribePeopleAsync),
+        [$"POST {Application}/roles"] = new(ActiveInRoute, DescribePeopleAsync, new { name = "Ventas" }),
+        [$"DELETE {Application}/roles/{{roleId:guid}}"] = new(FreeRoleInRoute, DescribePeopleAsync)
     };
 
     private const string Application = "api/organizations/{organizationId:guid}/applications/{applicationId:guid}";
     private const string Domain = "api/organizations/{organizationId:guid}/domains/{domainId:guid}";
+    private const string Invitation = "api/organizations/{organizationId:guid}/invitations/{invitationId:guid}";
+    private const string Person = $"{Application}/people/{{userId:guid}}";
+    private const string MemberChangePurpose = "organization.member.change";
     private const string DeactivatePurpose = "organization.application.deactivate";
 
     private static Dictionary<string, string> ReaderInRoute(TestOrganization organization) => new() { ["userId"] = organization.Reader.Id.ToString() };
@@ -101,6 +120,25 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
     private static async Task<object?> DescribeDomainAsync(AuthCenterDbContext db, TestOrganization organization) =>
         await db.OrganizationDomains.AsNoTracking().Where(item => item.Id == organization.Domain.Id)
             .Select(item => new { item.OrganizationId, item.Name, item.Token, item.VerifiedAt, item.LostAt, item.AnsweredAt, item.NextCheckAt, item.FailedChecks, item.Version }).SingleOrDefaultAsync();
+
+    private static Dictionary<string, string> ToApplicationInRoute(TestOrganization organization) => new() { ["invitationId"] = organization.ToApplication.Id.ToString() };
+    private static Dictionary<string, string> ToTeamInRoute(TestOrganization organization) => new() { ["invitationId"] = organization.ToTeam.Id.ToString() };
+
+    private static async Task<object?> DescribeInvitationsAsync(AuthCenterDbContext db, TestOrganization organization) =>
+        await db.OrganizationInvitations.AsNoTracking().Where(item => item.OrganizationId == organization.Id).OrderBy(item => item.Id)
+            .Select(item => new { item.Id, item.ApplicationSystemId, item.MemberRole, item.Email, item.TokenHash, item.CreatedAt, item.ExpiresAt, item.AcceptedAt, item.EndedAt }).ToListAsync();
+
+    private static Dictionary<string, string> CustomerInRoute(TestOrganization organization) => new(ActiveInRoute(organization)) { ["userId"] = organization.Customer.Id.ToString() };
+    private static Dictionary<string, string> FreeRoleInRoute(TestOrganization organization) => new(ActiveInRoute(organization)) { ["roleId"] = organization.FreeRole.Id.ToString() };
+
+    private static async Task<object?> DescribePeopleAsync(AuthCenterDbContext db, TestOrganization organization) => new
+    {
+        Roles = await db.Roles.AsNoTracking().Where(role => role.ApplicationSystemId == organization.Active.Id).OrderBy(role => role.Id).Select(role => new { role.Id, role.Name, role.DisplayName }).ToListAsync(),
+        People = await db.UserApplicationAccesses.AsNoTracking().Where(access => access.ApplicationSystemId == organization.Active.Id).OrderBy(access => access.Id)
+            .Select(access => new { access.Id, access.UserId, access.IsActive, access.RevokedAt }).ToListAsync(),
+        Held = await db.UserRoles.AsNoTracking().Where(held => db.Roles.Any(role => role.Id == held.RoleId && role.ApplicationSystemId == organization.Active.Id))
+            .OrderBy(held => held.UserId).ThenBy(held => held.RoleId).Select(held => new { held.UserId, held.RoleId }).ToListAsync()
+    };
 
     /// <summary>What the access attribute answers; none of them may reach someone who is allowed in.</summary>
     private static readonly string[] AccessCodes =
@@ -227,13 +265,14 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
             var (a, b) = await CreateScenarioAsync();
             using var administratorOfA = await PanelClientAsync(factory, a.Administrator);
             using var administratorOfB = await PanelClientAsync(factory, b.Administrator);
+            var body = resource.BodyOf?.Invoke(a) ?? resource.Body;
             var before = await DescribeAsync(a);
             var resourceBefore = await DescribeAsync(resource, a);
 
             // B's administrator, with B in the route and everything else of A.
             if (resource.ProofPurpose is not null)
                 await administratorOfB.AddReauthenticationProofAsync(b.Administrator.Password, resource.ProofPurpose);
-            var foreign = await SendAsync(administratorOfB, route, a with { Id = b.Id }, resource.Body);
+            var foreign = await SendAsync(administratorOfB, route, a with { Id = b.Id }, body);
 
             Assert.True(foreign.StatusCode == HttpStatusCode.NotFound, $"{route} reaches a resource of another organization: {(int)foreign.StatusCode} {await foreign.Content.ReadAsStringAsync()}");
             // It looked for the resource: B's administrator is let into B.
@@ -244,11 +283,80 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
             // The very same request is good for whoever owns the resource, and changes what is described.
             if (resource.ProofPurpose is not null)
                 await administratorOfA.AddReauthenticationProofAsync(a.Administrator.Password, resource.ProofPurpose);
-            var owned = await SendAsync(administratorOfA, route, a, resource.Body);
+            var owned = await SendAsync(administratorOfA, route, a, body);
             Assert.True(owned.IsSuccessStatusCode, $"{route}: the request in {nameof(NestedResources)} is not valid: {(int)owned.StatusCode} {await owned.Content.ReadAsStringAsync()}");
             if (!route.IsRead)
                 Assert.True(resourceBefore != await DescribeAsync(resource, a), $"{route}: the description in {nameof(NestedResources)} does not show what the request changes.");
         }
+    }
+
+    /// <summary>What is asked for in the query, and not in the route: the people of another organization are not found with it.</summary>
+    [Fact]
+    public async Task SearchAndPages_ShowNobodyOfAnotherOrganization()
+    {
+        var (a, b) = await CreateScenarioAsync();
+        using var administratorOfA = await PanelClientAsync(factory, a.Administrator);
+        var people = $"/api/organizations/{a.Id}/applications/{a.Active.Id}/people";
+
+        foreach (var text in new[] { b.Customer.Email, b.Customer.FullName, b.Administrator.Email, b.ToApplication.Email, "@example.com", "Person" })
+        {
+            var found = await (await administratorOfA.GetAsync($"{people}?search={Uri.EscapeDataString(text)}")).Content.ReadAsStringAsync();
+            Assert.Empty(Shown(b, found));
+            // Those that anybody has find one's own.
+            Assert.Equal(text is "@example.com" or "Person", found.Contains(a.Customer.Email, StringComparison.OrdinalIgnoreCase));
+        }
+        foreach (var page in new[] { 1, 2 })
+            Assert.Empty(Shown(b, await (await administratorOfA.GetAsync($"{people}?page={page}")).Content.ReadAsStringAsync()));
+
+        // Nor by who they are, wherever they are looked for: in one's application, in theirs or in one of the platform.
+        var platform = await InDatabaseAsync(factory, db => db.ApplicationSystems.Where(application => application.OrganizationId == null).Select(application => application.Id).FirstAsync());
+        foreach (var (application, person, code) in new[]
+        {
+            (a.Active.Id, b.Customer.Id, "PERSON_NOT_FOUND"), (a.Inactive.Id, a.Customer.Id, "PERSON_NOT_FOUND"), (b.Active.Id, b.Customer.Id, "APPLICATION_NOT_FOUND"),
+            (platform, a.Administrator.Id, "APPLICATION_NOT_FOUND"), (platform, a.Customer.Id, "APPLICATION_NOT_FOUND")
+        })
+        {
+            var hidden = await administratorOfA.GetAsync($"/api/organizations/{a.Id}/applications/{application}/people/{person}");
+            Assert.Equal((HttpStatusCode.NotFound, code), (hidden.StatusCode, await ErrorCodeAsync(hidden)));
+        }
+
+        // Nor is one's person given a role of theirs.
+        var refused = await administratorOfA.PutAsJsonAsync($"{people}/{a.Customer.Id}/roles", new { roleIds = new[] { b.FreeRole.Id }, expectedRoleIds = new[] { a.HeldRole.Id } });
+        Assert.Equal((HttpStatusCode.NotFound, "ROLE_NOT_FOUND"), (refused.StatusCode, await ErrorCodeAsync(refused)));
+    }
+
+    /// <summary>What goes on in another organization is not reached by naming its application, nor by going on from its events.</summary>
+    [Fact]
+    public async Task ActivityFilterAndPages_ShowNothingOfAnotherOrganization()
+    {
+        var (a, b) = await CreateScenarioAsync();
+        using var administratorOfA = await PanelClientAsync(factory, a.Administrator);
+        using var administratorOfB = await PanelClientAsync(factory, b.Administrator);
+        var (activityOfA, activityOfB) = ($"/api/organizations/{a.Id}/activity", $"/api/organizations/{b.Id}/activity");
+        // Two pages of B, with events before and after its cursor.
+        await InDatabaseAsync(factory, async db =>
+        {
+            for (var minute = 0; minute < 60; minute++)
+                db.AddAudit("ORGANIZATION_ROLE_CREATED", b.Id, b.Administrator.Id, "ApplicationRole", Guid.NewGuid(), new { role = b.FreeRole.Name }, DateTime.UtcNow.AddMinutes(minute - 30));
+            return await db.SaveChangesAsync();
+        });
+        var before = (await DataAsync(await administratorOfB.GetAsync(activityOfB))).GetProperty("before").GetString()!;
+
+        foreach (var application in new[] { b.Active, b.Inactive })
+        {
+            var foreign = await administratorOfA.GetAsync($"{activityOfA}?applicationId={application.Id}");
+            Assert.Equal((HttpStatusCode.NotFound, "APPLICATION_NOT_FOUND"), (foreign.StatusCode, await ErrorCodeAsync(foreign)));
+            foreign = await administratorOfA.GetAsync($"{activityOfA}?applicationId={application.Id}&before={before}");
+            Assert.Equal((HttpStatusCode.NotFound, "APPLICATION_NOT_FOUND"), (foreign.StatusCode, await ErrorCodeAsync(foreign)));
+            Assert.NotEmpty((await DataAsync(await administratorOfB.GetAsync($"{activityOfB}?applicationId={application.Id}"))).GetProperty("events").EnumerateArray());
+        }
+
+        // It is a date: from there on, what A sees is its own.
+        var continued = await administratorOfA.GetAsync($"{activityOfA}?before={before}");
+        Assert.Empty(Shown(b, await continued.Content.ReadAsStringAsync()));
+        Assert.NotEmpty((await DataAsync(await administratorOfB.GetAsync($"{activityOfB}?before={before}"))).GetProperty("events").EnumerateArray());
+        var ofTheirs = await administratorOfA.GetAsync($"{activityOfA}?applicationId={a.Active.Id}&before={before}");
+        Assert.Empty(Shown(b, await ofTheirs.Content.ReadAsStringAsync()));
     }
 
     // --- Routes --------------------------------------------------------------------------------
@@ -345,8 +453,14 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
 
     private sealed record TestDomain(Guid Id, string Name, string RecordValue);
 
+    private sealed record TestInvitation(Guid Id, string Email);
+
+    private sealed record TestRole(Guid Id, string Name);
+
+    /// <param name="Customer">Is in <paramref name="Active"/>, with <paramref name="HeldRole"/>.</param>
     private sealed record TestOrganization(
-        Guid Id, string Name, OrganizationPerson Administrator, OrganizationPerson Reader, TestApplication Active, TestApplication Inactive, TestDomain Domain, TestDomain Proven)
+        Guid Id, string Name, OrganizationPerson Administrator, OrganizationPerson Reader, TestApplication Active, TestApplication Inactive, TestDomain Domain, TestDomain Proven,
+        TestInvitation ToTeam, TestInvitation ToApplication, OrganizationPerson Customer, TestRole HeldRole, TestRole FreeRole)
     {
         /// <summary>
         /// What identifies it and everything in it, wherever it is shown. Its own administrator sees
@@ -360,13 +474,17 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
             Active.Id.ToString(), Active.Name, Active.ClientId, Active.RedirectUri,
             Inactive.Id.ToString(), Inactive.Name, Inactive.ClientId, Inactive.RedirectUri,
             Domain.Id.ToString(), Domain.Name, Domain.RecordValue,
-            Proven.Id.ToString(), Proven.Name, Proven.RecordValue
+            Proven.Id.ToString(), Proven.Name, Proven.RecordValue,
+            ToTeam.Id.ToString(), ToTeam.Email,
+            ToApplication.Id.ToString(), ToApplication.Email,
+            Customer.Id.ToString(), Customer.FullName, Customer.Email,
+            HeldRole.Id.ToString(), HeldRole.Name, FreeRole.Id.ToString(), FreeRole.Name
         ];
     }
 
     /// <summary>
     /// An organization with one of each thing an organization has. Whoever adds a kind of resource
-    /// (invitations...) creates one here and adds what identifies it to
+    /// creates one here and adds what identifies it to
     /// <see cref="TestOrganization.Identifiers"/>: that is how the reads are checked for leaks.
     /// </summary>
     private async Task<TestOrganization> CreateOrganizationWithEverythingAsync()
@@ -384,7 +502,26 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
         // Where the active application is, which could go to production.
         var proven = await AddDomainAsync(new Uri(active.RedirectUri).Host);
         await DataAsync(await panel.PostAsync($"/api/organizations/{id}/domains/{proven.Id}/check", null));
-        return new TestOrganization(id, name, administrator, reader, active, inactive, domain, proven);
+        var toApplication = await InviteAsync($"applications/{active.Id}/invitations", new { email = $"{Guid.NewGuid():N}@example.com" });
+        await panel.AddReauthenticationProofAsync(administrator.Password, MemberChangePurpose);
+        var toTeam = await InviteAsync("invitations", new { email = $"{Guid.NewGuid():N}@example.com", role = "Reader" });
+        var customer = await CreatePersonAsync(factory);
+        await GiveAccessAsync(customer, new ExternalApp(active.Id, string.Empty, active.ClientId, null, factory));
+        var (held, free) = (await AddRoleAsync(), await AddRoleAsync());
+        await DataAsync(await panel.PutAsJsonAsync($"/api/organizations/{id}/applications/{active.Id}/people/{customer.Id}/roles", new { roleIds = new[] { held.Id }, expectedRoleIds = Array.Empty<Guid>() }));
+        return new TestOrganization(id, name, administrator, reader, active, inactive, domain, proven, toTeam, toApplication, customer, held, free);
+
+        async Task<TestRole> AddRoleAsync()
+        {
+            var added = await DataAsync(await panel.PostAsJsonAsync($"/api/organizations/{id}/applications/{active.Id}/roles", new { name = $"Role {Guid.NewGuid():N}" }));
+            return new(added.GetProperty("id").GetGuid(), added.GetProperty("name").GetString()!);
+        }
+
+        async Task<TestInvitation> InviteAsync(string route, object request)
+        {
+            var invited = await DataAsync(await panel.PostAsJsonAsync($"/api/organizations/{id}/{route}", request));
+            return new(invited.GetProperty("id").GetGuid(), invited.GetProperty("email").GetString()!);
+        }
 
         async Task<TestDomain> AddDomainAsync(string name)
         {
