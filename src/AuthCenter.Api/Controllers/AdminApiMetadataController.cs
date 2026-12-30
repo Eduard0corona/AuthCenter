@@ -1,4 +1,5 @@
 using AuthCenter.Contracts.Responses;
+using AuthCenter.Domain.Constants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -7,8 +8,13 @@ namespace AuthCenter.Api.Controllers;
 [ApiController, Route("api/admin-metadata"), Authorize]
 public sealed class AdminApiMetadataController(IHostEnvironment environment, IConfiguration configuration) : ControllerBase
 {
+    /// <summary>For the console alone: the people of the organizations have sessions too, and this names every permission.</summary>
     [HttpGet]
-    public IActionResult Get() => Ok(ApiResponse<object>.Ok(new AdminApiMetadataDto
+    public IActionResult Get() => User.HasClaim(DomainConstants.Claims.Applications, DomainConstants.SystemCodes.AuthCenter)
+        ? Ok(Metadata())
+        : StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail("FORBIDDEN", "Sign in to the administration console to do this."));
+
+    private ApiResponse<object> Metadata() => ApiResponse<object>.Ok(new AdminApiMetadataDto
     {
         MaximumPageSize = 100,
         EnvironmentName = configuration["AdminConsole:EnvironmentName"] is { Length: > 0 } configured ? configured : environment.EnvironmentName,
@@ -79,5 +85,5 @@ public sealed class AdminApiMetadataController(IHostEnvironment environment, ICo
             ["POST /api/organization-administration/{id}/suspend"] = "AUTHCENTER_ORGANIZATIONS_WRITE", ["POST /api/organization-administration/{id}/reactivate"] = "AUTHCENTER_ORGANIZATIONS_WRITE",
             ["POST /api/organization-administration/{id}/reopen"] = "AUTHCENTER_ORGANIZATIONS_WRITE", ["POST /api/organization-administration/{id}/administrators"] = "AUTHCENTER_ORGANIZATIONS_WRITE"
         }
-    }));
+    });
 }

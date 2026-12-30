@@ -125,6 +125,27 @@ public sealed class AdminBackendCompletionTests : IClassFixture<AuthCenterWebApp
         Assert.True(await db.AuditLogs.AnyAsync(x => x.Action == "ADMIN_MUTATION_REJECTED" && x.MetadataJson!.Contains("Rejected") && !x.MetadataJson.Contains("Password", StringComparison.OrdinalIgnoreCase)));
     }
 
+    [Fact]
+    public async Task AdminMetadata_IsOnlyForTheConsole()
+    {
+        using var admin = await CreateAdminClientAsync();
+        var appCode = $"MET{Guid.NewGuid():N}"[..12].ToUpperInvariant();
+        await ReadDataAsync<ApplicationDto>(await admin.PostAsJsonAsync("/api/applications", new CreateApplicationRequest { Code = appCode, Name = "Another application", RegistrationMode = "Closed", AllowPasswordLogin = true }));
+        var person = await OrganizationTestClients.CreatePersonAsync(_factory);
+        using var anonymous = _factory.CreateClient();
+        using var panel = await OrganizationTestClients.PanelClientAsync(_factory, person);
+        using var elsewhere = await OrganizationTestClients.PanelClientAsync(_factory, person, appCode);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/admin-metadata")).StatusCode);
+        foreach (var client in new[] { panel, elsewhere })
+        {
+            var refused = await client.GetAsync("/api/admin-metadata");
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+            Assert.Equal("FORBIDDEN", await OrganizationTestClients.ErrorCodeAsync(refused));
+        }
+        Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync("/api/admin-metadata")).StatusCode);
+    }
+
     private async Task<Guid> GetApplicationIdAsync() { using var scope = _factory.Services.CreateScope(); return await scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>().ApplicationSystems.Where(x => x.Code == DomainConstants.SystemCodes.AuthCenter).Select(x => x.Id).SingleAsync(); }
     private async Task<HttpClient> CreateAdminClientAsync() { var client = _factory.CreateClient(); var auth = await ReadDataAsync<AuthResponse>(await client.PostAsJsonAsync("/api/auth/login", new LoginRequest { Email = AuthCenterWebApplicationFactory.AdminEmail, Password = AuthCenterWebApplicationFactory.AdminPassword, ApplicationCode = DomainConstants.SystemCodes.AuthCenter })); client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken); return client; }
     private static async Task<T> ReadDataAsync<T>(HttpResponseMessage response) where T : class { response.EnsureSuccessStatusCode(); var body = await response.Content.ReadFromJsonAsync<ApiResponse<T>>(); Assert.NotNull(body?.Data); return body.Data; }

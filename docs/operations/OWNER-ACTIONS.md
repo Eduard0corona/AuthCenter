@@ -440,10 +440,7 @@ Antes de volver a una versión anterior del código, mira qué hay que apagar en
 **Antes de encenderlo.** No conviene hacerlo antes de la entrega 5 del
 [diseño](../superpowers/specs/2026-12-27-organization-self-service-design.md): hasta entonces una empresa
 ya puede hacerlo todo desde el panel (registrarse, conectar una aplicación, pasarla a producción e invitar a su
-gente), pero faltan el sitio público, las guías y el procedimiento para suspender a una. Antes también hay que
-cambiar el código de `GET /api/admin-metadata`: hoy responde a cualquier cuenta con sesión, así que lo vería la gente de las
-empresas. Da nombres de permisos y códigos de error, ningún dato de clientes, pero debería exigir una
-sesión de la consola.
+gente), pero faltan el sitio público, las guías y el procedimiento para suspender a una.
 
 **Límites de cada empresa.** Se cambian en *Environment variables*:
 

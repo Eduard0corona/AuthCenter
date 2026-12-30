@@ -1176,7 +1176,8 @@ spreadsheet formulas and records `SYSTEM_LOG_EXPORTED`. Administrative successes
 record actor, target, application, result and trace without request bodies or secrets.
 
 Every supported JSON API response exposes `traceId`. `GET /api/admin-metadata` publishes the stable
-error catalog, step-up purposes, maximum page size and required permission for each new operation.
+error catalog, step-up purposes, maximum page size and required permission for each new operation, only
+to a session of the console (`403 FORBIDDEN` otherwise).
 `GET /api/version` is a public, `no-store` deployment manifest containing only the assembly version,
 source commit when available, admin base path and contract version.
 
