@@ -4,6 +4,20 @@ import { json, mockShell, paged } from "./support";
 const acmeId = "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1";
 const reviewId = "e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1";
 
+/** The pages that keep their search in the address. */
+const searches = [
+  { path: "/users", field: "Buscar" },
+  { path: "/groups", field: "Buscar" },
+  { path: "/organizations", field: "Buscar" },
+  { path: "/api-resources", field: "Buscar" },
+  { path: "/saml-apps", field: "Buscar" },
+  { path: "/sod-rules", field: "Buscar" },
+  { path: "/access-requests", field: "Buscar" },
+  { path: "/event-hooks", field: "Buscar" },
+  { path: "/event-hooks/deliveries", field: "ID del evento" },
+  { path: "/system-log", field: "Trace ID" }
+];
+
 const organizations = [
   { id: acmeId, name: "Acme", status: "Active", hasAdministrator: true, memberCount: 1, applicationCount: 0, createdAt: "2026-12-20T10:00:00Z" },
   { id: "b1b1b1b1-b1b1-4b1b-8b1b-b1b1b1b1b1b1", name: "Birch", status: "Active", hasAdministrator: true, memberCount: 1, applicationCount: 0, createdAt: "2026-12-20T10:00:00Z" }
@@ -37,6 +51,27 @@ async function holdModule(page: Page, name: string): Promise<() => void> {
 /** Stops the clock of the page: what is typed from here on is committed only by `clock.runFor`. */
 async function stopClock(page: Page) {
   await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 5_000);
+}
+
+/**
+ * Types in a field as soon as the browser has the next address, before the page shows it: the moment
+ * between the two is too short to hit from outside. The page says in `typedIn` what the address was.
+ */
+async function typeOnNextAddress(page: Page, label: string, text: string) {
+  await page.getByLabel(label, { exact: true }).evaluate((element, typed) => {
+    const input = element as HTMLInputElement;
+    const replaceState = history.replaceState;
+    history.replaceState = function (...args) {
+      history.replaceState = replaceState;
+      replaceState.apply(history, args);
+      queueMicrotask(() => {
+        document.documentElement.dataset.typedIn = location.search;
+        // As a person does: React listens to the setter of the element, not to the one of the prototype.
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, typed);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+  }, text);
 }
 
 const pathOf = (page: Page) => new URL(page.url()).pathname.replace("/admin-v2", "") + new URL(page.url()).search;
@@ -89,19 +124,7 @@ test.describe("a filter with a search still to commit", () => {
     expect(pathOf(page)).toBe("/organizations?search=acme");
   });
 
-  for (const { path, field } of [
-    { path: "/users", field: "Buscar" },
-    { path: "/groups", field: "Buscar" },
-    { path: "/organizations", field: "Buscar" },
-    { path: "/api-resources", field: "Buscar" },
-    { path: "/saml-apps", field: "Buscar" },
-    { path: "/sod-rules", field: "Buscar" },
-    { path: "/access-requests", field: "Buscar" },
-    { path: `/access-reviews/${reviewId}`, field: "Buscar" },
-    { path: "/event-hooks", field: "Buscar" },
-    { path: "/event-hooks/deliveries", field: "ID del evento" },
-    { path: "/system-log", field: "Trace ID" }
-  ]) {
+  for (const { path, field } of [...searches, { path: `/access-reviews/${reviewId}`, field: "Buscar" }]) {
     test(`does not bring the person back to ${path}`, async ({ page }) => {
       const release = await holdModule(page, "ProfileSchemaPage");
       await page.goto(`/admin-v2${path}`);
@@ -120,6 +143,68 @@ test.describe("a filter with a search still to commit", () => {
       expect(pathOf(page)).toBe("/profile-schema");
     });
   }
+
+  for (const { path, field } of searches) {
+    test(`keeps what is typed while a search reaches the address of ${path}`, async ({ page }) => {
+      await page.goto(`/admin-v2${path}`);
+      const input = page.getByLabel(field, { exact: true });
+      await expect(input).toBeVisible();
+
+      await stopClock(page);
+      await typeOnNextAddress(page, field, "birch");
+      await input.fill("acme");
+      await page.clock.runFor(400);
+      await expect(page.locator("html")).toHaveAttribute("data-typed-in", /=acme$/i);
+      await expect(input).toHaveValue("birch");
+      await page.clock.runFor(400);
+      await expect.poll(() => pathOf(page)).toMatch(/=birch$/i);
+      await expect(input).toHaveValue("birch");
+    });
+  }
+
+  test("keeps the space typed before a pause", async ({ page }) => {
+    await page.goto("/admin-v2/organizations");
+    const input = page.getByLabel("Buscar");
+    await expect(input).toBeVisible();
+
+    await stopClock(page);
+    await input.pressSequentially("acme ");
+    await page.clock.runFor(400);
+    await expect.poll(() => pathOf(page)).toBe("/organizations?search=acme");
+    await page.clock.runFor(400);
+    await input.pressSequentially("corp");
+    await expect(input).toHaveValue("acme corp");
+    await page.clock.runFor(400);
+    await expect.poll(() => pathOf(page)).toBe("/organizations?search=acme+corp");
+  });
+
+  test("writes a search as it was applied when the person left the field before", async ({ page }) => {
+    await page.goto("/admin-v2/system-log");
+    const input = page.getByLabel("Acción", { exact: true });
+    await expect(input).toBeVisible();
+
+    await stopClock(page);
+    await input.fill("login_failed ");
+    await input.press("Tab");
+    await page.clock.runFor(400);
+    await expect.poll(() => pathOf(page)).toBe("/system-log?action=LOGIN_FAILED");
+    await expect(input).toHaveValue("LOGIN_FAILED");
+  });
+
+  test("writes a search as it was applied when the person leaves the field, and follows the history", async ({ page }) => {
+    await page.goto("/admin-v2/system-log");
+    const input = page.getByLabel("Acción", { exact: true });
+    await input.fill("login_failed ");
+    await expect.poll(() => pathOf(page)).toBe("/system-log?action=LOGIN_FAILED");
+    await input.blur();
+    await expect(input).toHaveValue("LOGIN_FAILED");
+
+    // The same search again, now from outside.
+    await page.getByRole("button", { name: "Quitar filtros" }).click();
+    await expect(input).toHaveValue("");
+    await page.goBack();
+    await expect(input).toHaveValue("LOGIN_FAILED");
+  });
 
   test("replaces the address once per search, also in an address the console did not write", async ({ page }) => {
     await page.goto("/admin-v2/organizations/?status=Active#x");
