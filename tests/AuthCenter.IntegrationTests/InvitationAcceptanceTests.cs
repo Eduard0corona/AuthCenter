@@ -528,16 +528,20 @@ public sealed class InvitationAcceptanceTests(ApplicationJoinHosts hosts) : ICla
         public void Emit(LogEvent logEvent) => Lines.Enqueue($"{logEvent.RenderMessage()} {string.Join(' ', logEvent.Properties.Values)} {logEvent.Exception}");
     }
 
-    /// <summary>Two of them as registering, each on its own; a whole office can open its invitations from one address.</summary>
+    /// <summary>Whoever registers may be anybody, and is counted by their address; whoever accepts is signed in, and a whole office accepts from one.</summary>
     [Fact]
-    public async Task Steps_AreLimitedPerAddress()
+    public async Task Steps_AreLimited_AndAcceptingOnlyPerPerson()
     {
         using var host = On.WithWebHostBuilder(builder => builder.UseSetting("RateLimiting:Enabled", "true"));
         using var browser = BrowserOf(host);
         var nothing = new Invitation(Guid.Empty, "", "nothing");
+        var app = await RegisterExternalAsync(host);
+        using var one = await SignedInAsync(await CreatePersonAsync(host), app);
+        using var another = await SignedInAsync(await CreatePersonAsync(host), app);
         foreach (var (limit, step) in new (int, Func<Task<HttpResponseMessage>>)[]
         {
-            (30, () => DescribeAsync(browser, nothing)), (3, () => RegisterAsync(browser, nothing, Newcomer(NewEmail()))), (3, () => AcceptAsync(browser, nothing))
+            (30, () => DescribeAsync(browser, nothing)), (3, () => RegisterAsync(browser, nothing, Newcomer(NewEmail()))),
+            (3, () => AcceptAsync(one, nothing)), (3, () => AcceptAsync(another, nothing))
         })
         {
             for (var time = 0; time < limit; time++)
@@ -914,6 +918,43 @@ public sealed class InvitationAcceptanceTests(ApplicationJoinHosts hosts) : ICla
             var app = await InternalAsync(On);
             await GiveAccessAsync(person, app);
             return await SignedInAsync(person, app);
+        }
+    }
+
+    [Fact] public Task Team_WhoIsOut_CannotComeBackAlone() => CheckOutOfTheTeamAsync(On);
+    [RelationalFact] public Task Team_WhoIsOut_CannotComeBackAlone_OnSqlServer() => CheckOutOfTheTeamAsync(hosts.SqlServer);
+
+    /// <summary>An invitation that they had not used, from when their address was another one, would bring back whoever was taken out.</summary>
+    private static async Task CheckOutOfTheTeamAsync(WebApplicationFactory<Program> host)
+    {
+        using var company = await CompanyAsync(host);
+        using var other = await CompanyAsync(host);
+        var open = await RegisterExternalAsync(host);
+        foreach (var leavesAlone in new[] { false, true })
+        {
+            var (person, somebody) = (await CreatePersonAsync(host), await CreatePersonAsync(host));
+            var pending = await InviteToTeamAsync(company, person.Email, "Administrator");
+            var (elsewhere, toApplication, notTheirs) = (await InviteToTeamAsync(other, person.Email), await InviteAsync(company, person.Email), await InviteToTeamAsync(company, somebody.Email));
+            await InDatabaseAsync(host, db =>
+            {
+                db.OrganizationMembers.Add(new OrganizationMember { Id = Guid.NewGuid(), OrganizationId = company.Organization, UserId = person.Id, Role = OrganizationMemberRole.Administrator, CreatedAt = DateTime.UtcNow });
+                return db.SaveChangesAsync();
+            });
+            using var theirs = await PanelClientAsync(host, person);
+            var (client, password) = leavesAlone ? (theirs, person.Password) : (company.Client, company.Administrator.Password);
+            await client.AddReauthenticationProofAsync(password, "organization.member.change");
+
+            Assert.True((await client.DeleteAsync($"/api/organizations/{company.Organization}/members/{person.Id}")).IsSuccessStatusCode);
+
+            AssertIsNow((await StoredAsync(company, pending)).EndedAt);
+            foreach (var invitation in new[] { elsewhere, toApplication, notTheirs })
+                Assert.Null((await StoredAsync(company, invitation)).EndedAt);
+            using var browser = await SignedInAsync(person, open);
+            await AssertRefusedAsync(await AcceptAsync(browser, pending), HttpStatusCode.NotFound, NotAvailable);
+            Assert.Null(await RoleInTeamAsync(company, person.Id));
+            // Only if the team asks them again.
+            await DataAsync(await AcceptAsync(browser, await InviteToTeamAsync(company, person.Email)));
+            Assert.Equal(OrganizationMemberRole.Reader, await RoleInTeamAsync(company, person.Id));
         }
     }
 

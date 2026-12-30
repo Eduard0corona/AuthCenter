@@ -59,6 +59,21 @@ internal static class OrganizationInvitations
     }
 
     /// <summary>
+    /// Ends those that are for the address of somebody who is being taken out of where they lead, or they would
+    /// come back alone. By the address only: one that they have not confirmed, or an account that is off, may be
+    /// good tomorrow.
+    /// </summary>
+    public static async Task EndPendingAsync(AuthCenterDbContext db, IQueryable<OrganizationInvitation> pending, Guid userId, DateTime now, CancellationToken ct)
+    {
+        foreach (var id in await pending
+            .Where(invitation => db.Users.Any(user => user.Id == userId && user.NormalizedEmail == invitation.NormalizedEmail))
+            .Select(invitation => invitation.Id).ToListAsync(ct))
+        {
+            await TryEndAsync(db, id, now, ct);
+        }
+    }
+
+    /// <summary>
     /// Takes the role out of all that name it, or it could not be deleted. The caller checked that none of
     /// them is pending: what an accepted one gave is in the audit, and nobody has that role any more.
     /// </summary>

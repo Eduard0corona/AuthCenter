@@ -297,7 +297,10 @@ public sealed class OrganizationActivityService(AuthCenterDbContext db) : IOrgan
         var isIn = names.Members.Contains(id);
         if (naming == OrganizationActivity.Naming.Person && (item.Application is not { } application || !names.Accesses.TryGetValue((id, application.Id), out isIn)))
             return gone;
-        // Whoever is out keeps their name in what they did. Their address may change, and is no longer the organization's to know.
+        // Whoever is out keeps their name in what they did. Their address may change, and is no longer the
+        // organization's to know, not even as the name that a directory or a provider gave them.
+        if (!isIn && account.Name.Contains('@'))
+            return gone;
         return new ActivityPersonDto { Kind = ActivityPersonDto.Named, Name = account.Name, Email = isIn ? account.Email : null };
     }
 }

@@ -223,13 +223,7 @@ public sealed class ExternalApplicationEntry(
         var (applicationId, now) = (client.ApplicationSystemId, clock.UtcNow);
         var access = await db.UserApplicationAccesses.SingleAsync(item => item.UserId == userId && item.ApplicationSystemId == applicationId && item.IsActive, ct);
         (access.IsActive, access.RevokedAt) = (false, now);
-        // By the address alone: one that they have not confirmed, or an account that is off, may be good tomorrow.
-        foreach (var invitationId in await OrganizationInvitations.Pending(db, now)
-            .Where(invitation => invitation.ApplicationSystemId == applicationId && db.Users.Any(user => user.Id == userId && user.NormalizedEmail == invitation.NormalizedEmail))
-            .Select(invitation => invitation.Id).ToListAsync(ct))
-        {
-            await OrganizationInvitations.TryEndAsync(db, invitationId, now, ct);
-        }
+        await OrganizationInvitations.EndPendingAsync(db, OrganizationInvitations.Pending(db, now).Where(invitation => invitation.ApplicationSystemId == applicationId), userId, now, ct);
         await EndWithoutAccessAsync(userId, client, ct);
     }
 

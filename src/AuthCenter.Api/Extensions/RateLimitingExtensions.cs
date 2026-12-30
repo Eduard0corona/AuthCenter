@@ -61,9 +61,10 @@ public static class RateLimitingExtensions
             [Register] = [PerIp(3, TimeSpan.FromMinutes(1)), PerAccount(3, TimeSpan.FromHours(1))],
             // It changes nothing, and a whole office can open its invitations from one address.
             [InvitationDescribe] = [PerIp(30, TimeSpan.FromMinutes(1))],
-            // Those of Register, whose account is not in the request. Each on its own, because one person does both in a minute.
+            // Those of Register, whose account is not in the request.
             [InvitationRegister] = [PerIp(3, TimeSpan.FromMinutes(1))],
-            [InvitationAccept] = [PerIp(3, TimeSpan.FromMinutes(1))],
+            // Whoever accepts is signed in, so that office does not wait for each other.
+            [InvitationAccept] = [new(RateLimitDimension.Person, 3, TimeSpan.FromMinutes(1))],
             [Refresh] = [PerIp(10, TimeSpan.FromMinutes(1))],
             // Per account these stop mail bombing a victim from many addresses.
             [ForgotPassword] = [PerIp(3, TimeSpan.FromMinutes(5)), PerAccount(3, TimeSpan.FromHours(1))],

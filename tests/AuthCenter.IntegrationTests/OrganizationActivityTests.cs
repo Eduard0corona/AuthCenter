@@ -579,6 +579,36 @@ public sealed class OrganizationActivityTests(ApplicationJoinHosts hosts) : ICla
         AssertNoAddress(activity, member.Email, address);
     }
 
+    /// <summary>A directory or a provider may give an account its address for a name. Once they are out, it says no more than an address would.</summary>
+    [Fact]
+    public async Task WhoIsOut_WithAnAddressForAName_IsGone()
+    {
+        using var company = await CompanyAsync(On, "Open");
+        var (person, member) = (await CreatePersonAsync(On), await CreatePersonAsync(On));
+        await InDatabaseAsync(On, async db =>
+        {
+            foreach (var user in await db.Users.Where(item => item.Id == person.Id || item.Id == member.Id).ToListAsync())
+                user.FullName = user.Id == person.Id ? user.Email! : $"Ana ({user.Email})";
+            return await db.SaveChangesAsync();
+        });
+        using (var browser = await SignedInAsync(person, company.App))
+            await EnterAndExchangeAsync(browser, company.App);
+        await AddMemberAsync(company, member);
+        using (var theirs = company with { Client = await PanelClientAsync(On, member) })
+            await CreateRoleAsync(theirs, "Ventas");
+        // While they are in, the organization has their address anyway.
+        Assert.Contains(await SeenAsync(company), item => item.Person == person.Email);
+
+        await DoneAsync(RemoveAsync(company, person));
+        await company.Client.AddReauthenticationProofAsync(company.Administrator.Password, "organization.member.change");
+        await DoneAsync(company.Client.DeleteAsync($"/api/organizations/{company.Organization}/members/{member.Id}"));
+
+        var activity = await ActivityAsync(company);
+        AssertNoAddress(activity, person.Email, member.Email);
+        Assert.Equal(["MemberRemoved", "PersonRemoved"], Seen(activity).Where(item => item.Person == Gone).Take(2).Select(item => item.Kind));
+        Assert.Contains(Seen(activity), item => (item.Kind, item.Actor) == ("RoleCreated", Gone));
+    }
+
     /// <summary>A deleted account leaves the applications of organizations, whoever deleted it, and nothing else is told of it.</summary>
     [Fact] public Task DeletedAccounts_LeaveTheApplications() => CheckDeletedAccountsAsync(On, AuthCenterWebApplicationFactory.AdminEmail, AuthCenterWebApplicationFactory.AdminPassword);
     [RelationalFact] public Task DeletedAccounts_LeaveTheApplications_OnSqlServer() => CheckDeletedAccountsAsync(hosts.SqlServer, SqlServerWebApplicationFactory.AdminEmail, SqlServerWebApplicationFactory.AdminPassword);
