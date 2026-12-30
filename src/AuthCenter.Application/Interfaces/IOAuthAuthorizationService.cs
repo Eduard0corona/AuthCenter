@@ -23,7 +23,13 @@ public interface IOAuthAuthorizationService
     /// interaction can be completed for the client's application.
     /// </summary>
     Task<OperationResult<StepUpRequirement>> GetStepUpRequirementAsync(string interactionId, AuthorizationCaller caller, CancellationToken ct = default);
-    Task<string> StorePendingResponseAsync(AuthorizationResponse response, string? browserBinding, CancellationToken ct = default);
+
+    /// <summary>Keeps a response for the browser to come for it.</summary>
+    /// <param name="applicationName">Of the application that gets it, if the browser is to be told where it goes first.</param>
+    Task<string> StorePendingResponseAsync(AuthorizationResponse response, string? browserBinding, string? applicationName, TimeSpan lifetime, CancellationToken ct = default);
+
+    /// <summary>Where such a response goes, without spending it; null once it expired or was delivered, and for another browser.</summary>
+    Task<PendingDestination?> GetPendingDestinationAsync(string responseId, string? browserBinding, CancellationToken ct = default);
     Task<AuthorizationResponse?> TakePendingResponseAsync(string responseId, string? browserBinding, CancellationToken ct = default);
     Task<OperationResult<OAuthTokenResponse>> ExchangeCodeAsync(OAuthTokenRequest request, CancellationToken ct = default);
     Task<OperationResult<OAuthTokenResponse>> ClientCredentialsAsync(OAuthTokenRequest request, CancellationToken ct = default);

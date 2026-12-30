@@ -254,7 +254,10 @@ Client -> GET /oauth/authorize
    is strengthened before the request completes.
 6. AuthCenter redirects to the exact callback with `code`, original `state` and `iss` (or renders
    an auto-submitted form for response_mode=form_post). Protocol errors use the same callback only
-   after its URI is trusted; client/redirect errors are never redirected.
+   after its URI is trusted; client/redirect errors are never redirected. An error for an
+   organization's application at a host that AuthCenter does not answer for (in testing, or out of
+   its verified domains, but this same computer) goes first to /continuar?id=..., which names the
+   host and waits up to 10 minutes for the person; not when it is asked from a frame or a program.
 7. The client exchanges the single-use code at /oauth/token with the original verifier. A
    confidential client authenticates with HTTP Basic or form credentials; a public client sends
    only client_id.
@@ -418,7 +421,9 @@ An organization's application signs out only of itself:
 ```
 
 If the browser has no AuthCenter session there is nothing to ask: the grants of the session that the ID
-token names end and the browser goes straight back. A request takes one answer. Afterwards, or after
+token names end and the browser goes straight back. If AuthCenter does not answer for the host it goes
+back to (`uncheckedHost`), with a good ID token too, the browser goes to `/logout` first, which names it: a
+link to AuthCenter may have been written only to end there. A request takes one answer. Afterwards, or after
 10 minutes, it is `INVALID_LOGOUT_REQUEST`; an answer that could not be carried out can be given again.
 
 Back-channel logout tokens are posted as `logout_token` to the client's `BackchannelLogoutUri`.

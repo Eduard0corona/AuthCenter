@@ -37,5 +37,7 @@ public sealed class EndSessionContext
     public string? OrganizationName { get; init; }
     /// <summary>The organization's application is signed out already, and only the rest is asked about.</summary>
     public bool SignedOutOfApplication { get; init; }
+    /// <summary>Where the browser goes with the answer, when AuthCenter does not answer for that host.</summary>
+    public string? UncheckedHost { get; init; }
     public DateTime ExpiresAt { get; init; }
 }

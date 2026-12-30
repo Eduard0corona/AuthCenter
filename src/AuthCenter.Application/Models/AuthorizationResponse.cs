@@ -13,6 +13,8 @@ public sealed class AuthorizationResponse
     public string ResponseMode { get; init; } = Query;
     public IReadOnlyList<KeyValuePair<string, string>> Parameters { get; init; } = [];
 
+    public bool IsError => Parameters.Any(parameter => parameter.Key == "error");
+
     public bool IsFormPost => string.Equals(ResponseMode, FormPost, StringComparison.Ordinal);
 
     public string ToRedirectUrl()
@@ -34,7 +36,16 @@ public sealed class AuthorizationEndpointResult
 
     public string? LoginUrl { get; init; }
     public AuthorizationResponse? Response { get; init; }
+
+    /// <summary>Where an error goes, when AuthCenter does not answer for that host: whoever is at the browser must be told.</summary>
+    public string? UncheckedHost { get; init; }
+
+    /// <summary>The application that asked, with <see cref="UncheckedHost"/>.</summary>
+    public string? ApplicationName { get; init; }
 }
+
+/// <summary>Where a response that waits for whoever is at the browser would take them.</summary>
+public sealed record PendingDestination(string ApplicationName, string Host);
 
 /// <summary>
 /// Who is calling the authorization endpoints: the single sign-on session the browser already

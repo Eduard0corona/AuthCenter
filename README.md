@@ -546,7 +546,8 @@ refresh token grants. Tokens are signed with RS256 and verifiable through the pu
 | GET | `/oauth/interactions/{interactionId}/context` | Application, login hint and freshness for the hosted login; only from the browser that started the request |
 | GET | `/oauth/interactions/{interactionId}` | Read safe application/scope metadata for the authenticated consent UI |
 | POST | `/oauth/authorize/complete` | Grant consent and issue the code. For an organization's application, also the access (see [Organizations](#organizations)) |
-| GET | `/oauth/authorize/response/{responseId}` | One-time `form_post` delivery page for the browser that completed the interaction |
+| GET | `/oauth/authorize/response/{responseId}` | One-time delivery, for the browser that asked, of a `form_post` response or of an error that waited on `/continuar` |
+| GET | `/oauth/authorize/pending/{responseId}` | Which application and host an error that waits on `/continuar` goes to, only for the browser that asked; reading it does not spend it |
 | POST | `/oauth/interactions/{interactionId}/step-up` | Hosted login only: start the MFA or passkey step-up the client's application requires |
 | POST | `/oauth/introspect` | RFC 7662 introspection for confidential clients and the APIs a token was issued for |
 | GET/POST | `/oauth/logout` | OpenID Connect RP-initiated logout (`end_session_endpoint`) |

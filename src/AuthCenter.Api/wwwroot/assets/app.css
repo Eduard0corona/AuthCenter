@@ -148,6 +148,8 @@ input[aria-invalid="true"] { border-color: var(--danger); }
 .auth-content:has(#login-form[hidden]):not(:has(.titled:not([hidden]))) .auth-heading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
 .auth-content form > button[type="submit"], .auth-content > section > button, #passkey, #next .button { width: 100%; }
 .auth-content .actions > button, .auth-content .actions > .button { flex: 1 1 auto; }
+/* Its text has the address of an organization, as long as it wants. */
+#continue { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
 #register-prompt { text-align: center; }
 #federation-hint, #register-password-hint { margin-top: -.65rem; font-size: .85rem; }
 #restart, #next { margin: 0; }

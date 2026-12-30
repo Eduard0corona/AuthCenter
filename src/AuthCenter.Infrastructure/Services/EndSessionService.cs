@@ -5,6 +5,7 @@ using AuthCenter.Application.Common;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Application.Models;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services.Organizations;
 using Microsoft.EntityFrameworkCore;
 
 namespace AuthCenter.Infrastructure.Services;
@@ -14,7 +15,8 @@ namespace AuthCenter.Infrastructure.Services;
 /// browser's current session signs out at once; any other request must be confirmed by the user
 /// on the hosted logout page. The post-logout redirect URI must be registered for the client.
 /// An organization's application signs out only of itself, at once or with the answer, and the page
-/// always asks about AuthCenter: one organization must not sign people out of the others.
+/// always asks about AuthCenter: one organization must not sign people out of the others. The page also
+/// says where the browser goes next when AuthCenter does not answer for it, with a session or without.
 /// </summary>
 public sealed class EndSessionService : IEndSessionService
 {
@@ -65,6 +67,7 @@ public sealed class EndSessionService : IEndSessionService
             return Failure("INVALID_CLIENT", "Unknown or inactive client.");
 
         var redirectUrl = SignedOutPage;
+        string? uncheckedHost = null;
         if (!string.IsNullOrWhiteSpace(request.PostLogoutRedirectUri))
         {
             if (client is null)
@@ -75,6 +78,8 @@ public sealed class EndSessionService : IEndSessionService
             redirectUrl = string.IsNullOrEmpty(request.State)
                 ? request.PostLogoutRedirectUri
                 : $"{request.PostLogoutRedirectUri}{(request.PostLogoutRedirectUri.Contains('?') ? '&' : '?')}state={Uri.EscapeDataString(request.State)}";
+            if (client.ApplicationSystem.OrganizationId is { } owner)
+                uncheckedHost = UncheckedDestinations.HostOf(client.ApplicationSystem, request.PostLogoutRedirectUri, await OrganizationDomains.VerifiedAsync(_db, owner, ct));
         }
 
         var organizationId = client?.ApplicationSystem.OrganizationId;
@@ -83,7 +88,10 @@ public sealed class EndSessionService : IEndSessionService
         {
             if (organizationId is not null)
                 await EndNamedSessionAsync(client!.Id, hintUserId, hint?.SessionId, ct);
-            return OperationResult<EndSessionResult>.Success(new EndSessionResult { RedirectUrl = redirectUrl });
+            // Also with a good ID token: whoever has the application has some of their own to put in a link.
+            return OperationResult<EndSessionResult>.Success(uncheckedHost is null
+                ? new EndSessionResult { RedirectUrl = redirectUrl }
+                : await AskAsync(isSignedOut: hintUserId is not null && hint?.SessionId is not null));
         }
 
         // The ID token must belong to the signed-in user and, when it names one, to this session;
@@ -102,14 +110,19 @@ public sealed class EndSessionService : IEndSessionService
         if (hintMatchesSession && organizationId is not null)
             await _sessions.EndClientAsync(caller.UserId!.Value, [caller.SessionId!.Value], client!.Id, notify: false, ct);
 
-        var logoutId = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
-        var now = _clock.UtcNow;
-        var pending = new PendingLogout(client?.ClientId, client?.DisplayName, client?.ApplicationSystem.Name, redirectUrl, HashBinding(caller.BrowserBinding), now,
-            organizationId is null ? null : new ExternalLogout(
-                client!.Id, await _db.Organizations.Where(organization => organization.Id == organizationId).Select(organization => organization.Name).SingleAsync(ct),
-                hintMatchesSession, hintUserId, hint?.SessionId));
-        await _transientState.SetAsync(PendingPrefix, logoutId, JsonSerializer.Serialize(pending), now.AddMinutes(PendingMinutes), ct);
-        return OperationResult<EndSessionResult>.Success(new EndSessionResult { RedirectUrl = $"/logout?logout_id={logoutId}", LogoutId = logoutId });
+        return OperationResult<EndSessionResult>.Success(await AskAsync(hintMatchesSession));
+
+        async Task<EndSessionResult> AskAsync(bool isSignedOut)
+        {
+            var logoutId = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+            var now = _clock.UtcNow;
+            var pending = new PendingLogout(client?.ClientId, client?.DisplayName, client?.ApplicationSystem.Name, redirectUrl, HashBinding(caller.BrowserBinding), now,
+                organizationId is null ? null : new ExternalLogout(
+                    client!.Id, await _db.Organizations.Where(organization => organization.Id == organizationId).Select(organization => organization.Name).SingleAsync(ct),
+                    isSignedOut, hintUserId, hint?.SessionId, uncheckedHost));
+            await _transientState.SetAsync(PendingPrefix, logoutId, JsonSerializer.Serialize(pending), now.AddMinutes(PendingMinutes), ct);
+            return new EndSessionResult { RedirectUrl = $"/logout?logout_id={logoutId}", LogoutId = logoutId };
+        }
     }
 
     public async Task<OperationResult<EndSessionContext>> GetPendingAsync(string logoutId, string? browserBinding, CancellationToken ct = default)
@@ -123,6 +136,7 @@ public sealed class EndSessionService : IEndSessionService
             ApplicationName = pending.ApplicationName,
             OrganizationName = pending.External?.OrganizationName,
             SignedOutOfApplication = pending.External?.IsSignedOut ?? false,
+            UncheckedHost = pending.External?.UncheckedHost,
             ExpiresAt = pending.CreatedAt.AddMinutes(PendingMinutes)
         });
     }
@@ -250,5 +264,5 @@ public sealed class EndSessionService : IEndSessionService
     /// <param name="IsSignedOut">The ID token proved it, so the application was signed out when it asked.</param>
     /// <param name="HintUserId">The person that its ID token names, who may not be the one in the browser.</param>
     /// <param name="HintSessionId">The session that it names, which may not be the browser's.</param>
-    private sealed record ExternalLogout(Guid OAuthClientId, string OrganizationName, bool IsSignedOut, Guid? HintUserId, Guid? HintSessionId);
+    private sealed record ExternalLogout(Guid OAuthClientId, string OrganizationName, bool IsSignedOut, Guid? HintUserId, Guid? HintSessionId, string? UncheckedHost);
 }

@@ -281,7 +281,11 @@ public sealed class ExternalApplicationLogoutTests(ApplicationJoinHosts hosts) :
         var (unredeemed, verifier) = await AuthorizeWithVerifierAsync(before, app);
         using var browser = BrowserOf(On);
 
-        Assert.Equal(returns ? $"{SignedOut}?state=after" : "/login?signed_out=1", await LogoutAsync(browser, app, tokens, returns));
+        // It says where it goes first, and there is nothing to ask besides.
+        if (returns)
+            Assert.True((await PendingAsync(browser, await AskedAsync(browser, app, tokens))).GetProperty("signedOutOfApplication").GetBoolean());
+        else
+            Assert.Equal("/login?signed_out=1", await LogoutAsync(browser, app, tokens, returns));
 
         Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(app, tokens)));
         Assert.Equal("code_already_used", await TokenErrorAsync(await RedeemAsync(app, Answer(unredeemed)["code"], verifier)));
@@ -309,7 +313,7 @@ public sealed class ExternalApplicationLogoutTests(ApplicationJoinHosts hosts) :
         });
         using var browser = BrowserOf(On);
 
-        Assert.Equal($"{SignedOut}?state=after", await LogoutAsync(browser, app, tokens));
+        await AskedAsync(browser, app, tokens);
 
         Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(app, tokens)));
         Assert.Single(await SignOutRecordsAsync(person));
@@ -325,9 +329,9 @@ public sealed class ExternalApplicationLogoutTests(ApplicationJoinHosts hosts) :
         using var browser = BrowserOf(On);
 
         // Which session it was is not known, and the others of the person are not its business.
-        Assert.Equal($"{SignedOut}?state=after", await LogoutAsync(browser, app, await IdTokenAsync(app, null)));
+        await AskedAsync(browser, app, await IdTokenAsync(app, null));
         // An application that they never entered.
-        Assert.Equal($"{SignedOut}?state=after", await LogoutAsync(browser, never, await IdTokenAsync(never, SessionOf(tokens))));
+        await AskedAsync(browser, never, await IdTokenAsync(never, SessionOf(tokens)));
 
         Assert.Empty(await SignOutRecordsAsync(person));
         Assert.Empty(await NoticesAsync(person, app));

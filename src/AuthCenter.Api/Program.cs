@@ -397,6 +397,8 @@ try
             requestPath.Equals("/login.html") ||
             requestPath.Equals("/logout") ||
             requestPath.Equals("/logout.html") ||
+            requestPath.Equals("/continuar") ||
+            requestPath.Equals("/continuar.html") ||
             requestPath.StartsWithSegments("/portal") ||
             requestPath.Equals("/portal.html") ||
             HostedPages.FrontendPrefixes.Any(prefix => requestPath.StartsWithSegments(prefix)) ||
@@ -466,6 +468,7 @@ try
     app.MapSdkFeed();
     app.MapGet("/login", (HttpContext context) => Page(context, "login.html"));
     app.MapGet("/logout", (HttpContext context) => Page(context, "logout.html"));
+    app.MapGet("/continuar", (HttpContext context) => Page(context, "continuar.html"));
     app.MapGet("/portal", (HttpContext context) => Page(context, "portal.html"));
     // Pages that emailed links open when ActionLinks points at AuthCenter itself.
     foreach (var path in HostedPages.ActionPaths)
