@@ -108,7 +108,7 @@ public sealed class SimultaneousPasswordChecksTests(ApplicationJoinHosts hosts) 
         var cases = new (string Name, string? Code, int Failures, Func<OrganizationPerson, Task> Meanwhile)[]
         {
             ("another right sign-in", null, 0, async person => await DataAsync(await SignInAsync(host, person, app))),
-            ("a wrong password", null, 0, person => SignInAsync(host, person, app, WrongPassword)),
+            ("a wrong password", null, 0, person => FailAsync(host, person, app, times: 1)),
             ("the failures that lock", "ACCOUNT_LOCKED", 0, person => FailAsync(host, person, app, times: 4)),
             ("another password", "INVALID_CREDENTIALS", 2, person => ChangePasswordAsync(host, person)),
             ("deactivation", "INVALID_CREDENTIALS", 1, person => DeactivateAsync(host, person))
