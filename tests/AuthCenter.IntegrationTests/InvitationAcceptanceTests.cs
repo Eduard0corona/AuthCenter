@@ -1200,7 +1200,7 @@ public sealed class InvitationAcceptanceTests(ApplicationJoinHosts hosts) : ICla
                 await AssertRefusedAsync(accepted, HttpStatusCode.NotFound, NotAvailable);
             // In or not, the application is off for them.
             await AssertRefusedAsync(await AcceptAsync(browser, invitation), HttpStatusCode.NotFound, NotAvailable);
-            Assert.False(await InDatabaseAsync(company.Host, db => db.RefreshTokens.AnyAsync(token => token.UserId == person.Id && token.OAuthClientId == company.App.ClientId && token.RevokedAt == null)));
+            await AssertRefusedAsync(await browser.PostAsJsonAsync("/ui-api/session/login", Login(person, company.App)), HttpStatusCode.Unauthorized, "APP_NOT_FOUND");
         }
     }
 

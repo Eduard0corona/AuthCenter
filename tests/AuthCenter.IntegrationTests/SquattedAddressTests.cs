@@ -70,19 +70,14 @@ public sealed class SquattedAddressTests(ApplicationJoinHosts hosts) : IClassFix
         await AssertInAsync(company, (await UserAsync(host, owner.Email)).Id);
     }
 
-    /// <summary>Where there are passwords and links, the link must not confirm what the stranger chose either.</summary>
-    [Theory]
-    [InlineData("an application")]
-    [InlineData("the panel")]
-    public async Task AskingForTheLink_WhereThereArePasswordsToo_GivesTheStrangerNothing(string where)
+    /// <summary>The panel takes passwords and links, and registering in it lets the stranger into it: its link must not confirm what they chose either.</summary>
+    [Fact]
+    public async Task AskingForTheLinkOfThePanel_GivesTheStrangerNothing()
     {
-        using var company = await CompanyAsync(On, "Open");
-        await DataAsync(await company.Client.PutAsJsonAsync($"/api/organizations/{company.Organization}/applications/{company.App.Id}/access", new { entry = "Open", allowPassword = true, allowEmailLink = true }));
-        var app = where == "the panel" ? PanelOf(On) : company.App;
+        var app = PanelOf(On);
         var stranger = Newcomer(NewEmail());
         var owner = stranger with { Password = TestSecretGenerator.CreatePassword() };
         using var strangers = BrowserOf(On);
-        // Registering in the panel lets them into it.
         await DataAsync(await RegisterElsewhereAsync(strangers, stranger, app));
         using var browser = BrowserOf(On);
         var before = (await MailsAsync(On, owner.Email)).Count;

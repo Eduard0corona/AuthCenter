@@ -429,8 +429,9 @@ empresas. Da nombres de permisos y códigos de error, ningún dato de clientes, 
 sesión de la consola.
 
 Y falta cerrar una puerta: alguien puede crear una cuenta con el correo de otra persona. Cuando esa persona pide
-un enlace para entrar en una aplicación de una empresa o en el panel, o pide desde ahí que le reenviemos la
-confirmación, ya elige su propia contraseña y la del desconocido deja de valer. **No lo encienda nadie hasta decidir qué hacer en los otros casos**, porque cerrarlos cambia también las
+un enlace para entrar en el panel o en una aplicación de una empresa sin contraseñas, o pide que le reenviemos la
+confirmación desde el panel o una aplicación de una empresa, ya elige su propia contraseña y la del desconocido
+deja de valer. **No lo encienda nadie hasta decidir qué hacer en los otros casos**, porque cerrarlos cambia también las
 aplicaciones internas:
 
 - El correo «Confirm your email» que sale al crear la cuenta, el que se reenvía desde una aplicación interna y el

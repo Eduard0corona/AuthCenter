@@ -319,9 +319,9 @@ organization's. It is only a notice: whoever could enter still can.
    whoever is in, it works as always and counts as their last entry, but the activity does not show it.
 9. The organization decides how people sign in: password, emailed link or both; a second factor; the domains
    of the addresses. Without passwords nobody creates an account by themselves, only from an invitation;
-   signing in with one answers `PASSWORD_LOGIN_DISABLED`. Asking for the link of any of its applications, or of
-   the panel, with an address that nobody confirmed sends an email to choose the password: somebody else may have
-   chosen the one it has, and confirming the address would let them in with it. Choosing it confirms the address and ends the sessions, but keeps
+   signing in with one answers `PASSWORD_LOGIN_DISABLED`. Asking there for the link, or in the panel, with
+   an address that nobody confirmed sends an email to choose the password: somebody else may have chosen the one
+   it has, and confirming the address would let them in with it. Choosing it confirms the address and ends the sessions, but keeps
    passkeys, linked providers and the second factor. An account without a password gets its confirmation again.
    The page says the same in every case. So does, and for the same reason, asking for the confirmation again from
    any application of an organization or from the panel.
