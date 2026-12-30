@@ -114,7 +114,7 @@ public sealed class NotificationEmailTests : IDisposable
     }
 
     private SmtpEmailService Sender() =>
-        new(Options.Create(new EmailSettings { DevelopmentPickupDirectory = _pickup }), NullLogger<SmtpEmailService>.Instance);
+        new(Options.Create(new EmailSettings { DevelopmentPickupDirectory = _pickup }), Options.Create(new JwtSettings()), NullLogger<SmtpEmailService>.Instance);
 
     private async Task<List<(string To, string Subject, string Html)>> SentAsync()
     {

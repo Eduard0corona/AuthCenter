@@ -65,7 +65,7 @@ public sealed class OutboxDispatcherRelationalTests(OutboxDispatcherRelationalTe
         _services.AddSingleton(Options.Create(new MfaSettings()));
         _services.AddSingleton<RsaSigningKeyRing>();
         _services.AddScoped<ITokenService, TokenService>();
-        _services.AddScoped(_ => new SmtpEmailService(Options.Create(new EmailSettings { DevelopmentPickupDirectory = _mailbox }), NullLogger<SmtpEmailService>.Instance));
+        _services.AddScoped(_ => new SmtpEmailService(Options.Create(new EmailSettings { DevelopmentPickupDirectory = _mailbox }), Options.Create(new JwtSettings()), NullLogger<SmtpEmailService>.Instance));
         Deliver(BackchannelLogoutQueue.HttpClientName);
         Deliver(BackchannelLogoutQueue.OrganizationHttpClientName);
         _provider = _services.BuildServiceProvider();

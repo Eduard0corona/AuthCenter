@@ -13,11 +13,13 @@ namespace AuthCenter.Infrastructure.Services;
 public class SmtpEmailService : IEmailService
 {
     private readonly EmailSettings _settings;
+    private readonly int _magicLinkMinutes;
     private readonly ILogger<SmtpEmailService> _logger;
 
-    public SmtpEmailService(IOptions<EmailSettings> settings, ILogger<SmtpEmailService> logger)
+    public SmtpEmailService(IOptions<EmailSettings> settings, IOptions<JwtSettings> jwtSettings, ILogger<SmtpEmailService> logger)
     {
         _settings = settings.Value;
+        _magicLinkMinutes = jwtSettings.Value.MagicLinkTokenMinutes;
         _logger = logger;
     }
 
@@ -52,8 +54,26 @@ public class SmtpEmailService : IEmailService
     public async Task SendMagicLinkAsync(string toEmail, string toName, string token, string? callbackBaseUrl, CancellationToken ct = default)
     {
         var link = BuildTokenLink(callbackBaseUrl, toEmail, token);
-        var body = BuildActionEmailBody(toName, "Sign in to your account", "Sign in", link);
-        await SendAsync(toEmail, toName, "Sign in link - AuthCenter", body, "Magic link", ct);
+        var safeLink = HtmlEncoder.Default.Encode(link);
+        var (greeting, footer) = FixedText(EmailLanguage.Spanish);
+        var lifetime = _magicLinkMinutes == 1 ? "1 minuto" : $"{_magicLinkMinutes} minutos";
+        // The sign-in continues in the browser that asked for the link (see the hosted login).
+        var body = $"""
+        <html><body style="font-family:sans-serif;max-width:600px;margin:auto">
+          <h2>Tu enlace para entrar</h2>
+          <p>{greeting} <strong>{HtmlEncoder.Default.Encode(toName)}</strong>,</p>
+          <p>Usa este enlace para entrar sin contraseña. Ábrelo en el mismo navegador donde lo pediste.</p>
+          <p>El enlace vence en {lifetime} y sólo funciona una vez.</p>
+          <p><a href="{safeLink}" style="background:#0066cc;color:white;padding:12px 20px;border-radius:4px;text-decoration:none">
+            Entrar
+          </a></p>
+          <p>Si el botón no funciona, copia y pega esta dirección en tu navegador:</p>
+          <p style="word-break:break-all;font-size:13px;color:#555">{safeLink}</p>
+          <p>Si no fuiste tú, ignora este mensaje; nadie podrá entrar a tu cuenta sin este enlace.</p>
+          <hr/><p style="color:#888;font-size:12px">{footer}</p>
+        </body></html>
+        """;
+        await SendAsync(toEmail, toName, "Tu enlace para entrar - AuthCenter", body, "Magic link", ct);
     }
 
     public async Task SendMfaEmailOtpAsync(string toEmail, string toName, string code, CancellationToken ct = default)
