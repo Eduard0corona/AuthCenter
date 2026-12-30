@@ -4,7 +4,8 @@ interface PaginationProps {
   totalCount: number;
   totalPages: number;
   onPageChange: (page: number) => void;
-  onPageSizeChange: (pageSize: number) => void;
+  /** Without it, the server decides how many go in a page. */
+  onPageSizeChange?: (pageSize: number) => void;
 }
 
 export function Pagination({ page, pageSize, totalCount, totalPages, onPageChange, onPageSizeChange }: PaginationProps) {
@@ -13,12 +14,14 @@ export function Pagination({ page, pageSize, totalCount, totalPages, onPageChang
   return (
     <nav className="pagination" aria-label="Paginación">
       <p>{start}–{end} de {totalCount}</p>
-      <label>
-        <span>Por página</span>
-        <select value={pageSize} onChange={(event) => onPageSizeChange(Number(event.target.value))}>
-          {[20, 50, 100].map((size) => <option value={size} key={size}>{size}</option>)}
-        </select>
-      </label>
+      {onPageSizeChange ? (
+        <label>
+          <span>Por página</span>
+          <select value={pageSize} onChange={(event) => onPageSizeChange(Number(event.target.value))}>
+            {[20, 50, 100].map((size) => <option value={size} key={size}>{size}</option>)}
+          </select>
+        </label>
+      ) : null}
       <div className="button-group">
         <button className="button button--secondary" type="button" onClick={() => onPageChange(page - 1)} disabled={page <= 1}>Anterior</button>
         <span aria-live="polite">Página {page} de {Math.max(totalPages, 1)}</span>

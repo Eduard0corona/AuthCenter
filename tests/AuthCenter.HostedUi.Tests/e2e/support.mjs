@@ -1,12 +1,17 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import AxeBuilder from "@axe-core/playwright";
 import { expect } from "@playwright/test";
 import { totp } from "./totp.mjs";
 
 export const baseURL = process.env.HOSTED_UI_BASE_URL;
 const mailDirectory = process.env.HOSTED_UI_MAIL_DIR;
 const admin = { email: process.env.HOSTED_UI_ADMIN_EMAIL, password: process.env.HOSTED_UI_ADMIN_PASSWORD };
+
+// As long as they may be, and with nowhere to break the line.
+export const LONG_NAME = `Reservas y pedidos del restaurante ${"W".repeat(65)}`;
+export const LONG_ORGANIZATION = `Comercializadora ${"Ñ".repeat(60)} S.A. de C.V.`;
 
 // --- API helpers (administration and setup) -----------------------------------------------
 
@@ -35,7 +40,7 @@ export async function adminToken(request) {
 }
 
 /** An application with open self-registration for the test's users, unless another mode is given. */
-export async function createApplication(request, token, { requireMfa = false, magicLink = false, confirmEmail = false, registrationMode = "Open" } = {}) {
+export async function createApplication(request, token, { requireMfa = false, magicLink = false, password = true, confirmEmail = false, registrationMode = "Open" } = {}) {
   const code = `E2E${randomBytes(4).toString("hex").toUpperCase()}`;
   const application = await required(request, "POST", "/api/applications", {
     token,
@@ -43,7 +48,7 @@ export async function createApplication(request, token, { requireMfa = false, ma
       code,
       name: `Aplicación ${code}`,
       registrationMode,
-      allowPasswordLogin: true,
+      allowPasswordLogin: password,
       allowMagicLink: magicLink,
       requireMfa,
       requireEmailConfirmation: confirmEmail
@@ -154,8 +159,8 @@ export async function createExternalApplication(playwright, token, { name = `Tie
     const { csrfToken } = await step("/ui-api/session/mfa/enrollment/complete", { enrollmentToken, totpCode: await totp(secretBase32) });
     const { id } = await step("/api/organizations", { name: organization, acceptedTermsVersion: "e2e-1" }, csrfToken);
     const { application } = await step(`/api/organizations/${id}/applications`, { name, type: "Browser", url }, csrfToken);
-    await required(panel, "PUT", `/api/organizations/${id}/applications/${application.id}`, {
-      data: { name, entry, version: application.version }, headers: { "X-AuthCenter-CSRF": csrfToken }
+    await required(panel, "PUT", `/api/organizations/${id}/applications/${application.id}/access`, {
+      data: { entry, allowPassword: true, version: application.version }, headers: { "X-AuthCenter-CSRF": csrfToken }
     });
     return {
       id: application.id, name, organization, clientId: application.clientId, redirectUri: application.redirectUris[0],
@@ -181,10 +186,43 @@ export async function promote(playwright, { id, panel: { organizationId, passwor
     const added = await step("POST", `${organization}/domains`, { name: domain });
     await publishRecord(added.recordName, added.recordValue);
     await step("POST", `${organization}/domains/${added.id}/check`);
-    const { connectionVersion } = await step("GET", `${organization}/applications/${id}`);
+    const { connectionVersion, version } = await step("GET", `${organization}/applications/${id}`);
     const { proofToken } = await step("POST", "/api/auth/reauth/password", { password, purpose: "organization.application.promote" });
-    await step("POST", `${organization}/applications/${id}/promote`, { connectionVersion }, { "X-AuthCenter-Reauthentication": proofToken });
+    await step("POST", `${organization}/applications/${id}/promote`, { connectionVersion, version }, { "X-AuthCenter-Reauthentication": proofToken });
   } finally { await panel.dispose(); }
+}
+
+/** The panel of createExternalApplication(), for invite(). Whoever opens it disposes of it. */
+export function openPanel(playwright, { panel: { storageState } }) {
+  return playwright.request.newContext({ baseURL, storageState });
+}
+
+async function change(panel, { id, panel: { organizationId } }, what, data) {
+  const { csrfToken } = await required(panel, "GET", "/ui-api/session");
+  await required(panel, "PUT", `/api/organizations/${organizationId}/applications/${id}/${what}`, { data, headers: { "X-AuthCenter-CSRF": csrfToken } });
+}
+
+/** How people sign in to the application from now on: what is left out is off. */
+export const changeAccess = (panel, app, access) => change(panel, app, "access", access);
+
+/** How its sign-in looks, with the colours that it is created with. */
+export const changeAppearance = (panel, app, appearance) =>
+  change(panel, app, "appearance", { name: app.name, primaryColor: "#2563EB", backgroundColor: "#F8FAFC", ...appearance });
+
+/**
+ * Invites to an application, with a role of it or without one, or to the team, as Administrator or Reader,
+ * for which the password of whoever has the panel open proves that it is them. Answers the link of the email.
+ */
+export async function invite(panel, organizationId, { applicationId, email, role, password }) {
+  const { csrfToken } = await required(panel, "GET", "/ui-api/session");
+  const headers = { "X-AuthCenter-CSRF": csrfToken };
+  const organization = `/api/organizations/${organizationId}`;
+  if (applicationId) await required(panel, "POST", `${organization}/applications/${applicationId}/invitations`, { data: { email, roleId: role }, headers });
+  else {
+    const { proofToken } = await required(panel, "POST", "/api/auth/reauth/password", { data: { password, purpose: "organization.member.change" }, headers });
+    await required(panel, "POST", `${organization}/invitations`, { data: { email, role: role ?? "Reader" }, headers: { ...headers, "X-AuthCenter-Reauthentication": proofToken } });
+  }
+  return linkIn(await waitForMail(email, "Access governance"));
 }
 
 /** Somebody signs in to the external application and accepts, as the hosted login does, without its pages. */
@@ -238,6 +276,29 @@ export function codeIn(mail) {
   return match[1];
 }
 
+// --- Simulated answers ----------------------------------------------------------------------------
+
+/**
+ * Simulates what the server answers to that address until the test calls what this returns; from then on, the server
+ * answers. The route is never taken away: with the last one Playwright stops intercepting, and a request that starts at
+ * that moment is lost, which leaves the page waiting for ever. For the same reason, no test uses `times` nor `unroute`.
+ */
+export async function routeUntilTold(page, url, handler) {
+  let isOver = false;
+  await page.route(url, route => isOver ? route.fallback() : handler(route));
+  return () => { isOver = true; };
+}
+
+/** The same for the first request only. */
+export async function routeOnce(page, url, handler) {
+  let isUsed = false;
+  await page.route(url, route => {
+    if (isUsed) return route.fallback();
+    isUsed = true;
+    return handler(route);
+  });
+}
+
 // --- Browser helpers ------------------------------------------------------------------------------
 
 /** A platform authenticator with user verification, so passkeys work without a real device. */
@@ -272,9 +333,56 @@ export async function signUp(page, { email, password, fullName }) {
   await expect(page.getByRole("heading", { name: "Revisa tu correo" })).toBeVisible();
 
   await page.goto(linkIn(await waitForMail(email, "Email confirmation")));
-  await page.getByRole("button", { name: "Confirmar correo" }).click();
+  await confirmWithPassword(page, password);
+  // The panel asks for more than the password, so its sign-in starts again.
   await page.getByRole("link", { name: "Continuar e iniciar sesión" }).click();
   await fillCredentials(page, { email, password });
+}
+
+/** On the page of the link that confirms an address, in a browser where nobody is signed in to its account. */
+export async function confirmWithPassword(page, password) {
+  await page.locator("#current-password").fill(password);
+  await page.getByRole("button", { name: "Confirmar correo" }).click();
+}
+
+/** Confirms the address of a self-registered user, as its page does. */
+export async function confirmAddress(request, { email, password }) {
+  const token = new URL(linkIn(await waitForMail(email, "Email confirmation"))).searchParams.get("token");
+  await required(request, "POST", "/api/auth/confirm-email", { data: { email, token, password } });
+}
+
+/** On the page of an emailed link. */
+export async function choosePassword(page, password) {
+  await page.locator("#new-password").fill(password);
+  await page.locator("#confirm-password").fill(password);
+  await page.getByRole("button", { name: "Guardar contraseña" }).click();
+}
+
+/** axe and nothing out of the page, on a phone and on a desktop. */
+export async function expectAccessible(page) {
+  for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+    await page.setViewportSize(viewport);
+    const { violations } = await new AxeBuilder({ page }).options({ rules: { "target-size": { enabled: true } } }).analyze();
+    expect(violations.map(violation => `${viewport.width} · ${violation.id}: ${violation.nodes.map(node => node.target.join(" ")).join(", ")}`)).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `width at ${viewport.width}`).toBeLessThanOrEqual(viewport.width);
+  }
+}
+
+/** The end of a paragraph, seen on the screen character after character. */
+export async function expectInOrder(locator, end) {
+  const seen = await locator.evaluate((paragraph, length) => {
+    const characters = [];
+    const texts = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) for (let at = 0; at < texts.currentNode.length; at++) {
+      const range = document.createRange();
+      range.setStart(texts.currentNode, at);
+      range.setEnd(texts.currentNode, at + 1);
+      const { top, left } = range.getBoundingClientRect();
+      characters.push({ character: range.toString(), top: Math.round(top), left });
+    }
+    return characters.slice(-length).sort((one, other) => one.top - other.top || one.left - other.left).map(({ character }) => character).join("");
+  }, end.length);
+  expect(seen).toBe(end);
 }
 
 /** Signs another user in from a second tab of the same browser: the page, which has to be ready, keeps what it had loaded. */
@@ -313,8 +421,8 @@ export function statusOf(page) {
 
 // --- The organizations panel and its section of the console ---------------------------------------
 
-/** The second factor that the panel requires, for whoever has none yet. Answers its secret, for the next codes. */
-export async function enrollSecondFactor(page) {
+/** The second factor that the panel requires, for whoever has none yet, and where the sign-in goes on. Answers its secret, for the next codes. */
+export async function enrollSecondFactor(page, next = /\/empresas\//) {
   await expect(page.getByRole("heading", { name: "Activa la verificación en dos pasos" })).toBeVisible();
   await page.getByText("¿No puedes escanearlo? Escribe la clave").click();
   const secret = await page.locator("#totp-secret").textContent();
@@ -322,7 +430,7 @@ export async function enrollSecondFactor(page) {
   await page.getByRole("button", { name: "Activar y continuar" }).click();
   await page.getByLabel("Guardé mis códigos en un lugar seguro").check();
   await page.getByRole("button", { name: "Continuar", exact: true }).click();
-  await expect(page).toHaveURL(url => url.pathname.startsWith("/empresas/"));
+  await expect(page).toHaveURL(url => next.test(url.pathname));
   return secret;
 }
 

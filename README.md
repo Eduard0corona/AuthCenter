@@ -201,7 +201,7 @@ git-ignored and its values are for local use only.
 | `Cors:AllowedOrigins` | Origins of first-party frontends allowed to call `/api/*` with credentials. OAuth clients register their own browser origins (`AllowedCorsOrigins`) for the token, revocation and UserInfo endpoints; discovery and JWKS are public; the hosted UI (`/ui-api/*`, `/oauth/authorize`, pages) never answers cross-origin |
 | `RateLimiting:Enabled` | Turns rate limiting on or off (default on, except in the `Testing` environment) |
 | `RateLimiting:DistributedEnabled` | Shares the counters of every instance in SQL Server instead of memory |
-| `RateLimiting:Rules:{policy}` | Replaces a policy's rules: an array of `{ Dimension, PermitLimit, WindowSeconds }`, with `Dimension` `Ip` (IPv4 address or IPv6 `/64` network, so a home or office on IPv6 counts as one), `Account` (email in the body), `Client` (OAuth client), `AnonymousIp` (the same as `Ip`, only when no client is named) or `Person` (whoever is signed in). Defaults: login 5/min per address and 20/15 min per account; password reset and magic links also per account; `/oauth/token`, `/oauth/revoke` and `/oauth/introspect` 1200/min per client and 60/min per address without a client; federation discovery 30/min per address and 10/min per email, federation start and completion 20/min per address and the providers' answers (`federation-callback`) 60/min; `/oauth/authorize` 300/min per address; the SAML identity provider endpoints (`saml-idp`) 60/min per address; an organization's applications, 20 new ones an hour per address and 60 changes an hour per person (`organization-application-change`); its domains, 60 changes or checks an hour per person (`organization-domain-change`) |
+| `RateLimiting:Rules:{policy}` | Replaces a policy's rules: an array of `{ Dimension, PermitLimit, WindowSeconds }`, with `Dimension` `Ip` (IPv4 address or IPv6 `/64` network, so a home or office on IPv6 counts as one), `Account` (email in the body), `Client` (OAuth client), `AnonymousIp` (the same as `Ip`, only when no client is named) or `Person` (whoever is signed in). Defaults: login 5/min per address and 20/15 min per account; the links that confirm an address or its change 30/h per address between the two (`auth-confirm-email`); password reset and magic links also per account; `/oauth/token`, `/oauth/revoke` and `/oauth/introspect` 1200/min per client and 60/min per address without a client; federation discovery 30/min per address and 10/min per email, federation start and completion 20/min per address and the providers' answers (`federation-callback`) 60/min; `/oauth/authorize` 300/min per address; the SAML identity provider endpoints (`saml-idp`) 60/min per address; an organization's applications, 20 new ones an hour per address and 60 changes an hour per person (`organization-application-change`); the people of its applications, withdrawn or given roles, 600 an hour per person (`organization-people-change`); its domains, 60 changes or checks an hour per person (`organization-domain-change`); its invitations, sent, sent again or canceled, 100 an hour per person (`organization-invitation`); its activity, 30 pages a minute per person (`organization-activity`); the page of an invitation, 30 readings a minute per address (`auth-invitation-describe`), and 3 registrations (`auth-invitation-register`), and 3 acceptances a minute per person (`auth-invitation-accept`) |
 | `AllowedHosts` | Host header allow-list. `*` by default; narrow it to your public hostnames when deploying |
 | `Database:MigrateOnStartup` | Apply pending EF Core migrations at startup, creating the database if it does not exist (default: on only in Development). Instances starting together serialize on a SQL Server application lock |
 | `AzureMonitor:ConnectionString` | Versionless Key Vault reference for the Application Insights connection string; mandatory outside Development/Testing |
@@ -210,7 +210,7 @@ git-ignored and its values are for local use only.
 | `Seed:AdminPassword` | Initial admin user password |
 | `Seed:AdminFullName` | Initial admin user full name |
 | `ActionLinks:DefaultBaseUrl` | Origin the links in AuthCenter's emails point to (password reset, invitation, email confirmation and change, magic link). Point it at AuthCenter's public origin to use the hosted pages, or at an application that hosts its own |
-| `ActionLinks:ApplicationBaseUrls:{code}` | Per-application origin for those links. The paths are `ActionLinks:*Path` (defaults `/reset-password`, `/accept-invitation`, `/confirm-email`, `/confirm-email-change`, `/magic-link`, the hosted pages) |
+| `ActionLinks:ApplicationBaseUrls:{code}` | Per-application origin for those links. The paths are `ActionLinks:*Path` (defaults `/reset-password`, `/accept-invitation`, `/confirm-email`, `/confirm-email-change`, `/magic-link`, the hosted pages). An application with its own pages has to ask for the password in the two that confirm an address, and send it with the token |
 | `Governance:AccessRequestLifetimeDays` | Days a portal access request waits for a decision before it expires (default 30, from 1 to 365) |
 | `Governance:MaxPendingRequestsPerUser` | Portal requests a user may have waiting at once (default 10) |
 | `Governance:MaintenanceIntervalMinutes` | Minutes between the runs that expire requests and complete or repeat access reviews (default 15); `Governance:MaintenanceEnabled` turns them off |
@@ -219,6 +219,8 @@ git-ignored and its values are for local use only.
 | `Organizations:MaxPerPerson` | Whoever already administers this many organizations, not counting closed ones, cannot create another (default 3, from 1 to 100) |
 | `Organizations:MaxApplications` | Active applications an organization may have; those it turned off do not count (default 10, from 1 to 1000) |
 | `Organizations:MaxPeopleInTesting` | People who may be in an application while it is in testing, as every application of an organization is until it goes to production (default 25, from 1 to 1000) |
+| `Organizations:MaxMembers` | People in the team of an organization, counting those with a pending invitation to it (default 20, from 1 to 1000) |
+| `Organizations:MaxInvitationsPerDay` | Invitations an organization may send in 24 hours, to its applications and its team, counting those it sends again (default 50, from 1 to 10000). The same address takes at most 3 of them, which no setting changes |
 | `Organizations:MaxDomains` | Domains an organization may have, proven or not (default 20, from 1 to 1000) |
 | `Organizations:AdministratorEmail` | One address, of whoever runs AuthCenter: hears of each application that goes to production and of each domain that an organization loses. Startup fails without it while self-service is on, and always if it is not one plain address |
 | `Organizations:DnsServers` | DNS servers to ask for the records of the domains, each `ip` or `ip:port`, in this order: the first that says yes or no decides. Empty, those of the system (default). Startup fails if one is not an IP address, also with self-service off |
@@ -374,9 +376,10 @@ dates of a request with their zone too: `Z` or an offset.
 | `/sdk/nuget/index.json`, `/sdk/npm/` | The published SDK packages: a NuGet v3 source (without search) and the npm registry of the `@authcenter` scope. A published version never changes |
 | `/login` | Hosted sign-in with application branding: password, passkeys (with or without the email), emailed sign-in links, forgotten password, enterprise federation, the second factor (authenticator, emailed code or backup code) and, when the application requires a factor the user lacks, its guided enrollment (authenticator with QR code and backup codes, or a passkey); OAuth consent and step-up; an authorization request that expires tells the user to go back to the application |
 | `/portal` | Account portal: password, two-step verification (authenticator or email, backup codes), passkeys, sessions and trusted devices, applications (**Abrir** signs in to a SAML application that accepts sign-ins started by AuthCenter; access requests with their status), approvals for application owners (access requests and access reviews), linked identity providers (link an organization's provider, unlink), consent grants, email change and account deletion. Sensitive changes ask for the password or a passkey again |
-| `/reset-password`, `/accept-invitation`, `/confirm-email`, `/confirm-email-change`, `/magic-link` | Pages the links in AuthCenter's emails open when `ActionLinks` point at AuthCenter. The single-use token leaves the address bar at once, the pages send no referrer and each action needs a click |
+| `/reset-password`, `/accept-invitation`, `/confirm-email`, `/confirm-email-change`, `/magic-link` | Pages the links in AuthCenter's emails open when `ActionLinks` point at AuthCenter. The single-use token leaves the address bar at once, the pages send no referrer and each action needs a click. The two that confirm an address ask for the password of the account, unless it is signed in there |
+| `/invitacion` | Page that the invitation of an organization opens, always at AuthCenter whatever `ActionLinks` says: who invites and to what, creating the account or signing in with the invited address, and accepting. Opening it changes nothing |
 | `/admin-v2/` | Administrative console: directory and profile schema, applications (with their owners), OAuth clients and API catalog, SAML applications, lifecycle, federation, roles, permissions and access policies, access governance (requests, reviews, separation of duties), System Log and Event Hooks, and the organizations that manage themselves (**Empresas**). `/admin` redirects here |
-| `/empresas/` | Organizations panel: whoever signs in sees only their own organizations, with their applications, their domains, their team and their status. Creating an account and an organization is offered only while self-service is on (see [Organizations](#organizations)) |
+| `/empresas/` | Organizations panel: whoever signs in sees only their own organizations, with their applications (connection, people and roles, access, appearance), their domains, their team, their activity and their status. Creating an account and an organization is offered only while self-service is on (see [Organizations](#organizations)) |
 
 These pages use a server-issued encrypted cookie; bearer tokens and refresh tokens are never
 written to browser storage. Cookie-authenticated writes require the `X-AuthCenter-CSRF` double-
@@ -404,10 +407,10 @@ the SDK packages: `./scripts/release-sdk.sh` builds a new version into `src/Auth
 | POST | `/api/auth/logout` | Logout (revoke refresh token) |
 | POST | `/api/auth/revoke-token` | Revoke a specific refresh token |
 | GET | `/api/auth/me` | Get current authenticated user |
-| POST | `/api/auth/confirm-email` | Confirm email with token |
-| POST | `/api/auth/resend-email-confirmation` | Resend email confirmation |
-| POST | `/api/auth/forgot-password` | Send password reset token |
-| POST | `/api/auth/reset-password` | Reset password or accept invitation |
+| POST | `/api/auth/confirm-email` | Confirm the address with the `token` of the link and a proof that the account is theirs: its `password`, its open session, or a `newPassword`, which takes the account and ends every other way in. See [the codes](#proving-that-the-account-is-yours) |
+| POST | `/api/auth/resend-email-confirmation` | Resend email confirmation. From an organization's application or the panel, an account with a password gets an email to choose another, which confirms it too: somebody else may have registered with the address |
+| POST | `/api/auth/forgot-password` | Send password reset token. An account without a password that nobody confirmed gets its confirmation, where its owner chooses one. From an organization's application or from the panel, also to whoever has no password yet, if nothing outside the organizations governs their account |
+| POST | `/api/auth/reset-password` | Reset password or accept invitation. On an account that nobody had confirmed it does the same as confirming with a `newPassword` |
 | POST | `/api/auth/change-password` | Change the current user's password: ends the other sessions and their application grants, forgets trusted devices and tells the owner by email |
 | GET | `/api/auth/applications` | Applications the current user can use, directly or through groups |
 | POST | `/api/auth/forced-change-password` | Complete a forced password change |
@@ -420,8 +423,8 @@ depends on the application:
   It still receives the confirmation link, and its ID tokens carry `email_verified=false` until the
   user follows it.
 - **With `RequireEmailConfirmation`:** the page asks the user to check their email. It remembers the
-  request in the browser. The confirmation page, opened in that browser while the request lasts
-  (10 minutes), continues the request after the user signs in.
+  request in the browser. The confirmation page asks for the password and, opened in that browser while
+  the request lasts (10 minutes), signs in with it and continues the request.
 - **With `ApprovalRequired`:** the page says an administrator must approve the access.
 
 An email that already has an account gets the answer a new account would get ("check your email",
@@ -430,6 +433,29 @@ notice about the attempt, and the account itself is not changed. Without require
 approval this does not fully hold: a new account enters at once, but an existing one gets "check
 your email". The endpoint shares the `/api/auth/register` rate limits.
 
+#### Proving that the account is yours
+
+The link of an email proves who has the inbox, not who created the account: anybody can register with the
+address of somebody else and wait for its owner to confirm it. So `/api/auth/confirm-email` and
+`/api/auth/email-change/confirm` ask for more than the link:
+
+| Code | Meaning |
+|------|---------|
+| `400 INVALID_TOKEN` (`EMAIL_CHANGE_FAILED` in the change) | The link is not good. It is checked first and the answer is always the same, so nobody without it learns whether there is an account or what it has |
+| `409 ACCOUNT_PROOF_REQUIRED` | Neither a password nor an open session of that account, or a password for an account that has none |
+| `400 INVALID_PASSWORD` | The password is not that of the account |
+| `400 WEAK_PASSWORD` | The `newPassword` is not accepted |
+| `400 ACCOUNT_LOCKED` | Only in the change: too many wrong passwords, counted as at sign-in, because the new inbox does not prove anything about the account |
+
+None of them changes anything, and the link still serves. The open session is the hosted cookie of the browser, with its
+CSRF token, or the first-party access token of the request; that of another account proves nothing.
+
+A `newPassword` leaves the account with only that password: its sessions, trusted devices, passkeys, linked
+providers and consents end. Its second factor ends too, unless somebody had given the account something (a role that
+is not a default one, a group, a team, an access): then it stays, because a stolen mailbox must not be enough to skip it.
+An emailed sign-in link confirms nothing: whoever asks for it without having confirmed the address gets the email to
+choose a password instead, or the confirmation if the account has none.
+
 ### Social and passwordless login
 
 | Method | Endpoint | Description |
@@ -437,7 +463,7 @@ your email". The endpoint shares the `/api/auth/register` rate limits.
 | POST | `/api/auth/microsoft` | Login with Microsoft ID Token |
 | POST | `/api/auth/github` | Login with a GitHub access token issued to AuthCenter's GitHub app |
 | POST | `/api/auth/apple` | Login with Apple ID Token |
-| POST | `/api/auth/magic-link/request` | Send a magic login link by email |
+| POST | `/api/auth/magic-link/request` | Send a magic login link by email. Whoever has not confirmed the address gets the email to confirm it instead |
 | POST | `/api/auth/magic-link/verify` | Complete a magic-link login |
 | GET | `/api/auth/external-providers` | List linked external providers |
 | POST | `/api/auth/external-providers/link` | Link a social account with the same email; needs an `account.link-provider` reauthentication proof |
@@ -503,7 +529,7 @@ persisted before tokens are issued.
 | DELETE | `/api/auth/trusted-devices/{deviceId}` | Remove one trusted device |
 | DELETE | `/api/auth/trusted-devices` | Remove every trusted device |
 | POST | `/api/auth/email-change/request` | Request an email change (the current address is warned; the link names the account) |
-| POST | `/api/auth/email-change/confirm` | Confirm an email change (the previous address is told) |
+| POST | `/api/auth/email-change/confirm` | Confirm an email change (the previous address is told), with the `password` of the account or its open session. See [the codes](#proving-that-the-account-is-yours) |
 | DELETE | `/api/auth/account` | Delete the current user's account. The only administrator of an active organization gets `409 SOLE_ORGANIZATION_ADMINISTRATOR`, with those organizations in the details: they appoint another one or close it first |
 
 ### OAuth 2.0 / OpenID Connect provider
@@ -584,7 +610,8 @@ has one API audience: a grant for several APIs names one with `resource` at the 
 API's application trade the user token it received for a token to another API, with an `act`
 claim naming it and never outliving the original. `/oauth/introspect` (RFC 7662) reports a token
 active only to its client or the APIs of the caller's application, and only while the user is
-active and until the single sign-on session behind it is signed out or revoked. That session
+active and until the single sign-on session behind it is signed out or revoked. To a client of an
+organization, a token is also inactive once the person is no longer in its application. The session
 expiring does not end the tokens a client already holds; `/oauth/userinfo` and token exchange apply
 the same rule.
 
@@ -615,8 +642,8 @@ by default and registration rejects lifetimes above one hour. See
 
 `email_verified` in ID tokens and UserInfo is `true` only for a verified address. Either its owner
 proved control of the inbox, or a trusted source asserted it:
-- **The owner proved it:** by following a confirmation, magic-link, password-reset or email-change
-  link, or by entering an emailed code.
+- **The owner proved it:** by following a confirmation or email-change link and proving that the account
+  is theirs, by choosing a password with a password-reset link, or by accepting the invitation of an organization.
 - **A trusted source asserted it:**
   - an administrator who created or invited the user;
   - SCIM provisioning;
@@ -655,8 +682,8 @@ a passkey.
 
 ### Organizations
 
-An organization is a company that manages its own team. It arrives **switched off**: while
-`Organizations:Enabled` is `false` nobody new registers in the panel or creates an organization, and
+An organization is a company that manages its own team and who enters its applications. It arrives
+**switched off**: while `Organizations:Enabled` is `false` nobody new registers in the panel or creates an organization, and
 those that exist keep working. [OPS-19](docs/operations/OWNER-ACTIONS.md) tells how to deploy it and
 what to have ready before switching it on.
 
@@ -671,17 +698,32 @@ did not exist.
 | GET | `/api/organizations/{id}` | Read an organization |
 | GET | `/api/organizations/{id}/members` | List its team |
 | PUT | `/api/organizations/{id}/members/{userId}` | Change what a member can do (`organization.member.change` proof) |
-| DELETE | `/api/organizations/{id}/members/{userId}` | Remove a member (`organization.member.change` proof) |
+| DELETE | `/api/organizations/{id}/members/{userId}` | Remove a member (`organization.member.change` proof). The pending invitations to the team for their address end too |
+| GET | `/api/organizations/{id}/invitations` | List the invitations to its team |
+| POST | `/api/organizations/{id}/invitations` | Invite to its team (`email`, `role` `Administrator` or `Reader`; `organization.member.change` proof) |
+| POST | `/api/organizations/{id}/invitations/{invitationId}/resend` | Send one again, to the team or to an application: another link and 7 more days, and the link before stops working |
+| DELETE | `/api/organizations/{id}/invitations/{invitationId}` | Cancel one that nobody accepted, to the team or to an application |
+| GET | `/api/organizations/{id}/activity` | What happened, the newest first, 50 at a time (`applicationId`, `before`): the changes of the team and who entered the applications. It reaches as far back as the audit is kept (`Retention:AuditLogDays`) |
 | POST | `/api/organizations/{id}/close` | Close the organization (`organization.close` proof) |
 | GET | `/api/organizations/{id}/applications` | List its applications, with how many people are in each |
 | POST | `/api/organizations/{id}/applications` | Register one (`name`, `type` `Web` or `Browser`, `url`) with its addresses proposed. The secret of a `Web` one comes only in this answer; repeating the request with its `Idempotency-Key` gives it again. 20 an hour per address (`organization-application-create`) |
 | GET | `/api/organizations/{id}/applications/{applicationId}` | Read one, with what its code needs to connect |
-| PUT | `/api/organizations/{id}/applications/{applicationId}` | Change its name and who enters: `InviteOnly`, as it is created, or `Open` |
+| PUT | `/api/organizations/{id}/applications/{applicationId}/access` | Replace who enters (`entry`: `InviteOnly`, as it is created, or `Open`) and how: `allowPassword` and `allowEmailLink`, at least one; `requireMfa`; `emailDomains`, up to 20, or empty for any; and `defaultRoleId`, for whoever enters without another role. What is left out is off or empty |
+| PUT | `/api/organizations/{id}/applications/{applicationId}/appearance` | Replace its `name` and how its sign-in looks: `primaryColor`, `backgroundColor`, `logoUrl`, `supportUrl`, `privacyUrl` and `termsUrl`. The text has to be readable on the colors (4.5:1) and the addresses use HTTPS. The logo is seen only in production |
 | PUT | `/api/organizations/{id}/applications/{applicationId}/connection` | Replace its addresses |
 | POST | `/api/organizations/{id}/applications/{applicationId}/rotate-secret` | Replace its secret (`organization.application.rotate-secret` proof) |
 | POST | `/api/organizations/{id}/applications/{applicationId}/activate` | Turn it on again |
 | POST | `/api/organizations/{id}/applications/{applicationId}/deactivate` | Turn it off: its grants end and nobody enters (`organization.application.deactivate` proof) |
-| POST | `/api/organizations/{id}/applications/{applicationId}/promote` | Move it to production, for good (`connectionVersion`; `organization.application.promote` proof) |
+| POST | `/api/organizations/{id}/applications/{applicationId}/promote` | Move it to production, for good (`connectionVersion` and `version`; `organization.application.promote` proof) |
+| GET | `/api/organizations/{id}/applications/{applicationId}/people` | List who is in it, 50 at a time (`search` by name or email, `page`): name, email, roles, since when, and the last entry to this application. Nothing else of theirs |
+| GET | `/api/organizations/{id}/applications/{applicationId}/people/{userId}` | Read one of them |
+| PUT | `/api/organizations/{id}/applications/{applicationId}/people/{userId}/roles` | Replace their roles (`roleIds`, and `expectedRoleIds`, those they had where it was decided) |
+| DELETE | `/api/organizations/{id}/applications/{applicationId}/people/{userId}` | Withdraw them: their roles, their consent, their grants there and their pending invitations to it end, and only another invitation lets them back in |
+| GET | `/api/organizations/{id}/applications/{applicationId}/roles` | List its roles, with how many people have each |
+| POST | `/api/organizations/{id}/applications/{applicationId}/roles` | Create one (`name`, up to 50 characters, which the application receives in the claim `role` of the access token, and in no other, and does not change), up to 20 |
+| DELETE | `/api/organizations/{id}/applications/{applicationId}/roles/{roleId}` | Delete one that nobody has |
+| GET | `/api/organizations/{id}/applications/{applicationId}/invitations` | List the invitations to it |
+| POST | `/api/organizations/{id}/applications/{applicationId}/invitations` | Invite somebody to it (`email`, `roleId` or none). An address may only have what an account admits: ASCII letters, digits and `-._+` before the `@` |
 | GET | `/api/organizations/{id}/domains` | List its domains: `state` (`Pending`, `Verified` or `Lost`), the TXT record that proves each one (`recordName`, `recordValue`) and, if its record is missing, when it will be lost (`losesOn`) |
 | POST | `/api/organizations/{id}/domains` | Add one (`name`, such as `acme.com`, without scheme or path). It serves for everything below it |
 | POST | `/api/organizations/{id}/domains/{domainId}/check` | Look for its record now, which may take up to 12 seconds. Finding it proves the domain, or recovers a lost one; not finding it changes nothing |
@@ -708,7 +750,7 @@ domain has to be its own: nobody can put the record in `azurewebsites.net`.
 | `409 DOMAIN_UNAVAILABLE` | The record is right, but the domain cannot be verified now. [RUNBOOKS.md](docs/operations/RUNBOOKS.md#una-empresa-no-puede-comprobar-su-dominio) says why |
 | `409 DOMAIN_IN_USE` | An application in production, on or off, needs it |
 | `409 APPLICATION_NOT_READY` | It cannot go to production yet: `details` has a line for each address that is not admitted |
-| `409 APPLICATION_INACTIVE` | It is off: activate it before it goes to production |
+| `409 APPLICATION_INACTIVE` | It is off: activate it before it goes to production, or before inviting to it |
 | `400 ADDRESS_NOT_IN_VERIFIED_DOMAIN` | It is in production, and `details` has a line for each new address that is not admitted |
 
 AuthCenter looks for the record of each proven domain again every week. After three misses in a row the
@@ -718,6 +760,26 @@ DNS does not answer, it asks again the next day, and that only counts as a miss 
 An organization that comes back from being suspended or closed starts again without misses, but a domain
 whose check is more than 21 days late, whatever happened meanwhile, is lost at the first miss.
 Whoever administers the organization recovers a lost domain by checking it again.
+
+**An invitation gives nothing until it is accepted.** It lasts 7 days, and until then the organization sees
+only the address it wrote and `Pending`, `Accepted` or `Expired`: neither whether the address had an account
+nor who the person is. Whatever became of it, it disappears 30 days after the day it expired. Opening the link neither spends the invitation nor creates anything. It is accepted
+with an account of the invited address, which the link confirms. Whoever already has one with the address
+confirmed may also go straight to the application and accept there, without the link. It lets in somebody
+whom the organization had withdrawn, with none of the roles they had, but it opens neither an application in testing that is
+full nor one that does not admit the domain of the address.
+
+| Code | Meaning |
+|------|---------|
+| `404 INVITATION_NOT_FOUND`, `404 PERSON_NOT_FOUND`, `404 ROLE_NOT_FOUND` | The organization does not have it: it was canceled or sent again, they are not in the application, or the role is of another one or cannot be given |
+| `409 ALREADY_INVITED` | The address has a pending invitation to the same place: send that one again |
+| `409 ALREADY_IN_APPLICATION`, `409 ALREADY_A_MEMBER` | The person is in already, or has just accepted |
+| `409 MEMBER_LIMIT_REACHED` | The team is full (`Organizations:MaxMembers`) |
+| `409 INVITATION_LIMIT_REACHED`, `409 INVITATION_RECIPIENT_LIMIT` | The limit of 24 hours of the organization, or that of the address |
+| `400 EMAIL_DOMAIN_NOT_ALLOWED` | The application does not admit addresses of that domain, nor invitations to them |
+| `409 ROLE_EXISTS`, `409 ROLE_LIMIT_REACHED` | It has a role with that name, or 20 |
+| `409 ROLE_IN_USE` | Somebody has it, it is the default one, or a pending invitation gives it |
+| `409 CONCURRENCY_CONFLICT` | Also when the roles of the person are no longer `expectedRoleIds` |
 
 **Access to an organization's application is born at consent.** People enter it only through the hosted
 login, never through `/api/auth/*`, and signing in gives no access: the organization does not see the
@@ -928,6 +990,9 @@ requires `AUTHCENTER_FEDERATION_READ`.
 signed with RSA/ECDSA algorithms; `client_secret_basic` is used when the provider only supports
 it. `RequireVerifiedEmail` (default on) requires `email_verified=true` before an email links or
 creates an account; with it off, only emails of the provider's routing-rule domains are trusted.
+`AccountLinkingMode` `VerifiedEmail` links the identity to the account that has the address, but only if
+somebody confirmed it: anybody could have created the other ones with that address. For those the answer is
+`ACCOUNT_LINKING_REQUIRED`, and "¿Olvidaste tu contraseña?" makes the account its owner's; the next sign-in links it.
 SAML entity IDs may be any absolute URI (https, http or urn). The Response, the assertion or both
 may be signed (RSA with SHA-256 or stronger; every signature present must verify) and assertions
 may be encrypted to AuthCenter's certificate (RSA-OAEP with AES-CBC or AES-GCM; RSA 1.5 is
@@ -1150,7 +1215,8 @@ curl -X POST https://localhost:7001/api/auth/google \
 - **Roles** are assigned to users via `/api/users/{id}/roles/{roleId}`.
 - **Permissions** are assigned to roles via `/api/roles/{roleId}/permissions/{permissionId}`.
 - Access tokens include `role`, `permissions`, and `applications` claims scoped to the application
-  used for login, and carry the RFC 9068 header `typ: at+jwt` so resource servers can reject ID
+  used for login. Neither the ID token nor `/oauth/userinfo` has them: `AuthCenter.Client` takes the roles
+  from the access token. They carry the RFC 9068 header `typ: at+jwt` so resource servers can reject ID
   tokens presented as bearer tokens. Tokens issued before this contract used the .NET URI
   `http://schemas.microsoft.com/ws/2008/06/identity/claims/role`; `AuthCenter.Client` accepts both.
 - Endpoints are protected with `[Authorize(Policy = "PERMISSION_CODE")]`. AuthCenter's own
@@ -1212,7 +1278,8 @@ name does not exist.
 `https://localhost:5073`, with a certificate made for the run, and builds and starts
 `samples/dotnet-web` on `https://localhost:5074` with what the panel shows: a company registers its
 application, somebody else accepts and enters it, signs out, comes back, and the suspension of the
-company closes it.
+company closes it. In another journey a person is invited with a role, which `User.IsInRole` sees in the
+sample, and loses the session there once the company takes them out.
 
 Coverage and capacity, as CI runs them:
 

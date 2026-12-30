@@ -470,7 +470,7 @@ try
     // Pages that emailed links open when ActionLinks points at AuthCenter itself.
     foreach (var path in HostedPages.ActionPaths)
     {
-        var page = path == HostedPages.MagicLinkPath ? "login.html" : "account.html";
+        var page = path is HostedPages.MagicLinkPath or HostedPages.OrganizationInvitationPath ? "login.html" : "account.html";
         app.MapGet(path, (HttpContext context) => Page(context, page));
     }
     // The first console was retired; its bookmarks open the current one.

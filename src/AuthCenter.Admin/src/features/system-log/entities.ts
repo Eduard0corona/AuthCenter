@@ -25,6 +25,11 @@ const ENTITY_ROUTES: Record<string, EntityRoute> = {
   AccessReviewCampaign: { label: "Revisión de acceso", permission: "AUTHCENTER_GOVERNANCE_READ", path: (id) => `/access-reviews/${id}` },
   Organization: { label: "Empresa", permission: "AUTHCENTER_ORGANIZATIONS_READ", path: (id) => `/organizations/${id}` },
   OrganizationMember: { label: "Miembro de una empresa", permission: "AUTHCENTER_ORGANIZATIONS_READ", path: () => null },
+  OrganizationDomain: { label: "Dominio de una empresa", permission: "AUTHCENTER_ORGANIZATIONS_READ", path: () => null },
+  OrganizationInvitation: { label: "Invitación de una empresa", permission: "AUTHCENTER_ORGANIZATIONS_READ", path: () => null },
+  UserApplicationAccess: { label: "Acceso a una aplicación", permission: "AUTHCENTER_USERS_READ", path: () => null },
+  OAuthConsentGrant: { label: "Consentimiento a una aplicación", permission: "AUTHCENTER_USERS_READ", path: () => null },
+  Session: { label: "Sesión", permission: "AUTHCENTER_USERS_READ", path: () => null },
   SeparationOfDutiesRule: { label: "Regla de segregación de funciones", permission: "AUTHCENTER_GOVERNANCE_READ", path: (id) => `/sod-rules/${id}` }
 };
 

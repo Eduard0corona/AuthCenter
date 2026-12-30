@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
-  addVirtualAuthenticator, adminToken, baseURL, call, createApplication, expectPortal, linkIn, newEmail, newPassword,
-  registerUser, signInInSecondTab, signInWithPassword, signOut, signOutInSecondTab, statusOf, waitForMail
+  addVirtualAuthenticator, adminToken, baseURL, call, confirmWithPassword, createApplication, createExternalApplication, createPerson, expectPortal, invite, linkIn, newEmail, newPassword,
+  openPanel, registerUser, signInInSecondTab, signInWithPassword, signOut, signOutInSecondTab, statusOf, waitForMail
 } from "./support.mjs";
 import { totp } from "./totp.mjs";
 
@@ -75,6 +75,18 @@ test("the authenticator app is enabled, its backup codes regenerated and then di
   await expect(statusOf(page)).toHaveText("Verificación en dos pasos desactivada.");
 });
 
+test("whoever changes something after the credentials of the account did is told to sign in again", async ({ page, request }) => {
+  const user = await openPortal(page, request);
+  await page.getByRole("link", { name: "Seguridad" }).click();
+  // The answer to a request that was past the check of its session when they changed.
+  await page.route("**/api/auth/mfa/setup", route => route.fulfill({ status: 400, json: { success: false, errorCode: "CREDENTIALS_CHANGED", message: "The credentials of the account changed. Sign in again." } }));
+
+  await page.getByRole("button", { name: "Configurar app de autenticación" }).click();
+  await confirmIdentity(page, user.password);
+
+  await expect(statusOf(page)).toHaveText("Los datos de acceso de tu cuenta acaban de cambiar. Vuelve a iniciar sesión para continuar.");
+});
+
 test("the password is changed and the owner is told by email", async ({ page, request }) => {
   const user = await openPortal(page, request);
   await page.getByRole("link", { name: "Seguridad" }).click();
@@ -106,6 +118,8 @@ test("the email address changes once the link sent to the new address is confirm
 
   await page.goto(link);
   await expect(page).toHaveURL(`${baseURL}/confirm-email-change`);
+  // Signed in to the account that asked for it, there is nothing else to prove.
+  await expect(page.locator("#proof")).toBeHidden();
   await page.getByRole("button", { name: "Confirmar cambio" }).click();
   await expect(statusOf(page)).toContainText("Tu cuenta ahora usa el correo nuevo");
 
@@ -174,6 +188,26 @@ test("what one user asked for is not done on the account of another who signed i
   expect(login.ok).toBe(true);
 });
 
+test("whoever leaves an application that lets in only invited people is told that they will need another invitation", async ({ page, playwright, request }) => {
+  const app = await createExternalApplication(playwright, token, { entry: "InviteOnly" });
+  const person = await createPerson(request, token);
+  const panel = await openPanel(playwright, app);
+  await page.goto(await invite(panel, app.panel.organizationId, { applicationId: app.id, email: person.email }));
+  await panel.dispose();
+  await page.locator("#password").fill(person.password);
+  await page.getByRole("button", { name: "Continuar", exact: true }).click();
+  await page.getByRole("button", { name: "Aceptar", exact: true }).click();
+  await expect(page.getByRole("heading", { name: `Ya tienes acceso a ${app.name}` })).toBeVisible();
+
+  await page.goto("/portal#consents");
+  const questions = [];
+  page.once("dialog", dialog => { questions.push(dialog.message()); return dialog.accept(); });
+  await page.getByRole("button", { name: `Salir de la aplicación ${app.name}` }).click();
+
+  await expect(statusOf(page)).toHaveText(`Saliste de ${app.name}.`);
+  expect(questions).toEqual([`¿Salir de ${app.name}? ${app.organization} dejará de verte en su lista. Conserva los datos que ya recibió. Para volver necesitarás otra invitación.`]);
+});
+
 test("the account is deleted after confirming with the password", async ({ page, request }) => {
   const user = await openPortal(page, request);
   await page.getByRole("link", { name: "Cuenta" }).click();
@@ -222,7 +256,7 @@ test("an email confirmation link confirms the address before the first sign-in",
   const link = linkIn(await waitForMail(user.email, "Email confirmation"));
   await page.goto(link);
   await expect(page).toHaveURL(`${baseURL}/confirm-email`);
-  await page.getByRole("button", { name: "Confirmar correo" }).click();
+  await confirmWithPassword(page, user.password);
   await expect(statusOf(page)).toContainText("Tu correo quedó confirmado");
 
   await signInWithPassword(page, user, `/login?application=${confirmApp.code}&return_url=/portal`);

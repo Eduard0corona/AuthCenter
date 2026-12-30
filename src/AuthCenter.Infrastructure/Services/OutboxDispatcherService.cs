@@ -219,15 +219,18 @@ public sealed class OutboxDispatcherService : BackgroundService
         var payload = JsonSerializer.Deserialize<OutboxEmailService.EmailPayload>(_protector.Unprotect(message.ProtectedPayload))
             ?? throw new InvalidOperationException("Outbox email payload is empty.");
         var sender = services.GetRequiredService<SmtpEmailService>();
+        var name = payload.ToName ?? string.Empty;
         return payload.Kind switch
         {
-            "password-reset" => sender.SendPasswordResetAsync(payload.ToEmail, payload.ToName, payload.Secret, payload.ActionUrl, ct),
-            "email-confirmation" => sender.SendEmailConfirmationAsync(payload.ToEmail, payload.ToName, payload.Secret, payload.ActionUrl, ct),
-            "invitation" => sender.SendInvitationAsync(payload.ToEmail, payload.ToName, payload.ApplicationName ?? string.Empty, payload.Secret, payload.ActionUrl, ct),
-            "email-change" => sender.SendEmailChangeConfirmationAsync(payload.ToEmail, payload.ToName, payload.Secret, payload.ActionUrl, ct),
-            "magic-link" => sender.SendMagicLinkAsync(payload.ToEmail, payload.ToName, payload.Secret, payload.ActionUrl, ct),
-            "mfa-otp" => sender.SendMfaEmailOtpAsync(payload.ToEmail, payload.ToName, payload.Secret, ct),
-            "security-notice" => sender.SendSecurityNoticeAsync(payload.ToEmail, payload.ToName, payload.ApplicationName ?? "Security notice", payload.Secret, ct),
+            "password-reset" when payload.PasswordReason is { } reason =>
+                sender.SendPasswordResetAsync(payload.ToEmail, payload.ApplicationName ?? "AuthCenter", payload.Secret, payload.ActionUrl ?? string.Empty, reason, ct),
+            "password-reset" => sender.SendPasswordResetAsync(payload.ToEmail, name, payload.Secret, payload.ActionUrl, ct),
+            "email-confirmation" => sender.SendEmailConfirmationAsync(payload.ToEmail, name, payload.Secret, payload.ActionUrl, ct),
+            "invitation" => sender.SendInvitationAsync(payload.ToEmail, name, payload.ApplicationName ?? string.Empty, payload.Secret, payload.ActionUrl, ct),
+            "email-change" => sender.SendEmailChangeConfirmationAsync(payload.ToEmail, name, payload.Secret, payload.ActionUrl, ct),
+            "magic-link" => sender.SendMagicLinkAsync(payload.ToEmail, name, payload.Secret, payload.ActionUrl, ct),
+            "mfa-otp" => sender.SendMfaEmailOtpAsync(payload.ToEmail, name, payload.Secret, ct),
+            "security-notice" => sender.SendSecurityNoticeAsync(payload.ToEmail, name, payload.ApplicationName ?? "Security notice", payload.Secret, ct),
             "notification" => sender.SendNotificationAsync(payload.ToEmail, payload.ToName, payload.ApplicationName ?? "AuthCenter", payload.Secret, payload.ActionUrl ?? string.Empty, payload.ActionLabel ?? "Open AuthCenter", payload.Language, ct),
             _ => throw new InvalidOperationException($"Unsupported outbox email kind '{payload.Kind}'.")
         };

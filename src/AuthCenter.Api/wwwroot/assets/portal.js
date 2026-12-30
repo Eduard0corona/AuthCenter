@@ -1,6 +1,6 @@
 import {
-  api, copyText, createPasskey, downloadText, formatDate, getPasskey, groupSecret, passkeyErrorMessage,
-  passwordProblem, requireSessionState, serializeCredential, signOut, status
+  api, copyText, createPasskey, downloadText, forgetSignIns, formatDate, getPasskey, groupSecret, passkeyErrorMessage,
+  passwordProblem, requireSessionState, serializeCredential, signOut, status, whenSeen
 } from "./shared.js";
 import { qrSvg } from "./qr.js";
 
@@ -379,10 +379,13 @@ function renderList(containerId, items, describe, actions, emptyText, logo) {
     if (detail) text.append(element("p", "detail", detail));
     const logoUrl = logo?.(item);
     if (logoUrl) {
+      // As on the sign-in: the shield, until it loads.
+      const shield = document.querySelector(".brand-mark").cloneNode(true);
       const image = element("img", "app-logo");
-      image.src = logoUrl;
       image.alt = "";
-      card.append(image);
+      whenSeen(image, () => shield.replaceWith(image));
+      image.src = logoUrl;
+      card.append(shield);
     }
     const buttons = element("div", "actions");
     buttons.append(...actions(item));
@@ -472,7 +475,8 @@ function signOutFailure(error) {
 }
 
 async function leaveApplication(item) {
-  if (!window.confirm(`¿Salir de ${item.applicationName}? ${item.organizationName} dejará de verte en su lista. Conserva los datos que ya recibió.`)) return;
+  const question = `¿Salir de ${item.applicationName}? ${item.organizationName} dejará de verte en su lista. Conserva los datos que ya recibió.`;
+  if (!window.confirm(item.needsInvitation ? `${question} Para volver necesitarás otra invitación.` : question)) return;
   await endConsent(item, `Saliste de ${item.applicationName}.`);
 }
 
@@ -496,6 +500,7 @@ document.querySelector("#revoke-all-sessions").addEventListener("click", async (
   if (!proof) return;
   try {
     await api("/api/auth/sessions", { method: "DELETE", headers: { "X-AuthCenter-Reauthentication": proof } });
+    forgetSignIns();
     location.replace("/login");
   } catch (error) { status(message, errorText(error), "error"); }
 });
@@ -533,6 +538,7 @@ document.querySelector("#delete-form").addEventListener("submit", async event =>
   if (profile.hasLocalPassword && !password) return status(message, "Escribe tu contraseña para eliminar la cuenta.", "error");
   try {
     await api("/api/auth/account", { method: "DELETE", body: JSON.stringify({ password: password || null, confirmDeletion: true }) });
+    forgetSignIns();
     location.replace("/login");
   } catch (error) { status(message, errorText(error), "error"); }
 });
@@ -824,6 +830,7 @@ function reauthenticate(purpose, description) {
 
 const errorMessages = {
   REAUTHENTICATION_REQUIRED: "Confirma tu identidad de nuevo para continuar.",
+  CREDENTIALS_CHANGED: "Los datos de acceso de tu cuenta acaban de cambiar. Vuelve a iniciar sesión para continuar.",
   ACCOUNT_LOCKED: "Demasiados intentos fallidos. Por seguridad, espera unos minutos antes de volver a intentarlo.",
   INVALID_MFA_CODE: "El código no es válido. Inténtalo de nuevo.",
   INVALID_CODE: "El código no es válido. Inténtalo de nuevo.",

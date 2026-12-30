@@ -5,6 +5,13 @@ namespace AuthCenter.Application.Interfaces;
 public interface IEmailService
 {
     Task SendPasswordResetAsync(string toEmail, string toName, string resetToken, string? callbackBaseUrl, CancellationToken ct = default);
+
+    /// <summary>
+    /// The same link for whoever did not ask to replace a password, saying why it comes. It greets nobody: the
+    /// name of the account may have been written by somebody else.
+    /// </summary>
+    Task SendPasswordResetAsync(string toEmail, string applicationName, string resetToken, string callbackBaseUrl, PasswordEmailReason reason, CancellationToken ct = default);
+
     Task SendEmailConfirmationAsync(string toEmail, string toName, string token, string? callbackBaseUrl, CancellationToken ct = default);
     Task SendInvitationAsync(string toEmail, string toName, string applicationName, string token, string? callbackBaseUrl, CancellationToken ct = default);
     Task SendEmailChangeConfirmationAsync(string toEmail, string toName, string token, string? callbackBaseUrl, CancellationToken ct = default);
@@ -19,5 +26,6 @@ public interface IEmailService
         SendNotificationAsync(toEmail, toName, subject, detail, actionUrl, actionLabel, EmailLanguage.English, ct);
 
     /// <summary>The same, with the greeting and the footer in the language the caller wrote the rest in.</summary>
-    Task SendNotificationAsync(string toEmail, string toName, string subject, string detail, string actionUrl, string actionLabel, EmailLanguage language, CancellationToken ct = default);
+    /// <param name="toName">Null to greet nobody by name, when AuthCenter does not know them or must not show that it does.</param>
+    Task SendNotificationAsync(string toEmail, string? toName, string subject, string detail, string actionUrl, string actionLabel, EmailLanguage language, CancellationToken ct = default);
 }

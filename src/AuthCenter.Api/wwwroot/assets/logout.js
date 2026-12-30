@@ -1,4 +1,4 @@
-import { api, safeLocalPath, setCsrf, status } from "./shared.js";
+import { api, forgetSignIns, safeLocalPath, setCsrf, status } from "./shared.js";
 
 // Asks what an application's sign-out request leaves to the user, as OpenID Connect RP-Initiated
 // Logout requires: the whole of it when AuthCenter could not verify it on its own (no ID token of this
@@ -63,6 +63,7 @@ async function answer(button, name, progress) {
   status(message, progress);
   try {
     const result = await api(`/oauth/logout/${encodeURIComponent(logoutId)}/${name}`, { method: "POST" });
+    if (name === "confirm") forgetSignIns();
     // The server only returns the registered post-logout URI or a local page.
     location.replace(result.redirectUrl);
   } catch (error) {

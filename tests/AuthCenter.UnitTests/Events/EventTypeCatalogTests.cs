@@ -63,7 +63,7 @@ public sealed partial class EventTypeCatalogTests
         return directory?.FullName ?? throw new InvalidOperationException("The repository root was not found.");
     }
 
-    [GeneratedRegex(@"\b(?:LogAsync|AddAudit|AuditAsync|AddRuleAudit|AddVersionAudit|AuditRejectedAsync)\s*\(")]
+    [GeneratedRegex(@"\b(?:LogAsync|LogFailedSignInAsync|AddAudit|AuditAsync|AddRuleAudit|AddVersionAudit|AuditRejectedAsync)\s*\(")]
     private static partial Regex AuditCall();
 
     [GeneratedRegex(@"""([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)""")]

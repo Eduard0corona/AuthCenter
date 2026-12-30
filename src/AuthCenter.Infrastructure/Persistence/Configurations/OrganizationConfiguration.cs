@@ -45,3 +45,28 @@ public sealed class OrganizationDomainConfiguration : IEntityTypeConfiguration<O
         builder.HasOne(domain => domain.Organization).WithMany().HasForeignKey(domain => domain.OrganizationId).OnDelete(DeleteBehavior.Cascade);
     }
 }
+
+public sealed class OrganizationInvitationConfiguration : IEntityTypeConfiguration<OrganizationInvitation>
+{
+    public void Configure(EntityTypeBuilder<OrganizationInvitation> builder)
+    {
+        builder.ToTable("OrganizationInvitations");
+        builder.HasKey(invitation => invitation.Id);
+        builder.Property(invitation => invitation.Email).HasMaxLength(OrganizationInvitation.EmailMaxLength);
+        builder.Property(invitation => invitation.NormalizedEmail).HasMaxLength(OrganizationInvitation.EmailMaxLength);
+        builder.Property(invitation => invitation.TokenHash).HasMaxLength(OrganizationInvitation.TokenHashLength).IsRequired();
+        builder.HasIndex(invitation => invitation.TokenHash).IsUnique();
+        // What the organization sees, and how many it sent today.
+        builder.HasIndex(invitation => new { invitation.OrganizationId, invitation.CreatedAt });
+        // Whether somebody who arrives at an application is invited to it.
+        builder.HasIndex(invitation => new { invitation.ApplicationSystemId, invitation.NormalizedEmail });
+        // For deleting the old ones.
+        builder.HasIndex(invitation => invitation.ExpiresAt);
+        builder.HasOne(invitation => invitation.Organization).WithMany().HasForeignKey(invitation => invitation.OrganizationId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne(invitation => invitation.ApplicationSystem).WithMany().HasForeignKey(invitation => invitation.ApplicationSystemId).OnDelete(DeleteBehavior.Cascade);
+        // SQL Server admits one path of cascades to a table, and the application already brings one that its
+        // roles could repeat. People are anonymized, never deleted.
+        builder.HasOne(invitation => invitation.Role).WithMany().HasForeignKey(invitation => invitation.RoleId).OnDelete(DeleteBehavior.NoAction);
+        builder.HasOne(invitation => invitation.AcceptedBy).WithMany().HasForeignKey(invitation => invitation.AcceptedByUserId).OnDelete(DeleteBehavior.NoAction);
+    }
+}

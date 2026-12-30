@@ -219,6 +219,25 @@ public sealed class ApiResourceTests : IClassFixture<HttpsAuthCenterFactory>
         Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
     }
 
+    /// <summary>An internal application learns of a withdrawal when it renews or exchanges the token; only an organization's client is told here too.</summary>
+    [Fact]
+    public async Task Introspection_ByAnInternalClient_DoesNotLookAtTheAccess()
+    {
+        var world = await CreateWorldAsync();
+        using var browser = CreateBrowser();
+        await SignInAsync(browser, world.Email, world.Password);
+        var accessToken = (await AuthorizeAndExchangeAsync(browser, world.WebClient, $"openid {world.OrdersScope}")).GetProperty("access_token").GetString()!;
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>();
+            var access = await db.UserApplicationAccesses.SingleAsync(item => item.User.Email == world.Email && item.ApplicationSystem.Code == world.OrdersApplicationCode);
+            (access.IsActive, access.RevokedAt) = (false, DateTime.UtcNow);
+            await db.SaveChangesAsync();
+        }
+
+        Assert.True((await IntrospectAsync(world.OrdersApiClient, world.OrdersApiSecret, accessToken)).GetProperty("active").GetBoolean());
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

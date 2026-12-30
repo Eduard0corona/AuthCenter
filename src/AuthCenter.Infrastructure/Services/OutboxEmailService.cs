@@ -22,6 +22,9 @@ public sealed class OutboxEmailService : IEmailService
     public Task SendPasswordResetAsync(string toEmail, string toName, string resetToken, string? callbackBaseUrl, CancellationToken ct = default) =>
         EnqueueAsync(new EmailPayload("password-reset", toEmail, toName, resetToken, callbackBaseUrl, null), ct);
 
+    public Task SendPasswordResetAsync(string toEmail, string applicationName, string resetToken, string callbackBaseUrl, PasswordEmailReason reason, CancellationToken ct = default) =>
+        EnqueueAsync(new EmailPayload("password-reset", toEmail, null, resetToken, callbackBaseUrl, applicationName, Language: EmailLanguage.Spanish, PasswordReason: reason), ct);
+
     public Task SendEmailConfirmationAsync(string toEmail, string toName, string token, string? callbackBaseUrl, CancellationToken ct = default) =>
         EnqueueAsync(new EmailPayload("email-confirmation", toEmail, toName, token, callbackBaseUrl, null), ct);
 
@@ -41,7 +44,7 @@ public sealed class OutboxEmailService : IEmailService
     public Task SendSecurityNoticeAsync(string toEmail, string toName, string subject, string detail, CancellationToken ct = default) =>
         EnqueueAsync(new EmailPayload("security-notice", toEmail, toName, detail, null, subject), ct);
 
-    public Task SendNotificationAsync(string toEmail, string toName, string subject, string detail, string actionUrl, string actionLabel, EmailLanguage language, CancellationToken ct = default) =>
+    public Task SendNotificationAsync(string toEmail, string? toName, string subject, string detail, string actionUrl, string actionLabel, EmailLanguage language, CancellationToken ct = default) =>
         EnqueueAsync(new EmailPayload("notification", toEmail, toName, detail, actionUrl, subject, actionLabel, language), ct);
 
     private async Task EnqueueAsync(EmailPayload payload, CancellationToken ct)
@@ -61,11 +64,14 @@ public sealed class OutboxEmailService : IEmailService
     internal sealed record EmailPayload(
         string Kind,
         string ToEmail,
-        string ToName,
+        // A notification, and what is said to whoever may not have written it, have none.
+        string? ToName,
         string Secret,
         string? ActionUrl,
         string? ApplicationName,
         string? ActionLabel = null,
         // Emails queued before it existed have none, and are in English.
-        EmailLanguage Language = EmailLanguage.English);
+        EmailLanguage Language = EmailLanguage.English,
+        // Whoever asked to replace their password has none.
+        PasswordEmailReason? PasswordReason = null);
 }

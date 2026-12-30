@@ -1,11 +1,10 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import type { ApplicationType, OrganizationApplication } from "../../api/types";
+import type { ApplicationType } from "../../api/types";
 import { Field } from "../../components/Field";
-import { useOrganization } from "../useOrganization";
 import { ADDRESS_FIELDS, type AddressProblems, type AddressTexts, addressTexts, connectionProblems, connectionRequest, refusedAddresses } from "./connection";
 import { SaveFooter } from "./SaveFooter";
-import { type ApplicationPart, useApplicationForm } from "./useApplications";
+import { type ApplicationPart, useApplicationForm, useOpenApplication } from "./useApplications";
 
 interface AddressField {
   label: string;
@@ -25,20 +24,15 @@ const FIELDS: Record<keyof AddressTexts, AddressField> = {
   backchannelLogoutUri: { label: "Aviso de cierre de sesión", technicalName: "Back-channel logout URI", help: "AuthCenter avisa aquí a tu servidor cuando alguien cierra su sesión.", testing: " Tiene que estar en internet: déjalo vacío mientras trabajas en tu equipo.", only: "Web" }
 };
 
-const CONNECTION: ApplicationPart<AddressTexts> = { read: addressTexts, request: connectionRequest };
+const CONNECTION: ApplicationPart<AddressTexts> = {
+  action: "/connection", read: addressTexts, request: connectionRequest,
+  stored: (application) => application, version: ({ connectionVersion }) => connectionVersion
+};
 
-interface ConnectionFormProps {
-  application: OrganizationApplication;
-  /** Hears whether something written is not saved yet. */
-  onUnsaved: (unsaved: boolean) => void;
-}
-
-export function ConnectionForm({ application, onUnsaved }: ConnectionFormProps) {
-  const { organization, canManage } = useOrganization();
+export function ConnectionForm() {
+  const { organization, canManage, application } = useOpenApplication();
   const { inTesting } = application;
-  const form = useApplicationForm(application, CONNECTION);
-  const { unsaved } = form;
-  useEffect(() => onUnsaved(unsaved), [onUnsaved, unsaved]);
+  const form = useApplicationForm(CONNECTION);
   const controls = useRef<Partial<Record<keyof AddressTexts, HTMLTextAreaElement | HTMLInputElement | null>>>({});
   const [problems, setProblems] = useState<AddressProblems>({});
   const stored = addressTexts(application);
@@ -71,7 +65,7 @@ export function ConnectionForm({ application, onUnsaved }: ConnectionFormProps) 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (show(connectionProblems(form.values, !inTesting))) return;
-    const refused = await form.save("/connection", application.connectionVersion);
+    const refused = await form.save();
     if (refused && !show(refusedAddresses(refused.details, form.values, refused.code === "ADDRESS_NOT_IN_VERIFIED_DOMAIN" ? stored : undefined)))
       form.setFailure("AuthCenter no aceptó alguna de las direcciones. Revisa que estén bien escritas.");
   }
@@ -98,7 +92,7 @@ export function ConnectionForm({ application, onUnsaved }: ConnectionFormProps) 
             </Field>
           );
         })}
-        <SaveFooter form={form} what="las direcciones" label="Guardar direcciones" onDiscard={() => { setProblems({}); controls.current.redirectUris?.focus(); }} />
+        <SaveFooter form={form} what="las direcciones" label="Guardar direcciones" {...(form.savedInProduction ? { savedNote: "Mientras escribías, la aplicación pasó a producción: su gente ya usa estas direcciones." } : {})} onDiscard={() => { setProblems({}); controls.current.redirectUris?.focus(); }} />
       </form>
     </section>
   );

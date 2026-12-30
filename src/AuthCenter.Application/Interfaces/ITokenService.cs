@@ -14,11 +14,11 @@ public interface ITokenService
 
     (string token, string hash) GenerateRefreshToken();
 
-    string GenerateMfaPendingToken(Guid userId, string applicationCode, string? primaryMethod = null);
+    string GenerateMfaPendingToken(Guid userId, string applicationCode, string? primaryMethod = null, string? credentialMark = null);
 
     MfaPendingTokenValidationResult? ValidateMfaPendingToken(string token);
 
-    string GenerateForcedChangePendingToken(Guid userId, string applicationCode);
+    string GenerateForcedChangePendingToken(Guid userId, string applicationCode, string? credentialMark = null);
 
     MfaPendingTokenValidationResult? ValidateForcedChangePendingToken(string token);
 

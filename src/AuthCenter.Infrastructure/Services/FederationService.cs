@@ -44,6 +44,7 @@ public sealed partial class FederationService : IFederationService
     private readonly OidcSettings _oidcSettings;
     private readonly IEmailService _email;
     private readonly OrganizationSettings _organizations;
+    private readonly LastingCredentials _credentials;
 
     public FederationService(
         AuthCenterDbContext db,
@@ -61,7 +62,8 @@ public sealed partial class FederationService : IFederationService
         IOptions<SamlSettings> samlSettings,
         IOptions<OidcSettings> oidcSettings,
         IEmailService email,
-        IOptions<OrganizationSettings> organizations)
+        IOptions<OrganizationSettings> organizations,
+        LastingCredentials credentials)
     {
         _db = db;
         _users = users;
@@ -79,6 +81,7 @@ public sealed partial class FederationService : IFederationService
         _oidcSettings = oidcSettings.Value;
         _email = email;
         _organizations = organizations.Value;
+        _credentials = credentials;
     }
 
     /// <summary>The absolute hosted OIDC callback, when <c>Oidc:PublicOrigin</c> is configured.</summary>
@@ -259,6 +262,10 @@ public sealed partial class FederationService : IFederationService
             user = await _users.FindByEmailAsync(identity.Email);
             if (user is not null && provider.AccountLinkingMode != AccountLinkingMode.VerifiedEmail)
                 return OperationResult<ApplicationUser>.Failure("ACCOUNT_LINKING_REQUIRED", "An existing account requires an explicit linking policy.");
+            // Anybody could have created it with this address: whoever has it would enter an account that somebody else
+            // is in, and confirm it from there. They recover it first, which makes it theirs, and then this links it.
+            if (user is { IsActive: true, EmailConfirmed: false })
+                return OperationResult<ApplicationUser>.Failure("ACCOUNT_LINKING_REQUIRED", "Nobody confirmed the address of the existing account. Recover it before signing in with this provider.");
             if (user is null)
             {
                 if (!provider.JitProvisioningEnabled) return OperationResult<ApplicationUser>.Failure("JIT_PROVISIONING_DISABLED", "No linked account exists and JIT provisioning is disabled.");
@@ -319,22 +326,30 @@ public sealed partial class FederationService : IFederationService
         if (user is null || !user.IsActive || user.DeletedAt is not null)
             return OperationResult<FederationProviderSummary>.Failure("USER_INACTIVE", "User account is inactive.");
         var providerKey = ProviderKey(provider);
-        var existing = await _db.ExternalIdentityProviders.FirstOrDefaultAsync(item => item.Provider == providerKey && item.ProviderUserId == subject, ct);
-        if (existing is { IsActive: true } && existing.UserId != userId)
+        var isInUse = false;
+        var linked = await _credentials.TryWriteAsync(user, async () =>
+        {
+            var identity = await _db.ExternalIdentityProviders.FirstOrDefaultAsync(item => item.Provider == providerKey && item.ProviderUserId == subject, ct);
+            isInUse = identity is { IsActive: true } && identity.UserId != userId;
+            if (isInUse)
+                return false;
+            if (identity is null)
+            {
+                identity = new ExternalIdentityProvider { Id = Guid.NewGuid(), Provider = providerKey, ProviderUserId = subject };
+                _db.ExternalIdentityProviders.Add(identity);
+            }
+            (identity.UserId, identity.Email, identity.DisplayName) = (userId, email, name);
+            (identity.LinkedAt, identity.IsActive) = (_clock.UtcNow, true);
+            await _db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        if (isInUse)
         {
             await _audit.LogAsync("FEDERATION_LINK_REJECTED", userId, provider.ApplicationSystem.Code, nameof(FederationProvider), provider.Id.ToString(), caller.IpAddress, caller.UserAgent, new { reason = "IdentityInUse" }, ct);
             return OperationResult<FederationProviderSummary>.Failure("FEDERATION_IDENTITY_IN_USE", "This identity is already linked to another account.");
         }
-        if (existing is null)
-        {
-            _db.ExternalIdentityProviders.Add(new ExternalIdentityProvider { Id = Guid.NewGuid(), UserId = userId, Provider = providerKey, ProviderUserId = subject, Email = email, DisplayName = name, LinkedAt = _clock.UtcNow, IsActive = true });
-        }
-        else
-        {
-            existing.UserId = userId; existing.Email = email; existing.DisplayName = name;
-            existing.LinkedAt = _clock.UtcNow; existing.IsActive = true;
-        }
-        await _db.SaveChangesAsync(ct);
+        if (!linked)
+            return OperationResult<FederationProviderSummary>.Failure(LastingCredentials.ChangedCode, LastingCredentials.ChangedMessage);
         await _audit.LogAsync("FEDERATION_IDENTITY_LINKED", userId, provider.ApplicationSystem.Code, nameof(FederationProvider), provider.Id.ToString(), caller.IpAddress, caller.UserAgent, ct: ct);
         await _email.SendSecurityNoticeAsync(user.Email!, user.FullName, "Identity provider linked",
             $"You can now sign in with {provider.Name}. If this was not you, unlink it from your account portal and change your password.", ct);

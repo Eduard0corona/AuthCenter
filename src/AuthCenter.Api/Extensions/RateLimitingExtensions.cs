@@ -12,6 +12,9 @@ public static class RateLimitingExtensions
 {
     public const string Login = "auth-login";
     public const string Register = "auth-register";
+    public const string InvitationDescribe = "auth-invitation-describe";
+    public const string InvitationRegister = "auth-invitation-register";
+    public const string InvitationAccept = "auth-invitation-accept";
     public const string Refresh = "auth-refresh";
     public const string ForgotPassword = "auth-forgot-password";
     public const string Google = "auth-google";
@@ -39,7 +42,10 @@ public static class RateLimitingExtensions
     public const string OrganizationCreate = "organization-create";
     public const string OrganizationApplicationCreate = "organization-application-create";
     public const string OrganizationApplicationChange = "organization-application-change";
+    public const string OrganizationPeopleChange = "organization-people-change";
     public const string OrganizationDomainChange = "organization-domain-change";
+    public const string OrganizationInvitation = "organization-invitation";
+    public const string OrganizationActivity = "organization-activity";
 
     private static RateLimitRule PerIp(int permits, TimeSpan window) => new(RateLimitDimension.Ip, permits, window);
     private static RateLimitRule PerAccount(int permits, TimeSpan window) => new(RateLimitDimension.Account, permits, window);
@@ -53,6 +59,12 @@ public static class RateLimitingExtensions
             // SAML requests arrive as browser navigations from service providers: generous, but bounded per address.
             [SamlIdentityProvider] = [PerIp(60, TimeSpan.FromMinutes(1))],
             [Register] = [PerIp(3, TimeSpan.FromMinutes(1)), PerAccount(3, TimeSpan.FromHours(1))],
+            // It changes nothing, and a whole office can open its invitations from one address.
+            [InvitationDescribe] = [PerIp(30, TimeSpan.FromMinutes(1))],
+            // Those of Register, whose account is not in the request.
+            [InvitationRegister] = [PerIp(3, TimeSpan.FromMinutes(1))],
+            // Whoever accepts is signed in, so that office does not wait for each other.
+            [InvitationAccept] = [new(RateLimitDimension.Person, 3, TimeSpan.FromMinutes(1))],
             [Refresh] = [PerIp(10, TimeSpan.FromMinutes(1))],
             // Per account these stop mail bombing a victim from many addresses.
             [ForgotPassword] = [PerIp(3, TimeSpan.FromMinutes(5)), PerAccount(3, TimeSpan.FromHours(1))],
@@ -61,7 +73,8 @@ public static class RateLimitingExtensions
             [GitHub] = [PerIp(5, TimeSpan.FromMinutes(1))],
             [Apple] = [PerIp(5, TimeSpan.FromMinutes(1))],
             [ResetPassword] = [PerIp(3, TimeSpan.FromMinutes(5))],
-            [ConfirmEmail] = [PerIp(5, TimeSpan.FromHours(1))],
+            // The two links that confirm an address. Each password that is mistyped there is one more, and an office shares it.
+            [ConfirmEmail] = [PerIp(30, TimeSpan.FromHours(1))],
             [ResendEmailConfirmation] = [PerIp(3, TimeSpan.FromMinutes(10)), PerAccount(3, TimeSpan.FromHours(1))],
             [ChangePassword] = [PerIp(5, TimeSpan.FromMinutes(1))],
             [EmailChangeRequest] = [PerIp(3, TimeSpan.FromHours(1))],
@@ -85,8 +98,14 @@ public static class RateLimitingExtensions
             // One a minute for a whole hour: more than anybody needs to set up the ten applications of an
             // organization, and little for a script, whose every change writes the audit and may queue notices.
             [OrganizationApplicationChange] = [new(RateLimitDimension.Person, 60, TimeSpan.FromHours(1))],
+            // Each is one small change to one person, and somebody may tidy up a list of hundreds.
+            [OrganizationPeopleChange] = [new(RateLimitDimension.Person, 600, TimeSpan.FromHours(1))],
             // Enough to check again and again while a record reaches the internet. Each check asks the DNS.
             [OrganizationDomainChange] = [new(RateLimitDimension.Person, 60, TimeSpan.FromHours(1))],
+            // More than the invitations of a day, which are what limits the email that is sent.
+            [OrganizationInvitation] = [new(RateLimitDimension.Person, 100, TimeSpan.FromHours(1))],
+            // Reading 1,500 events a minute is more than anybody does. It reads the table that every sign-in writes.
+            [OrganizationActivity] = [new(RateLimitDimension.Person, 30, TimeSpan.FromMinutes(1))],
             // Server-side clients call from one address for all their users, so the token endpoints
             // count per client; only requests that name no client fall back to the address.
             [OAuthToken] =

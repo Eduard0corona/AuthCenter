@@ -374,7 +374,6 @@ test("hides the section without its permission, and the actions without the writ
   if (testInfo.project.name === "chromium-mobile") await page.getByRole("button", { name: "Abrir navegación" }).click();
   await expect(page.getByRole("navigation").getByRole("link", { name: "Empresas" }).first()).toBeVisible();
 
-  await page.unrouteAll();
   const api = await openConsole(page, "/organizations", without("AUTHCENTER_ORGANIZATIONS_READ", "AUTHCENTER_ORGANIZATIONS_WRITE"));
   await expect(page.getByRole("heading", { name: "Acceso restringido" })).toBeVisible();
   if (testInfo.project.name === "chromium-mobile") await page.getByRole("button", { name: "Abrir navegación" }).click();

@@ -834,7 +834,7 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
             await panel.Client.AddReauthenticationProofAsync(panel.Administrator.Password, "organization.application.promote");
             Task<HttpResponseMessage>? promotion = null;
             Task<int>? review = null;
-            Task Promote() => promotion = panel.Client.PostAsJsonAsync($"{panel.Route}/applications/{app.Id}/promote", new { connectionVersion = 0 });
+            Task Promote() => promotion = panel.Client.PostAsJsonAsync($"{panel.Route}/applications/{app.Id}/promote", new { connectionVersion = 0, version = 0 });
             Task Lose() => review = RunAsync();
 
             var (first, second) = round % 2 == 0 ? ((Func<Task>)Promote, (Func<Task>)Lose) : (Lose, Promote);
@@ -1219,7 +1219,7 @@ public sealed class OrganizationDomainReviewTests(OrganizationProductionHosts ho
     private static async Task PromotedAsync(Panel panel, ExternalApp app)
     {
         await panel.Client.AddReauthenticationProofAsync(panel.Administrator.Password, "organization.application.promote");
-        await DataAsync(await panel.Client.PostAsJsonAsync($"{panel.Route}/applications/{app.Id}/promote", new { connectionVersion = 0 }));
+        await DataAsync(await panel.Client.PostAsJsonAsync($"{panel.Route}/applications/{app.Id}/promote", new { connectionVersion = 0, version = 0 }));
     }
 
     // --- Data ----------------------------------------------------------------------------------

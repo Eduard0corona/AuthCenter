@@ -322,9 +322,9 @@ public class TokenService : ITokenService
         return (token, HashToken(token));
     }
 
-    public string GenerateMfaPendingToken(Guid userId, string applicationCode, string? primaryMethod = null)
+    public string GenerateMfaPendingToken(Guid userId, string applicationCode, string? primaryMethod = null, string? credentialMark = null)
     {
-        return GeneratePendingToken(userId, applicationCode, "mfa_pending", _mfaSettings.MfaTokenExpirySeconds, primaryMethod);
+        return GeneratePendingToken(userId, applicationCode, "mfa_pending", _mfaSettings.MfaTokenExpirySeconds, primaryMethod, credentialMark);
     }
 
     public MfaPendingTokenValidationResult? ValidateMfaPendingToken(string token)
@@ -332,9 +332,9 @@ public class TokenService : ITokenService
         return ValidatePendingToken(token, "mfa_pending");
     }
 
-    public string GenerateForcedChangePendingToken(Guid userId, string applicationCode)
+    public string GenerateForcedChangePendingToken(Guid userId, string applicationCode, string? credentialMark = null)
     {
-        return GeneratePendingToken(userId, applicationCode, "forced_change");
+        return GeneratePendingToken(userId, applicationCode, "forced_change", _mfaSettings.MfaTokenExpirySeconds, credentialMark: credentialMark);
     }
 
     public MfaPendingTokenValidationResult? ValidateForcedChangePendingToken(string token)
@@ -358,12 +358,7 @@ public class TokenService : ITokenService
         return Convert.ToBase64String(bytes);
     }
 
-    private string GeneratePendingToken(Guid userId, string applicationCode, string purpose)
-    {
-        return GeneratePendingToken(userId, applicationCode, purpose, _mfaSettings.MfaTokenExpirySeconds);
-    }
-
-    private string GeneratePendingToken(Guid userId, string applicationCode, string purpose, double expirySeconds, string? primaryMethod = null)
+    private string GeneratePendingToken(Guid userId, string applicationCode, string purpose, double expirySeconds, string? primaryMethod = null, string? credentialMark = null)
     {
         var claims = new List<Claim>
         {
@@ -374,6 +369,8 @@ public class TokenService : ITokenService
         };
         if (!string.IsNullOrWhiteSpace(primaryMethod))
             claims.Add(new Claim("amr", primaryMethod));
+        if (credentialMark is not null)
+            claims.Add(new Claim("cred", credentialMark));
 
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_jwtSettings.SigningKey));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
@@ -422,7 +419,7 @@ public class TokenService : ITokenService
                 return null;
             }
 
-            return new MfaPendingTokenValidationResult(userId, applicationCode, tokenId, principal.FindFirst("amr")?.Value);
+            return new MfaPendingTokenValidationResult(userId, applicationCode, tokenId, principal.FindFirst("amr")?.Value, principal.FindFirst("cred")?.Value);
         }
         catch
         {

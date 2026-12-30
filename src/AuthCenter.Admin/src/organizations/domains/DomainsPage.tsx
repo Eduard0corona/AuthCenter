@@ -7,10 +7,11 @@ import { Field } from "../../components/Field";
 import { PageHeader } from "../../components/PageHeader";
 import { PageState } from "../../components/PageState";
 import { useDebouncedValue } from "../../hooks/useDebouncedValue";
+import { longDate } from "../../utils/format";
 import { type Copied, Value } from "../Copyable";
 import { LoadError } from "../LoadError";
 import { useMembershipLoss, useOrganization } from "../useOrganization";
-import { describeDomainError, domainPreview, longDate, missedText, providerNames, provenText, readDomain, rightRecordName } from "./domains";
+import { describeDomainError, domainPreview, missedText, providerNames, provenText, readDomain, rightRecordName } from "./domains";
 import { type DomainChanges, useDomainChanges, useDomainList } from "./useDomains";
 
 /** The address of the public pages. */

@@ -21,7 +21,7 @@ namespace AuthCenter.Infrastructure.Services;
 /// </summary>
 public sealed partial class FederationService
 {
-    private const string ResultPurpose = "federation_result";
+    internal const string ResultPurpose = "federation_result";
     private const string HostedLoginPath = "/login";
     private const string PortalPath = "/portal";
     private static readonly TimeSpan ResultLifetime = TimeSpan.FromMinutes(5);
@@ -148,6 +148,9 @@ public sealed partial class FederationService
         if (result.ErrorCode is not null || result.UserId is null || result.ApplicationCode is null)
             return OperationResult<AuthResponse>.Failure(result.ErrorCode ?? "FEDERATION_RESULT_INVALID", result.ErrorMessage ?? "The federated sign-in failed.");
 
+        if (await _users.FindByIdAsync(result.UserId.Value.ToString()) is { } user && !CredentialMark.IsCurrent(user, result.CredentialMark))
+            return OperationResult<AuthResponse>.Failure("FEDERATION_RESULT_INVALID", "The sign-in result expired or was already used.");
+
         return await _auth.CompleteFederatedSignInAsync(
             result.UserId.Value,
             result.ApplicationCode,
@@ -256,6 +259,7 @@ public sealed partial class FederationService
             {
                 BindingHash = transaction.BindingHash,
                 UserId = outcome.Data!.User?.Id,
+                CredentialMark = outcome.Data.User is { } user ? CredentialMark.Of(user) : null,
                 ApplicationCode = outcome.Data.Provider.ApplicationSystem.Code,
                 Methods = outcome.Data.Authentication.Methods.ToArray(),
                 Assurance = outcome.Data.Authentication.Assurance,
@@ -382,6 +386,8 @@ public sealed partial class FederationService
     {
         public string? BindingHash { get; init; }
         public Guid? UserId { get; init; }
+        /// <summary>Which credentials the account had when the provider answered.</summary>
+        public string? CredentialMark { get; init; }
         public string? ApplicationCode { get; init; }
         public string[] Methods { get; init; } = [];
         public AuthenticationAssuranceLevel Assurance { get; init; } = AuthenticationAssuranceLevel.Password;

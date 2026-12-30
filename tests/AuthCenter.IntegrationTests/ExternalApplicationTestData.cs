@@ -35,7 +35,7 @@ internal static class ExternalApplicationTestData
         using var panel = await PanelClientAsync(host, administrator);
         var (application, secret) = await RegisterApplicationAsync(panel, organization);
         var id = application.GetProperty("id").GetGuid();
-        await DataAsync(await panel.PutAsJsonAsync($"/api/organizations/{organization}/applications/{id}", new { name = $"App {Guid.NewGuid():N}", entry }));
+        await DataAsync(await panel.PutAsJsonAsync($"/api/organizations/{organization}/applications/{id}/access", new { entry, allowPassword = true }));
         var code = await InDatabaseAsync(host, db => db.ApplicationSystems.Where(item => item.Id == id).Select(item => item.Code).SingleAsync());
         return new ExternalApp(id, code, application.GetProperty("clientId").GetString()!, secret, host);
     }

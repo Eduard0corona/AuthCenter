@@ -100,6 +100,31 @@ export function status(element, message, type = "") {
   element.className = `status ${type}`.trim();
 }
 
+/** A name that somebody else chose, in the middle of a sentence: written from right to left, it must not disorder the rest. */
+export function isolated(text) {
+  const node = document.createElement("bdi");
+  node.textContent = text;
+  return node;
+}
+
+/** The organizations panel, which people sign in to as to one more application. */
+export const PANEL_APPLICATION = "AUTHCENTER_ORGANIZATIONS";
+
+/** The application's logo, whose address its company chose. Until it loads, if it ever does, the shield is in its place. */
+export function showLogo({ logoUrl, displayName }) {
+  const logo = document.querySelector("#brand-logo");
+  logo.hidden = true;
+  if (!logoUrl) return logo.removeAttribute("src");
+  logo.alt = `Logo de ${displayName}`;
+  whenSeen(logo, () => { logo.hidden = false; });
+  logo.src = logoUrl;
+}
+
+/** Once the image has something to see: a drawing without a size loads too, and takes up nothing. */
+export function whenSeen(image, show) {
+  image.onload = () => { if (image.naturalWidth && image.naturalHeight) show(); };
+}
+
 export function formatDate(value) {
   return value ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "—";
 }
@@ -110,11 +135,42 @@ export function textCell(value) {
   return cell;
 }
 
+// --- What an unfinished sign-in leaves in the browser ------------------------------------
+
+const PENDING_KEY = "authcenter.pendingSignIn";
+export const INVITATION_KEY = "authcenter.invitation";
+
+/** What a link of the emails continues: they open in another tab of this browser, within some minutes. */
+export function savePendingSignIn(pending) {
+  try { localStorage.setItem(PENDING_KEY, JSON.stringify({ ...pending, expiresAt: Date.now() + 15 * 60 * 1000 })); }
+  catch { /* Storage may be disabled: the link then signs in without continuing the request. */ }
+}
+
+export function readPendingSignIn() {
+  try {
+    const pending = JSON.parse(localStorage.getItem(PENDING_KEY) || "null");
+    if (pending?.expiresAt > Date.now()) return pending;
+  } catch { /* Not readable: the same as nothing. */ }
+  clearPendingSignIn();
+  return null;
+}
+
+export function clearPendingSignIn() {
+  try { localStorage.removeItem(PENDING_KEY); } catch { /* Nothing stored. */ }
+}
+
+/** Whoever signs out leaves nothing to the next person at this browser. The console does the same (session.tsx). */
+export function forgetSignIns() {
+  clearPendingSignIn();
+  try { sessionStorage.removeItem(INVITATION_KEY); } catch { /* Nothing stored. */ }
+}
+
 // Leaves only once there is no session: ended now, or before (401). Otherwise it throws and the page
 // stays, since the session may still be open.
 export async function signOut() {
   try { await api("/ui-api/session/logout", { method: "POST" }); }
   catch (error) { if (error.status !== 401) throw error; }
+  forgetSignIns();
   location.replace("/login");
 }
 

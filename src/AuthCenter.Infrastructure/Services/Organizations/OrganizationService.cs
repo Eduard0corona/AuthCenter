@@ -143,7 +143,10 @@ public sealed class OrganizationService(
             if (member.Role == OrganizationMemberRole.Administrator && !await OrganizationMemberships.HasAnotherActiveAdministratorAsync(db, access.OrganizationId, memberUserId, ct))
                 return OperationResult.Failure(LastAdministrator.Code, LastAdministrator.Message);
 
-            OrganizationMemberships.Remove(db, member, access.UserId, clock.UtcNow);
+            var now = clock.UtcNow;
+            OrganizationMemberships.Remove(db, member, access.UserId, now);
+            await OrganizationInvitations.EndPendingAsync(db, OrganizationInvitations.Pending(db, now)
+                .Where(invitation => invitation.OrganizationId == access.OrganizationId && invitation.ApplicationSystemId == null), memberUserId, now, ct);
             await db.SaveChangesAsync(ct);
             if (transaction is not null)
                 await transaction.CommitAsync(ct);

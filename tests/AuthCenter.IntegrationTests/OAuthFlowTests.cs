@@ -816,7 +816,8 @@ public class OAuthFlowTests : IClassFixture<AuthCenterWebApplicationFactory>
         var confirmed = await client.PostAsJsonAsync("/api/auth/confirm-email", new AuthCenter.Contracts.Requests.Auth.ConfirmEmailRequest
         {
             Email = email,
-            Token = confirmationToken
+            Token = confirmationToken,
+            Password = "Tres-tigres-123"
         });
         Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
 

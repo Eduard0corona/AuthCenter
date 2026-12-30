@@ -121,6 +121,7 @@ public static class InfrastructureServiceExtensions
             options.Stores.SchemaVersion = IdentitySchemaVersions.Version3;
             options.Stores.MaxLengthForKeys = 450;
         })
+        .AddUserManager<AccountManager>()
         .AddPasswordValidator<CommonPasswordValidator>()
         .AddEntityFrameworkStores<AuthCenterDbContext>()
         .AddDefaultTokenProviders()
@@ -158,6 +159,9 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<IEndSessionService, EndSessionService>();
         services.AddScoped<IApiResourceService, ApiResourceService>();
         services.AddScoped<SignInChannel>();
+        services.AddScoped<OpenSession>();
+        services.AddScoped<LastingCredentials>();
+        services.AddScoped<AddressProofs>();
         services.AddScoped<IApplicationJoinService, ApplicationJoinService>();
         services.AddScoped<IAuthenticationSessionIssuer, AuthenticationSessionIssuer>();
         services.AddScoped<IAuditService, AuditService>();
@@ -171,6 +175,7 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<IPermissionService, PermissionService>();
         services.AddScoped<IUserAccessService, UserAccessService>();
         services.AddScoped<IAuthService, AuthService>();
+        services.AddScoped<InvitedAccounts>();
         services.AddScoped<SmtpEmailService>();
         services.AddScoped<IEmailService, OutboxEmailService>();
         services.AddHostedService<OutboxDispatcherService>();
@@ -198,10 +203,14 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<Services.Organizations.OrganizationChanges>();
         services.AddScoped<IOrganizationApplicationService, Services.Organizations.OrganizationApplicationService>();
         services.AddScoped<IOrganizationDomainService, Services.Organizations.OrganizationDomainService>();
+        services.AddScoped<IOrganizationInvitationService, Services.Organizations.OrganizationInvitationService>();
+        services.AddScoped<IOrganizationPeopleService, Services.Organizations.OrganizationPeopleService>();
+        services.AddScoped<IOrganizationActivityService, Services.Organizations.OrganizationActivityService>();
         services.AddSingleton<IDomainRecords, Services.Organizations.DnsDomainRecords>();
         services.AddSingleton<Services.Organizations.OrganizationDomainReview>();
         services.AddHostedService<Services.Organizations.OrganizationDomainReviewService>();
         services.AddScoped<Services.Organizations.ExternalApplicationEntry>();
+        services.AddScoped<Services.Organizations.InvitationAcceptance>();
         services.AddScoped<Services.Organizations.OrganizationStatusChanges>();
         services.AddScoped<IOrganizationAdministrationService, Services.Organizations.OrganizationAdministrationService>();
         services.AddScoped<IPasskeyService, PasskeyService>();

@@ -30,6 +30,14 @@ interface SessionProviderProps extends PropsWithChildren {
   signedOutUrl?: string;
 }
 
+/** What an unfinished sign-in left in the browser, as the hosted pages do when they sign out (shared.js). */
+function forgetSignIns() {
+  try {
+    localStorage.removeItem("authcenter.pendingSignIn");
+    sessionStorage.removeItem("authcenter.invitation");
+  } catch { /* Storage may be disabled: nothing is stored. */ }
+}
+
 /** Resolves once there is no session: ended now, or before (401). With any other answer it may still be open. */
 async function endSession(): Promise<void> {
   try {
@@ -60,7 +68,10 @@ export function SessionProvider({ applicationCode, texts, signedOutUrl = "/login
     mutationFn: endSession,
     // Offline it fails at once. By default it would wait for the connection, and say nothing meanwhile.
     networkMode: "always",
-    onSuccess: () => window.location.replace(signedOutUrl)
+    onSuccess: () => {
+      forgetSignIns();
+      window.location.replace(signedOutUrl);
+    }
   });
   const value = useMemo<SessionContextValue | null>(() => {
     if (!session.data) return null;

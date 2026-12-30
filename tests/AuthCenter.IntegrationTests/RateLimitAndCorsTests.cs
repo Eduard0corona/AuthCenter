@@ -114,6 +114,20 @@ public sealed class RateLimitAndCorsTests : IClassFixture<RateLimitedAuthCenterF
         Assert.Equal(HttpStatusCode.TooManyRequests, statuses[^1]);
     }
 
+    /// <summary>Each wrong password is one more, and a whole office may share the address.</summary>
+    [Fact]
+    public async Task ConfirmingAnAddress_IsLimitedTo30AnHour_BetweenTheTwoLinks()
+    {
+        using var client = CreateClient();
+        for (var attempt = 0; attempt < 15; attempt++)
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/auth/confirm-email", new ConfirmEmailRequest { Email = "nobody@example.com", Token = "nothing" })).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/auth/email-change/confirm", new ConfirmEmailChangeRequest { UserId = Guid.NewGuid(), NewEmail = "nobody@example.com", Token = "nothing" })).StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await client.PostAsJsonAsync("/api/auth/confirm-email", new ConfirmEmailRequest { Email = "nobody@example.com", Token = "nothing" })).StatusCode);
+    }
+
     [Fact]
     public async Task TokenEndpoint_CountsPerClient_AndOnlyAnonymousCallsPerAddress()
     {

@@ -28,6 +28,7 @@ public sealed class PasskeyService : IPasskeyService
     private readonly IDateTimeProvider _clock;
     private readonly PasskeySettings _settings;
     private readonly IAuthenticationRiskService _authenticationRisk;
+    private readonly LastingCredentials _credentials;
 
     public PasskeyService(
         UserManager<ApplicationUser> users,
@@ -40,7 +41,8 @@ public sealed class PasskeyService : IPasskeyService
         IAuditService audit,
         IDateTimeProvider clock,
         IOptions<PasskeySettings> settings,
-        IAuthenticationRiskService authenticationRisk)
+        IAuthenticationRiskService authenticationRisk,
+        LastingCredentials credentials)
     {
         _users = users;
         _signIn = signIn;
@@ -53,6 +55,7 @@ public sealed class PasskeyService : IPasskeyService
         _clock = clock;
         _settings = settings.Value;
         _authenticationRisk = authenticationRisk;
+        _credentials = credentials;
     }
 
     public async Task<OperationResult<PasskeyOptionsResponse>> GetRegistrationOptionsAsync(Guid userId, CancellationToken ct = default)
@@ -107,8 +110,7 @@ public sealed class PasskeyService : IPasskeyService
         }
 
         result.Passkey.Name = request.Name.Trim();
-        var stored = await _users.AddOrUpdatePasskeyAsync(user, result.Passkey);
-        if (!stored.Succeeded)
+        if (!await _credentials.TrySavePasskeyAsync(user, result.Passkey, isNew: true, ct))
             return OperationResult<PasskeyCredentialDto>.Failure("PASSKEY_STORAGE_FAILED", "The passkey could not be stored.");
 
         await _audit.LogAsync("PASSKEY_REGISTERED", userId, entityName: "Passkey", entityId: Encode(result.Passkey.CredentialId), ipAddress: ipAddress, userAgent: userAgent, ct: ct);
@@ -130,8 +132,7 @@ public sealed class PasskeyService : IPasskeyService
         if (user is null || passkey is null)
             return OperationResult.Failure("PASSKEY_NOT_FOUND", "Passkey not found.");
         passkey.Name = request.Name.Trim();
-        var result = await _users.AddOrUpdatePasskeyAsync(user, passkey);
-        if (!result.Succeeded)
+        if (!await _credentials.TrySavePasskeyAsync(user, passkey, isNew: false, ct))
             return OperationResult.Failure("PASSKEY_UPDATE_FAILED", "The passkey could not be updated.");
         await _audit.LogAsync("PASSKEY_RENAMED", userId, entityName: "Passkey", entityId: credentialId, ct: ct);
         return OperationResult.Success();
@@ -218,8 +219,7 @@ public sealed class PasskeyService : IPasskeyService
         if (!policy.IsAllowed)
             return OperationResult<AuthResponse>.Failure("ACCESS_POLICY_DENIED", "Sign-in is denied by the application's access policy.");
 
-        var updated = await _users.AddOrUpdatePasskeyAsync(user, assertion.Passkey);
-        if (!updated.Succeeded)
+        if (!await _credentials.TrySavePasskeyAsync(user, assertion.Passkey, isNew: false, ct))
             return OperationResult<AuthResponse>.Failure("PASSKEY_UPDATE_FAILED", "Passkey state could not be updated.");
         // The passkey is proved and its counter stored. The sign-in goes on when the offer is accepted.
         if (join.JoinToken is { } joinToken)

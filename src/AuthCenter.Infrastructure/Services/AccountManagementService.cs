@@ -25,6 +25,7 @@ public class AccountManagementService : IAccountManagementService
     private readonly IAuditService _auditService;
     private readonly ISingleSignOnSessionService _sessions;
     private readonly IUserAccessService _access;
+    private readonly LastingCredentials _credentials;
 
     public AccountManagementService(
         AuthCenterDbContext db,
@@ -36,7 +37,8 @@ public class AccountManagementService : IAccountManagementService
         IDateTimeProvider dateTimeProvider,
         IAuditService auditService,
         ISingleSignOnSessionService sessions,
-        IUserAccessService access)
+        IUserAccessService access,
+        LastingCredentials credentials)
     {
         _db = db;
         _userManager = userManager;
@@ -48,6 +50,7 @@ public class AccountManagementService : IAccountManagementService
         _auditService = auditService;
         _sessions = sessions;
         _access = access;
+        _credentials = credentials;
     }
 
     public async Task<OperationResult> ChangePasswordAsync(Guid userId, Guid? currentSessionId, ChangePasswordRequest request, CancellationToken ct = default)
@@ -199,7 +202,7 @@ public class AccountManagementService : IAccountManagementService
             {
                 application.Id, application.Code, application.Name, application.Description,
                 DisplayName = application.BrandingSettings != null ? application.BrandingSettings.DisplayName : null,
-                LogoUrl = application.BrandingSettings != null ? application.BrandingSettings.LogoUrl : null,
+                LogoUrl = ExternalApplications.ShownLogo(application, application.BrandingSettings),
                 SupportUrl = application.BrandingSettings != null ? application.BrandingSettings.SupportUrl : null
             })
             .ToListAsync(ct);
@@ -257,6 +260,10 @@ public class AccountManagementService : IAccountManagementService
         if (user is null)
             return OperationResult.Failure("USER_NOT_FOUND", "User not found.");
 
+        // The link that is sent works as long as these credentials, so they must be those of whoever asks.
+        if (!_credentials.AreThoseOf(user))
+            return OperationResult.Failure(LastingCredentials.ChangedCode, LastingCredentials.ChangedMessage);
+
         var newEmail = request.NewEmail.Trim().ToLowerInvariant();
 
         if (string.Equals(user.Email, newEmail, StringComparison.OrdinalIgnoreCase))
@@ -280,19 +287,38 @@ public class AccountManagementService : IAccountManagementService
 
     public async Task<OperationResult> ConfirmEmailChangeAsync(ConfirmEmailChangeRequest request, CancellationToken ct = default)
     {
+        var invalidLink = OperationResult.Failure("EMAIL_CHANGE_FAILED", "The confirmation link is invalid or expired.");
         var user = await _userManager.FindByIdAsync(request.UserId.ToString());
-        if (user is null)
-            return OperationResult.Failure("USER_NOT_FOUND", "User not found.");
+        // First of all: nobody without the link learns anything of the account, nor whether there is one.
+        if (user is not { IsActive: true } || !await _userManager.VerifyUserTokenAsync(
+            user, _userManager.Options.Tokens.ChangeEmailTokenProvider, UserManager<ApplicationUser>.GetChangeEmailTokenPurpose(request.NewEmail), request.Token))
+            return invalidLink;
+
+        // The link proves the inbox, and somebody else may have asked for it to be the one of their account.
+        if (!_credentials.AreInOpenSessionOf(user))
+        {
+            if (!user.HasLocalPassword || user.PasswordHash is null || string.IsNullOrEmpty(request.Password))
+                return AddressProofs.ProofRequired("Prove that the account is yours with its password or its open session.");
+            // It counts the failures: this inbox is not the one of the account yet.
+            var check = await CheckPasswordAsync(user, request.Password, "INVALID_PASSWORD", ct);
+            if (!check.IsSuccess)
+                return check;
+        }
 
         var previousEmail = user.Email;
-        var result = await _userManager.ChangeEmailAsync(user, request.NewEmail, request.Token);
-        if (!result.Succeeded)
-            return OperationResult.Failure("EMAIL_CHANGE_FAILED", "The confirmation link is invalid or expired.");
-
-        // Keep UserName in sync with Email
-        user.UserName = request.NewEmail;
-        user.UpdatedAt = _dateTimeProvider.UtcNow;
-        await _userManager.UpdateAsync(user);
+        var isChanged = await _credentials.TryWriteAsync(user, async () =>
+        {
+            // The account is held, so what others wrote since it was read is not in the way.
+            await _db.Entry(user).ReloadAsync(ct);
+            if (!(await _userManager.ChangeEmailAsync(user, request.NewEmail, request.Token)).Succeeded)
+                return false;
+            // Keep UserName in sync with Email
+            user.UserName = request.NewEmail;
+            user.UpdatedAt = _dateTimeProvider.UtcNow;
+            return (await _userManager.UpdateAsync(user)).Succeeded;
+        }, ct);
+        if (!isChanged)
+            return invalidLink;
 
         await _auditService.LogAsync("CONFIRM_EMAIL_CHANGE", userId: user.Id, ct: ct);
         if (!string.IsNullOrWhiteSpace(previousEmail))
@@ -324,9 +350,11 @@ public class AccountManagementService : IAccountManagementService
         }
 
         var organizationIds = await OrganizationMemberships.OrganizationIdsAsync(_db, userId, ct);
+        var applicationIds = await ExternalApplicationDepartures.ApplicationIdsAsync(_db, userId, ct);
         await using var transaction = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
         await SuperAdminInvariantLock.AcquireAsync(_db, ct);
         var memberships = await OrganizationMemberships.LockAsync(_db, userId, organizationIds, ct);
+        var accesses = await ExternalApplicationDepartures.LockAsync(_db, userId, applicationIds, ct);
         if (await _access.IsLastEffectiveSuperAdminAsync(userId, ct))
             return OperationResult.Failure("LAST_SUPER_ADMIN", "The last effective SuperAdmin cannot be deleted.");
 
@@ -373,6 +401,7 @@ public class AccountManagementService : IAccountManagementService
         }
         foreach (var membership in memberships)
             OrganizationMemberships.Remove(_db, membership, userId, now);
+        ExternalApplicationDepartures.Record(_db, accesses, now);
         await _db.SaveChangesAsync(ct);
         if (transaction is not null)
             await transaction.CommitAsync(ct);

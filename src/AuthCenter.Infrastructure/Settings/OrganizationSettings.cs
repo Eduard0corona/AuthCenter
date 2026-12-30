@@ -30,6 +30,12 @@ public sealed class OrganizationSettings
     /// <summary>How many domains one organization may have, proven or not.</summary>
     public int MaxDomains { get; set; } = 20;
 
+    /// <summary>How many people one organization may have in its team, those who are invited to it included.</summary>
+    public int MaxMembers { get; set; } = 20;
+
+    /// <summary>How many invitations one organization may send in 24 hours, to its applications and to its team, those it sends again included.</summary>
+    public int MaxInvitationsPerDay { get; set; } = 50;
+
     /// <summary>The DNS servers that are asked for the records of the domains, each "ip" or "ip:port"; those of the system when empty.</summary>
     public string[] DnsServers { get; set; } = [];
 

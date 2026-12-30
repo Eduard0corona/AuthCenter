@@ -16,6 +16,16 @@ const panelDocument: Plugin = {
   }
 };
 
+type ModuleInfo = (id: string) => { isEntry: boolean; importers: readonly string[] } | null;
+
+/** Whether the entry imports the module, on its own or through others, and not only when a page asks for it. */
+function isInFirstLoad(id: string, moduleInfo: ModuleInfo, seen = new Set<string>()): boolean {
+  if (seen.has(id)) return false;
+  seen.add(id);
+  const module = moduleInfo(id);
+  return module !== null && (module.isEntry || module.importers.some((importer) => isInFirstLoad(importer, moduleInfo, seen)));
+}
+
 /** The organizations panel: the second frontend of this project, made with the console's components. */
 export default defineConfig({
   base,
@@ -26,7 +36,15 @@ export default defineConfig({
     outDir: "dist-organizations",
     emptyOutDir: true,
     assetsDir: "assets",
-    rollupOptions: { input: entry }
+    rollupOptions: {
+      input: entry,
+      output: {
+        // What several pages share goes in one chunk: in one for each module, small ones compress badly.
+        codeSplitting: {
+          groups: [{ name: (id, context) => isInFirstLoad(id, (other) => context.getModuleInfo(other)) ? null : "shared", minShareCount: 2, includeDependenciesRecursively: false }]
+        }
+      }
+    }
   },
   server: {
     port: 5175,

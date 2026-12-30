@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Contracts.Requests.Auth;
 using AuthCenter.Contracts.Responses;
@@ -18,6 +19,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
@@ -315,6 +317,49 @@ public sealed class ApiProtectionTests : IClassFixture<HttpsAuthCenterFactory>
 
         Assert.DoesNotContain("public addresses", federation.ToString(), StringComparison.Ordinal);
         Assert.Contains("public addresses", hooks.ToString(), StringComparison.Ordinal);
+    }
+
+    // --- What the images of a page can reach ---
+
+    /// <summary>
+    /// The server of an image, such as an application's logo, can redirect the browser to any GET, with the
+    /// session. A new one that a browser goes to is refused to them, or is listed here because it only reads.
+    /// </summary>
+    [Fact]
+    public async Task EveryGetThatABrowserGoesTo_RefusesWhatAPageLoads_UnlessItOnlyReads()
+    {
+        string[] onlyRead =
+        [
+            ".well-known/", "scim/v2/", "api/", "oauth/interactions/", "oauth/consents", "oauth/logout/{logoutId}", "oauth/userinfo",
+            "saml/idp/metadata", "saml/idp/interactions/", "ui-api/session/login-options", "ui-api/session/federation/linkable"
+        ];
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var routes = scope.ServiceProvider.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            // The rest are files of the pages.
+            .Where(endpoint => endpoint.Metadata.GetMetadata<ControllerActionDescriptor>() is not null)
+            .Where(endpoint => endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Any(HttpMethods.IsGet) == true)
+            .Select(endpoint => endpoint.RoutePattern.RawText!.TrimStart('/'))
+            .Where(route => route == "api/federation/oidc/callback" || !onlyRead.Any(prefix => route.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        using var client = _factory.CreateAuthCenterClient();
+        client.DefaultRequestHeaders.Add("Sec-Fetch-Dest", "image");
+        // With a session, or the one that reads it would answer that there is none.
+        await client.PostAsJsonAsync("/ui-api/session/login", new LoginRequest
+        {
+            Email = AuthCenterWebApplicationFactory.AdminEmail, Password = AuthCenterWebApplicationFactory.AdminPassword, ApplicationCode = DomainConstants.SystemCodes.AuthCenter
+        });
+
+        var answered = new List<string>();
+        foreach (var route in routes)
+        {
+            var response = await client.GetAsync("/" + Regex.Replace(route, "{[^}]+}", Guid.NewGuid().ToString()));
+            if (response.StatusCode != HttpStatusCode.BadRequest || !(await response.Content.ReadAsStringAsync()).Contains("cannot be loaded as part of a page"))
+                answered.Add($"{route}: {(int)response.StatusCode}");
+        }
+
+        Assert.Contains("saml/idp/slo", routes);
+        Assert.Contains("oauth/authorize", routes);
+        Assert.Empty(answered);
     }
 
     // --- Resource consumption ---

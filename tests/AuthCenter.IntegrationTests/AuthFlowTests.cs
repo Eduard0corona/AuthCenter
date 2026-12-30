@@ -673,7 +673,8 @@ public class AuthFlowTests : IClassFixture<AuthCenterWebApplicationFactory>
         var confirmed = await client.PostAsJsonAsync("/api/auth/confirm-email", new ConfirmEmailRequest
         {
             Email = email,
-            Token = confirmations[^1].Secret
+            Token = confirmations[^1].Secret,
+            Password = "Tres-tigres-123"
         });
         Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
         using var afterScope = _factory.Services.CreateScope();

@@ -4,7 +4,9 @@ import { applicationState, describeApplicationError, describePromotionError, isS
 
 const application: OrganizationApplication = {
   id: "5f0f5a3c-6a0e-4a53-9a55-0d8f4f4f4f4f", name: "Tienda web", type: "Web", isActive: true, inTesting: true, people: 3, clientId: "app-1", authority: "https://authcenter.example",
-  scopes: ["openid", "email"], entry: "Open", redirectUris: ["https://tienda.acme.com/entrar", "https://acme.com/entrar"], postLogoutRedirectUris: [], allowedOrigins: [],
+  scopes: ["openid", "email"], access: { entry: "Open", allowPassword: true, allowEmailLink: false, requireMfa: false, emailDomains: [], defaultRoleId: null },
+  appearance: { name: "Tienda web", primaryColor: "#2563EB", backgroundColor: "#F8FAFC", logoUrl: null, supportUrl: null, privacyUrl: null, termsUrl: null },
+  redirectUris: ["https://tienda.acme.com/entrar", "https://acme.com/entrar"], postLogoutRedirectUris: [], allowedOrigins: [],
   backchannelLogoutUri: null, maxPeopleInTesting: 25, createdAt: "2026-12-20T10:00:00Z", productionAt: null, productionProblems: [], version: 4, connectionVersion: 9
 };
 
@@ -28,17 +30,17 @@ describe("what the list says of an application", () => {
 });
 
 it("knows when nobody can enter", () => {
-  const closed: OrganizationApplication = { ...application, entry: "InviteOnly", people: 0 };
+  const closed: OrganizationApplication = { ...application, access: { ...application.access, entry: "InviteOnly" }, people: 0 };
   expect(nobodyEnters(closed)).toBe(true);
   expect(nobodyEnters({ ...closed, people: 1 })).toBe(false);
-  expect(nobodyEnters({ ...closed, entry: "Open" })).toBe(false);
+  expect(nobodyEnters({ ...closed, access: application.access })).toBe(false);
   // It is off, which is what is told of it.
   expect(nobodyEnters({ ...closed, isActive: false })).toBe(false);
 });
 
 it("recognizes what was sent in what is stored", () => {
-  expect(isStored(application, { name: "Tienda web", entry: "Open" })).toBe(true);
-  expect(isStored(application, { name: "Tienda", entry: "Open" })).toBe(false);
+  expect(isStored(application, { name: "Tienda web", isActive: true })).toBe(true);
+  expect(isStored(application, { name: "Tienda", isActive: true })).toBe(false);
   expect(isStored(application, { redirectUris: application.redirectUris, backchannelLogoutUri: null })).toBe(true);
   // The server stores the host as browsers send it.
   expect(isStored({ ...application, redirectUris: [`https://${new URL("https://tiendañ.com").host}/x`] }, { redirectUris: ["https://tiendañ.com/x"] })).toBe(true);

@@ -58,14 +58,18 @@ tiene, lo inscribe en el mismo flujo (app de autenticación con QR y códigos de
 y la solicitud continúa. Para que los correos de AuthCenter (restablecer contraseña, invitación,
 confirmación y cambio de correo, enlace de acceso) abran las páginas hospedadas, configura
 `ActionLinks:DefaultBaseUrl` (o `ActionLinks:ApplicationBaseUrls:<código>`) con el origen público
-de AuthCenter. El portal de cuenta (`/portal`) permite al usuario gestionar contraseña, MFA,
+de AuthCenter. Si tu aplicación tiene sus propias páginas para confirmar el correo o su cambio, tienen que
+pedir la contraseña de la cuenta y enviarla con el token (`password`): el enlace solo recibe
+`409 ACCOUNT_PROOF_REQUIRED`. El portal de cuenta (`/portal`) permite al usuario gestionar contraseña, MFA,
 passkeys, sesiones, aplicaciones y proveedores vinculados.
 
 La aplicación de una empresa no se registra aquí: su equipo la da de alta en `/empresas/`, que propone
 esas direcciones, muestra los datos para conectarla y, si es web con servidor, su secreto una sola vez.
-Nace «Sólo con invitación»; para probarla hay que elegir «Cualquiera con cuenta». La gente entra tras
-aceptar qué datos recibe la empresa, y mientras esté en pruebas caben 25 personas. Para quitar ese límite, la empresa demuestra en «Dominios» que el
-dominio de la aplicación es suyo, con un registro TXT en su DNS, y la pasa a producción, donde todas sus
+Nace «Sólo con invitación»: para probarla, invítate en «Personas» o elige «Cualquiera con cuenta» en «Acceso».
+Los roles que la empresa crea en «Personas» llegan en el claim `role` del access token, y sólo ahí: no están en el
+ID token ni en `/oauth/userinfo`. En ASP.NET Core, con `AuthCenter.Client`, los leen `User.IsInRole("Ventas")` y
+`[Authorize(Roles = "Ventas")]`. La gente entra tras aceptar qué datos recibe la empresa, y mientras esté en
+pruebas caben 25 personas. Para quitar ese límite, la empresa demuestra en «Dominios» que el dominio de la aplicación es suyo, con un registro TXT en su DNS, y la pasa a producción, donde todas sus
 direcciones tienen que usar `https` y estar en un dominio comprobado. Para una dirección de `localhost` no se
 propone la de aviso de cierre: AuthCenter no puede llegar a ella.
 
