@@ -20,7 +20,7 @@ de cambio quién lo hizo y cuándo (UTC); nunca pegues secretos, cadenas de cone
 | OPS-16 | Alta de Paquetenvia (aplicación, cliente OAuth y secreto) | Administrador de AuthCenter con MFA; Azure CLI con acceso al Key Vault de Paquetenvia |
 | OPS-17 | Correo saliente de AuthCenter (hecho el 2026-12-23: Azure Communication Services) | Cuenta del proveedor de correo, DNS de `authcenter.info`, operador de App Service |
 | OPS-18 | Activar la revisión automática con Claude (hecho el 2026-12-22) | Administrador del repositorio con suscripción de Claude |
-| OPS-19 | Autoservicio para empresas (`AddOrganizations` y `AddOrganizationDomains`, hechas): aplicar `AddOrganizationInvitations` **antes** de fusionar el PR #100 y, más adelante, encenderlo | Administrador Microsoft Entra de la base, operador de App Service, revisión legal de los términos |
+| OPS-19 | Autoservicio para empresas: sus migraciones están aplicadas y falta encenderlo, con los términos revisados | Revisión legal de los términos, operador de App Service |
 | OPS-20 | Comprobar que el registro llega a Azure Monitor (hecho el 2026-12-29) | Operador con acceso a App Service y Application Insights |
 | UI-07 | Revisión manual con lectores de pantalla | Persona con NVDA/JAWS/VoiceOver |
 
@@ -358,11 +358,12 @@ siguen funcionando.
 autoservicio apagado. En otra base, aplícala en una ventana con poco uso si `AuditLogs` es grande (`EXEC
 sp_spaceused 'AuditLogs';`): mientras crea un índice en ella los inicios de sesión esperan. Despliega
 **enseguida**, porque la versión anterior deja que cualquiera se registre en el panel. También está aplicada
-`AddOrganizationDomains`, y desplegado el PR #98.
+`AddOrganizationDomains`, y desplegado el PR #98. El 2026-12-30 se desplegó el PR #100, y `/health/ready` contestó
+200, que sin `AddOrganizationInvitations` habría sido 503. La entrega 5 (PR #110) no cambia la base.
 
-**Falta, para las invitaciones, los roles y el acceso:** aplicar `AddOrganizationInvitations` **antes de
-fusionar el PR #100**, porque fusionarlo despliega. La versión que está en marcha funciona igual con la base ya
-cambiada (`/health/ready` dirá `database-schema: Degraded`, que es lo esperado), así que entre un paso y otro
+**En otra base, para las invitaciones, los roles y el acceso:** aplica `AddOrganizationInvitations` **antes de
+desplegar una versión con el PR #100**, y si fusionar despliega, como aquí, antes de fusionarlo. La versión que
+está en marcha funciona igual con la base ya cambiada (`/health/ready` dirá `database-schema: Degraded`, que es lo esperado), así que entre un paso y otro
 puede pasar el tiempo que quieras. Sigue el orden:
 
 1. Mira cuántas filas tiene `AuditLogs`, con el administrador Entra de la base:
@@ -437,11 +438,6 @@ puede pasar el tiempo que quieras. Sigue el orden:
 Antes de volver a una versión anterior del código, mira qué hay que apagar en
 [«Volver a una versión anterior»](RUNBOOKS.md#volver-a-una-versión-anterior).
 
-**Antes de encenderlo.** No conviene hacerlo antes de la entrega 5 del
-[diseño](../superpowers/specs/2026-12-27-organization-self-service-design.md): hasta entonces una empresa
-ya puede hacerlo todo desde el panel (registrarse, conectar una aplicación, pasarla a producción e invitar a su
-gente), pero faltan el sitio público, las guías y el procedimiento para suspender a una.
-
 **Límites de cada empresa.** Se cambian en *Environment variables*:
 
 - `Organizations__MaxPerPerson`: 3 empresas por persona. Quien ya administra tres, sin contar las
@@ -463,7 +459,9 @@ gente), pero faltan el sitio público, las guías y el procedimiento para suspen
 1. Redacta los términos del servicio y las condiciones de tratamiento de datos, y pide su revisión
    legal: AuthCenter guardaría datos de usuarios de terceros.
 2. Publícalos en direcciones `https`.
-3. En *Environment variables* del App Service:
+3. En la consola, **Aplicaciones** → «AuthCenter para empresas» → **Dominios permitidos**: escribe sólo el dominio de
+   tus propios correos. Así, al encenderlo, sólo tu gente puede registrarse mientras ensayas.
+4. En *Environment variables* del App Service, y guarda, que lo reinicia:
 
    | Variable | Valor |
    |---|---|
@@ -476,8 +474,18 @@ gente), pero faltan el sitio público, las guías y el procedimiento para suspen
    Si falta alguna de las cuatro primeras, AuthCenter no arranca. Un `Organizations__AdministratorEmail` mal
    escrito, con un nombre delante o con varios correos, tampoco lo deja arrancar, **ni con el autoservicio
    apagado**. Cuando cambies los textos, cambia también la versión: se guarda cuál aceptó cada empresa.
-- **Comprobación:** `/empresas/` ofrece «Crear cuenta» y el formulario de empresa enlaza los dos
-  documentos. Para apagarlo, pon `Organizations__Enabled` en `false`.
+   Desde ese momento la portada ofrece «Crear cuenta de empresa» y `/guia-empresas` existe. Quien no tenga un correo de
+   tu dominio todavía no puede registrarse, así que **haz seguidos los pasos 5 a 7**.
+5. Ensaya con una empresa tuya: créala desde la portada, comprueba un dominio (así ves que el App Service llega al DNS),
+   conecta una aplicación, invita a alguien, entra y pásala a producción. Tiene que llegar un correo a
+   `Organizations__AdministratorEmail`.
+6. Con esa misma empresa, ensaya [«Suspender a una empresa»](RUNBOOKS.md#suspender-a-una-empresa): suspéndela, comprueba
+   que en su aplicación ya no se entra, reactívala, comprueba que se entra otra vez y ciérrala desde su panel.
+7. Vacía **Dominios permitidos**. Ya puede registrarse cualquiera.
+- **Comprobación:** en una ventana privada, `https://authcenter.info` ofrece «Crear cuenta de empresa», lleva a una
+  entrada con «Crear cuenta», y el formulario de empresa enlaza los dos documentos.
+- **Para volver atrás:** `Organizations__Enabled` en `false`. Nadie nuevo se registra ni crea empresas, el sitio deja de
+  anunciarlo y las empresas que haya siguen funcionando. Para cortar a una sola, suspéndela.
 
 **Comprueba que este servidor puede preguntar al DNS.** Lo necesita para saber si un dominio es de una
 empresa, y nadie se lo pide hasta que hay una. Hazlo nada más encenderlo:

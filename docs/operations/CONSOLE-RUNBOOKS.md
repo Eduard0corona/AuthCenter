@@ -233,7 +233,8 @@ no se le quita el segundo factor: comprueba quién es y quítaselo (§2).
   pide, que puede administrarla: todo el equipo recibe un correo con su nombre.
 - **La cerraron sin querer:** **Reabrir** en su ficha. Vuelven a encenderse las aplicaciones que se apagaron al
   cerrarla. Mira antes [qué pasa con sus dominios](RUNBOOKS.md#una-empresa-suspendida-o-cerrada-vuelve).
-- **Está suspendida:** su equipo lo ve con el motivo. Sólo se arregla con **Reactivar**.
+- **Está suspendida:** su equipo lo ve con el motivo. Sólo se arregla con **Reactivar**. Cuándo y cómo suspender a una:
+  [«Suspender a una empresa»](RUNBOOKS.md#suspender-a-una-empresa).
 
 ## Escalamiento
 

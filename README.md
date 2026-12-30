@@ -372,12 +372,14 @@ dates of a request with their zone too: `Z` or an offset.
 
 | Route | Purpose |
 |---|---|
-| `/` | Public landing page for customers |
+| `/` | Public landing page for customers. With `Organizations:Enabled`, it leads companies to create their account; without it, to write to us |
 | `/desarrolladores` | Public page for integrators: how to install and set up the SDKs, with their downloads |
+| `/guia-empresas` | Public guide for organizations, from creating one to production, with its limits. Only there with `Organizations:Enabled` (404 without it) |
 | `/sdk/nuget/index.json`, `/sdk/npm/` | The published SDK packages: a NuGet v3 source (without search) and the npm registry of the `@authcenter` scope. A published version never changes |
 | `/login` | Hosted sign-in with application branding: password, passkeys (with or without the email), emailed sign-in links, forgotten password, enterprise federation, the second factor (authenticator, emailed code or backup code) and, when the application requires a factor the user lacks, its guided enrollment (authenticator with QR code and backup codes, or a passkey); OAuth consent and step-up; an authorization request that expires tells the user to go back to the application |
 | `/portal` | Account portal: password, two-step verification (authenticator or email, backup codes), passkeys, sessions and trusted devices, applications (**Abrir** signs in to a SAML application that accepts sign-ins started by AuthCenter; access requests with their status), approvals for application owners (access requests and access reviews), linked identity providers (link an organization's provider, unlink), consent grants, email change and account deletion. Sensitive changes ask for the password or a passkey again |
 | `/reset-password`, `/accept-invitation`, `/confirm-email`, `/confirm-email-change`, `/magic-link` | Pages the links in AuthCenter's emails open when `ActionLinks` point at AuthCenter. The single-use token leaves the address bar at once, the pages send no referrer and each action needs a click. The two that confirm an address ask for the password of the account, unless it is signed in there |
+| `/continuar` | Page that an error of `/oauth/authorize` goes through when AuthCenter does not answer for its destination (an application of an organization in testing, or outside its proven domains): names the application and the host, and only a click goes there |
 | `/invitacion` | Page that the invitation of an organization opens, always at AuthCenter whatever `ActionLinks` says: who invites and to what, creating the account or signing in with the invited address, and accepting. Opening it changes nothing |
 | `/admin-v2/` | Administrative console: directory and profile schema, applications (with their owners), OAuth clients and API catalog, SAML applications, lifecycle, federation, roles, permissions and access policies, access governance (requests, reviews, separation of duties), System Log and Event Hooks, and the organizations that manage themselves (**Empresas**). `/admin` redirects here |
 | `/empresas/` | Organizations panel: whoever signs in sees only their own organizations, with their applications (connection, people and roles, access, appearance), their domains, their team, their activity and their status. Creating an account and an organization is offered only while self-service is on (see [Organizations](#organizations)) |
@@ -677,8 +679,10 @@ suspending or closing the organization turns its applications off.
 
 `AllowPasswordLogin` and the other sign-in methods of an application only decide what its own sign-in
 offers. They do not look at how a single sign-on session was opened: one opened with a password in
-another application, which includes the organizations panel and any open application of an organization,
-also enters an application that forbids passwords, if the person has access to it. An application that
+another internal application also enters an application that forbids passwords, if the person has access
+to it. A password written in the organizations panel or in the application of an organization is the
+exception: an internal application that forbids passwords asks for the sign-in again, with a method it
+admits. An application that
 needs more than a password says so in its [access policy](#application-access-policies), requiring MFA or
 a passkey.
 

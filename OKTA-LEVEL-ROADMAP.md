@@ -107,6 +107,8 @@ qué fase y lo que aún depende del propietario (`docs/operations/OWNER-ACTIONS.
   compartidas y no hay directorios de usuarios separados: si un cliente exige uno propio, habrá que
   migrar a sus usuarios. Diseño aprobado el 2026-12-27:
   [autoservicio para empresas externas](docs/superpowers/specs/2026-12-27-organization-self-service-design.md).
+  Sus cinco entregas están construidas (panel, aplicaciones, dominios y producción, invitaciones y personas, y
+  apertura). Viene apagado: encenderlo es [OPS-19](docs/operations/OWNER-ACTIONS.md).
 - Se priorizan estándares abiertos (OIDC, OAuth, WebAuthn, SAML y SCIM) sobre integraciones
   propietarias.
 - Las políticas y eventos serán datos versionados, no condicionales hardcodeados.
