@@ -102,7 +102,7 @@ public sealed class OrganizationSettingsValidatorTests
         Assert.Equal((valid, valid), (applications.Succeeded, people.Succeeded));
         if (!valid)
         {
-            Assert.Contains("Organizations:MaxApplications", applications.FailureMessage);
+            Assert.Contains("Organizations:MaxApplications must be", applications.FailureMessage);
             Assert.Contains("Organizations:MaxPeopleInTesting", people.FailureMessage);
         }
     }
