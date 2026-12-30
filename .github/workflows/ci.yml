@@ -17,7 +17,8 @@ concurrency:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # It takes from 26 to more than 40 minutes, depending on the runner.
+    timeout-minutes: 60
     # Pull requests from Dependabot (and from forks) receive no Actions secrets. The throwaway SQL
     # Server then uses a password derived from the run: it lives only on this runner, for this job.
     services:
