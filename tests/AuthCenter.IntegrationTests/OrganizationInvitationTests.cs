@@ -969,7 +969,7 @@ public sealed class OrganizationInvitationTests(OrganizationInvitationHosts host
         var pickup = Directory.CreateTempSubdirectory("authcenter-mail-");
         try
         {
-            await new SmtpEmailService(Options.Create(new EmailSettings { DevelopmentPickupDirectory = pickup.FullName }), NullLogger<SmtpEmailService>.Instance)
+            await new SmtpEmailService(Options.Create(new EmailSettings { DevelopmentPickupDirectory = pickup.FullName }), Options.Create(new JwtSettings()), NullLogger<SmtpEmailService>.Instance)
                 .SendNotificationAsync(mail.ToEmail, mail.ToName, mail.ApplicationName!, mail.Secret, mail.ActionUrl!, "Ver la invitación", mail.Language);
             var sent = JsonDocument.Parse(await File.ReadAllTextAsync(Assert.Single(pickup.GetFiles()).FullName)).RootElement;
             return (Text(sent, "subject"), Text(sent, "html"));
