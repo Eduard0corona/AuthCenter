@@ -428,6 +428,18 @@ cambiar el código de `GET /api/admin-metadata`: hoy responde a cualquier cuenta
 empresas. Da nombres de permisos y códigos de error, ningún dato de clientes, pero debería exigir una
 sesión de la consola.
 
+Y falta cerrar una puerta: alguien puede crear una cuenta con el correo de otra persona. Cuando esa persona pide
+un enlace para entrar en una aplicación de una empresa sin contraseñas, o pide que le reenviemos la confirmación
+desde una aplicación con contraseñas o desde el panel, ya elige su propia contraseña y la del desconocido deja de
+valer. **No lo encienda nadie hasta decidir qué hacer en los otros casos**, porque cerrarlos cambia también las
+aplicaciones internas:
+
+- El correo «Confirm your email» que sale al crear la cuenta, el que se reenvía desde una aplicación interna y el
+  enlace para entrar en una aplicación interna confirman la dirección sin cambiar la contraseña. Quien los abre
+  sin haber creado la cuenta deja dentro al desconocido, con ese correo ya confirmado.
+- Elegir otra contraseña no quita las passkeys ni las cuentas vinculadas que el desconocido hubiera añadido.
+  Aceptar una invitación sí.
+
 **Límites de cada empresa.** Se cambian en *Environment variables*:
 
 - `Organizations__MaxPerPerson`: 3 empresas por persona. Quien ya administra tres, sin contar las
