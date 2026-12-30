@@ -53,6 +53,19 @@ public class OrganizationNameRulesTests
     [InlineData("\u042F\u043D\u0434\u0435\u043A\u0441 \u041C\u0430\u0440\u043A\u0435\u0442", true)]
     [InlineData("\u0395\u03BB\u03BB\u03AC\u03B4\u03B1", true)]
     [InlineData("Acme \u041C\u043E\u0441\u043A\u0432\u0430", true)]
+    [InlineData("\uA4EE\uA4F4\uA4D4\uA4E7\uA4DA\uA4F0\uA4E0\uA4D4\uA4F0\uA4E3", false)] // all in Lisu
+    [InlineData("\u2C81uthcenter", false)]                     // Coptic a
+    [InlineData("\u2C80 U \u2CA6 \u2C8E Center", false)]      // and in words of their own
+    [InlineData("\u15C5 \u144C T \u157C Center", false)]      // Canadian syllabics
+    [InlineData("Ti\u2C89nda", false)]
+    [InlineData("Tiend\U000102A0", false)]                     // Carian, which takes two characters
+    [InlineData("LINE\u682A\u5F0F\u4F1A\u793E", true)]        // Latin and Japanese go together in a word
+    [InlineData("T\u30B7\u30E3\u30C4\u5C4B", true)]
+    [InlineData("SK\uD154\uB808\uCF64", true)]
+    [InlineData("Hawai\u02BBi", true)]
+    [InlineData("\u05D7\u05E0\u05D5\u05EA Acme", true)]
+    [InlineData("\u0645\u062A\u062C\u0631", true)]
+    [InlineData("Acme\U0001F680", true)]
     [InlineData("Center 3000", true)]
     [InlineData("Autocentro", true)]
     public void IsAllowed(string? name, bool expected) => Assert.Equal(expected, OrganizationNameRules.IsAllowed(name));
