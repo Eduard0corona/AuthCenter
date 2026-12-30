@@ -129,7 +129,8 @@ public sealed class PasswordlessAccountTests(ApplicationJoinHosts hosts) : IClas
 
             await RecoverAsync(host, email, fromPanel ? Panel : company.App.Code);
 
-            if ((await MailsAsync(host, email)).Any())
+            // Whoever has not confirmed the address gets the email that confirms it, and no password.
+            if ((await MailsAsync(host, email)).Any(mail => mail.Kind == "password-reset"))
                 gotOne.Add(situation);
         }
         Assert.True(situations.Where(item => item.Value.GetsOne).Select(item => item.Key).SequenceEqual(gotOne), $"Got one: {string.Join(", ", gotOne)}.");

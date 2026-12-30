@@ -6,10 +6,12 @@ using AuthCenter.Contracts.Requests.Auth;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Services;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using static AuthCenter.IntegrationTests.AddressProofSteps;
@@ -246,6 +248,76 @@ public sealed class AddressProofTests(ApplicationJoinHosts hosts) : IClassFixtur
 
         Assert.StartsWith("400 INVALID_TOKEN", Assert.Single(confirmations));
         Assert.StartsWith("400 EMAIL_CHANGE_FAILED", Assert.Single(changes));
+    }
+
+    /// <summary>Nor does how long it takes: each account costs the database the same, and none a transaction.</summary>
+    [RelationalFact]
+    public async Task WithoutAGoodLink_TheDatabaseWorksTheSame()
+    {
+        var work = new DatabaseWork();
+        await using var host = hosts.SqlServer.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<AuthCenter.Infrastructure.Persistence.AuthCenterDbContext>(options => options.AddInterceptors(work.Commands, work.Transactions))));
+        var people = new Dictionary<string, OrganizationPerson>
+        {
+            ["unknown"] = Newcomer(NewEmail()) with { Id = Guid.NewGuid() },
+            ["confirmed"] = await CreatePersonAsync(host),
+            ["unconfirmed"] = await CreatePersonAsync(host, emailConfirmed: false)
+        };
+        using var browser = BrowserOf(host);
+        var chosen = TestSecretGenerator.CreatePassword();
+        var requests = new Dictionary<string, Func<OrganizationPerson, Task<HttpResponseMessage>>>
+        {
+            ["recovering"] = person => ResetAsync(browser, person.Email, "nothing", chosen),
+            ["confirming with a password"] = person => ConfirmAsync(browser, person.Email, "nothing", chosen),
+            ["confirming with a new one"] = person => ConfirmAsync(browser, person.Email, "nothing", newPassword: chosen),
+            ["changing the address"] = person => ConfirmChangeAsync(browser, person.Id, NewEmail(), "nothing", chosen)
+        };
+        foreach (var (what, send) in requests)
+        {
+            var costs = new List<string>();
+            foreach (var (who, person) in people)
+            {
+                work.Restart();
+                Assert.Equal(HttpStatusCode.BadRequest, (await send(person)).StatusCode);
+                costs.Add($"{who}: {work}");
+            }
+            Assert.True(costs.All(cost => cost.EndsWith(": 1 commands, 0 transactions")), $"{what}: {string.Join("; ", costs)}");
+        }
+    }
+
+    /// <summary>What the requests ask of the database, without what works behind them.</summary>
+    private sealed class DatabaseWork
+    {
+        private static readonly HttpContextAccessor Request = new();
+        private int _commands, _transactions;
+
+        public DatabaseWork() => (Commands, Transactions) = (new CommandCounter(this), new TransactionCounter(this));
+
+        public DbCommandInterceptor Commands { get; }
+        public DbTransactionInterceptor Transactions { get; }
+        public void Restart() => (_commands, _transactions) = (0, 0);
+        public override string ToString() => $"{_commands} commands, {_transactions} transactions";
+
+        private sealed class CommandCounter(DatabaseWork work) : DbCommandInterceptor
+        {
+            public override InterceptionResult<System.Data.Common.DbCommand> CommandCreating(CommandCorrelatedEventData eventData, InterceptionResult<System.Data.Common.DbCommand> result)
+            {
+                if (Request.HttpContext is not null)
+                    Interlocked.Increment(ref work._commands);
+                return result;
+            }
+        }
+
+        private sealed class TransactionCounter(DatabaseWork work) : DbTransactionInterceptor
+        {
+            public override ValueTask<InterceptionResult<System.Data.Common.DbTransaction>> TransactionStartingAsync(
+                System.Data.Common.DbConnection connection, TransactionStartingEventData eventData, InterceptionResult<System.Data.Common.DbTransaction> result, CancellationToken cancellationToken = default)
+            {
+                if (Request.HttpContext is not null)
+                    Interlocked.Increment(ref work._transactions);
+                return ValueTask.FromResult(result);
+            }
+        }
     }
 
     private static async Task<string> AnswerOfAsync(HttpResponseMessage response)

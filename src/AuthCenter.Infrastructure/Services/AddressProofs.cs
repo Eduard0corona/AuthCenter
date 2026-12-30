@@ -66,6 +66,10 @@ public sealed class AddressProofs(
         return OperationResult.Success();
     }
 
+    /// <summary>Whether it is a good link to recover the password. The first thing to look at, for the same reason.</summary>
+    public Task<bool> IsResetAsync(ApplicationUser user, string token) =>
+        users.VerifyUserTokenAsync(user, users.Options.Tokens.PasswordResetTokenProvider, UserManager<ApplicationUser>.ResetPasswordTokenPurpose, token);
+
     private Task<bool> IsConfirmationAsync(ApplicationUser user, string token) =>
         users.VerifyUserTokenAsync(user, users.Options.Tokens.EmailConfirmationTokenProvider, UserManager<ApplicationUser>.ConfirmEmailTokenPurpose, token);
 
@@ -78,14 +82,13 @@ public sealed class AddressProofs(
     }
 
     /// <summary>The same with the link to recover the password, for an account that nobody confirmed. Null if somebody just did.</summary>
-    public Task<OperationResult?> TakeWithResetAsync(Guid userId, ResetPasswordRequest request, string? ipAddress, CancellationToken ct) => TakeAsync(
-        userId,
-        user => users.VerifyUserTokenAsync(user, users.Options.Tokens.PasswordResetTokenProvider, UserManager<ApplicationUser>.ResetPasswordTokenPurpose, request.Token),
-        request.NewPassword, ipAddress, ct);
+    public Task<OperationResult?> TakeWithResetAsync(Guid userId, ResetPasswordRequest request, string? ipAddress, CancellationToken ct) =>
+        TakeAsync(userId, user => IsResetAsync(user, request.Token), request.NewPassword, ipAddress, ct);
 
     /// <summary>
     /// Gives the account to whoever has the link, with the name that it has and only this password. Null if it
-    /// is no longer unconfirmed.
+    /// is no longer unconfirmed. The caller looked at the link already, before all this work could tell anybody
+    /// without a good one that the account is unconfirmed; here it is looked at again, because it may have changed.
     /// </summary>
     private async Task<OperationResult?> TakeAsync(Guid userId, Func<ApplicationUser, Task<bool>> isLinkOf, string password, string? ipAddress, CancellationToken ct)
     {

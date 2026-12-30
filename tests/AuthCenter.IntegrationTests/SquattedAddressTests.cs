@@ -9,6 +9,8 @@ using AuthCenter.Domain.Entities;
 using AuthCenter.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using static AuthCenter.IntegrationTests.AddressProofSteps;
 using static AuthCenter.IntegrationTests.ExternalApplicationSteps;
@@ -204,6 +206,53 @@ public sealed class SquattedAddressTests(ApplicationJoinHosts hosts) : IClassFix
         Assert.EndsWith(": done", followed[0]);
         Assert.All(followed.Skip(1), item => Assert.EndsWith(": INVALID_TOKEN", item));
         using var signedIn = await SignedInAsync(owner, app);
+    }
+
+    /// <summary>
+    /// The word of the provider of a company about an address links the account that has it, but not one that
+    /// nobody confirmed: its session would then confirm the address with what the stranger left inside.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EnteringWithTheProviderOfTheCompany_GivesTheStrangerNothing(bool hasPassword)
+    {
+        await using var host = Stranger.WithGoogle(On);
+        var app = await InternalAsync(host);
+        using var stranger = await Stranger.RegisterAsync(app, Newcomer(NewEmail()), hasPassword, withPasskey: false);
+        var owner = stranger.Person with { Password = TestSecretGenerator.CreatePassword() };
+        var idp = hosts.IdentityProviders.CreateOidc();
+        var provider = await CreateProviderAsync(host, app, idp);
+        var identity = new FakeUpstreamUser($"{Guid.NewGuid():N}", owner.Email);
+        using var browser = BrowserOf(host);
+
+        await AssertRefusedAsync(await EnterWithAsync(browser, app, idp, provider, identity), HttpStatusCode.Unauthorized, "ACCOUNT_LINKING_REQUIRED");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/ui-api/session")).StatusCode);
+        Assert.Equal(["Google"], await LinkedAsync());
+        // What the page then says: they recover it, and that makes it theirs.
+        var before = (await MailsAsync(host, owner.Email)).Count;
+        Assert.True((await browser.PostAsJsonAsync("/api/auth/forgot-password", new ForgotPasswordRequest { Email = owner.Email, ApplicationCode = app.Code })).IsSuccessStatusCode);
+        var mail = Assert.Single((await MailsAsync(host, owner.Email)).Skip(before));
+        Assert.Equal(hasPassword ? "password-reset" : "email-confirmation", mail.Kind);
+        var followed = await FollowAsync(browser, mail, owner);
+        Assert.True(followed.IsSuccessStatusCode, await followed.Content.ReadAsStringAsync());
+
+        var signedIn = await DataAsync(await EnterWithAsync(browser, app, idp, provider, identity));
+        Assert.Equal(owner.Email, signedIn.GetProperty("user").GetProperty("email").GetString());
+        Assert.Equal([$"Federation:{provider:N}"], await LinkedAsync());
+        Assert.True((await UserAsync(host, owner.Email)).EmailConfirmed);
+        Assert.Empty(await stranger.WaysInAsync());
+
+        Task<List<string>> LinkedAsync() => InDatabaseAsync(host, db => db.ExternalIdentityProviders.Where(link => link.UserId == stranger.Person.Id && link.IsActive).Select(link => link.Provider).ToListAsync());
+    }
+
+    private static async Task<HttpResponseMessage> EnterWithAsync(HttpClient browser, ExternalApp app, FakeOidcProvider idp, Guid provider, FakeUpstreamUser identity)
+    {
+        var start = await DataAsync(await browser.PostAsJsonAsync("/ui-api/session/federation/start", new { providerId = provider, applicationCode = app.Code }));
+        var callback = await browser.GetAsync(new Uri(idp.SignIn(start.GetProperty("redirectUrl").GetString()!, identity)).PathAndQuery);
+        var location = callback.Headers.Location!.OriginalString;
+        return await browser.PostAsJsonAsync("/ui-api/session/federation/complete", new { handle = QueryHelpers.ParseQuery(location[location.IndexOf('?')..])["federation_result"].ToString() });
     }
 
     /// <summary>The account is of the stranger, who asks for the address of another person to be the one of it. Its owner has only to follow the link.</summary>

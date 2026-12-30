@@ -1126,6 +1126,14 @@ public class AuthService : IAuthService
     {
         var user = await _userManager.FindByEmailAsync(request.Email);
 
+        // Without a password to recover, what makes an account that nobody confirmed theirs is its confirmation,
+        // where they choose one. Anybody may ask for it anyway.
+        if (user is { IsActive: true, EmailConfirmed: false } and ({ HasLocalPassword: false } or { IsExternalUser: true }))
+        {
+            await SendEmailConfirmationAgainAsync(user, request.ApplicationCode, ipAddress, ct);
+            return OperationResult.Success();
+        }
+
         // Always return success — never reveal whether the email exists
         if (user is null || !user.IsActive || user.IsExternalUser)
         {
@@ -1165,7 +1173,10 @@ public class AuthService : IAuthService
     public async Task<OperationResult> ResetPasswordAsync(ResetPasswordRequest request, string? ipAddress, CancellationToken ct = default)
     {
         var user = await _userManager.FindByEmailAsync(request.Email);
-        if (user is { IsActive: true, EmailConfirmed: false })
+        // Before anything that depends on the account: neither the answer nor the work tells whether somebody confirmed it.
+        if (user is not { IsActive: true } || !await _addressProofs.IsResetAsync(user, request.Token))
+            return InvalidResetLink();
+        if (!user.EmailConfirmed)
         {
             // Whoever created it may not be who recovers it.
             var taken = await _addressProofs.TakeWithResetAsync(user.Id, request, ipAddress, ct);

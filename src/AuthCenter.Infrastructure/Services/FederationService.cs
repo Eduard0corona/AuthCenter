@@ -262,6 +262,10 @@ public sealed partial class FederationService : IFederationService
             user = await _users.FindByEmailAsync(identity.Email);
             if (user is not null && provider.AccountLinkingMode != AccountLinkingMode.VerifiedEmail)
                 return OperationResult<ApplicationUser>.Failure("ACCOUNT_LINKING_REQUIRED", "An existing account requires an explicit linking policy.");
+            // Anybody could have created it with this address: whoever has it would enter an account that somebody else
+            // is in, and confirm it from there. They recover it first, which makes it theirs, and then this links it.
+            if (user is { IsActive: true, EmailConfirmed: false })
+                return OperationResult<ApplicationUser>.Failure("ACCOUNT_LINKING_REQUIRED", "Nobody confirmed the address of the existing account. Recover it before signing in with this provider.");
             if (user is null)
             {
                 if (!provider.JitProvisioningEnabled) return OperationResult<ApplicationUser>.Failure("JIT_PROVISIONING_DISABLED", "No linked account exists and JIT provisioning is disabled.");
