@@ -29,8 +29,10 @@ const canSignIn = async (request, { email, password }, { code } = app) =>
 const proofRequired = { status: 409, json: { success: false, errorCode: "ACCOUNT_PROOF_REQUIRED", message: "In English." } };
 
 async function openConfirmation(page, { email }) {
-  await page.goto(linkIn(await waitForMail(email, "Email confirmation")));
+  const link = linkIn(await waitForMail(email, "Email confirmation"));
+  await page.goto(link);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Confirma tu correo");
+  return link;
 }
 
 test("whoever created the account writes its password, as many times as it takes", async ({ page, request }) => {
@@ -187,15 +189,23 @@ test("the sign-in of somebody else says nothing of the account", async ({ page, 
 test("too many attempts are said to be so, and the link is not taken for a bad one", async ({ page, request }) => {
   const person = await registerUser(request, app.code);
   await routeOnce(page, "**/api/auth/confirm-email", route => route.fulfill({ status: 429, json: { message: "In English." } }));
-  await openConfirmation(page, person);
+  const link = await openConfirmation(page, person);
 
   await confirmWithPassword(page, person.password);
   await expect(statusOf(page)).toHaveText("Demasiados intentos. Inténtalo más tarde: el enlace del correo sigue sirviendo.");
   await confirm(page).click();
   await expect(statusOf(page)).toHaveText("Tu correo quedó confirmado. Ya puedes iniciar sesión.");
-  // Once used, it does not serve to choose a password either.
-  await page.reload();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Enlace incompleto");
+  // Once used, the very same link does not serve to choose a password either.
+  await page.goto(link);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Confirma tu correo");
+  await other(page).click();
+  const chosen = newPassword();
+  await page.locator("#new-password").fill(chosen);
+  await page.locator("#confirm-password").fill(chosen);
+  await page.getByRole("button", { name: "Guardar y confirmar correo" }).click();
+  await expect(statusOf(page)).toHaveText("El enlace no es válido, expiró o ya se usó. Pide uno nuevo.");
+  expect(await canSignIn(request, { ...person, password: chosen })).toBe(false);
+  expect(await canSignIn(request, person)).toBe(true);
 });
 
 /** Sends the form twice before the first answer comes, and says how many requests that was. */
