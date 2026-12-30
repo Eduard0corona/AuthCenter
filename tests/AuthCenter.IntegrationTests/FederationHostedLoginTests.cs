@@ -476,7 +476,7 @@ public sealed class FederationHostedLoginTests : IClassFixture<FederationAuthCen
         await using var scope = _factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>();
         Assert.True(await db.AuditLogs.AnyAsync(log => log.Action == "FEDERATION_IDENTITY_LINKED" && log.EntityId == provider.Id.ToString()));
-        Assert.Contains(await OutboxMail.ReadAsync(scope.ServiceProvider), mail => mail.Kind == "security-notice" && mail.ToEmail == email);
+        Assert.Contains(await OutboxMail.ReadAsync(scope.ServiceProvider), mail => mail.Kind == "security-notice" && mail.ToEmail == email && mail.ApplicationName == "Nueva forma de entrar en tu cuenta" && mail.Secret.Contains(provider.Name));
     }
 
     [Fact]

@@ -755,8 +755,9 @@ domain has to be its own: nobody can put the record in `azurewebsites.net`.
 | `409 APPLICATION_INACTIVE` | It is off: activate it before it goes to production, or before inviting to it |
 | `400 ADDRESS_NOT_IN_VERIFIED_DOMAIN` | It is in production, and `details` has a line for each new address that is not admitted |
 
-AuthCenter looks for the record of each proven domain again every week. After three misses in a row the
-domain is lost: it admits no new addresses, and the administrators of the organization and
+AuthCenter looks for the record of each proven domain again every week. At the first miss the
+administrators of the organization get an email with the day the domain will be lost, once for each run of
+misses. After three misses in a row the domain is lost: it admits no new addresses, and the administrators of the organization and
 `Organizations:AdministratorEmail` get an email. The applications that use it go on as they were. When the
 DNS does not answer, it asks again the next day, and that only counts as a miss after 30 days of silence.
 An organization that comes back from being suspended or closed starts again without misses, but a domain

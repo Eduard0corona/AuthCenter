@@ -1,3 +1,4 @@
+using System.Globalization;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Application.Models;
 using AuthCenter.Domain.Entities;
@@ -13,8 +14,9 @@ using Microsoft.Extensions.Options;
 namespace AuthCenter.Infrastructure.Services.Organizations;
 
 /// <summary>
-/// Looks again, every week, for the record of each proven domain. After three misses in a row the domain
-/// no longer counts as proven and the organization hears of it; its applications go on as they were.
+/// Looks again, every week, for the record of each proven domain. The organization hears of the first miss,
+/// in time to put the record back. After three in a row the domain no longer counts as proven and it hears
+/// of that too; its applications go on as they were.
 /// Safe with several instances: each check is claimed by one.
 /// </summary>
 public sealed class OrganizationDomainReview(
@@ -28,6 +30,8 @@ public sealed class OrganizationDomainReview(
     // With no answer to any of them, at most 9 seconds each, a round takes a minute and a half.
     private const int BatchSize = 50;
     private const int AtOnce = 5;
+
+    private static readonly CultureInfo Spanish = CultureInfo.GetCultureInfo("es");
 
     /// <summary>What whoever claims a check has for it, before another one may repeat it.</summary>
     private static readonly TimeSpan ClaimDuration = TimeSpan.FromHours(1);
@@ -77,23 +81,28 @@ public sealed class OrganizationDomainReview(
         // With nothing open in the database: it may take seconds.
         var answer = await records.FindTxtAsync(listed.RecordName, listed.RecordValue, ct);
 
-        var (saved, loss) = await SaveAsync(db, listed, claim, answer, ct);
-        if (loss is null)
+        var (saved, news) = await SaveAsync(db, listed, claim, answer, ct);
+        if (news is null)
             return saved;
         try
         {
-            await NotifyAsync(scope.ServiceProvider.GetRequiredService<IEmailService>(), db, loss);
+            await NotifyAsync(scope.ServiceProvider.GetRequiredService<IEmailService>(), db, news);
         }
         catch (Exception exception)
         {
-            LogUntold(exception, listed);
+            LogUntold(exception, listed, news);
         }
         return saved;
     }
 
-    /// <summary>No other round looks at a domain that was lost: whoever reads the log has to tell.</summary>
-    private void LogUntold(Exception exception, OrganizationDomain domain) =>
-        logger.LogError(exception, "Organization {OrganizationId} may have lost the domain {DomainId} without anybody being told.", domain.OrganizationId, domain.Id);
+    /// <summary>No other round tells of the same: whoever reads the log has to.</summary>
+    private void LogUntold(Exception exception, OrganizationDomain domain, News news)
+    {
+        if (news.LosesOn is null)
+            logger.LogError(exception, "Organization {OrganizationId} may have lost the domain {DomainId} without anybody being told.", domain.OrganizationId, domain.Id);
+        else
+            logger.LogError(exception, "Organization {OrganizationId} was not told that the check of the domain {DomainId} failed.", domain.OrganizationId, domain.Id);
+    }
 
     /// <summary>
     /// Takes the check for this instance by putting it off, unless it was done or taken since it was listed.
@@ -112,22 +121,23 @@ public sealed class OrganizationDomainReview(
         return claimed == 1 ? until : null;
     }
 
-    private sealed record Loss(
-        DateTime At, Guid OrganizationId, string OrganizationName, string DomainName, bool IsCovered, bool BySilence,
+    /// <param name="LosesOn">When it will be lost if nothing changes, for a first miss. Null if it is lost.</param>
+    private sealed record News(
+        DateTime At, DateTime? LosesOn, Guid OrganizationId, string OrganizationName, string DomainName, bool IsCovered, bool BySilence,
         IReadOnlyList<string> Applications, IReadOnlyList<(string Email, string Name)> Administrators);
 
-    private async Task<(bool Saved, Loss? Loss)> SaveAsync(AuthCenterDbContext db, OrganizationDomain listed, DateTime claim, DomainRecordResult answer, CancellationToken ct)
+    private async Task<(bool Saved, News? News)> SaveAsync(AuthCenterDbContext db, OrganizationDomain listed, DateTime claim, DomainRecordResult answer, CancellationToken ct)
     {
-        Loss? loss = null;
-        var isLossSent = false;
+        News? news = null;
+        var isSent = false;
         try
         {
-            return (await db.RunRetriableAsync(AttemptAsync), loss);
+            return (await db.RunRetriableAsync(AttemptAsync), news);
         }
         // It may have been saved, and only the answer lost.
-        catch (Exception exception) when (isLossSent)
+        catch (Exception exception) when (isSent)
         {
-            LogUntold(exception, listed);
+            LogUntold(exception, listed, news!);
             throw;
         }
 
@@ -137,28 +147,31 @@ public sealed class OrganizationDomainReview(
             await OrganizationLock.AcquireAsync(db, listed.OrganizationId, ct);
             var domain = await db.OrganizationDomains.Include(item => item.Organization).SingleOrDefaultAsync(item => item.Id == listed.Id, ct);
             // Made by the attempt before, of whose commit only the answer was lost: it has to be told.
-            if (loss is not null && domain?.LostAt == loss.At)
+            if (news is not null && domain is not null && IsMade(domain, news))
                 return true;
 
-            (loss, isLossSent) = (null, false);
+            (news, isSent) = (null, false);
             // Removed, suspended or checked by somebody else while the DNS answered: this says nothing of how it is now.
             if (domain is not { State: OrganizationDomainState.Verified, Organization.Status: OrganizationStatus.Active } || domain.NextCheckAt != claim)
                 return false;
 
-            var now = clock.UtcNow;
+            var (now, missesBefore) = (clock.UtcNow, domain.FailedChecks);
             Apply(domain, answer, now);
+            if (domain.State == OrganizationDomainState.Lost || (missesBefore, domain.FailedChecks) == (0, 1))
+                news = await NewsOfAsync(db, domain, answer, now, ct);
             if (domain.State == OrganizationDomainState.Lost)
-            {
-                loss = await LossOfAsync(db, domain, answer, now, ct);
-                db.AddAudit("ORGANIZATION_DOMAIN_LOST", domain.OrganizationId, null, nameof(OrganizationDomain), domain.Id, new { domain.Name, applications = loss.Applications }, now);
-            }
+                db.AddAudit("ORGANIZATION_DOMAIN_LOST", domain.OrganizationId, null, nameof(OrganizationDomain), domain.Id, new { domain.Name, applications = news!.Applications }, now);
             await db.SaveChangesAsync(ct);
-            isLossSent = loss is not null;
+            isSent = news is not null;
             // Not left half way when the service stops: what is made is told.
             await transaction.CommitAsync(CancellationToken.None);
             return true;
         }
     }
+
+    private static bool IsMade(OrganizationDomain domain, News news) => news.LosesOn is null
+        ? domain.LostAt == news.At
+        : domain.FailedChecks == 1 && domain.NextCheckAt == news.At + OrganizationDomains.CheckInterval;
 
     private static void Apply(OrganizationDomain domain, DomainRecordResult answer, DateTime now)
     {
@@ -177,58 +190,71 @@ public sealed class OrganizationDomainReview(
             (domain.LostAt, domain.NextCheckAt) = (now, null);
     }
 
-    private static async Task<Loss> LossOfAsync(AuthCenterDbContext db, OrganizationDomain domain, DomainRecordResult answer, DateTime now, CancellationToken ct)
+    private static async Task<News> NewsOfAsync(AuthCenterDbContext db, OrganizationDomain domain, DomainRecordResult answer, DateTime now, CancellationToken ct)
     {
         var administrators = await OrganizationMemberships.ActiveAdministrators(db).AsNoTracking()
             .Where(member => member.OrganizationId == domain.OrganizationId && member.User.Email != null)
             .Select(member => new { member.User.Email, member.User.FullName })
             .ToListAsync(ct);
-        return new Loss(now, domain.OrganizationId, domain.Organization.Name, domain.Name,
+        return new News(now, OrganizationDomains.LosesOn(domain, domain.Organization, now), domain.OrganizationId, domain.Organization.Name, domain.Name,
             await OrganizationDomains.IsCoveredByAnotherAsync(db, domain, ct), answer == DomainRecordResult.NoAnswer,
             await OrganizationDomains.ApplicationsThatNeedAsync(db, domain, ct),
             administrators.Select(member => (member.Email!, member.FullName)).ToList());
     }
 
-    /// <summary>The loss is already made: neither a failed email nor stopping the service undoes it, or leaves the others without theirs.</summary>
-    private async Task NotifyAsync(IEmailService email, AuthCenterDbContext db, Loss loss)
+    /// <summary>It is already made: neither a failed email nor stopping the service undoes it, or leaves the others without theirs.</summary>
+    private async Task NotifyAsync(IEmailService email, AuthCenterDbContext db, News news)
     {
         var origin = oidc.Value.NormalizedPublicOrigin;
-        var told = $"AuthCenter buscó el registro que demuestra que el dominio {loss.DomainName} es de la empresa «{loss.OrganizationName}» y no pudo encontrarlo, " +
-            $"así que ya no cuenta como comprobado. {EffectOn(loss.Applications)} " +
-            (loss.IsCovered ? "" : "Mientras tanto, el dominio no sirve para añadir direcciones ni para pasar aplicaciones a producción. ") +
-            (loss.BySilence ? "El DNS del dominio no contesta. " : "");
-        foreach (var (address, name) in loss.Administrators)
+        if (news.LosesOn is { } losesOn)
         {
-            await SendAsync(address, name,
-                loss.BySilence
+            var warning = $"AuthCenter comprueba cada semana que {news.DomainName} es de {news.OrganizationName}, " +
+                (news.BySilence ? "y el DNS del dominio lleva un mes sin contestar. " : "y esta vez no encontró el registro. ") +
+                "No ha cambiado nada: tus aplicaciones siguen igual. " +
+                $"Si sigue sin {(news.BySilence ? "contestar" : "aparecer")}, el {losesOn.ToString("d 'de' MMMM 'de' yyyy", Spanish)} dejará de contar como comprobado" +
+                (news.IsCovered ? "." : " y no podrás añadir direcciones suyas.");
+            foreach (var (address, name) in news.Administrators)
+                await SendAsync(address, name, $"No encontramos el registro de {news.DomainName}", warning, $"{origin}/empresas/{news.OrganizationId}/dominios", "Abrir Dominios");
+            return;
+        }
+
+        var subject = $"El dominio {news.DomainName} dejó de estar comprobado";
+        var told = $"AuthCenter buscó el registro que demuestra que el dominio {news.DomainName} es de la empresa «{news.OrganizationName}» y no pudo encontrarlo, " +
+            $"así que ya no cuenta como comprobado. {EffectOn(news.Applications)} " +
+            (news.IsCovered ? "" : "Mientras tanto, el dominio no sirve para añadir direcciones ni para pasar aplicaciones a producción. ") +
+            (news.BySilence ? "El DNS del dominio no contesta. " : "");
+        foreach (var (address, name) in news.Administrators)
+        {
+            await SendAsync(address, name, subject, told +
+                (news.BySilence
                     ? "Para recuperarlo, revísalo con quien lo administra y después pulsa «Comprobar» en Dominios."
-                    : "Para recuperarlo, vuelve a poner el registro y pulsa «Comprobar» en Dominios.",
-                $"{origin}/empresas/{loss.OrganizationId}/dominios", "Abrir Dominios");
+                    : "Para recuperarlo, vuelve a poner el registro y pulsa «Comprobar» en Dominios."),
+                $"{origin}/empresas/{news.OrganizationId}/dominios", "Abrir Dominios");
         }
 
         // There may be none while self-service is off. Whoever is both already has theirs.
         var administrator = options.Value.AdministratorEmail;
-        if (!string.IsNullOrWhiteSpace(administrator) && !loss.Administrators.Any(member => string.Equals(member.Email, administrator, StringComparison.OrdinalIgnoreCase)))
+        if (!string.IsNullOrWhiteSpace(administrator) && !news.Administrators.Any(member => string.Equals(member.Email, administrator, StringComparison.OrdinalIgnoreCase)))
         {
             // The panel of the organization is not open to them.
-            await SendAsync(administrator, "administrador de AuthCenter",
-                loss.BySilence
+            await SendAsync(administrator, "administrador de AuthCenter", subject, told +
+                (news.BySilence
                     ? "Quien administra la empresa puede recuperarlo si lo revisa con quien lleva ese DNS y después pulsa «Comprobar» en Dominios."
-                    : "Quien administra la empresa puede recuperarlo si vuelve a poner el registro y pulsa «Comprobar» en Dominios.",
-                $"{origin}/admin-v2/organizations/{loss.OrganizationId}", "Ver la empresa");
+                    : "Quien administra la empresa puede recuperarlo si vuelve a poner el registro y pulsa «Comprobar» en Dominios."),
+                $"{origin}/admin-v2/organizations/{news.OrganizationId}", "Ver la empresa");
         }
 
-        async Task SendAsync(string address, string name, string whatToDo, string url, string label)
+        async Task SendAsync(string address, string name, string subject, string detail, string url, string label)
         {
             try
             {
-                await email.SendNotificationAsync(address, name, $"El dominio {loss.DomainName} dejó de estar comprobado", told + whatToDo, url, label, EmailLanguage.Spanish, CancellationToken.None);
+                await email.SendNotificationAsync(address, name, subject, detail, url, label, EmailLanguage.Spanish, CancellationToken.None);
             }
             catch (Exception exception)
             {
                 // A message that could not be saved would be tried again with each of the next ones.
                 db.ChangeTracker.Clear();
-                logger.LogError(exception, "Could not queue an email about a domain that organization {OrganizationId} lost.", loss.OrganizationId);
+                logger.LogError(exception, "Could not queue an email about a domain of organization {OrganizationId}.", news.OrganizationId);
             }
         }
     }

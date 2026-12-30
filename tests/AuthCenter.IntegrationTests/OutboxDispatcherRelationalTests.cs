@@ -309,7 +309,7 @@ public sealed class OutboxDispatcherRelationalTests(OutboxDispatcherRelationalTe
     }
 
     private Task SendCodeAsync() =>
-        ((IEmailService)new OutboxEmailService(_db, _protection)).SendMfaEmailOtpAsync("ana@example.com", "Ana", "the code");
+        ((IEmailService)new OutboxEmailService(_db, _protection)).SendMfaEmailOtpAsync("ana@example.com", "Ana", "the code", TimeSpan.FromMinutes(5));
 
     /// <summary>Whether every notice of the client was delivered.</summary>
     private async Task<bool> DeliveredAsync(string client)

@@ -2,6 +2,7 @@ using AuthCenter.Application.Models;
 
 namespace AuthCenter.Application.Interfaces;
 
+/// <summary>The emails of an account are in Spanish, as its pages are, and say how long what they carry lasts.</summary>
 public interface IEmailService
 {
     Task SendPasswordResetAsync(string toEmail, string toName, string resetToken, string? callbackBaseUrl, CancellationToken ct = default);
@@ -15,10 +16,17 @@ public interface IEmailService
     Task SendEmailConfirmationAsync(string toEmail, string toName, string token, string? callbackBaseUrl, CancellationToken ct = default);
     Task SendInvitationAsync(string toEmail, string toName, string applicationName, string token, string? callbackBaseUrl, CancellationToken ct = default);
     Task SendEmailChangeConfirmationAsync(string toEmail, string toName, string token, string? callbackBaseUrl, CancellationToken ct = default);
-    Task SendMagicLinkAsync(string toEmail, string toName, string token, string? callbackBaseUrl, CancellationToken ct = default);
-    Task SendMfaEmailOtpAsync(string toEmail, string toName, string code, CancellationToken ct = default);
 
-    /// <summary>Tells the user about a security-relevant change to their account (no links, no secrets).</summary>
+    /// <param name="lifetime">Null if it is not known, as in what an earlier version queued.</param>
+    Task SendMagicLinkAsync(string toEmail, string toName, string token, string? callbackBaseUrl, TimeSpan? lifetime, CancellationToken ct = default);
+
+    /// <inheritdoc cref="SendMagicLinkAsync"/>
+    Task SendMfaEmailOtpAsync(string toEmail, string toName, string code, TimeSpan? lifetime, CancellationToken ct = default);
+
+    /// <summary>
+    /// Tells the user about a security-relevant change to their account (no links, no secrets). The subject and
+    /// the detail are in Spanish; what to do if it was not them is added to every one.
+    /// </summary>
     Task SendSecurityNoticeAsync(string toEmail, string toName, string subject, string detail, CancellationToken ct = default);
 
     /// <summary>Tells the user something that waits for them (an access request to decide, a review) with a link to act on it.</summary>

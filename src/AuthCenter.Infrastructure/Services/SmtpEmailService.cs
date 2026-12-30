@@ -21,12 +21,10 @@ public class SmtpEmailService : IEmailService
         _logger = logger;
     }
 
-    public async Task SendPasswordResetAsync(string toEmail, string toName, string resetToken, string? callbackBaseUrl, CancellationToken ct = default)
-    {
-        var link = BuildTokenLink(callbackBaseUrl, toEmail, resetToken);
-        var body = BuildActionEmailBody(toName, "Reset password", "Reset password", link);
-        await SendAsync(toEmail, toName, "Reset password - AuthCenter", body, "Password reset", ct);
-    }
+    public Task SendPasswordResetAsync(string toEmail, string toName, string resetToken, string? callbackBaseUrl, CancellationToken ct = default) =>
+        SendNotificationAsync(toEmail, toName, "Cambia tu contraseña",
+            ["Pediste cambiar la contraseña de tu cuenta de AuthCenter.", "El enlace vale 24 horas. Si no pediste nada, ignora este mensaje: tu contraseña sigue igual."],
+            BuildTokenLink(callbackBaseUrl, toEmail, resetToken), "Cambiar contraseña", EmailLanguage.Spanish, "Password reset", ct);
 
     public Task SendPasswordResetAsync(string toEmail, string applicationName, string resetToken, string callbackBaseUrl, PasswordEmailReason reason, CancellationToken ct = default)
     {
@@ -54,65 +52,44 @@ public class SmtpEmailService : IEmailService
         return SendNotificationAsync(toEmail, null, subject, details, BuildTokenLink(callbackBaseUrl, toEmail, resetToken), label, EmailLanguage.Spanish, "Password reset", ct);
     }
 
-    public async Task SendEmailConfirmationAsync(string toEmail, string toName, string token, string? callbackBaseUrl, CancellationToken ct = default)
+    public Task SendEmailConfirmationAsync(string toEmail, string toName, string token, string? callbackBaseUrl, CancellationToken ct = default) =>
+        SendNotificationAsync(toEmail, toName, "Confirma tu correo",
+            ["Confirma que este correo es tuyo para usarlo en tu cuenta de AuthCenter.", "El enlace vale 24 horas. Si no creaste ninguna cuenta, ignora este mensaje."],
+            BuildTokenLink(callbackBaseUrl, toEmail, token), "Confirmar correo", EmailLanguage.Spanish, "Email confirmation", ct);
+
+    public Task SendInvitationAsync(string toEmail, string toName, string applicationName, string token, string? callbackBaseUrl, CancellationToken ct = default) =>
+        SendNotificationAsync(toEmail, toName, $"Te invitaron a {applicationName}",
+            [$"Te invitaron a usar {applicationName} con tu cuenta de AuthCenter.", "El enlace vale 24 horas. Si no esperabas la invitación, ignora este mensaje."],
+            BuildTokenLink(callbackBaseUrl, toEmail, token), "Aceptar la invitación", EmailLanguage.Spanish, "Invitation", ct);
+
+    public Task SendEmailChangeConfirmationAsync(string toEmail, string toName, string token, string? callbackBaseUrl, CancellationToken ct = default) =>
+        SendNotificationAsync(toEmail, toName, "Confirma tu correo nuevo",
+            ["Pediste usar este correo en tu cuenta de AuthCenter. Hasta que lo confirmes, la cuenta sigue con el de antes.", "El enlace vale 24 horas. Si no pediste nada, ignora este mensaje."],
+            BuildTokenLink(callbackBaseUrl, toEmail, token), "Confirmar correo nuevo", EmailLanguage.Spanish, "Email change confirmation", ct);
+
+    public Task SendMagicLinkAsync(string toEmail, string toName, string token, string? callbackBaseUrl, TimeSpan? lifetime, CancellationToken ct = default) =>
+        SendNotificationAsync(toEmail, toName, "Tu enlace para entrar",
+            ["Usa este enlace para entrar en tu cuenta.", $"El enlace vale {Minutes(lifetime)} y sirve una sola vez. Si no lo pediste, ignora este mensaje y no se lo pases a nadie."],
+            BuildTokenLink(callbackBaseUrl, toEmail, token), "Entrar", EmailLanguage.Spanish, "Magic link", ct);
+
+    public Task SendMfaEmailOtpAsync(string toEmail, string toName, string code, TimeSpan? lifetime, CancellationToken ct = default)
     {
-        var link = BuildTokenLink(callbackBaseUrl, toEmail, token);
-        var body = BuildActionEmailBody(toName, "Confirm your email", "Confirm email", link);
-        await SendAsync(toEmail, toName, "Confirm email - AuthCenter", body, "Email confirmation", ct);
+        // A code to sign in ends with the sign-in, which began before it was asked for.
+        var body = BuildBody("Tu código para entrar", toName, $"""
+              <p>Escribe este código en la página que te lo pidió:</p>
+              <p style="font-size:36px;letter-spacing:10px;font-weight:bold;font-family:monospace;color:#0066cc">{HtmlEncoder.Default.Encode(code)}</p>
+              <p>Vale {Minutes(lifetime)}{(lifetime is null ? "" : " como mucho")}. Si no lo pediste, ignora este mensaje y no se lo digas a nadie.</p>
+            """, EmailLanguage.Spanish);
+        return SendAsync(toEmail, toName, "Tu código para entrar - AuthCenter", body, "MFA Email OTP", ct);
     }
 
-    public async Task SendInvitationAsync(string toEmail, string toName, string applicationName, string token, string? callbackBaseUrl, CancellationToken ct = default)
+    public Task SendSecurityNoticeAsync(string toEmail, string toName, string subject, string detail, CancellationToken ct = default)
     {
-        var link = BuildTokenLink(callbackBaseUrl, toEmail, token);
-        var body = BuildActionEmailBody(toName, $"You were invited to {applicationName}", "Accept invitation", link);
-        await SendAsync(toEmail, toName, $"Invitation to {applicationName} - AuthCenter", body, "Invitation", ct);
-    }
-
-    public async Task SendEmailChangeConfirmationAsync(string toEmail, string toName, string token, string? callbackBaseUrl, CancellationToken ct = default)
-    {
-        var link = BuildTokenLink(callbackBaseUrl, toEmail, token);
-        var body = BuildActionEmailBody(toName, "Confirm your new email address", "Confirm email change", link);
-        await SendAsync(toEmail, toName, "Confirm email change - AuthCenter", body, "Email change confirmation", ct);
-    }
-
-    public async Task SendMagicLinkAsync(string toEmail, string toName, string token, string? callbackBaseUrl, CancellationToken ct = default)
-    {
-        var link = BuildTokenLink(callbackBaseUrl, toEmail, token);
-        var body = BuildActionEmailBody(toName, "Sign in to your account", "Sign in", link);
-        await SendAsync(toEmail, toName, "Sign in link - AuthCenter", body, "Magic link", ct);
-    }
-
-    public async Task SendMfaEmailOtpAsync(string toEmail, string toName, string code, CancellationToken ct = default)
-    {
-        var safeName = HtmlEncoder.Default.Encode(toName);
-        var safeCode = HtmlEncoder.Default.Encode(code);
-        var body = $"""
-        <html><body style="font-family:sans-serif;max-width:600px;margin:auto">
-          <h2>Your sign-in code</h2>
-          <p>Hello <strong>{safeName}</strong>,</p>
-          <p>Your one-time sign-in code (valid for a few minutes):</p>
-          <p style="font-size:36px;letter-spacing:10px;font-weight:bold;font-family:monospace;color:#0066cc">{safeCode}</p>
-          <p>If you didn't request this code, ignore this email.</p>
-          <hr/><p style="color:#888;font-size:12px">AuthCenter - centralized identity service</p>
-        </body></html>
-        """;
-
-        await SendAsync(toEmail, toName, "Your sign-in code - AuthCenter", body, "MFA Email OTP", ct);
-    }
-
-    public async Task SendSecurityNoticeAsync(string toEmail, string toName, string subject, string detail, CancellationToken ct = default)
-    {
-        var encoder = HtmlEncoder.Default;
-        var body = $"""
-        <html><body style="font-family:sans-serif;max-width:600px;margin:auto">
-          <h2>{encoder.Encode(subject)}</h2>
-          <p>Hello <strong>{encoder.Encode(toName)}</strong>,</p>
-          <p>{encoder.Encode(detail)}</p>
-          <p>If this was not you, sign in to your account portal, review your sessions and factors, and contact support.</p>
-          <hr/><p style="color:#888;font-size:12px">AuthCenter - centralized identity service</p>
-        </body></html>
-        """;
-        await SendAsync(toEmail, toName, $"{subject} - AuthCenter", body, "Security notice", ct);
+        var body = BuildBody(subject, toName, $"""
+              <p>{HtmlEncoder.Default.Encode(detail)}</p>
+              <p>Si no fuiste tú, entra en tu cuenta, revisa tus sesiones y tus métodos de acceso, y cambia tu contraseña.</p>
+            """, EmailLanguage.Spanish);
+        return SendAsync(toEmail, toName, $"{subject} - AuthCenter", body, "Security notice", ct);
     }
 
     public Task SendNotificationAsync(string toEmail, string? toName, string subject, string detail, string actionUrl, string actionLabel, EmailLanguage language, CancellationToken ct = default) =>
@@ -123,24 +100,40 @@ public class SmtpEmailService : IEmailService
         string toEmail, string? toName, string subject, string[] details, string actionUrl, string actionLabel, EmailLanguage language, string purpose, CancellationToken ct)
     {
         var encoder = HtmlEncoder.Default;
-        var (greeting, footer) = FixedText(language);
-        var name = toName is null ? "" : $" <strong>{encoder.Encode(toName)}</strong>";
         var safeLink = encoder.Encode(actionUrl);
         var paragraphs = string.Join("\n  ", details.Select(detail => $"<p>{encoder.Encode(detail)}</p>"));
-        var body = $"""
+        var body = BuildBody(subject, toName, $"""
+              {paragraphs}
+              <p><a href="{safeLink}" style="background:#0066cc;color:white;padding:12px 20px;border-radius:4px;text-decoration:none">
+                {encoder.Encode(actionLabel)}
+              </a></p>
+              <p style="word-break:break-all;font-size:13px;color:#555">{safeLink}</p>
+            """, language);
+        await SendAsync(toEmail, toName, $"{subject} - AuthCenter", body, purpose, ct);
+    }
+
+    /// <summary>The page around the content, which is already safe as HTML.</summary>
+    private static string BuildBody(string title, string? toName, string content, EmailLanguage language)
+    {
+        var encoder = HtmlEncoder.Default;
+        var (greeting, footer) = FixedText(language);
+        var name = toName is null ? "" : $" <strong>{encoder.Encode(toName)}</strong>";
+        return $"""
         <html><body style="font-family:sans-serif;max-width:600px;margin:auto">
-          <h2>{encoder.Encode(subject)}</h2>
+          <h2>{encoder.Encode(title)}</h2>
           <p>{greeting}{name},</p>
-          {paragraphs}
-          <p><a href="{safeLink}" style="background:#0066cc;color:white;padding:12px 20px;border-radius:4px;text-decoration:none">
-            {encoder.Encode(actionLabel)}
-          </a></p>
-          <p style="word-break:break-all;font-size:13px;color:#555">{safeLink}</p>
+        {content}
           <hr/><p style="color:#888;font-size:12px">{footer}</p>
         </body></html>
         """;
-        await SendAsync(toEmail, toName, $"{subject} - AuthCenter", body, purpose, ct);
     }
+
+    private static string Minutes(TimeSpan? lifetime) => (int?)lifetime?.TotalMinutes switch
+    {
+        null => "unos minutos",
+        <= 1 => "1 minuto",
+        var minutes => $"{minutes} minutos"
+    };
 
     /// <summary>What the template says by itself, already safe as HTML.</summary>
     private static (string Greeting, string Footer) FixedText(EmailLanguage language) => language switch
@@ -209,28 +202,5 @@ public class SmtpEmailService : IEmailService
 
         var sep = callbackBaseUrl.Contains('?') ? "&" : "?";
         return $"{callbackBaseUrl}{sep}token={Uri.EscapeDataString(token)}&email={Uri.EscapeDataString(email)}";
-    }
-
-    private static string BuildActionEmailBody(string name, string title, string button, string link)
-    {
-        var encoder = HtmlEncoder.Default;
-        var safeName = encoder.Encode(name);
-        var safeTitle = encoder.Encode(title);
-        var safeButton = encoder.Encode(button);
-        var safeLink = encoder.Encode(link);
-
-        return $"""
-        <html><body style="font-family:sans-serif;max-width:600px;margin:auto">
-          <h2>{safeTitle}</h2>
-          <p>Hello <strong>{safeName}</strong>,</p>
-          <p>Use the following link to continue (valid for 24 hours):</p>
-          <p><a href="{safeLink}" style="background:#0066cc;color:white;padding:12px 20px;border-radius:4px;text-decoration:none">
-            {safeButton}
-          </a></p>
-          <p>If the button doesn't work, copy and paste this URL into your browser:</p>
-          <p style="word-break:break-all;font-size:13px;color:#555">{safeLink}</p>
-          <hr/><p style="color:#888;font-size:12px">AuthCenter - centralized identity service</p>
-        </body></html>
-        """;
     }
 }

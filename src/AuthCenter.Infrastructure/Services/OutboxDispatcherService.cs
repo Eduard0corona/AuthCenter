@@ -228,9 +228,9 @@ public sealed class OutboxDispatcherService : BackgroundService
             "email-confirmation" => sender.SendEmailConfirmationAsync(payload.ToEmail, name, payload.Secret, payload.ActionUrl, ct),
             "invitation" => sender.SendInvitationAsync(payload.ToEmail, name, payload.ApplicationName ?? string.Empty, payload.Secret, payload.ActionUrl, ct),
             "email-change" => sender.SendEmailChangeConfirmationAsync(payload.ToEmail, name, payload.Secret, payload.ActionUrl, ct),
-            "magic-link" => sender.SendMagicLinkAsync(payload.ToEmail, name, payload.Secret, payload.ActionUrl, ct),
-            "mfa-otp" => sender.SendMfaEmailOtpAsync(payload.ToEmail, name, payload.Secret, ct),
-            "security-notice" => sender.SendSecurityNoticeAsync(payload.ToEmail, name, payload.ApplicationName ?? "Security notice", payload.Secret, ct),
+            "magic-link" => sender.SendMagicLinkAsync(payload.ToEmail, name, payload.Secret, payload.ActionUrl, payload.Lifetime, ct),
+            "mfa-otp" => sender.SendMfaEmailOtpAsync(payload.ToEmail, name, payload.Secret, payload.Lifetime, ct),
+            "security-notice" => sender.SendSecurityNoticeAsync(payload.ToEmail, name, payload.ApplicationName ?? "Aviso de seguridad", payload.Secret, ct),
             "notification" => sender.SendNotificationAsync(payload.ToEmail, payload.ToName, payload.ApplicationName ?? "AuthCenter", payload.Secret, payload.ActionUrl ?? string.Empty, payload.ActionLabel ?? "Open AuthCenter", payload.Language, ct),
             _ => throw new InvalidOperationException($"Unsupported outbox email kind '{payload.Kind}'.")
         };
