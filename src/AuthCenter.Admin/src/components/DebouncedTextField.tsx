@@ -21,10 +21,16 @@ interface DebouncedTextFieldProps {
 export function DebouncedTextField({ label, value, onCommit, placeholder, list, normalize = (text) => text.trim(), help }: DebouncedTextFieldProps) {
   const [draft, setDraft] = useState(value);
   const [committed, setCommitted] = useState(value);
+  // What this field committed and has yet to come back as its value.
+  const [sent, setSent] = useState<string | null>(null);
   if (value !== committed) {
-    // The filter changed elsewhere (a link, "clear filters"): show it.
     setCommitted(value);
-    setDraft(value);
+    setSent(null);
+    // The filter changed elsewhere (a link, "clear filters"): show it.
+    if (value !== sent) setDraft(value);
+    // Its own search, which comes back later, when the router renders the address: show it as it was applied
+    // (in capitals), but keep the space before the next word, and whatever was typed meanwhile.
+    else if (normalize(draft) === value) setDraft(draft.replace(/\S(.*\S)?/, () => value));
   }
   const debounced = useDebouncedValue(draft);
   const { key } = useLocation();
@@ -34,7 +40,9 @@ export function DebouncedTextField({ label, value, onCommit, placeholder, list, 
       const entry = window.history.state as { key?: string } | null;
       if ((entry?.key ?? "default") !== key) return;
       const next = normalize(debounced);
-      if (debounced === draft && next !== value) onCommit(next);
+      if (debounced !== draft || next === value) return;
+      setSent(next);
+      onCommit(next);
     }
     commit();
     // Whoever comes back before the next page arrived never left this one: nothing renders again.
