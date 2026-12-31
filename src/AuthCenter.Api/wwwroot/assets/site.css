@@ -1,4 +1,4 @@
-/* AuthCenter's public site: the landing page, the developers' page and the guide for companies. Independent of app.css, whose
+/* AuthCenter's public site: the landing page, the developers' page, the guide for companies and the legal texts. Independent of app.css, whose
    colours belong to each application. */
 @font-face { font-family: "Atkinson Hyperlegible Next"; src: url("fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
 @font-face { font-family: "Atkinson Hyperlegible Mono"; src: url("fonts/atkinson-hyperlegible-mono-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
@@ -153,6 +153,19 @@ h2 + p { margin-top: 1.2rem; }
 .downloads article { display: grid; gap: .9rem; align-content: start; min-width: 0; }
 .downloads .button { justify-self: start; color: #fff; background: var(--facade); }
 .downloads .button:hover { background: var(--door); }
+
+/* --- Legal texts ------------------------------------------------------------------------------ */
+
+.legal { display: grid; grid-template-columns: minmax(0, 46rem); gap: 1.1rem; }
+.legal h2 { margin-top: 1.8rem; font-size: 1.6rem; }
+.legal h2 + p { margin-top: 0; }
+.legal ul { display: grid; gap: .5rem; padding-left: 1.3rem; list-style: disc; }
+.legal li { max-width: 60ch; }
+.legal a { overflow-wrap: anywhere; }
+.legal table { width: 100%; border-collapse: collapse; text-align: left; line-height: 1.4; }
+.legal th, .legal td { padding: .8rem 1rem .8rem 0; border-bottom: 1px solid var(--rule); vertical-align: top; overflow-wrap: break-word; }
+.legal thead th { color: var(--ink-soft); font-weight: 500; }
+.legal tbody th { width: 34%; font-weight: 700; }
 
 @media (max-width: 40rem) {
   .doors { grid-template-columns: repeat(3, minmax(0, 1fr)); }

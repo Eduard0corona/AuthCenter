@@ -5,6 +5,7 @@ using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using AuthCenter.Api.Extensions;
 using AuthCenter.Client;
 using AuthCenter.Infrastructure.Settings;
@@ -92,12 +93,17 @@ public sealed class PublicSiteTests(HttpsAuthCenterFactory factory, SelfServiceS
 
         var landing = await client.GetStringAsync("/");
         var developers = await client.GetStringAsync("/desarrolladores");
+        var terms = await client.GetStringAsync("/terminos");
+        var data = await client.GetStringAsync("/tratamiento-de-datos");
         using var guide = await client.GetAsync("/guia-empresas");
 
         Assert.Contains(">Hablemos</a>", landing, StringComparison.Ordinal);
         Assert.Contains("<h3>Nos escribes</h3>", landing, StringComparison.Ordinal);
         Assert.Contains("Quien administra AuthCenter registra tu aplicación y te da un identificador.", developers, StringComparison.Ordinal);
-        Assert.All([landing, developers], page =>
+        // The guide is not there, so the terms say how to know the limits.
+        Assert.Contains("Para conocer los vigentes, escribe a <a href=\"mailto:hola@eduardocorona.org\">", terms, StringComparison.Ordinal);
+        Assert.DoesNotContain("guía para empresas", terms, StringComparison.Ordinal);
+        Assert.All([landing, developers, terms, data], page =>
         {
             Assert.DoesNotContain("empresas/", page, StringComparison.Ordinal);
             Assert.DoesNotContain("guia-empresas", page, StringComparison.Ordinal);
@@ -115,6 +121,8 @@ public sealed class PublicSiteTests(HttpsAuthCenterFactory factory, SelfServiceS
         var landing = await client.GetStringAsync("/");
         var developers = await client.GetStringAsync("/desarrolladores");
         var guide = await client.GetStringAsync("/guia-empresas");
+        var terms = await client.GetStringAsync("/terminos");
+        var data = await client.GetStringAsync("/tratamiento-de-datos");
 
         Assert.Contains("<a class=\"button light\" href=\"/empresas/\">Crear cuenta de empresa</a>", landing, StringComparison.Ordinal);
         Assert.Contains("<h3>Crea tu empresa</h3>", landing, StringComparison.Ordinal);
@@ -123,7 +131,8 @@ public sealed class PublicSiteTests(HttpsAuthCenterFactory factory, SelfServiceS
         Assert.Equal(2, landing.Split("Escríbenos para activarlo").Length - 1);
         Assert.Contains("Da de alta tu aplicación en el <a href=\"/empresas/\">panel de empresas</a>", developers, StringComparison.Ordinal);
         Assert.DoesNotContain("Quien administra AuthCenter registra tu aplicación", developers, StringComparison.Ordinal);
-        Assert.All([landing, developers, guide], page =>
+        Assert.Contains("Los vigentes están en la <a href=\"/guia-empresas\">guía para empresas</a>.", terms, StringComparison.Ordinal);
+        Assert.All([landing, developers, guide, terms, data], page =>
         {
             Assert.Contains("href=\"/guia-empresas\"", page, StringComparison.Ordinal);
             Assert.DoesNotContain("<!--", page, StringComparison.Ordinal);
@@ -166,12 +175,68 @@ public sealed class PublicSiteTests(HttpsAuthCenterFactory factory, SelfServiceS
         Assert.Contains($"hasta {limits.MaxPeopleInTesting} personas", await client.GetStringAsync("/"), StringComparison.Ordinal);
     }
 
+    // An organization accepts them when it is created, so they are readable before it is switched on.
+    [Theory]
+    [InlineData("/terminos", "Términos del servicio de AuthCenter")]
+    [InlineData("/tratamiento-de-datos", "Condiciones de tratamiento de datos de AuthCenter")]
+    public async Task LegalPages_ArePublicWithEitherSetting(string path, string title)
+    {
+        foreach (var site in new[] { factory, selfService })
+        {
+            using var client = site.CreateAuthCenterClient();
+            foreach (var method in new[] { HttpMethod.Get, HttpMethod.Head })
+            {
+                using var response = await client.SendAsync(new HttpRequestMessage(method, path));
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
+                Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+                Assert.Contains("default-src 'self'", Assert.Single(response.Headers.GetValues("Content-Security-Policy")), StringComparison.Ordinal);
+            }
+
+            var page = await client.GetStringAsync(path);
+            Assert.Contains($"<h1>{title}</h1>", page, StringComparison.Ordinal);
+            Assert.Matches("<strong>Versión:</strong> [0-9]{4}-[0-9]{2} · <strong>En vigor desde:</strong> [0-9]{1,2} de [a-z]+ de [0-9]{4}<", page);
+            Assert.Contains("mailto:hola@eduardocorona.org", page, StringComparison.Ordinal);
+            Assert.DoesNotContain("PENDIENTE", page, StringComparison.Ordinal);
+            Assert.DoesNotContain("<!--", page, StringComparison.Ordinal);
+        }
+    }
+
+    // Organizations:TermsVersion records one version for both texts.
+    [Fact]
+    public async Task LegalPages_ShareTheirVersionAndEveryPageLeadsToThem()
+    {
+        using var client = selfService.CreateAuthCenterClient();
+        var version = new Regex("<strong>Versión:</strong> [^<]+<strong>En vigor desde:</strong> [^<]+<");
+
+        var terms = await client.GetStringAsync("/terminos");
+        var data = await client.GetStringAsync("/tratamiento-de-datos");
+
+        Assert.NotEmpty(version.Match(terms).Value);
+        Assert.Equal(version.Match(terms).Value, version.Match(data).Value);
+        foreach (var site in new[] { factory, selfService })
+        {
+            using var visitor = site.CreateAuthCenterClient();
+            foreach (var path in new[] { "/", "/desarrolladores", "/terminos", "/tratamiento-de-datos" })
+            {
+                var footer = (await visitor.GetStringAsync(path)).Split("<footer")[1];
+                Assert.Contains("<a href=\"/terminos\"", footer, StringComparison.Ordinal);
+                Assert.Contains("<a href=\"/tratamiento-de-datos\"", footer, StringComparison.Ordinal);
+            }
+        }
+        var guide = (await client.GetStringAsync("/guia-empresas")).Split("<footer")[1];
+        Assert.Contains("<a href=\"/terminos\"", guide, StringComparison.Ordinal);
+        Assert.Contains("<a href=\"/tratamiento-de-datos\"", guide, StringComparison.Ordinal);
+    }
+
     // The files hold the text of both settings: nobody is given one as it is.
     [Theory]
     [InlineData("/index.html", "/")]
     [InlineData("/INDEX.html", "/")]
     [InlineData("/desarrolladores.html", "/desarrolladores")]
     [InlineData("/guia-empresas.html", "/guia-empresas")]
+    [InlineData("/terminos.html", "/terminos")]
+    [InlineData("/tratamiento-de-datos.html", "/tratamiento-de-datos")]
     public async Task Files_LeadToTheirPage(string file, string page)
     {
         foreach (var site in new[] { factory, selfService })

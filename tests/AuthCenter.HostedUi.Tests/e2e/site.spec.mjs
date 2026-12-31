@@ -7,11 +7,11 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { baseURL } from "./support.mjs";
 
-// The public site with self-service on: the landing page, the developers' page, the guide for organizations, and the packages installed with the very
+// The public site with self-service on: the landing page, the developers' page, the guide for organizations, the legal texts, and the packages installed with the very
 // commands and files the developers' page shows.
 
 const run = promisify(execFile);
-const pages = [{ path: "/", title: "La puerta principal de todas tus aplicaciones" }, { path: "/desarrolladores", title: "Conecta tu aplicación a AuthCenter" }, { path: "/guia-empresas", title: "Guía para empresas" }];
+const pages = [{ path: "/", title: "La puerta principal de todas tus aplicaciones" }, { path: "/desarrolladores", title: "Conecta tu aplicación a AuthCenter" }, { path: "/guia-empresas", title: "Guía para empresas" }, { path: "/terminos", title: "Términos del servicio de AuthCenter" }, { path: "/tratamiento-de-datos", title: "Condiciones de tratamiento de datos de AuthCenter" }];
 
 for (const { path: url, title } of pages) {
   test(`${url} is accessible and fits every width`, async ({ page }) => {

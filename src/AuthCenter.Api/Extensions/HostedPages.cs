@@ -20,7 +20,8 @@ public static class HostedPages
     /// <summary>The public site: each page and its file. The guide is only there with self-service on.</summary>
     public static readonly (string Path, string File)[] SitePages =
     [
-        ("/", "index.html"), ("/desarrolladores", "desarrolladores.html"), (GuidePath, "guia-empresas.html")
+        ("/", "index.html"), ("/desarrolladores", "desarrolladores.html"), (GuidePath, "guia-empresas.html"),
+        ("/terminos", "terminos.html"), ("/tratamiento-de-datos", "tratamiento-de-datos.html")
     ];
 
     public const string ConsolePrefix = "/admin-v2";
