@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AuthCenter.Application.Interfaces;
 using AuthCenter.Contracts.Requests.Auth;
 using AuthCenter.Contracts.Requests.Federation;
 using AuthCenter.Contracts.Responses;
@@ -556,6 +557,37 @@ public sealed class FederationHostedLoginTests : IClassFixture<FederationAuthCen
         var db = scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>();
         var rows = await db.ExternalIdentityProviders.AsNoTracking().Where(item => item.Provider == $"Federation:{provider.Id:N}" && item.ProviderUserId == subject).ToListAsync();
         Assert.True(Assert.Single(rows).IsActive);
+    }
+
+    /// <summary>Its provider would otherwise create the account again, with the access that deleting it had ended.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task IdentityOfADeletedAccount_NeitherOpensItNorCreatesAnother(bool isLinked)
+    {
+        var idp = _factory.IdentityProviders.CreateOidc();
+        var provider = await CreateOidcProviderAsync(idp);
+        var person = new FakeUpstreamUser(Guid.NewGuid().ToString("N"), $"deleted-{Guid.NewGuid():N}@contoso.test");
+        using (var first = CreateBrowser())
+        {
+            var handle = await FederateDirectlyAsync(first, provider, idp, person);
+            Assert.Equal(HttpStatusCode.OK, (await PostAsync(first, "/ui-api/session/federation/complete", new { handle })).StatusCode);
+        }
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>();
+        var link = await db.ExternalIdentityProviders.SingleAsync(item => item.ProviderUserId == person.Subject);
+        link.IsActive = isLinked;
+        await db.SaveChangesAsync();
+        Assert.True((await scope.ServiceProvider.GetRequiredService<IUserAccessService>().AdminDeleteUserAsync(link.UserId)).IsSuccess);
+
+        using var again = CreateBrowser();
+        var refused = await PostAsync(again, "/ui-api/session/federation/complete", new { handle = await FederateDirectlyAsync(again, provider, idp, person) });
+
+        Assert.Equal("USER_INACTIVE", await ErrorCodeAsync(refused));
+        Assert.False(await db.Users.AnyAsync(item => item.Email == person.Email));
+        var kept = await db.ExternalIdentityProviders.AsNoTracking().SingleAsync(item => item.ProviderUserId == person.Subject);
+        Assert.Equal((link.UserId, null), (kept.UserId, kept.DisplayName));
+        Assert.EndsWith("@deleted.invalid", kept.Email, StringComparison.Ordinal);
     }
 
     private async Task<string> StartLinkAsync(HttpClient browser, string csrf, string password, object request)

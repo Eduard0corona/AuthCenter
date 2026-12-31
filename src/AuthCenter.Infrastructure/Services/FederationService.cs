@@ -250,9 +250,10 @@ public sealed partial class FederationService : IFederationService
             return OperationResult<ApplicationUser>.Failure("ACCESS_DENIED", "You do not have access to this application.");
 
         var providerKey = ProviderKey(provider);
-        var existing = await _db.ExternalIdentityProviders.Include(item => item.User)
+        // Also that of a deleted account, which the filter of the users hides: neither linked nor unlinked it starts another one.
+        var existing = await _db.ExternalIdentityProviders.IgnoreQueryFilters().Include(item => item.User)
             .FirstOrDefaultAsync(item => item.Provider == providerKey && item.ProviderUserId == identity.Subject, ct);
-        var link = existing is { IsActive: true } ? existing : null;
+        var link = existing is { IsActive: true } or { User.DeletedAt: not null } ? existing : null;
         ApplicationUser? user = link?.User;
         if (user is null)
         {
