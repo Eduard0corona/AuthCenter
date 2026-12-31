@@ -590,6 +590,33 @@ public sealed class FederationHostedLoginTests : IClassFixture<FederationAuthCen
         Assert.EndsWith("@deleted.invalid", kept.Email, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task PortalLink_OfAnIdentityOfADeletedAccount_IsRejected()
+    {
+        var idp = _factory.IdentityProviders.CreateOidc();
+        var provider = await CreateOidcProviderAsync(idp);
+        var person = new FakeUpstreamUser(Guid.NewGuid().ToString("N"), $"deleted-{Guid.NewGuid():N}@contoso.test");
+        using (var first = CreateBrowser())
+        {
+            var handle = await FederateDirectlyAsync(first, provider, idp, person);
+            Assert.Equal(HttpStatusCode.OK, (await PostAsync(first, "/ui-api/session/federation/complete", new { handle })).StatusCode);
+        }
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AuthCenterDbContext>();
+        var deletedId = await db.Users.Where(item => item.Email == person.Email).Select(item => item.Id).SingleAsync();
+        Assert.True((await scope.ServiceProvider.GetRequiredService<IUserAccessService>().AdminDeleteUserAsync(deletedId)).IsSuccess);
+        var (email, password) = await CreateLocalUserAsync();
+        using var browser = CreateBrowser();
+        var csrf = await SignInAsync(browser, email, password);
+        var start = await StartLinkAsync(browser, csrf, password, new { providerId = provider.Id, applicationCode = DomainConstants.SystemCodes.AuthCenter, link = true });
+        var linkHandle = LocationQuery(await browser.GetAsync(PathAndQuery(idp.SignIn(start, person))))["federation_link"].ToString();
+
+        var redeemed = await PostAsync(browser, "/ui-api/session/federation/link", new { handle = linkHandle }, csrf);
+
+        Assert.Equal("FEDERATION_IDENTITY_IN_USE", await ErrorCodeAsync(redeemed));
+        Assert.Equal(deletedId, (await db.ExternalIdentityProviders.AsNoTracking().SingleAsync(item => item.ProviderUserId == person.Subject)).UserId);
+    }
+
     private async Task<string> StartLinkAsync(HttpClient browser, string csrf, string password, object request)
     {
         var proof = await ReadDataAsync(await PostAsync(browser, "/api/auth/reauth/password", new PasswordReauthenticationRequest { Password = password, Purpose = "account.link-provider" }, csrf));
