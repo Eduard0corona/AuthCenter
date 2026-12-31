@@ -459,9 +459,8 @@ Antes de volver a una versión anterior del código, mira qué hay que apagar en
 1. Lee los [términos del servicio](https://authcenter.info/terminos) y las
    [condiciones de tratamiento de datos](https://authcenter.info/tratamiento-de-datos), que se publican con el
    sitio. Son textos de partida, sin revisión de un abogado: AuthCenter guardaría datos de usuarios de terceros.
-2. Comprueba en Azure los tres datos de las condiciones que el código no sabe: la región donde están el App Service y la
-   base de datos, los días que se guardan las copias de Azure SQL y los del registro en Azure Monitor. Corrige la página
-   si no coinciden.
+2. Mira en Azure los tres datos que las condiciones dejan sin precisar, y ponlos en la página: la región del App Service y
+   de la base de datos, y los días que se guardan las copias de Azure SQL y los del registro en Azure Monitor.
 3. En la consola, **Aplicaciones** → «AuthCenter para empresas» → **Dominios permitidos**: escribe sólo el dominio de
    tus propios correos. Así, al encenderlo, sólo tu gente puede registrarse mientras ensayas.
 4. En *Environment variables* del App Service, y guarda, que lo reinicia:

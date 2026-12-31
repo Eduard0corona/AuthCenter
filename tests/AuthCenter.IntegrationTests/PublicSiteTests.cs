@@ -100,6 +100,9 @@ public sealed class PublicSiteTests(HttpsAuthCenterFactory factory, SelfServiceS
         Assert.Contains(">Hablemos</a>", landing, StringComparison.Ordinal);
         Assert.Contains("<h3>Nos escribes</h3>", landing, StringComparison.Ordinal);
         Assert.Contains("Quien administra AuthCenter registra tu aplicación y te da un identificador.", developers, StringComparison.Ordinal);
+        // The guide is not there, so the terms say how to know the limits.
+        Assert.Contains("Para conocer los vigentes, escribe a <a href=\"mailto:hola@eduardocorona.org\">", terms, StringComparison.Ordinal);
+        Assert.DoesNotContain("guía para empresas", terms, StringComparison.Ordinal);
         Assert.All([landing, developers, terms, data], page =>
         {
             Assert.DoesNotContain("empresas/", page, StringComparison.Ordinal);
@@ -118,6 +121,8 @@ public sealed class PublicSiteTests(HttpsAuthCenterFactory factory, SelfServiceS
         var landing = await client.GetStringAsync("/");
         var developers = await client.GetStringAsync("/desarrolladores");
         var guide = await client.GetStringAsync("/guia-empresas");
+        var terms = await client.GetStringAsync("/terminos");
+        var data = await client.GetStringAsync("/tratamiento-de-datos");
 
         Assert.Contains("<a class=\"button light\" href=\"/empresas/\">Crear cuenta de empresa</a>", landing, StringComparison.Ordinal);
         Assert.Contains("<h3>Crea tu empresa</h3>", landing, StringComparison.Ordinal);
@@ -126,7 +131,8 @@ public sealed class PublicSiteTests(HttpsAuthCenterFactory factory, SelfServiceS
         Assert.Equal(2, landing.Split("Escríbenos para activarlo").Length - 1);
         Assert.Contains("Da de alta tu aplicación en el <a href=\"/empresas/\">panel de empresas</a>", developers, StringComparison.Ordinal);
         Assert.DoesNotContain("Quien administra AuthCenter registra tu aplicación", developers, StringComparison.Ordinal);
-        Assert.All([landing, developers, guide], page =>
+        Assert.Contains("Los vigentes están en la <a href=\"/guia-empresas\">guía para empresas</a>.", terms, StringComparison.Ordinal);
+        Assert.All([landing, developers, guide, terms, data], page =>
         {
             Assert.Contains("href=\"/guia-empresas\"", page, StringComparison.Ordinal);
             Assert.DoesNotContain("<!--", page, StringComparison.Ordinal);
@@ -218,7 +224,9 @@ public sealed class PublicSiteTests(HttpsAuthCenterFactory factory, SelfServiceS
                 Assert.Contains("<a href=\"/tratamiento-de-datos\"", footer, StringComparison.Ordinal);
             }
         }
-        Assert.Contains("<a href=\"/terminos\"", (await client.GetStringAsync("/guia-empresas")).Split("<footer")[1], StringComparison.Ordinal);
+        var guide = (await client.GetStringAsync("/guia-empresas")).Split("<footer")[1];
+        Assert.Contains("<a href=\"/terminos\"", guide, StringComparison.Ordinal);
+        Assert.Contains("<a href=\"/tratamiento-de-datos\"", guide, StringComparison.Ordinal);
     }
 
     // The files hold the text of both settings: nobody is given one as it is.
