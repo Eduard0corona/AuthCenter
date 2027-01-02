@@ -212,19 +212,25 @@ public sealed class OrganizationSessionTests(ApplicationJoinHosts hosts) : IClas
         var organization = await OrganizationIdAsync(app);
         var person = await CreatePersonAsync(On);
 
+        var before = DateTime.UtcNow;
         Assert.True((await FederatedAsync(person, app.Code, organization)).IsSuccess);
 
         var session = await SessionOfAsync(person);
-        Assert.Equal((organization, "fed", session.AuthenticatedAt!.Value + Day), (session.OrganizationId, session.AuthenticationMethods, session.ExpiresAt));
+        Assert.Equal((organization, "fed"), (session.OrganizationId, session.AuthenticationMethods));
+        AssertEndsADayAfter((before, DateTime.UtcNow), session);
 
         // The second factor comes later, and with it a session of the same organization.
         var secret = await EnableTotpAsync(On, person);
+        before = DateTime.UtcNow;
         var pending = await FederatedAsync(person, app.Code, organization);
+        var after = DateTime.UtcNow;
         Assert.Equal("MFA_REQUIRED", pending.ErrorCode);
         using var browser = BrowserOf(On);
         await DataAsync(await browser.PostAsJsonAsync("/ui-api/session/mfa", new VerifyMfaRequest { MfaPendingToken = pending.Message, TotpCode = TestTotp.Code(secret) }));
         session = await InDatabaseAsync(On, db => db.RefreshTokens.AsNoTracking().OrderByDescending(item => item.CreatedAt).FirstAsync(item => item.UserId == person.Id));
-        Assert.Equal((organization, "fed otp mfa", session.AuthenticatedAt!.Value + Day), (session.OrganizationId, session.AuthenticationMethods, session.ExpiresAt));
+        Assert.Equal((organization, "fed otp mfa"), (session.OrganizationId, session.AuthenticationMethods));
+        // The day began when the provider answered, not when the code was written.
+        AssertEndsADayAfter((before, after), session);
     }
 
     [Fact]
@@ -255,6 +261,33 @@ public sealed class OrganizationSessionTests(ApplicationJoinHosts hosts) : IClas
         Assert.False(await InDatabaseAsync(On, db => db.RefreshTokens.AnyAsync(item => item.UserId == person.Id)));
     }
 
+    /// <summary>Whatever the steps before let through: what writes the session looks for itself.</summary>
+    [Fact]
+    public async Task SessionOfAnOrganization_IsNeverWrittenElsewhere()
+    {
+        var app = await RegisterExternalAsync(On);
+        var organization = await OrganizationIdAsync(app);
+        var person = await CreatePersonAsync(On);
+        var (another, ours, panel) = (await RegisterExternalAsync(On), await CreateInternalAsync(On), await PanelApplicationAsync());
+        await GiveAccessAsync(person, another);
+        await GiveAccessAsync(person, ours);
+        await using var scope = On.Services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<SignInChannel>().IsHostedLogin = true;
+        var user = await UserAsync(On, person.Email);
+        // They had accepted to join the panel, which this must not turn into access.
+        await scope.ServiceProvider.GetRequiredService<IApplicationJoinService>().AcceptInvitedAsync(
+            person.Id, await InDatabaseAsync(On, db => db.ApplicationSystems.AsNoTracking().SingleAsync(item => item.Id == panel.Id)));
+        Task<OperationResult<AuthResponse>> IssueAsync(ExternalApp target) => scope.ServiceProvider.GetRequiredService<IAuthenticationSessionIssuer>().IssueAsync(
+            user, target.Id, target.Code, null, null, authentication: AuthenticationContext.Federated with { OrganizationId = organization });
+
+        foreach (var target in new[] { another, ours, panel })
+            Assert.Equal("ACCESS_DENIED", (await IssueAsync(target)).ErrorCode);
+
+        Assert.False(await InDatabaseAsync(On, db => db.RefreshTokens.AnyAsync(item => item.UserId == person.Id)));
+        Assert.False(await HasPanelAsync(On, person.Id));
+        Assert.True((await IssueAsync(app)).IsSuccess);
+    }
+
     [Fact]
     public async Task NormalSignIn_LiftsIt_AndOrganizationSignInPutsIt()
     {
@@ -273,10 +306,11 @@ public sealed class OrganizationSessionTests(ApplicationJoinHosts hosts) : IClas
         Assert.Equal(HttpStatusCode.OK, await StatusOfAsync(browser, "GET", "/api/auth/sessions"));
         Assert.NotEmpty(Answer(await AuthorizeAsync(browser, elsewhere, prompt: "none"))["code"].ToString());
 
-        await SignInByOrganizationAsync(browser, person, app);
+        var answered = await SignInByOrganizationAsync(browser, person, app);
 
         var back = await SessionOfAsync(person);
-        Assert.Equal((confined.Id, confined.OrganizationId, back.AuthenticatedAt!.Value + Day), (back.Id, back.OrganizationId, back.ExpiresAt));
+        Assert.Equal((confined.Id, confined.OrganizationId), (back.Id, back.OrganizationId));
+        AssertEndsADayAfter(answered, back);
         Assert.Equal(HttpStatusCode.Unauthorized, await StatusOfAsync(browser, "GET", "/api/auth/sessions"));
         await AssertAsksAgainAsync(browser, elsewhere);
     }
@@ -287,9 +321,9 @@ public sealed class OrganizationSessionTests(ApplicationJoinHosts hosts) : IClas
         var app = await RegisterExternalAsync(On);
         var person = await CreatePersonAsync(On);
         using var browser = BrowserOf(On);
-        await SignInByOrganizationAsync(browser, person, app);
+        var answered = await SignInByOrganizationAsync(browser, person, app);
         var session = await SessionOfAsync(person);
-        Assert.Equal(session.AuthenticatedAt!.Value + Day, session.ExpiresAt);
+        AssertEndsADayAfter(answered, session);
 
         var tokens = await EnterAndExchangeAsync(browser, app);
 
@@ -300,6 +334,34 @@ public sealed class OrganizationSessionTests(ApplicationJoinHosts hosts) : IClas
         await PassAsync(person, TimeSpan.FromHours(25));
         Assert.Equal("invalid_grant", await TokenErrorAsync(await RefreshAsync(app, renewed)));
         Assert.Equal(HttpStatusCode.Unauthorized, await StatusOfAsync(browser, "GET", "/ui-api/session"));
+    }
+
+    /// <summary>The day is how long it takes to notice that the provider no longer vouches for somebody: only the provider starts another.</summary>
+    [Fact]
+    public async Task SecondFactor_DoesNotLengthenTheDay_AndAnotherAnswerOfTheProviderDoes()
+    {
+        var app = await RegisterExternalAsync(On);
+        var (person, browser) = await ConfinedAsync(app);
+        using var signedIn = browser;
+        var secret = await EnableTotpAsync(On, person);
+        await PassAsync(person, TimeSpan.FromHours(20));
+        var end = (await SessionOfAsync(person)).ExpiresAt;
+        var (location, verifier) = await AuthorizeWithVerifierAsync(browser, app, "openid profile email offline_access");
+        var interaction = InteractionId(location);
+
+        var stepUp = await DataAsync(await browser.PostAsync($"/oauth/interactions/{interaction}/step-up", null));
+        UseCsrf(browser, await DataAsync(await browser.PostAsJsonAsync("/ui-api/session/mfa", new VerifyMfaRequest { MfaPendingToken = Text(stepUp, "mfaPendingToken"), TotpCode = TestTotp.Code(secret) })));
+        await ExchangeAsync(app, (await AnswerAsync(await CompleteAsync(browser, interaction)))["code"], verifier);
+
+        var session = await SessionOfAsync(person);
+        Assert.Equal(((int)AuthenticationAssuranceLevel.Mfa, end), (session.AssuranceLevel, session.ExpiresAt));
+        Assert.Equal((end, (DateTime?)end), await GrantExpiryAsync(person));
+
+        var answered = await SignInByOrganizationAsync(browser, person, app, secret);
+
+        var renewed = await SessionOfAsync(person);
+        Assert.Equal(session.Id, renewed.Id);
+        AssertEndsADayAfter(answered, renewed);
     }
 
     // --- What it leaves -------------------------------------------------------------------------
@@ -393,6 +455,8 @@ public sealed class OrganizationSessionTests(ApplicationJoinHosts hosts) : IClas
     {
         var session = await db.RefreshTokens.SingleAsync(item => item.UserId == person.Id && item.OAuthClientId == null && item.RevokedAt == null);
         session.OrganizationId = organizationId;
+        if (organizationId is not null)
+            session.ExpiresAt = session.AuthenticatedAt!.Value + Day;
         return await db.SaveChangesAsync();
     });
 
@@ -426,14 +490,25 @@ public sealed class OrganizationSessionTests(ApplicationJoinHosts hosts) : IClas
             person.Id, code, AuthenticationContext.Federated with { OrganizationId = organizationId }, null, null);
     }
 
-    /// <summary>The same in this browser, which finishes with a second factor of the person, the only step that it can take today.</summary>
-    private async Task SignInByOrganizationAsync(HttpClient browser, OrganizationPerson person, ExternalApp app)
+    /// <summary>
+    /// The same in this browser, which finishes with a second factor of the person, the only step that it can
+    /// take today. Gives between when and when the provider answered.
+    /// </summary>
+    private async Task<(DateTime From, DateTime To)> SignInByOrganizationAsync(HttpClient browser, OrganizationPerson person, ExternalApp app, string? secret = null)
     {
-        var secret = await EnableTotpAsync(On, person);
-        var pending = await FederatedAsync(person, app.Code, await OrganizationIdAsync(app));
+        secret ??= await EnableTotpAsync(On, person);
+        var organization = await OrganizationIdAsync(app);
+        var before = DateTime.UtcNow;
+        var pending = await FederatedAsync(person, app.Code, organization);
+        var after = DateTime.UtcNow;
         Assert.Equal("MFA_REQUIRED", pending.ErrorCode);
         UseCsrf(browser, await DataAsync(await browser.PostAsJsonAsync("/ui-api/session/mfa", new VerifyMfaRequest { MfaPendingToken = pending.Message, TotpCode = TestTotp.Code(secret) })));
+        return (before, after);
     }
+
+    /// <param name="answered">Between when and when the provider answered.</param>
+    private static void AssertEndsADayAfter((DateTime From, DateTime To) answered, RefreshToken session) =>
+        Assert.InRange(session.ExpiresAt, answered.From + Day, answered.To + Day);
 
     private static async Task AssertAsksAgainAsync(HttpClient browser, ExternalApp app)
     {

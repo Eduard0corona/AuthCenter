@@ -217,7 +217,7 @@ public class OAuthController : ControllerBase
             return Ok(ApiResponse<object>.Ok(new { stepUpRequired = false }));
 
         var result = await _authService.BeginStepUpAsync(
-            caller.UserId.Value, requirement.Data.ApplicationCode, required, requirement.Data.PrimaryMethod, requirement.Data.OrganizationId, caller.IpAddress, caller.UserAgent, ct);
+            caller.UserId.Value, requirement.Data.ApplicationCode, required, requirement.Data.FirstFactor, caller.IpAddress, caller.UserAgent, ct);
         return result.ErrorCode switch
         {
             "MFA_REQUIRED" => Ok(ApiResponse<object>.Ok(new { stepUpRequired = true, requiresMfa = true, mfaPendingToken = result.Message, mfaMethod = (await mfa.GetStatusAsync(caller.UserId.Value, ct)).Method == nameof(MfaMethod.EmailOtp) ? "email" : "totp" })),

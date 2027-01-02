@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -322,9 +323,9 @@ public class TokenService : ITokenService
         return (token, HashToken(token));
     }
 
-    public string GenerateMfaPendingToken(Guid userId, string applicationCode, string? primaryMethod = null, string? credentialMark = null, Guid? organizationId = null)
+    public string GenerateMfaPendingToken(Guid userId, string applicationCode, string? primaryMethod = null, string? credentialMark = null, Guid? organizationId = null, DateTime? organizationSessionEndsAt = null)
     {
-        return GeneratePendingToken(userId, applicationCode, "mfa_pending", _mfaSettings.MfaTokenExpirySeconds, primaryMethod, credentialMark, organizationId);
+        return GeneratePendingToken(userId, applicationCode, "mfa_pending", _mfaSettings.MfaTokenExpirySeconds, primaryMethod, credentialMark, organizationId, organizationSessionEndsAt);
     }
 
     public MfaPendingTokenValidationResult? ValidateMfaPendingToken(string token)
@@ -358,8 +359,9 @@ public class TokenService : ITokenService
         return Convert.ToBase64String(bytes);
     }
 
-    private string GeneratePendingToken(Guid userId, string applicationCode, string purpose, double expirySeconds, string? primaryMethod = null, string? credentialMark = null, Guid? organizationId = null)
+    private string GeneratePendingToken(Guid userId, string applicationCode, string purpose, double expirySeconds, string? primaryMethod = null, string? credentialMark = null, Guid? organizationId = null, DateTime? organizationSessionEndsAt = null)
     {
+        var expires = _dateTimeProvider.UtcNow.AddSeconds(expirySeconds);
         var claims = new List<Claim>
         {
             new(JwtRegisteredClaimNames.Sub, userId.ToString()),
@@ -372,7 +374,13 @@ public class TokenService : ITokenService
         if (credentialMark is not null)
             claims.Add(new Claim("cred", credentialMark));
         if (organizationId is { } organization)
+        {
+            var end = organizationSessionEndsAt ?? throw new ArgumentNullException(nameof(organizationSessionEndsAt), "The session of an organization has an end.");
             claims.Add(new Claim("org", organization.ToString()));
+            claims.Add(new Claim("org_end", end.Ticks.ToString(CultureInfo.InvariantCulture)));
+            if (end < expires)
+                expires = end;
+        }
 
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_jwtSettings.SigningKey));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
@@ -381,7 +389,7 @@ public class TokenService : ITokenService
             issuer: _jwtSettings.Issuer,
             audience: _jwtSettings.Audience,
             claims: claims,
-            expires: _dateTimeProvider.UtcNow.AddSeconds(expirySeconds),
+            expires: expires,
             signingCredentials: creds);
 
         return new JwtSecurityTokenHandler().WriteToken(token);
@@ -421,8 +429,14 @@ public class TokenService : ITokenService
                 return null;
             }
 
-            return new MfaPendingTokenValidationResult(userId, applicationCode, tokenId, principal.FindFirst("amr")?.Value, principal.FindFirst("cred")?.Value,
-                principal.FindFirst("org")?.Value is { } organization ? Guid.Parse(organization) : null);
+            var pending = new MfaPendingTokenValidationResult(userId, applicationCode, tokenId, principal.FindFirst("amr")?.Value, principal.FindFirst("cred")?.Value);
+            return principal.FindFirst("org")?.Value is not { } organization
+                ? pending
+                : pending with
+                {
+                    OrganizationId = Guid.Parse(organization),
+                    OrganizationSessionEndsAt = new DateTime(long.Parse(principal.FindFirst("org_end")!.Value, CultureInfo.InvariantCulture), DateTimeKind.Utc)
+                };
         }
         catch
         {

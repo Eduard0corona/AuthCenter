@@ -11,8 +11,8 @@ namespace AuthCenter.Infrastructure.Services;
 public class RefreshTokenService : IRefreshTokenService
 {
     /// <summary>
-    /// How long what an organization's identity provider opened lasts, in the browser and in its
-    /// applications: the most that somebody it no longer vouches for stays in.
+    /// How long what an organization's identity provider said is good for, in the browser and in its
+    /// applications: the most that somebody it no longer vouches for stays in. Only it starts another.
     /// </summary>
     public static readonly TimeSpan OrganizationSessionLifetime = TimeSpan.FromHours(24);
 
@@ -37,6 +37,7 @@ public class RefreshTokenService : IRefreshTokenService
     {
         var context = authentication ?? AuthenticationContext.Password;
         var now = _dateTimeProvider.UtcNow;
+        var expiresAt = now.AddDays(_jwtSettings.RefreshTokenDays);
         var token = new RefreshToken
         {
             Id = Guid.NewGuid(),
@@ -44,7 +45,7 @@ public class RefreshTokenService : IRefreshTokenService
             ApplicationCode = applicationCode,
             TokenHash = tokenHash,
             CreatedAt = now,
-            ExpiresAt = Limit(now.AddDays(_jwtSettings.RefreshTokenDays), context.OrganizationId, now),
+            ExpiresAt = context.OrganizationId is null ? expiresAt : Earliest(expiresAt, context.OrganizationSessionEndsAt ?? now + OrganizationSessionLifetime),
             IpAddress = ipAddress,
             UserAgent = userAgent,
             AuthenticatedAt = now,
@@ -57,8 +58,7 @@ public class RefreshTokenService : IRefreshTokenService
         return token;
     }
 
-    private static DateTime Limit(DateTime expiresAt, Guid? organizationId, DateTime authenticatedAt) =>
-        organizationId is not null && authenticatedAt + OrganizationSessionLifetime is var limit && limit < expiresAt ? limit : expiresAt;
+    private static DateTime Earliest(DateTime one, DateTime other) => one < other ? one : other;
 
     public async Task<Guid> ContinueBrowserSessionAsync(Guid? currentSessionId, Guid userId, Guid newSessionId, CancellationToken ct = default)
     {
@@ -94,7 +94,7 @@ public class RefreshTokenService : IRefreshTokenService
         current.OrganizationId = fresh.OrganizationId;
         current.IpAddress = fresh.IpAddress;
         current.UserAgent = fresh.UserAgent;
-        // One that an organization opens is shorter than what the browser had, and that does not lengthen it.
+        // One that an organization opened ends when it says, whatever the browser had before.
         if (fresh.OrganizationId is not null || fresh.ExpiresAt > current.ExpiresAt)
             current.ExpiresAt = fresh.ExpiresAt;
         fresh.RevokedAt = now;
@@ -144,7 +144,7 @@ public class RefreshTokenService : IRefreshTokenService
             // Finds the current token of the session from any earlier one, however many rotations ago.
             TokenFamilyId = token.TokenFamilyId ?? token.Id,
             CreatedAt = now,
-            ExpiresAt = Limit(now.AddDays(_jwtSettings.RefreshTokenDays), token.OrganizationId, token.AuthenticatedAt ?? token.CreatedAt),
+            ExpiresAt = token.OrganizationId is null ? now.AddDays(_jwtSettings.RefreshTokenDays) : token.ExpiresAt,
             IpAddress = ipAddress,
             UserAgent = userAgent,
             OrganizationId = token.OrganizationId,

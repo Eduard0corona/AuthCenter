@@ -83,9 +83,13 @@ internal static class OrganizationActivity
 
     /// <summary>
     /// The events that carry an organization and are not shown to it: signing out is not entering, and a
-    /// consent alone is of somebody who is not in the application.
+    /// consent alone is of somebody who is not in the application. That a person lacks a second factor is of
+    /// their account: that event carries no organization, and is here so that nobody shows it by its name.
     /// </summary>
-    internal static readonly IReadOnlySet<string> Hidden = new HashSet<string>(StringComparer.Ordinal) { "APPLICATION_SIGNED_OUT", "OAUTH_CONSENT_REVOKED" };
+    internal static readonly IReadOnlySet<string> Hidden = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "APPLICATION_SIGNED_OUT", "OAUTH_CONSENT_REVOKED", "ORGANIZATION_SECOND_FACTOR_REQUIRED"
+    };
 
     /// <summary>
     /// The organization that is told when this person fails to sign in to the application: its own, if they

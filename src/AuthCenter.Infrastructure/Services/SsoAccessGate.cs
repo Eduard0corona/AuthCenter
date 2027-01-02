@@ -42,7 +42,7 @@ public sealed class SsoAccessGate : ISsoAccessGate
         var row = await _db.RefreshTokens.AsNoTracking()
             .Where(token => token.Id == session && token.UserId == user && token.OAuthClientId == null &&
                 token.RevokedAt == null && token.ExpiresAt > now && token.User.IsActive)
-            .Select(token => new { token.AuthenticatedAt, token.CreatedAt, token.AuthenticationMethods, token.AssuranceLevel, token.ApplicationCode, token.OrganizationId })
+            .Select(token => new { token.AuthenticatedAt, token.CreatedAt, token.AuthenticationMethods, token.AssuranceLevel, token.ApplicationCode, token.OrganizationId, token.ExpiresAt })
             .FirstOrDefaultAsync(ct);
         if (row is null)
             return null;
@@ -56,7 +56,8 @@ public sealed class SsoAccessGate : ISsoAccessGate
                 ? (AuthenticationAssuranceLevel)level
                 : AuthenticationAssuranceLevel.Password,
             row.ApplicationCode,
-            row.OrganizationId);
+            row.OrganizationId,
+            row.OrganizationId is null ? null : row.ExpiresAt);
     }
 
     public async Task<SsoAccessDecision> EvaluateAsync(

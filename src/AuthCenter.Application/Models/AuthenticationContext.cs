@@ -8,7 +8,11 @@ namespace AuthCenter.Application.Models;
 /// recorded on the single sign-on session and flows into OIDC auth_time, amr and acr.
 /// </summary>
 /// <param name="OrganizationId">The organization whose identity provider proved it: the session serves only for its applications.</param>
-public sealed record AuthenticationContext(IReadOnlyList<string> Methods, AuthenticationAssuranceLevel Assurance, Guid? OrganizationId = null)
+/// <param name="OrganizationSessionEndsAt">
+/// When what that provider said stops being good, whatever the person proves after it: its answer sets it, and
+/// each later step carries it on. Null until then.
+/// </param>
+public sealed record AuthenticationContext(IReadOnlyList<string> Methods, AuthenticationAssuranceLevel Assurance, Guid? OrganizationId = null, DateTime? OrganizationSessionEndsAt = null)
 {
     public static AuthenticationContext Password { get; } =
         new([DomainConstants.AuthenticationMethods.Password], AuthenticationAssuranceLevel.Password);
@@ -24,8 +28,8 @@ public sealed record AuthenticationContext(IReadOnlyList<string> Methods, Authen
         AuthenticationAssuranceLevel.PhishingResistant);
 
     /// <summary>A primary method completed with a one-time second factor.</summary>
-    /// <param name="organizationId">Whose provider proved the primary method: the second factor does not make the session everybody's.</param>
-    public static AuthenticationContext WithSecondFactor(string? primaryMethod, Guid? organizationId = null) => new(
+    /// <param name="organizationId">Whose provider proved the primary method: the second factor neither takes the session out of it nor makes it last longer.</param>
+    public static AuthenticationContext WithSecondFactor(string? primaryMethod, Guid? organizationId = null, DateTime? organizationSessionEndsAt = null) => new(
         new[]
         {
             primaryMethod ?? DomainConstants.AuthenticationMethods.Password,
@@ -33,7 +37,8 @@ public sealed record AuthenticationContext(IReadOnlyList<string> Methods, Authen
             DomainConstants.AuthenticationMethods.MultiFactor
         }.Distinct(StringComparer.Ordinal).ToArray(),
         AuthenticationAssuranceLevel.Mfa,
-        organizationId);
+        organizationId,
+        organizationSessionEndsAt);
 
     public string MethodsValue => string.Join(' ', Methods);
 

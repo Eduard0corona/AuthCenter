@@ -14,7 +14,8 @@ public interface ITokenService
 
     (string token, string hash) GenerateRefreshToken();
 
-    string GenerateMfaPendingToken(Guid userId, string applicationCode, string? primaryMethod = null, string? credentialMark = null, Guid? organizationId = null);
+    /// <param name="organizationSessionEndsAt">Goes with the organization: the token is not good after it either.</param>
+    string GenerateMfaPendingToken(Guid userId, string applicationCode, string? primaryMethod = null, string? credentialMark = null, Guid? organizationId = null, DateTime? organizationSessionEndsAt = null);
 
     MfaPendingTokenValidationResult? ValidateMfaPendingToken(string token);
 

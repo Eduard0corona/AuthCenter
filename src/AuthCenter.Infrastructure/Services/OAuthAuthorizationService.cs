@@ -525,8 +525,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         return OperationResult<StepUpRequirement>.Success(new StepUpRequirement(
             client.ApplicationSystem.Code,
             decision.Outcome == SsoAccessOutcome.StepUp ? decision.RequiredAssurance : null,
-            existing.Methods.FirstOrDefault() ?? DomainConstants.AuthenticationMethods.Password,
-            existing.OrganizationId));
+            existing.FirstFactor));
     }
 
     /// <summary>
@@ -1059,11 +1058,8 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             var absoluteExpiration = _dateTimeProvider.UtcNow.AddDays(_jwtSettings.RefreshTokenDays);
             // What an organization's provider opened ends for the application when it does in the browser.
             if (await _db.RefreshTokens.AsNoTracking().Where(session => session.Id == authCode.SessionId && session.OrganizationId != null)
-                    .Select(session => (DateTime?)(session.AuthenticatedAt ?? session.CreatedAt)).SingleOrDefaultAsync(ct) is { } openedAt &&
-                openedAt + RefreshTokenService.OrganizationSessionLifetime < absoluteExpiration)
-            {
-                absoluteExpiration = openedAt + RefreshTokenService.OrganizationSessionLifetime;
-            }
+                    .Select(session => (DateTime?)session.ExpiresAt).SingleOrDefaultAsync(ct) is { } sessionEnd && sessionEnd < absoluteExpiration)
+                absoluteExpiration = sessionEnd;
             _db.RefreshTokens.Add(new RefreshToken
             {
                 Id = Guid.NewGuid(),
