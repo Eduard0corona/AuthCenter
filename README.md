@@ -534,7 +534,7 @@ persisted before tokens are issued.
 | DELETE | `/api/auth/trusted-devices` | Remove every trusted device |
 | POST | `/api/auth/email-change/request` | Request an email change (the current address is warned; the link names the account) |
 | POST | `/api/auth/email-change/confirm` | Confirm an email change (the previous address is told), with the `password` of the account or its open session. See [the codes](#proving-that-the-account-is-yours) |
-| DELETE | `/api/auth/account` | Delete the current user's account. The only administrator of an active organization gets `409 SOLE_ORGANIZATION_ADMINISTRATOR`, with those organizations in the details: they appoint another one or close it first |
+| DELETE | `/api/auth/account` | Delete the current user's account, with the email, name and picture of its linked providers. The only administrator of an active organization gets `409 SOLE_ORGANIZATION_ADMINISTRATOR`, with those organizations in the details: they appoint another one or close it first |
 
 ### OAuth 2.0 / OpenID Connect provider
 

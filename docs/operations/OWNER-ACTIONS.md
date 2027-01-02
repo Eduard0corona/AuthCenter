@@ -22,6 +22,7 @@ de cambio quién lo hizo y cuándo (UTC); nunca pegues secretos, cadenas de cone
 | OPS-18 | Activar la revisión automática con Claude (hecho el 2026-12-22) | Administrador del repositorio con suscripción de Claude |
 | OPS-19 | Autoservicio para empresas: sus migraciones están aplicadas y falta encenderlo, con los términos ya publicados | Conformidad del dueño con los términos, operador de App Service |
 | OPS-20 | Comprobar que el registro llega a Azure Monitor (hecho el 2026-12-29) | Operador con acceso a App Service y Application Insights |
+| OPS-21 | Limpiar las cuentas enlazadas de quienes borraron su cuenta antes del arreglo | Administrador Microsoft Entra de la base; no se puede deshacer |
 | UI-07 | Revisión manual con lectores de pantalla | Persona con NVDA/JAWS/VoiceOver |
 
 ## OPS-01 · GitHub Actions no ejecuta
@@ -471,7 +472,7 @@ Antes de volver a una versión anterior del código, mira qué hay que apagar en
    |---|---|
    | `Organizations__TermsUrl` | `https://authcenter.info/terminos` |
    | `Organizations__DataProcessingUrl` | `https://authcenter.info/tratamiento-de-datos` |
-   | `Organizations__TermsVersion` | la versión que muestran las dos páginas, ahora `2027-01` (hasta 50 caracteres) |
+   | `Organizations__TermsVersion` | la versión que muestran las dos páginas, ahora `2027-02` (hasta 50 caracteres) |
    | `Organizations__AdministratorEmail` | un correo que alguien lea: avisa de cada aplicación que pasa a producción y de cada empresa que pierde un dominio |
    | `Organizations__Enabled` | `true` |
 
@@ -547,6 +548,33 @@ nada, tampoco trazas ni métricas. AuthCenter no lo nota: sin cadena no arranca,
 
   Si quieres un tope, *Usage and estimated costs → Daily cap* lo pone, pero al alcanzarlo se pierden también
   las trazas y métricas hasta el día siguiente.
+
+## OPS-21 · Cuentas enlazadas de las cuentas ya borradas
+
+Al borrar una cuenta, AuthCenter quita ahora el correo, el nombre y la foto de las cuentas de Google, Microsoft,
+GitHub, Apple o de una empresa que la persona enlazó. Las que se borraron antes de ese arreglo pueden conservarlos, y las
+[condiciones de tratamiento de datos](https://authcenter.info/tratamiento-de-datos) dicen que se borran. Se
+limpian una sola vez, **después de desplegar el arreglo**, con el administrador Entra de la base.
+
+1. Cuenta las que quedan. Con `0` no hay nada que hacer:
+
+   ```sql
+   SELECT COUNT(*) AS Pendientes
+   FROM ExternalIdentityProviders e JOIN AspNetUsers u ON u.Id = e.UserId
+   WHERE u.DeletedAt IS NOT NULL
+     AND (e.Email <> u.Email OR e.DisplayName IS NOT NULL OR e.PictureUrl IS NOT NULL);
+   ```
+
+2. Límpialas. **No se puede deshacer**, y sólo toca cuentas ya borradas. Tiene que cambiar tantas filas como contaste:
+
+   ```sql
+   UPDATE e SET Email = u.Email, DisplayName = NULL, PictureUrl = NULL
+   FROM ExternalIdentityProviders e JOIN AspNetUsers u ON u.Id = e.UserId
+   WHERE u.DeletedAt IS NOT NULL
+     AND (e.Email <> u.Email OR e.DisplayName IS NOT NULL OR e.PictureUrl IS NOT NULL);
+   ```
+
+- **Comprobación:** la consulta del paso 1 dice `0`. Las copias de seguridad los conservan hasta 7 días más.
 
 ## UI-07 · Revisión manual con lectores de pantalla
 

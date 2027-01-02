@@ -496,7 +496,9 @@ public class AuthService : IAuthService
             return OperationResult<AuthResponse>.Failure("EMAIL_DOMAIN_NOT_ALLOWED", "Email domain is not allowed for this application.");
 
         var now = _dateTimeProvider.UtcNow;
+        // Also that of a deleted account, which the filter of the users hides: it must not start another one.
         var externalProvider = await _db.ExternalIdentityProviders
+            .IgnoreQueryFilters()
             .Include(e => e.User)
             .FirstOrDefaultAsync(e => e.Provider == provider && e.ProviderUserId == payload.Subject, ct);
 
@@ -600,7 +602,8 @@ public class AuthService : IAuthService
                     return OperationResult<AuthResponse>.Failure("APPROVAL_REQUIRED", "Your registration is pending approval.");
             }
         }
-        else
+        // A deleted account must not get back the name and the picture that were taken out of it.
+        else if (user.IsActive && user.DeletedAt is null)
         {
             externalProvider!.LastUsedAt = now;
             if (payload.PictureUrl is not null)

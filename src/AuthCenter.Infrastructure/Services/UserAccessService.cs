@@ -738,6 +738,7 @@ public class UserAccessService : IUserAccessService
         user.NormalizedUserName = anonymizedEmail.ToUpperInvariant();
 
         await _userManager.UpdateAsync(user);
+        await DeletedAccount.ForgetLinkedIdentitiesAsync(_db, user, ct);
         // A deleted user owns nothing and asks for nothing.
         _db.ApplicationOwners.RemoveRange(await _db.ApplicationOwners.Where(owner => owner.UserId == userId).ToListAsync(ct));
         foreach (var request in await _db.AccessRequests.Where(item => item.UserId == userId && item.Status == AccessRequestStatus.Pending).ToListAsync(ct))
