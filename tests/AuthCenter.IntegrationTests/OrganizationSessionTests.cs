@@ -14,6 +14,7 @@ using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
@@ -278,7 +279,7 @@ public sealed class OrganizationSessionTests(ApplicationJoinHosts hosts) : IClas
         await scope.ServiceProvider.GetRequiredService<IApplicationJoinService>().AcceptInvitedAsync(
             person.Id, await InDatabaseAsync(On, db => db.ApplicationSystems.AsNoTracking().SingleAsync(item => item.Id == panel.Id)));
         Task<OperationResult<AuthResponse>> IssueAsync(ExternalApp target) => scope.ServiceProvider.GetRequiredService<IAuthenticationSessionIssuer>().IssueAsync(
-            user, target.Id, target.Code, null, null, authentication: AuthenticationContext.Federated with { OrganizationId = organization });
+            user, target.Id, target.Code, null, null, authentication: ByOrganization(organization));
 
         foreach (var target in new[] { another, ours, panel })
             Assert.Equal("ACCESS_DENIED", (await IssueAsync(target)).ErrorCode);
@@ -286,6 +287,25 @@ public sealed class OrganizationSessionTests(ApplicationJoinHosts hosts) : IClas
         Assert.False(await InDatabaseAsync(On, db => db.RefreshTokens.AnyAsync(item => item.UserId == person.Id)));
         Assert.False(await HasPanelAsync(On, person.Id));
         Assert.True((await IssueAsync(app)).IsSuccess);
+    }
+
+    /// <summary>Another day for whoever forgot the end would be a day that no provider vouched for.</summary>
+    [Fact]
+    public async Task SessionOfAnOrganization_IsNotWritten_WithoutItsEnd()
+    {
+        var app = await RegisterExternalAsync(On);
+        var organization = await OrganizationIdAsync(app);
+        var (person, withSecondFactor) = (await CreatePersonAsync(On), await CreatePersonAsync(On));
+        await EnableTotpAsync(On, withSecondFactor);
+        var unended = AuthenticationContext.Federated with { OrganizationId = organization };
+
+        foreach (var who in new[] { person, withSecondFactor })
+        {
+            await using var scope = On.Services.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<SignInChannel>().IsHostedLogin = true;
+            await Assert.ThrowsAnyAsync<ArgumentException>(() => scope.ServiceProvider.GetRequiredService<IAuthService>().CompleteFederatedSignInAsync(who.Id, app.Code, unended, null, null));
+            Assert.False(await InDatabaseAsync(On, db => db.RefreshTokens.AnyAsync(item => item.UserId == who.Id)));
+        }
     }
 
     [Fact]
@@ -364,6 +384,43 @@ public sealed class OrganizationSessionTests(ApplicationJoinHosts hosts) : IClas
         AssertEndsADayAfter(answered, renewed);
     }
 
+    /// <summary>
+    /// Nothing that the organization's provider says reaches this level. A passkey of the person is not added to
+    /// what it said: it is a sign-in of their own, whoever had opened the session, so they are confined no more.
+    /// </summary>
+    [RelationalFact]
+    public async Task PasskeyOfThePerson_IsTheirOwnSignIn_AndLiftsIt()
+    {
+        var host = hosts.SqlServer;
+        var app = await RegisterExternalAsync(host);
+        var (person, browser) = await ConfinedAsync(app);
+        using var signedIn = browser;
+        var elsewhere = await InternalAsync(host);
+        await GiveAccessAsync(person, elsewhere);
+        await AssertAsksAgainAsync(browser, elsewhere);
+        using var passkey = new TestPasskey();
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            Assert.True((await users.AddOrUpdatePasskeyAsync((await users.FindByIdAsync(person.Id.ToString()))!, passkey.ToStoredCredential())).Succeeded);
+        }
+        var confined = await SessionOfAsync(person, host);
+        var interaction = InteractionId(await AuthorizeAsync(browser, app, acr: PhishingResistant));
+        await AssertRefusedAsync(await browser.PostAsync($"/oauth/interactions/{interaction}/step-up", null), HttpStatusCode.BadRequest, "PASSKEY_REQUIRED");
+
+        var options = await DataAsync(await browser.PostAsJsonAsync("/ui-api/session/passkey/options", new BeginPasskeyLoginRequest { ApplicationCode = app.Code, Email = person.Email }));
+        UseCsrf(browser, await DataAsync(await browser.PostAsJsonAsync("/ui-api/session/passkey/complete", new CompletePasskeyLoginRequest
+        {
+            InteractionId = Text(options, "interactionId"), CredentialJson = passkey.Assert(options.GetProperty("publicKey"), person.Id)
+        })));
+
+        var lifted = await SessionOfAsync(person, host);
+        Assert.Equal((confined.Id, null, (int)AuthenticationAssuranceLevel.PhishingResistant), (lifted.Id, lifted.OrganizationId, lifted.AssuranceLevel));
+        Assert.NotEmpty((await AnswerAsync(await CompleteAsync(browser, interaction)))["code"].ToString());
+        // Signed in there too, where only their consent is missing.
+        Assert.Equal("consent_required", Answer(await AuthorizeAsync(browser, elsewhere, prompt: "none"))["error"]);
+    }
+
     // --- What it leaves -------------------------------------------------------------------------
 
     [Fact]
@@ -389,6 +446,34 @@ public sealed class OrganizationSessionTests(ApplicationJoinHosts hosts) : IClas
         Assert.True(Is(await OfferAsync(browser, own), "isSignedIn"));
         await DataAsync(await AcceptAsync(browser, own));
         await AssertInAsync(company, person.Id);
+    }
+
+    /// <summary>Confirming it is saying that the account is of whoever is there, which is not for the organization to say.</summary>
+    [Fact]
+    public async Task OrganizationSession_ConfirmsNoAddress()
+    {
+        using var company = await CompanyAsync(On, "Open");
+        var person = await CreatePersonAsync(On);
+        using var browser = await SignedInAsync(person, company.App);
+        await ConfineAsync(person, company.Organization);
+        await ConfirmedAsync(false);
+        var invitation = await InviteAsync(company, person.Email);
+
+        await AssertRefusedAsync(await AcceptAsync(browser, invitation), HttpStatusCode.Unauthorized, LoginRequired);
+
+        Assert.False((await UserAsync(On, person.Email)).EmailConfirmed);
+        Assert.Null((await StoredAsync(company, invitation)).AcceptedAt);
+
+        // Their own session does say it.
+        await LiftAsync(person);
+        await DataAsync(await AcceptAsync(browser, invitation));
+        Assert.True((await UserAsync(On, person.Email)).EmailConfirmed);
+
+        Task ConfirmedAsync(bool confirmed) => InDatabaseAsync(On, async db =>
+        {
+            (await db.Users.SingleAsync(user => user.Id == person.Id)).EmailConfirmed = confirmed;
+            return await db.SaveChangesAsync();
+        });
     }
 
     /// <summary>To find the provider of an address, the directory only answers about whoever is signed in.</summary>
@@ -444,14 +529,14 @@ public sealed class OrganizationSessionTests(ApplicationJoinHosts hosts) : IClas
     /// <summary>Somebody whose open session was opened by the organization of the application.</summary>
     private async Task<(OrganizationPerson Person, HttpClient Browser)> ConfinedAsync(ExternalApp app)
     {
-        var person = await CreatePersonAsync(On);
+        var person = await CreatePersonAsync(app.Host);
         var browser = await SignedInAsync(person, app);
-        await ConfineAsync(person, await OrganizationIdAsync(app));
+        await ConfineAsync(person, await OrganizationIdAsync(app), app.Host);
         return (person, browser);
     }
 
     /// <summary>Marks the open session of the person as if the organization's provider had opened it.</summary>
-    private Task ConfineAsync(OrganizationPerson person, Guid? organizationId) => InDatabaseAsync(On, async db =>
+    private Task ConfineAsync(OrganizationPerson person, Guid? organizationId, WebApplicationFactory<Program>? host = null) => InDatabaseAsync(host ?? On, async db =>
     {
         var session = await db.RefreshTokens.SingleAsync(item => item.UserId == person.Id && item.OAuthClientId == null && item.RevokedAt == null);
         session.OrganizationId = organizationId;
@@ -464,7 +549,7 @@ public sealed class OrganizationSessionTests(ApplicationJoinHosts hosts) : IClas
 
     private static Task<Guid> OrganizationIdAsync(ExternalApp app) => OrganizationOfAsync(app, organization => organization.Id);
 
-    private Task<RefreshToken> SessionOfAsync(OrganizationPerson person) => InDatabaseAsync(On, db =>
+    private Task<RefreshToken> SessionOfAsync(OrganizationPerson person, WebApplicationFactory<Program>? host = null) => InDatabaseAsync(host ?? On, db =>
         db.RefreshTokens.AsNoTracking().SingleAsync(item => item.UserId == person.Id && item.OAuthClientId == null && item.RevokedAt == null));
 
     /// <summary>When the live grant of an application ends, by both of its dates.</summary>
@@ -487,8 +572,12 @@ public sealed class OrganizationSessionTests(ApplicationJoinHosts hosts) : IClas
         await using var scope = On.Services.CreateAsyncScope();
         scope.ServiceProvider.GetRequiredService<SignInChannel>().IsHostedLogin = true;
         return await scope.ServiceProvider.GetRequiredService<IAuthService>().CompleteFederatedSignInAsync(
-            person.Id, code, AuthenticationContext.Federated with { OrganizationId = organizationId }, null, null);
+            person.Id, code, ByOrganization(organizationId), null, null);
     }
+
+    /// <summary>What the provider proved, now.</summary>
+    private static AuthenticationContext ByOrganization(Guid organizationId) =>
+        AuthenticationContext.Federated with { OrganizationId = organizationId, OrganizationSessionEndsAt = DateTime.UtcNow + Day };
 
     /// <summary>
     /// The same in this browser, which finishes with a second factor of the person, the only step that it can

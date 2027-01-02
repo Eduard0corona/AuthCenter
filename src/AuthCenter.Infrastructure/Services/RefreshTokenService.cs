@@ -38,6 +38,12 @@ public class RefreshTokenService : IRefreshTokenService
         var context = authentication ?? AuthenticationContext.Password;
         var now = _dateTimeProvider.UtcNow;
         var expiresAt = now.AddDays(_jwtSettings.RefreshTokenDays);
+        if (context.OrganizationId is not null)
+        {
+            // Whoever forgot it must not give another day: only the answer of the provider starts one.
+            var end = context.OrganizationSessionEndsAt ?? throw new ArgumentException("The session of an organization has an end.", nameof(authentication));
+            expiresAt = end < expiresAt ? end : expiresAt;
+        }
         var token = new RefreshToken
         {
             Id = Guid.NewGuid(),
@@ -45,7 +51,7 @@ public class RefreshTokenService : IRefreshTokenService
             ApplicationCode = applicationCode,
             TokenHash = tokenHash,
             CreatedAt = now,
-            ExpiresAt = context.OrganizationId is null ? expiresAt : Earliest(expiresAt, context.OrganizationSessionEndsAt ?? now + OrganizationSessionLifetime),
+            ExpiresAt = expiresAt,
             IpAddress = ipAddress,
             UserAgent = userAgent,
             AuthenticatedAt = now,
@@ -57,8 +63,6 @@ public class RefreshTokenService : IRefreshTokenService
         await _db.SaveChangesAsync(ct);
         return token;
     }
-
-    private static DateTime Earliest(DateTime one, DateTime other) => one < other ? one : other;
 
     public async Task<Guid> ContinueBrowserSessionAsync(Guid? currentSessionId, Guid userId, Guid newSessionId, CancellationToken ct = default)
     {

@@ -10,7 +10,7 @@ namespace AuthCenter.Application.Models;
 /// <param name="OrganizationId">The organization whose identity provider proved it: the session serves only for its applications.</param>
 /// <param name="OrganizationSessionEndsAt">
 /// When what that provider said stops being good, whatever the person proves after it: its answer sets it, and
-/// each later step carries it on. Null until then.
+/// each later step carries it on. Never null with an organization: no session is written without it.
 /// </param>
 public sealed record AuthenticationContext(IReadOnlyList<string> Methods, AuthenticationAssuranceLevel Assurance, Guid? OrganizationId = null, DateTime? OrganizationSessionEndsAt = null)
 {

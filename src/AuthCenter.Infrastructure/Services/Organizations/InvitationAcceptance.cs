@@ -85,7 +85,7 @@ public sealed class InvitationAcceptance(
         if (await FindAsync(token, ct) is not { } invitation)
             return NotAvailable<AcceptedInvitationDto>();
         if (!ServesFor(invitation))
-            return OperationResult<AcceptedInvitationDto>.Failure("LOGIN_REQUIRED", "Sign in to your account to accept this invitation.");
+            return SignInFirst();
         if (!await IsAcceptedByAsync(invitation, userId, ct))
         {
             var offered = await OfferAsync(invitation, ct);
@@ -94,7 +94,12 @@ public sealed class InvitationAcceptance(
             if (offered.Data!.Account is not { } account || account.Id != userId)
                 return OperationResult<AcceptedInvitationDto>.Failure("INVITATION_FOR_ANOTHER_ACCOUNT", "This invitation is for another email address.");
             if (!account.EmailConfirmed)
+            {
+                // With the session of an organization, whoever runs its provider would be the one to say that the account is theirs.
+                if (session.OrganizationId is not null)
+                    return SignInFirst();
                 await ConfirmAddressAsync(userId, invitation, ct);
+            }
 
             var accepted = invitation.ApplicationSystemId is { } invitedTo
                 ? await entry.AcceptAsync(userId, await ClientAsync(invitedTo, ct), invitation.Id, ct)
@@ -109,6 +114,9 @@ public sealed class InvitationAcceptance(
         return OperationResult<AcceptedInvitationDto>.Success(
             Accepted(invitation, invitation.ApplicationSystemId is { } applicationId ? await ClientAsync(applicationId, ct) : null));
     }
+
+    private static OperationResult<AcceptedInvitationDto> SignInFirst() =>
+        OperationResult<AcceptedInvitationDto>.Failure("LOGIN_REQUIRED", "Sign in to your account to accept this invitation.");
 
     /// <summary>
     /// One that an organization's provider opened only accepts for its applications. For the rest nobody is

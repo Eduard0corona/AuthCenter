@@ -89,9 +89,9 @@ internal static class OrganizationActivity
     internal const string InvitationAccepted = "InvitationAccepted";
 
     /// <summary>
-    /// The events that carry an organization and are not shown to it: signing out is not entering, and a
-    /// consent alone is of somebody who is not in the application. That a person lacks a second factor is of
-    /// their account: that event carries no organization, and is here so that nobody shows it by its name.
+    /// The events with something to do with an organization that are not shown to it. Signing out is not
+    /// entering, and a consent alone is of somebody who is not in the application. That a person lacks a second
+    /// factor is of their account: that one does not even carry the organization.
     /// </summary>
     internal static readonly IReadOnlySet<string> Hidden = new HashSet<string>(StringComparer.Ordinal)
     {
