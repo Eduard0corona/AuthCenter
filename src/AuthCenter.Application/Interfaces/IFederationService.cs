@@ -33,8 +33,9 @@ public interface IFederationService
     /// <summary>Builds the upstream redirect for the hosted login, bound to the calling browser.</summary>
     Task<OperationResult<StartFederationResponse>> StartAsync(StartFederationRequest request, FederationCaller caller, CancellationToken ct = default);
 
-    /// <summary>Handles the upstream OIDC redirect and returns the hosted-login path to continue at.</summary>
-    Task<string> CompleteOidcCallbackAsync(string? state, string? code, string? error, string? ipAddress, string? userAgent, CancellationToken ct = default);
+    /// <summary>Handles the upstream OIDC redirect and returns the path to continue at.</summary>
+    /// <param name="organizationId">The organization whose callback it arrived at; null at the one of AuthCenter's own applications.</param>
+    Task<string> CompleteOidcCallbackAsync(Guid? organizationId, string? state, string? code, string? error, string? ipAddress, string? userAgent, CancellationToken ct = default);
 
     /// <summary>
     /// Redeems, from the browser that started it, the result an upstream callback left: the

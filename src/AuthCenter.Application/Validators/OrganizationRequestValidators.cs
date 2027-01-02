@@ -179,6 +179,65 @@ public sealed class AddOrganizationDomainRequestValidator : AbstractValidator<Ad
     }
 }
 
+/// <summary>What can be told without knowing whose provider it is, nor what was stored.</summary>
+public sealed class SaveSignOnConnectionRequestValidator : AbstractValidator<SaveSignOnConnectionRequest>
+{
+    private const string Invalid = "INVALID_SIGN_ON_CONNECTION";
+    private const string Oidc = nameof(FederationProtocol.Oidc);
+    private const string Saml = nameof(FederationProtocol.Saml2);
+
+    // What fits in their columns. The secret is stored encrypted, which takes more.
+    private const int MaxIssuer = 500;
+    private const int MaxClientId = 300;
+    private const int MaxSecret = 500;
+    private const int MaxSingleSignOnUrl = 1000;
+    private const int MaxCertificate = 10000;
+
+    public SaveSignOnConnectionRequestValidator()
+    {
+        // By name: a number that parses as the enum is not a protocol.
+        RuleFor(request => request.Protocol).Must(protocol => protocol is Oidc or Saml).WithErrorCode(Invalid).WithMessage($"The protocol must be {Oidc} or {Saml}.");
+
+        When(request => request.Protocol == Oidc, () =>
+        {
+            RuleFor(request => request.Issuer).Must(IsIssuer).WithErrorCode(Invalid)
+                .WithMessage($"The issuer must use HTTPS on a public host, without user info, query or fragment, and have at most {MaxIssuer} characters.");
+            RuleFor(request => request.ClientId).Must(id => id?.Trim().Length is > 0 and <= MaxClientId).WithErrorCode(Invalid)
+                .WithMessage($"The client ID is required, and has at most {MaxClientId} characters.");
+            RuleFor(request => request.ClientSecret).MaximumLength(MaxSecret).WithErrorCode(Invalid).WithMessage($"The client secret has at most {MaxSecret} characters.");
+        });
+        When(request => request.Protocol == Saml, () =>
+        {
+            RuleFor(request => request.Issuer).Must(IsEntityId).WithErrorCode(Invalid).WithMessage($"The entity ID must be an absolute URI of at most {MaxIssuer} characters.");
+            RuleFor(request => request.SamlSingleSignOnUrl).Must(IsSingleSignOnUrl).WithErrorCode(Invalid)
+                .WithMessage($"The single sign-on address must use HTTPS, without user info or fragment, and have at most {MaxSingleSignOnUrl} characters.");
+            RuleFor(request => request.SamlSigningCertificatePem).MaximumLength(MaxCertificate).WithErrorCode(Invalid).WithMessage($"The certificate has at most {MaxCertificate} characters.");
+        });
+    }
+
+    /// <summary>AuthCenter visits it.</summary>
+    private static bool IsIssuer(string? value) => value?.Trim() is { Length: <= MaxIssuer } issuer && WebAddresses.IsWellFormed(issuer) &&
+        new Uri(issuer) is { Scheme: "https", UserInfo: "", Query: "", Fragment: "" } uri && WebAddresses.MayBePublic(uri);
+
+    /// <summary>A name that nobody visits: an address or any other URI.</summary>
+    private static bool IsEntityId(string? value) => value?.Trim() is { Length: > 0 and <= MaxIssuer } id && !id.Any(char.IsControl) &&
+        Uri.TryCreate(id, UriKind.Absolute, out var uri) && (uri.Scheme is not ("http" or "https") || WebAddresses.IsWellFormed(id));
+
+    /// <summary>Only the browsers of its people visit it, so it may be in their own network.</summary>
+    private static bool IsSingleSignOnUrl(string? value) => value?.Trim() is { Length: <= MaxSingleSignOnUrl } address && WebAddresses.IsWellFormed(address) &&
+        new Uri(address) is { Scheme: "https", UserInfo: "", Fragment: "" };
+}
+
+public sealed class SignOnOptionsRequestValidator : AbstractValidator<SignOnOptionsRequest>
+{
+    /// <summary>More than the applications that an organization may have, whatever the settings say.</summary>
+    private const int MaxApplications = 1000;
+
+    public SignOnOptionsRequestValidator() => RuleFor(request => request.AdmittingApplicationIds)
+        .Must(ids => ids is { Count: <= MaxApplications })
+        .WithMessage($"The applications are required, even if there are none, and are at most {MaxApplications}.");
+}
+
 public sealed class ChangeOrganizationStatusRequestValidator : AbstractValidator<ChangeOrganizationStatusRequest>
 {
     public ChangeOrganizationStatusRequestValidator() => RuleFor(request => request.Reason).IsReason();

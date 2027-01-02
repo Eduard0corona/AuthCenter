@@ -211,7 +211,7 @@ public sealed class SamlIdentityProviderService : ISamlIdentityProviderService
         return OperationResult<StepUpRequirement>.Success(new StepUpRequirement(
             provider.ApplicationSystem.Code,
             decision.Outcome == SsoAccessOutcome.StepUp ? decision.RequiredAssurance : null,
-            session.Methods.FirstOrDefault() ?? DomainConstants.AuthenticationMethods.Password));
+            session.FirstFactor));
     }
 
     public async Task<OperationResult<string>> CompleteInteractionAsync(string interactionId, AuthorizationCaller caller, CancellationToken ct = default)

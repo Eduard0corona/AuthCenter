@@ -2,7 +2,7 @@ import {
   api, appendTheme, clearPendingSignIn, copyText, createPasskey, downloadText, getPasskey, groupSecret, isolated, PANEL_APPLICATION, passkeyErrorMessage,
   passwordProblem, readPendingSignIn, safeLocalPath, savePendingSignIn, serializeCredential, setCsrf, showLogo, status
 } from "./shared.js";
-import { createInvitation, INVITATION_PATH, keepInvitation, keptInvitation } from "./invitation.js";
+import { createInvitation, INVITATION_PATH, keepInvitation, keptInvitation, PROVIDER_REQUIRED } from "./invitation.js";
 import { qrSvg } from "./qr.js";
 
 const message = document.querySelector("#status");
@@ -21,6 +21,7 @@ const joinView = document.querySelector("#join-view");
 const consentView = document.querySelector("#consent");
 const entryView = document.querySelector("#entry-view");
 const registerForm = document.querySelector("#register-form");
+const providerView = document.querySelector("#provider-view");
 const registerSentView = document.querySelector("#register-sent-view");
 
 const params = new URLSearchParams(location.search);
@@ -107,6 +108,8 @@ let registeredEmail = "";
 let isRegistering = false;
 // Their provider was not enough to enter an account that nobody confirmed.
 let recoversForProvider = false;
+// The address whose provider could not be reached: sent again, it goes on with the other ways in.
+let addressWithoutProvider = "";
 let current = null;
 let markReady;
 const ready = new Promise(resolve => { markReady = resolve; });
@@ -179,7 +182,7 @@ loginForm.addEventListener("submit", async event => {
   await ready;
   if (!email.validity.valid) return status(message, "Introduce un correo válido.", "error");
   // Home realm discovery first: an email of a federated domain signs in at its organization.
-  if (await federateEmail(email.value)) return;
+  if (normalizedEmail() !== addressWithoutProvider && await federateEmail(email.value)) return;
   if (!passwordAllowed && magicLinkAllowed && (invitation || options?.isExternal)) return requestMagicLink();
   if (!passwordAllowed) {
     return status(message, magicLinkAllowed
@@ -486,8 +489,10 @@ registerForm.addEventListener("submit", async event => {
     if (result.approvalRequired)
       return backToLogin("Creamos tu cuenta. Un administrador debe aprobar tu acceso a esta aplicación antes de que puedas entrar.", "success");
     await continueSignIn(result);
-  } catch (error) { handleSignInError(error); }
-  finally { isRegistering = false; }
+  } catch (error) {
+    if (error.code === "ORGANIZATION_PROVIDER_REQUIRED") await showProviderOf(address.value);
+    else handleSignInError(error);
+  } finally { isRegistering = false; }
 });
 
 // The same answer whether the address is new or already has an account: the email tells which.
@@ -724,8 +729,9 @@ async function resumeExistingSession() {
   if (!email.value && current.user.email) email.value = current.user.email;
   // Authorization requests are checked against the client's application by the server. A direct
   // visit only reuses a session issued for the requested application; otherwise the user signs
-  // in to it, which continues the same single sign-on session.
-  if (!interactionId && !current.user.applications.includes(application.value)) return false;
+  // in to it, which continues the same single sign-on session. What a direct visit ends in is never
+  // for a session that an organization opened: it would only come back here.
+  if (!interactionId && (current.organizationOnly || !current.user.applications.includes(application.value))) return false;
   await finishLogin();
   return true;
 }
@@ -733,7 +739,8 @@ async function resumeExistingSession() {
 // --- Enterprise federation ---------------------------------------------------------------
 
 // Federation requested by the client: idp names the provider, domain_hint lets home realm
-// discovery pick it. Returns true when the browser is on its way to the provider.
+// discovery pick it. Returns true when there is a provider, and so nothing else to do here: the
+// browser is on its way to it, or the page says why not.
 async function federateFromHints() {
   if (interaction?.identityProvider) return startFederation(interaction.identityProvider);
   if (interaction?.domainHint) return federate({ domain: interaction.domainHint });
@@ -745,22 +752,28 @@ async function federateEmail(value) {
   return federate({ email: value });
 }
 
-async function federate(hint) {
-  let route;
+async function federate(hint, options) {
+  const provider = await discover(hint);
+  return provider ? startFederation(provider, options) : false;
+}
+
+const normalizedEmail = () => email.value.trim().toLowerCase();
+
+async function discover(hint) {
   try {
-    route = await api("/ui-api/session/federation/discover", {
+    const route = await api("/ui-api/session/federation/discover", {
       method: "POST",
       anyUser: true,
       body: JSON.stringify({ ...hint, ...targetOfSignIn() })
     });
+    return route.federated ? route.provider : null;
   } catch (error) {
     if (error.status === 429) status(message, "Demasiados intentos. Espera un momento e inténtalo de nuevo.", "error");
-    return false;
+    return null;
   }
-  return route.federated ? startFederation(route.provider) : false;
 }
 
-async function startFederation(provider) {
+async function startFederation(provider, { isOnlyWay = false } = {}) {
   status(message, `Redirigiendo a ${provider.name}…`);
   try {
     const result = await api("/ui-api/session/federation/start", {
@@ -775,11 +788,24 @@ async function startFederation(provider) {
     });
     leaving = true;
     location.assign(result.redirectUrl);
-    return true;
   } catch (error) {
-    showFederationError(error.code, error.message);
-    return false;
+    if (error.status === 429) status(message, "Demasiados intentos. Espera un momento e inténtalo de nuevo.", "error");
+    else {
+      // Of a request that ended, or is of another browser, there is nothing to go on with.
+      const canGoOn = !isOnlyWay && !["INVALID_INTERACTION", "INTERACTION_BINDING_MISMATCH"].includes(error.code);
+      const otherWay = canGoOn ? otherWayIn() : "";
+      // Without another way, each time tries the provider again.
+      if (otherWay) addressWithoutProvider = normalizedEmail();
+      await showFederationError(error.code, error.message, otherWay);
+    }
   }
+  return true;
+}
+
+// It may still be the only one for them, which is not known until they sign in.
+function otherWayIn() {
+  if (passwordAllowed) return " Mientras tanto, puedes probar con tu contraseña.";
+  return magicLinkAllowed ? " Mientras tanto, puedes pedir un enlace de acceso a tu correo." : "";
 }
 
 // The application of the sign-in: the authorization request's, or the one of a direct visit. A
@@ -808,7 +834,7 @@ async function completeFederation(handle) {
       body: JSON.stringify({ handle })
     });
     await continueSignIn(result);
-  } catch (error) { showFederationError(error.code, error.message); }
+  } catch (error) { await showFederationError(error.code, error.message); }
 }
 
 const federationMessages = {
@@ -828,18 +854,85 @@ const federationMessages = {
   FEDERATION_CALLBACK_NOT_HOSTED: "El proveedor de identidad de tu organización no está disponible en este momento.",
   OIDC_DISCOVERY_FAILED: "El proveedor de identidad de tu organización no está disponible en este momento.",
   SAML_NOT_CONFIGURED: "El proveedor de identidad de tu organización no está disponible en este momento.",
-  INVALID_INTERACTION: "Esta solicitud de inicio de sesión expiró o se abrió en otro navegador. Vuelve a la aplicación e inténtalo de nuevo."
+  INVALID_INTERACTION: "Esta solicitud de inicio de sesión expiró o se abrió en otro navegador. Vuelve a la aplicación e inténtalo de nuevo.",
+  JIT_PROVISIONING_FAILED: "No pudimos crear tu cuenta con los datos que envió tu empresa. Avisa a quien administra su acceso.",
+  ORGANIZATION_PROVIDER_REQUIRED: PROVIDER_REQUIRED,
+  ORGANIZATION_EMAIL_NOT_ALLOWED: "La cuenta que elegiste no es de tu empresa. Prueba con la del trabajo.",
+  ORGANIZATION_EMAIL_MISSING: "El acceso de tu empresa no nos dio tu correo. Avisa a quien lo administra.",
+  ORGANIZATION_GOOGLE_ACCOUNT_REQUIRED: "Entra con la cuenta de Google de tu empresa, no con una personal.",
+  ORGANIZATION_SECOND_FACTOR_REQUIRED: "Esta aplicación pide un segundo factor y el acceso de tu empresa no lo incluye. Avisa a quien lo administra."
 };
 
-function showFederationError(code, fallback) {
-  if (refusedWithInvitation({ code })) return;
+// Where the provider is the only way in, the page offers it again. What else there is to do is only said on the sign-in form.
+async function showFederationError(code, fallback, otherWay = "") {
   const text = federationMessages[code]
     ?? (fallback && !/^(OIDC|SAML|INVALID_SAML|INVALID_OIDC|FEDERATION_UPSTREAM)/.test(code ?? "") ? fallback : "Tu organización no pudo completar el inicio de sesión. Si continúa, contacta a soporte.");
-  backToLogin(text, "error");
+  // The button of the passkey is only on the sign-in form.
+  const textForProvider = code === "PASSKEY_REQUIRED" ? "Esta aplicación exige una passkey y el acceso de tu empresa no la incluye. Avisa a quien lo administra." : text;
+  if (invitation?.needsProvider()) return invitation.showProvider(textForProvider, "error");
+  if (refusedWithInvitation({ code })) return;
+  // What that one tells them to do is on the sign-in form.
+  const provider = code === "ACCOUNT_LINKING_REQUIRED" ? null : (await loadInteraction())?.requiredProvider;
+  if (provider) return showProvider(provider, { text: textForProvider, type: "error" });
+  backToLogin(text + otherWay, "error");
   if (code !== "ACCOUNT_LINKING_REQUIRED") return;
   // An application that only takes the provider does not offer it otherwise.
   recoversForProvider = true;
   document.querySelector("#forgot-link").hidden = loginForm.querySelector(".link-row").hidden = false;
+}
+
+// --- The organizations that take no other way in -------------------------------------------
+
+// What they signed in with is good for the rest of their account, so going to the provider is theirs to
+// decide. By itself the page would go to it and back for ever when it answers with somebody else.
+function showProvider(provider, { enter = () => startFederation(provider), text = "", type = "" } = {}) {
+  const go = document.querySelector("#provider-continue");
+  go.replaceChildren(providerLabel(provider.name));
+  go.onclick = enter;
+  showView(providerView, document.querySelector("#provider-title"));
+  status(message, text, type);
+}
+
+/** The name is the organization's: only ever written as text. In one element, or the button lays out each piece apart. */
+function providerLabel(name) {
+  const label = document.createElement("span");
+  label.append("Entrar con el acceso de ", isolated(name));
+  return label;
+}
+
+document.querySelector("#provider-other").addEventListener("click", () => {
+  email.value = "";
+  backToLogin("");
+});
+
+// The address was refused before there was anybody: only its provider says whose it is.
+async function showProviderOf(address) {
+  registerForm.reset();
+  email.value = address;
+  const provider = await discover({ email: address });
+  // From the form the same address goes to the provider too.
+  if (!provider) return backToLogin(PROVIDER_REQUIRED, "error");
+  showProvider(provider, { enter: () => enterWithProvider(address) });
+}
+
+// Unlike on the sign-in form, whoever was told to do this has nothing else to go on with.
+async function enterWithProvider(address) {
+  status(message, "");
+  if (await federate({ email: address }, { isOnlyWay: true }) || message.textContent) return;
+  await showFederationError("FEDERATION_PROVIDER_NOT_FOUND");
+}
+
+// The portal is the person's own account, which the provider of no organization opens.
+function opensTheirAccount() {
+  return !interactionId && options?.isExternal === true && safeLocalPath(returnUrl, location.origin, "/portal").split(/[?#]/)[0] === "/portal";
+}
+
+function explainTheirAccount() {
+  const ways = [passwordAllowed && "tu contraseña", magicLinkAllowed && "un enlace a tu correo", window.PublicKeyCredential && "una passkey"].filter(Boolean);
+  const first = passwordAllowed ? " Si no tienes contraseña, créala con «¿Olvidaste tu contraseña?»." : "";
+  // They have an account, and with the address of the organization this would end in its provider.
+  document.querySelector("#register-prompt").hidden = true;
+  status(message, `El acceso de tu empresa no abre tu cuenta de AuthCenter: entra con ${new Intl.ListFormat("es", { type: "disjunction" }).format(ways)}.${first}`);
 }
 
 // --- Finishing: consent, step-up and the redirect back to the application ------------------
@@ -890,12 +983,22 @@ async function loadLoginOptions() {
   catch { return null; }
 }
 
-function requireFreshSignIn() {
+/** What the server says of the request to whoever is signed in. Null if it says nothing. */
+async function loadInteraction() {
+  if (!interactionId || samlInteraction || !signedInId) return null;
+  try { return await api(interactionPath()); }
+  catch { return null; }
+}
+
+async function requireFreshSignIn(details) {
+  const provider = (details ?? await loadInteraction())?.requiredProvider;
+  if (provider) return showProvider(provider);
   backToLogin("Por seguridad, vuelve a iniciar sesión para continuar.");
 }
 
 function handleInteractionError(error) {
   if (error.code === "LOGIN_REQUIRED") return requireFreshSignIn();
+  if (error.code === "ORGANIZATION_SECOND_FACTOR_REQUIRED") return backToLogin(federationMessages[error.code], "error");
   if (error.code === "INVALID_CLIENT" && interaction?.isExternal) return showApplicationUnavailable();
   if (["INVALID_INTERACTION", "INTERACTION_BINDING_MISMATCH", "INVALID_CLIENT"].includes(error.code)) return showUnavailable();
   status(message, error.message, "error");
@@ -905,9 +1008,9 @@ async function showConsent() {
   // SAML applications are registered by an administrator: there is no consent to ask for.
   if (samlInteraction) return completeConsent(true);
   let details;
-  try { details = await api(`/oauth/interactions/${encodeURIComponent(interactionId)}`); }
+  try { details = await api(interactionPath()); }
   catch (error) { return handleInteractionError(error); }
-  if (details.requiresReauthentication) return requireFreshSignIn();
+  if (details.requiresReauthentication) return requireFreshSignIn(details);
   // Nobody was asked. An organization's application needs that known, in case there is something to ask by then.
   if (!details.requiresConsent) return completeConsent(details.external ? undefined : true);
   if (details.external) return showEntry(details);
@@ -1038,7 +1141,7 @@ async function useApplication(code = application.value) {
   await loadBranding();
   if (interaction?.loginHint) email.value = interaction.loginHint;
   magicLinkAllowed = options?.allowMagicLink === true;
-  federationAvailable = options?.federationAvailable === true;
+  federationAvailable = options?.federationAvailable === true && !opensTheirAccount();
   selfRegistrationAllowed = options?.allowSelfRegistration === true;
   showPassword();
   document.querySelector("#magic-link").hidden = !magicLinkAllowed;
@@ -1067,7 +1170,7 @@ function showPassword(accountHasOne = true, mayGetOne = false) {
 
 // The page of an invitation, when that is what this one is for.
 const invitation = hasInvitation
-  ? createInvitation({ loginForm, registerForm, showView, showPassword, useApplication, currentSession, saveSignIn, originOf, dataOf, canSendLink: () => magicLinkAllowed })
+  ? createInvitation({ loginForm, registerForm, showView, showPassword, useApplication, currentSession, saveSignIn, originOf, dataOf, providerLabel, enterWithProvider, canSendLink: () => magicLinkAllowed })
   : null;
 
 // An authorization request names its application: the page signs the user in to that
@@ -1079,9 +1182,12 @@ async function initialize() {
     markReady();
     // What they bring works once: it is used whatever became of the invitation, or could be read of it.
     if (magicLinkPage) return redeemMagicLink(magicToken);
-    if (federationResult) return completeFederation(federationResult);
+    if (federationResult) {
+      invitation.waitForProvider();
+      return completeFederation(federationResult);
+    }
     // Otherwise the page already says what there is instead of a sign-in.
-    if (federationError && account === "Ready") showFederationError(federationError);
+    if (federationError && account === "Ready") await showFederationError(federationError);
     return;
   }
   if (params.has("application_unavailable")) {
@@ -1099,11 +1205,14 @@ async function initialize() {
   if (interactionId && !interaction) showUnavailable();
   else if (magicLinkPage) await redeemMagicLink(magicToken);
   else if (federationResult) await completeFederation(federationResult);
-  else if (federationError) showFederationError(federationError);
+  else if (federationError) await showFederationError(federationError);
   else if (interaction?.requiresFreshLogin) {
     if (!await federateFromHints()) status(message, `Confirma tu identidad para continuar en ${interaction.applicationName}.`);
   }
-  else if (!await resumeExistingSession()) await federateFromHints();
+  else if (!await resumeExistingSession()) {
+    if (current?.organizationOnly && opensTheirAccount()) explainTheirAccount();
+    await federateFromHints();
+  }
 }
 
 await initialize();

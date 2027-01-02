@@ -86,6 +86,9 @@ internal static class OrganizationDomains
 
     private static DateTime Later(DateTime one, DateTime other) => one > other ? one : other;
 
+    /// <summary>Those that count as proven now, for the database: as <see cref="OrganizationDomain.State"/> says it.</summary>
+    public static IQueryable<OrganizationDomain> Verified(AuthCenterDbContext db) => db.OrganizationDomains.Where(domain => domain.VerifiedAt != null && domain.LostAt == null);
+
     /// <summary>The names of those that count as proven now.</summary>
     public static async Task<List<string>> VerifiedAsync(AuthCenterDbContext db, Guid organizationId, CancellationToken ct) =>
         (await db.OrganizationDomains.AsNoTracking().Where(domain => domain.OrganizationId == organizationId).ToListAsync(ct))

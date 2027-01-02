@@ -102,6 +102,7 @@ export default defineConfig({
       Organizations__TermsUrl: "https://terms.e2e.test/service",
       Organizations__DataProcessingUrl: "https://terms.e2e.test/data-processing",
       Organizations__AdministratorEmail: "administrator@e2e.test",
+      Organizations__SignOnEnabled: "true",
       Organizations__DnsServers__0: `127.0.0.1:${process.env.HOSTED_UI_DNS_PORT}`,
       RateLimiting__Enabled: "false",
       RateLimiting__DistributedEnabled: "false",

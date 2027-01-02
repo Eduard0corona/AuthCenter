@@ -5,13 +5,18 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AuthCenter.Infrastructure.Services;
 
-/// <summary>The security stamp that the account of the open session had when its request was let in. Nobody's without a session.</summary>
+/// <summary>
+/// The security stamp that the account of the open session had when its request was let in, and the
+/// organization whose identity provider opened it, if one did. Nobody's without a session.
+/// </summary>
 public sealed class OpenSession
 {
     public Guid? UserId { get; private set; }
     public string? SecurityStamp { get; private set; }
 
-    public void Set(Guid userId, string? securityStamp) => (UserId, SecurityStamp) = (userId, securityStamp);
+    public Guid? OrganizationId { get; private set; }
+
+    public void Set(Guid userId, string? securityStamp, Guid? organizationId = null) => (UserId, SecurityStamp, OrganizationId) = (userId, securityStamp, organizationId);
 }
 
 /// <summary>

@@ -8,8 +8,11 @@ using AuthCenter.Contracts.Responses.Federation;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
+using AuthCenter.Infrastructure.Services.Federation;
+using AuthCenter.Infrastructure.Services.Organizations;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using static AuthCenter.Infrastructure.Services.Federation.UpstreamChecks;
 
 namespace AuthCenter.Infrastructure.Services;
 
@@ -19,7 +22,7 @@ namespace AuthCenter.Infrastructure.Services;
 /// that same browser, where the application's access policy and MFA gate run before a session
 /// exists. A callback delivered to another browser (login CSRF) therefore signs nobody in.
 /// </summary>
-public sealed partial class FederationService
+internal sealed partial class FederationService
 {
     internal const string ResultPurpose = "federation_result";
     private const string HostedLoginPath = "/login";
@@ -45,6 +48,10 @@ public sealed partial class FederationService
                 identified = signedIn;
         }
 
+        // Of an organization's application: by the domain alone, whether there is an account with that address or not.
+        if (await OrganizationSignOnRules.FindOfferAsync(_db, _organizations, target.ApplicationSystemId, domain, ct) is { } offered)
+            return OperationResult<FederationDiscoveryResponse>.Success(new FederationDiscoveryResponse { Federated = true, Provider = offered.Summary });
+
         var rule = await MatchRuleAsync(target.ApplicationSystemId, domain, identified, evaluateDirectoryConditions: identified is not null, ct);
         return OperationResult<FederationDiscoveryResponse>.Success(new FederationDiscoveryResponse
         {
@@ -69,6 +76,9 @@ public sealed partial class FederationService
         var target = await ResolveTargetAsync(request.InteractionId, request.ApplicationCode, caller.BrowserBinding, ct);
         if (target is null)
             return OperationResult<StartFederationResponse>.Failure("INVALID_INTERACTION", "The sign-in request expired or was started in another browser.");
+        // Nobody links that of an organization to their account: it is the organization that says who is who there.
+        if (!request.Link && await OrganizationSignOnRules.FindOfferAsync(_db, _organizations, target.ApplicationSystemId, domain: null, ct) is { } offered && offered.Connection.Id == request.ProviderId)
+            return await StartOrganizationSignInAsync(offered.Connection, target, bindingHash, request, caller, ct);
         var provider = await _db.FederationProviders.AsNoTracking().Include(item => item.ApplicationSystem)
             .FirstOrDefaultAsync(item => item.Id == request.ProviderId && item.IsActive && item.ApplicationSystemId == target.ApplicationSystemId, ct);
         if (provider is null || (request.Link && !await _access.HasActiveAccessAsync(caller.SignedInUserId!.Value, target.ApplicationSystemId, ct)))
@@ -89,12 +99,12 @@ public sealed partial class FederationService
         if (provider.Protocol == FederationProtocol.Oidc)
         {
             redirect = IsHostedCallback(provider.OidcCallbackUrl)
-                ? await BuildOidcChallengeAsync(provider, transaction, loginHint, target.ForceAuthentication, ct)
+                ? await BuildOidcChallengeAsync(Upstream(provider), transaction, loginHint, target.ForceAuthentication, ct)
                 : OperationResult<string>.Failure("FEDERATION_CALLBACK_NOT_HOSTED", $"Register {HostedOidcCallbackUrl ?? HostedOidcCallbackPath} as the provider's callback URL to use it from the hosted login.");
         }
         else
         {
-            redirect = await BuildSamlChallengeAsync(provider, transaction, target.ForceAuthentication, ct);
+            redirect = await BuildSamlChallengeAsync(Upstream(provider), transaction, target.ForceAuthentication, ct);
         }
         if (!redirect.IsSuccess)
             return OperationResult<StartFederationResponse>.Failure(redirect.ErrorCode!, redirect.Message!);
@@ -108,28 +118,38 @@ public sealed partial class FederationService
         });
     }
 
-    public async Task<string> CompleteOidcCallbackAsync(string? state, string? code, string? error, string? ipAddress, string? userAgent, CancellationToken ct = default)
+    public async Task<string> CompleteOidcCallbackAsync(Guid? organizationId, string? state, string? code, string? error, string? ipAddress, string? userAgent, CancellationToken ct = default)
     {
         var transaction = IsStateValue(state) ? ReadTransaction(await _state.TakeAsync(OidcStatePurpose, state!, ct)) : null;
-        if (transaction is not { Hosted: true })
+        // Each organization has its own address, which only its provider answers to: what comes by another one
+        // is the answer of somebody else's provider, and its code goes nowhere.
+        if (transaction is not { Hosted: true } || transaction.OrganizationId != organizationId)
             return LoginErrorPath("FEDERATION_STATE_INVALID");
 
+        var refused = !string.IsNullOrWhiteSpace(error) || string.IsNullOrWhiteSpace(code);
+        var cancelled = string.Equals(error, "access_denied", StringComparison.Ordinal);
+        if (transaction.OrganizationId is not null)
+            return await CompleteOrganizationAsync(transaction, FederationProtocol.Oidc, provider => refused
+                ? Task.FromResult(UpstreamRefusal<UpstreamIdentity>(cancelled))
+                : _oidc.ReadIdentityAsync(provider, code!, transaction.Verifier ?? string.Empty, transaction.Nonce ?? string.Empty, ct), ipAddress, userAgent, ct);
+
         OperationResult<FederatedAuthentication> outcome;
-        if (!string.IsNullOrWhiteSpace(error) || string.IsNullOrWhiteSpace(code))
+        if (refused)
         {
-            var cancelled = string.Equals(error, "access_denied", StringComparison.Ordinal);
             await _audit.LogAsync("FEDERATION_LOGIN_FAILED", null, transaction.ApplicationCode, nameof(FederationProvider), transaction.ProviderId.ToString(), ipAddress, userAgent,
                 new { protocol = "OIDC", reason = cancelled ? "UpstreamAccessDenied" : "UpstreamError", upstreamError = SanitizeProtocolCode(error) }, ct);
-            outcome = cancelled
-                ? OperationResult<FederatedAuthentication>.Failure("FEDERATION_CANCELLED", "The sign-in was cancelled at the identity provider.")
-                : OperationResult<FederatedAuthentication>.Failure("FEDERATION_UPSTREAM_ERROR", "The identity provider could not complete the sign-in.");
+            outcome = UpstreamRefusal<FederatedAuthentication>(cancelled);
         }
         else
         {
-            outcome = await AuthenticateOidcAsync(transaction, code, ipAddress, userAgent, ct);
+            outcome = await AuthenticateOidcAsync(transaction, code!, ipAddress, userAgent, ct);
         }
         return await StoreResultAsync(transaction, outcome, ct);
     }
+
+    private static OperationResult<T> UpstreamRefusal<T>(bool cancelled) => cancelled
+        ? OperationResult<T>.Failure("FEDERATION_CANCELLED", "The sign-in was cancelled at the identity provider.")
+        : OperationResult<T>.Failure("FEDERATION_UPSTREAM_ERROR", "The identity provider could not complete the sign-in.");
 
     public async Task<OperationResult<AuthResponse>> RedeemResultAsync(string handle, FederationCaller caller, CancellationToken ct = default)
     {
@@ -145,16 +165,20 @@ public sealed partial class FederationService
         }
         if (await _state.TakeAsync(ResultPurpose, handle, ct) is null)
             return OperationResult<AuthResponse>.Failure("FEDERATION_RESULT_INVALID", "The sign-in result expired or was already used.");
-        if (result.ErrorCode is not null || result.UserId is null || result.ApplicationCode is null)
+        if (result.ErrorCode is not null || result.UserId is null || result.ApplicationCode is null || result.Authentication is not { } authentication)
             return OperationResult<AuthResponse>.Failure(result.ErrorCode ?? "FEDERATION_RESULT_INVALID", result.ErrorMessage ?? "The federated sign-in failed.");
 
         if (await _users.FindByIdAsync(result.UserId.Value.ToString()) is { } user && !CredentialMark.IsCurrent(user, result.CredentialMark))
             return OperationResult<AuthResponse>.Failure("FEDERATION_RESULT_INVALID", "The sign-in result expired or was already used.");
 
+        // The organization may have turned it off, or changed it for another, since it answered.
+        if (authentication.OrganizationId is { } organizationId && (await OrganizationSignOnRules.LiveAsync(_db, _organizations, organizationId, ct))?.Id != result.ProviderId)
+            return OperationResult<AuthResponse>.Failure("FEDERATION_PROVIDER_NOT_FOUND", "The identity provider is no longer available for this application.");
+
         return await _auth.CompleteFederatedSignInAsync(
             result.UserId.Value,
             result.ApplicationCode,
-            new AuthenticationContext(result.Methods, result.Assurance),
+            authentication,
             caller.IpAddress,
             caller.UserAgent,
             ct);
@@ -221,13 +245,13 @@ public sealed partial class FederationService
     }
 
     /// <summary>Common ending of both protocols once the upstream identity is known.</summary>
-    private async Task<OperationResult<FederatedAuthentication>> AuthenticateUpstreamIdentityAsync(FederationProvider provider, UpstreamIdentity identity, FederationTransaction transaction, string protocol, string? ipAddress, string? userAgent, CancellationToken ct)
+    private async Task<OperationResult<FederatedAuthentication>> AuthenticateUpstreamIdentityAsync(FederationProvider provider, FederatedIdentity identity, FederationTransaction transaction, string protocol, string? ipAddress, string? userAgent, CancellationToken ct)
     {
         // A link only proves control of the upstream identity; the account is the one that asked.
         if (transaction.LinkUserId is { } linkUserId)
         {
             await _audit.LogAsync("FEDERATION_LINK_VERIFIED", linkUserId, provider.ApplicationSystem.Code, nameof(FederationProvider), provider.Id.ToString(), ipAddress, userAgent, new { protocol }, ct);
-            return OperationResult<FederatedAuthentication>.Success(new FederatedAuthentication(null, provider, AuthenticationContext.Federated, identity));
+            return OperationResult<FederatedAuthentication>.Success(new FederatedAuthentication(null, provider.Id, provider.ApplicationSystem.Code, AuthenticationContext.Federated, identity));
         }
 
         var user = await ResolveFederatedUserAsync(provider, identity, ct);
@@ -237,11 +261,11 @@ public sealed partial class FederationService
         // A provider trusted for MFA turns an upstream multi-factor sign-in into AuthCenter's MFA level.
         var trustedMfa = provider.TrustUpstreamMfa && identity.MultiFactor;
         var authentication = trustedMfa
-            ? new AuthenticationContext([DomainConstants.AuthenticationMethods.Federated, DomainConstants.AuthenticationMethods.MultiFactor], AuthenticationAssuranceLevel.Mfa)
+            ? AuthenticationContext.FederatedWithSecondFactor
             : AuthenticationContext.Federated;
         await _audit.LogAsync("FEDERATION_LOGIN_SUCCESS", user.Data!.Id, provider.ApplicationSystem.Code, nameof(FederationProvider), provider.Id.ToString(), ipAddress, userAgent,
             new { protocol, upstreamMfa = identity.MultiFactor, trustedMfa }, ct);
-        return OperationResult<FederatedAuthentication>.Success(new FederatedAuthentication(user.Data, provider, authentication));
+        return OperationResult<FederatedAuthentication>.Success(new FederatedAuthentication(user.Data, provider.Id, provider.ApplicationSystem.Code, authentication));
     }
 
     private async Task<OperationResult<FederatedAuthentication>> FailAsync(FederationProvider provider, string code, string message, string protocol, string? ipAddress, string? userAgent, CancellationToken ct)
@@ -260,11 +284,10 @@ public sealed partial class FederationService
                 BindingHash = transaction.BindingHash,
                 UserId = outcome.Data!.User?.Id,
                 CredentialMark = outcome.Data.User is { } user ? CredentialMark.Of(user) : null,
-                ApplicationCode = outcome.Data.Provider.ApplicationSystem.Code,
-                Methods = outcome.Data.Authentication.Methods.ToArray(),
-                Assurance = outcome.Data.Authentication.Assurance,
+                ApplicationCode = outcome.Data.ApplicationCode,
+                Authentication = outcome.Data.Authentication,
                 LinkUserId = transaction.LinkUserId,
-                ProviderId = outcome.Data.Provider.Id,
+                ProviderId = outcome.Data.ProviderId,
                 LinkSubject = outcome.Data.LinkIdentity?.Subject,
                 LinkEmail = outcome.Data.LinkIdentity?.Email,
                 LinkName = outcome.Data.LinkIdentity?.Name
@@ -359,7 +382,7 @@ public sealed partial class FederationService
     private sealed record HostedTarget(Guid ApplicationSystemId, string ApplicationCode, string? InteractionId, string? LoginHint, bool ForceAuthentication);
 
     /// <summary>A resolved sign-in (<paramref name="User"/>) or, for a link, the verified upstream identity.</summary>
-    private sealed record FederatedAuthentication(ApplicationUser? User, FederationProvider Provider, AuthenticationContext Authentication, UpstreamIdentity? LinkIdentity = null);
+    private sealed record FederatedAuthentication(ApplicationUser? User, Guid ProviderId, string ApplicationCode, AuthenticationContext Authentication, FederatedIdentity? LinkIdentity = null);
 
     /// <summary>An upstream sign-in in progress, stored under the OIDC state or the SAML RelayState.</summary>
     private sealed record FederationTransaction
@@ -379,6 +402,13 @@ public sealed partial class FederationService
 
         /// <summary>Set when the portal links the upstream identity to this signed-in account.</summary>
         public Guid? LinkUserId { get; init; }
+
+        /// <summary>Whose provider it is, when it is not one of AuthCenter's own applications, and which of its connections.</summary>
+        public Guid? OrganizationId { get; init; }
+        public Guid? ConnectionId { get; init; }
+
+        /// <summary>The administrator who is only trying that provider: nobody signs in.</summary>
+        public Guid? TestedByUserId { get; init; }
     }
 
     /// <summary>What the upstream callback produced, redeemable once by the starting browser.</summary>
@@ -389,8 +419,8 @@ public sealed partial class FederationService
         /// <summary>Which credentials the account had when the provider answered.</summary>
         public string? CredentialMark { get; init; }
         public string? ApplicationCode { get; init; }
-        public string[] Methods { get; init; } = [];
-        public AuthenticationAssuranceLevel Assurance { get; init; } = AuthenticationAssuranceLevel.Password;
+        /// <summary>Whole: without the organization that proved it, if one did, the session would open everything that the person has.</summary>
+        public AuthenticationContext? Authentication { get; init; }
         public string? ErrorCode { get; init; }
         public string? ErrorMessage { get; init; }
         public Guid? LinkUserId { get; init; }

@@ -45,6 +45,8 @@ public sealed class InvitedAccounts(
                 if (!found.IsSuccess)
                     return OperationResult<Guid>.Failure(found.ErrorCode, found.Message);
                 offer = found.Data!;
+                if (await invitations.RequiresProviderAsync(offer, ct))
+                    return OperationResult<Guid>.Failure(OrganizationSignOnRules.ProviderRequiredCode, OrganizationSignOnRules.ProviderRequiredMessage);
 
                 var changed = offer.Account is { } account
                     ? await TakeBackAsync(account, offer.State, request, auditId, ct)

@@ -91,7 +91,8 @@ public class ApplicationService : IApplicationService
             ApplicationName = application.Name,
             AllowPasswordLogin = application.AllowPasswordLogin,
             AllowMagicLink = application.AllowMagicLink,
-            FederationAvailable = await _db.FederationProviders.AnyAsync(provider => provider.ApplicationSystemId == application.Id && provider.IsActive, ct),
+            FederationAvailable = await _db.FederationProviders.AnyAsync(provider => provider.ApplicationSystemId == application.Id && provider.IsActive, ct) ||
+                await OrganizationSignOnRules.FindOfferAsync(_db, _organizations, application.Id, domain: null, ct) is not null,
             AllowSelfRegistration = application.RegistrationMode is { } mode &&
                 ApplicationRegistrationSettings.AllowsSelfRegistration(mode, application.AllowPasswordLogin) &&
                 !_organizations.ClosesRegistration(application.Code),

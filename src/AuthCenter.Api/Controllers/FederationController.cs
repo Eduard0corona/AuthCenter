@@ -139,10 +139,25 @@ public sealed class FederationController : ControllerBase
     [EnableRateLimiting(RateLimitingExtensions.FederationCallback)]
     [RefusesPageResources]
     [HttpGet("oidc/callback")]
-    public async Task<IActionResult> OidcCallback([FromQuery] string? state, [FromQuery] string? code, [FromQuery] string? error, CancellationToken ct)
+    public Task<IActionResult> OidcCallback([FromQuery] string? state, [FromQuery] string? code, [FromQuery] string? error, CancellationToken ct) =>
+        CompleteOidcCallbackAsync(null, state, code, error, ct);
+
+    /// <summary>
+    /// The same for the provider of an organization, each of which has its own address: no provider gets the
+    /// answer of another one's. Whoever arrives has no session to check, hence no "organizationId" in the
+    /// route, which is the name of the one that the caller has to belong to.
+    /// </summary>
+    [AllowAnonymous]
+    [EnableRateLimiting(RateLimitingExtensions.FederationCallback)]
+    [RefusesPageResources]
+    [HttpGet("oidc/callback/{id:guid}")]
+    public Task<IActionResult> OrganizationOidcCallback(Guid id, [FromQuery] string? state, [FromQuery] string? code, [FromQuery] string? error, CancellationToken ct) =>
+        CompleteOidcCallbackAsync(id, state, code, error, ct);
+
+    private async Task<IActionResult> CompleteOidcCallbackAsync(Guid? organizationId, string? state, string? code, string? error, CancellationToken ct)
     {
         Response.Headers.CacheControl = "no-store";
-        return SeeOther(await _federation.CompleteOidcCallbackAsync(state, code, error, IpAddress(), UserAgent(), ct));
+        return SeeOther(await _federation.CompleteOidcCallbackAsync(organizationId, state, code, error, IpAddress(), UserAgent(), ct));
     }
 
     [AllowAnonymous]

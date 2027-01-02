@@ -124,7 +124,17 @@ public sealed class OrganizationDomainReview(
     /// <param name="LosesOn">When it will be lost if nothing changes, for a first miss. Null if it is lost.</param>
     private sealed record News(
         DateTime At, DateTime? LosesOn, Guid OrganizationId, string OrganizationName, string DomainName, bool IsCovered, bool BySilence,
-        IReadOnlyList<string> Applications, IReadOnlyList<(string Email, string Name)> Administrators);
+        SignInEffect SignIn, IReadOnlyList<string> Applications, IReadOnlyList<(string Email, string Name)> Administrators);
+
+    /// <summary>What the loss does to the people of the domain when they sign in with the provider of the organization.</summary>
+    private enum SignInEffect
+    {
+        None,
+        NotOffered,
+
+        /// <summary>And they had to.</summary>
+        NotRequired
+    }
 
     private async Task<(bool Saved, News? News)> SaveAsync(AuthCenterDbContext db, OrganizationDomain listed, DateTime claim, DomainRecordResult answer, CancellationToken ct)
     {
@@ -190,14 +200,18 @@ public sealed class OrganizationDomainReview(
             (domain.LostAt, domain.NextCheckAt) = (now, null);
     }
 
-    private static async Task<News> NewsOfAsync(AuthCenterDbContext db, OrganizationDomain domain, DomainRecordResult answer, DateTime now, CancellationToken ct)
+    private async Task<News> NewsOfAsync(AuthCenterDbContext db, OrganizationDomain domain, DomainRecordResult answer, DateTime now, CancellationToken ct)
     {
         var administrators = await OrganizationMemberships.ActiveAdministrators(db).AsNoTracking()
             .Where(member => member.OrganizationId == domain.OrganizationId && member.User.Email != null)
             .Select(member => new { member.User.Email, member.User.FullName })
             .ToListAsync(ct);
+        var isCovered = await OrganizationDomains.IsCoveredByAnotherAsync(db, domain, ct);
+        var signIn = isCovered || await OrganizationSignOnRules.LiveAsync(db, options.Value, domain.OrganizationId, ct) is null
+            ? SignInEffect.None
+            : await db.OrganizationSignOns.AnyAsync(signOn => signOn.OrganizationId == domain.OrganizationId && signOn.IsRequired, ct) ? SignInEffect.NotRequired : SignInEffect.NotOffered;
         return new News(now, OrganizationDomains.LosesOn(domain, domain.Organization, now), domain.OrganizationId, domain.Organization.Name, domain.Name,
-            await OrganizationDomains.IsCoveredByAnotherAsync(db, domain, ct), answer == DomainRecordResult.NoAnswer,
+            isCovered, answer == DomainRecordResult.NoAnswer, signIn,
             await OrganizationDomains.ApplicationsThatNeedAsync(db, domain, ct),
             administrators.Select(member => (member.Email!, member.FullName)).ToList());
     }
@@ -220,7 +234,8 @@ public sealed class OrganizationDomainReview(
 
         var subject = $"El dominio {news.DomainName} dejó de estar comprobado";
         var told = $"AuthCenter buscó el registro que demuestra que el dominio {news.DomainName} es de la empresa «{news.OrganizationName}» y no pudo encontrarlo, " +
-            $"así que ya no cuenta como comprobado. {EffectOn(news.Applications)} " +
+            $"así que ya no cuenta como comprobado. {AboutApplications(news.Applications, news.SignIn)} " +
+            AboutSignIn(news.DomainName, news.SignIn) +
             (news.IsCovered ? "" : "Mientras tanto, el dominio no sirve para añadir direcciones ni para pasar aplicaciones a producción. ") +
             (news.BySilence ? "El DNS del dominio no contesta. " : "");
         foreach (var (address, name) in news.Administrators)
@@ -259,12 +274,17 @@ public sealed class OrganizationDomainReview(
         }
     }
 
-    private static string EffectOn(IReadOnlyList<string> applications) => applications switch
+    /// <summary>That nobody is left outside is only said when nobody is: whoever entered with the provider may have no other way yet.</summary>
+    private static string AboutApplications(IReadOnlyList<string> applications, SignInEffect signIn) => applications switch
     {
-        [] => "Ninguna aplicación en producción depende de él: todo sigue funcionando igual.",
-        [var name] => $"La aplicación «{name}», que está en producción, usa el dominio. Sigue igual que antes y nadie deja de poder entrar.",
-        _ => $"Estas aplicaciones en producción usan el dominio: «{string.Join("», «", applications)}». Siguen igual que antes y nadie deja de poder entrar."
+        [] => $"Ninguna aplicación en producción depende de él{(signIn == SignInEffect.None ? ": todo sigue funcionando igual" : "")}.",
+        [var name] => $"La aplicación «{name}», que está en producción, usa el dominio. Sigue igual que antes{(signIn == SignInEffect.None ? " y nadie deja de poder entrar" : "")}.",
+        _ => $"Estas aplicaciones en producción usan el dominio: «{string.Join("», «", applications)}». Siguen igual que antes{(signIn == SignInEffect.None ? " y nadie deja de poder entrar" : "")}."
     };
+
+    private static string AboutSignIn(string domain, SignInEffect signIn) => signIn == SignInEffect.None
+        ? ""
+        : $"Las personas con correo de {domain} dejan de entrar con el inicio de sesión de la empresa{(signIn == SignInEffect.NotRequired ? ", que ya no se les exige," : "")} y vuelven a entrar de la forma normal. ";
 }
 
 /// <summary>Repeats <see cref="OrganizationDomainReview"/>, one round after the other.</summary>

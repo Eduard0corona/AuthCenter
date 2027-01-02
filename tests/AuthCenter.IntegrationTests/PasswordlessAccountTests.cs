@@ -6,6 +6,7 @@ using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services.Organizations;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -89,10 +90,23 @@ public sealed class PasswordlessAccountTests(ApplicationJoinHosts hosts) : IClas
             }),
             ["with a group of the panel"] = (true, (db, user) => { InGroup(db, user, panel, null); db.Add(Access(user, company.App.Id)); return Task.CompletedTask; }),
             ["with a provider that they unlinked"] = (true, (db, user) => { db.AddRange(Provider(user, isActive: false), Access(user, company.App.Id)); return Task.CompletedTask; }),
+            ["linked by the provider of an organization, and nothing else"] = (true, (db, user) => { db.Add(Provider(user, isActive: true, OfOrganization())); return Task.CompletedTask; }),
+            ["unlinked from the provider of an organization"] = (true, (db, user) => { db.Add(Provider(user, isActive: false, OfOrganization())); return Task.CompletedTask; }),
             ["with nothing"] = (false, (_, _) => Task.CompletedTask),
             // The panel alone is of AuthCenter: its administrator gives it to anybody.
             ["with the panel and nothing else"] = (false, (db, user) => { db.Add(Access(user, panel)); return Task.CompletedTask; }),
             ["with a provider"] = (false, (db, user) => { db.Add(Provider(user, isActive: true)); return Task.CompletedTask; }),
+            ["with a provider of an internal application"] = (false, (db, user) => { db.Add(Provider(user, isActive: true, $"Federation:{Guid.NewGuid():N}")); return Task.CompletedTask; }),
+            ["with a provider besides that of an organization"] = (false, (db, user) =>
+            {
+                db.AddRange(Provider(user, isActive: true), Provider(user, isActive: true, OfOrganization()));
+                return Task.CompletedTask;
+            }),
+            ["in an internal application, and linked by the provider of an organization"] = (false, (db, user) =>
+            {
+                db.AddRange(Access(user, own.Id), Provider(user, isActive: true, OfOrganization()));
+                return Task.CompletedTask;
+            }),
             ["from a directory"] = (false, (db, user) =>
             {
                 db.Add(new ScimResourceLink { Id = Guid.NewGuid(), ApplicationSystemId = own.Id, ResourceType = "User", ResourceId = user.Id, CreatedAt = now, UpdatedAt = now });
@@ -143,8 +157,9 @@ public sealed class PasswordlessAccountTests(ApplicationJoinHosts hosts) : IClas
             Email = accepted ? null : user.Email, NormalizedEmail = accepted ? null : user.NormalizedEmail, TokenHash = $"{Guid.NewGuid():N}", CreatedAt = now, ExpiresAt = now.AddDays(7),
             InvitedByUserId = company.Administrator.Id, AcceptedAt = accepted ? now : null, AcceptedByUserId = accepted ? user.Id : null, EndedAt = ended ? now : null
         };
-        ExternalIdentityProvider Provider(ApplicationUser user, bool isActive) =>
-            new() { Id = Guid.NewGuid(), UserId = user.Id, Provider = "Google", ProviderUserId = user.Id.ToString(), Email = user.Email!, LinkedAt = now, IsActive = isActive };
+        string OfOrganization() => OrganizationSignOnIdentities.ProviderKey(company.Organization);
+        ExternalIdentityProvider Provider(ApplicationUser user, bool isActive, string name = "Google") =>
+            new() { Id = Guid.NewGuid(), UserId = user.Id, Provider = name, ProviderUserId = user.Id.ToString(), Email = user.Email!, LinkedAt = now, IsActive = isActive };
         static IdentityUserRole<Guid> Held(ApplicationUser user, Guid role) => new() { UserId = user.Id, RoleId = role };
         void InGroup(AuthCenterDbContext db, ApplicationUser user, Guid? application, Guid? given)
         {

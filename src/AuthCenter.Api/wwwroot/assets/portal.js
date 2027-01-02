@@ -891,6 +891,12 @@ function showPanel(id, updateHash) {
 async function initialize() {
   session = await requireSessionState();
   if (!session) return;
+  // The provider of their organization does not open their account, so the login asks for a sign-in of their own.
+  if (session.organizationOnly) {
+    const query = new URLSearchParams({ application: session.user.applications[0], return_url: location.pathname + location.search + location.hash });
+    location.replace(`/login?${query}`);
+    return;
+  }
   showPanel(location.hash.slice(1), false);
   if (federationLink) await completeFederationLink(federationLink);
   await refresh();

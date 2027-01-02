@@ -137,8 +137,8 @@ export function logoutUrl({ clientId, postLogoutRedirectUri }, idToken) {
 }
 
 /** An account with a confirmed email and no access to any application, created by the administrator. */
-export async function createPerson(request, token, fullName = "Ana Prueba") {
-  const person = { email: newEmail(), password: newPassword(), fullName };
+export async function createPerson(request, token, fullName = "Ana Prueba", email = newEmail()) {
+  const person = { email, password: newPassword(), fullName };
   const { id } = await required(request, "POST", "/api/users", { token, data: person });
   return { id, ...person };
 }
@@ -177,15 +177,20 @@ export async function publishRecord(name, value) {
   if (!response.ok) throw new Error(`The record of ${name} was not published: ${response.status}`);
 }
 
+/** The organization proves the domain. The step makes a request of its panel. */
+export async function proveDomain(step, organization, domain) {
+  const added = await step("POST", `${organization}/domains`, { name: domain });
+  await publishRecord(added.recordName, added.recordValue);
+  await step("POST", `${organization}/domains/${added.id}/check`);
+}
+
 /** The organization of createExternalApplication() proves the domain, which covers the application, and takes the application to production. */
 export async function promote(playwright, { id, panel: { organizationId, password, csrfToken, storageState } }, domain) {
   const panel = await playwright.request.newContext({ baseURL, storageState });
   try {
     const step = (method, url, data, headers) => required(panel, method, url, { data, headers: { "X-AuthCenter-CSRF": csrfToken, ...headers } });
     const organization = `/api/organizations/${organizationId}`;
-    const added = await step("POST", `${organization}/domains`, { name: domain });
-    await publishRecord(added.recordName, added.recordValue);
-    await step("POST", `${organization}/domains/${added.id}/check`);
+    await proveDomain(step, organization, domain);
     const { connectionVersion, version } = await step("GET", `${organization}/applications/${id}`);
     const { proofToken } = await step("POST", "/api/auth/reauth/password", { password, purpose: "organization.application.promote" });
     await step("POST", `${organization}/applications/${id}/promote`, { connectionVersion, version }, { "X-AuthCenter-Reauthentication": proofToken });

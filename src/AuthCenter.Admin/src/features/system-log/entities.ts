@@ -26,6 +26,7 @@ const ENTITY_ROUTES: Record<string, EntityRoute> = {
   Organization: { label: "Empresa", permission: "AUTHCENTER_ORGANIZATIONS_READ", path: (id) => `/organizations/${id}` },
   OrganizationMember: { label: "Miembro de una empresa", permission: "AUTHCENTER_ORGANIZATIONS_READ", path: () => null },
   OrganizationDomain: { label: "Dominio de una empresa", permission: "AUTHCENTER_ORGANIZATIONS_READ", path: () => null },
+  OrganizationSignOn: { label: "Inicio de sesión de una empresa", permission: "AUTHCENTER_ORGANIZATIONS_READ", path: () => null },
   OrganizationInvitation: { label: "Invitación de una empresa", permission: "AUTHCENTER_ORGANIZATIONS_READ", path: () => null },
   UserApplicationAccess: { label: "Acceso a una aplicación", permission: "AUTHCENTER_USERS_READ", path: () => null },
   OAuthConsentGrant: { label: "Consentimiento a una aplicación", permission: "AUTHCENTER_USERS_READ", path: () => null },

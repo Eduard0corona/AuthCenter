@@ -154,8 +154,8 @@ input[aria-invalid="true"] { border-color: var(--danger); }
 #federation-hint, #register-password-hint { margin-top: -.65rem; font-size: .85rem; }
 #restart, #next { margin: 0; }
 /* The names are the organization's: long, or with nowhere to break. */
-#entry-view, #invitation-view, .auth-heading { min-width: 0; overflow-wrap: anywhere; }
-#entry-title:focus, #page-title:focus { outline: none; }
+#entry-view, #invitation-view, #provider-view, .auth-heading { min-width: 0; overflow-wrap: anywhere; }
+#entry-title:focus, #provider-title:focus, #page-title:focus { outline: none; }
 /* These steps have the notice of their own, after the title. */
 .auth-content:has(#entry-view:not([hidden]), #invitation-view:not([hidden])) #testing-notice { display: none; }
 /* Not in the steps between, which have their own way back. */

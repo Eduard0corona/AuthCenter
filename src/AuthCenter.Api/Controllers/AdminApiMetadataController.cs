@@ -40,6 +40,10 @@ public sealed class AdminApiMetadataController(IHostEnvironment environment, ICo
             ["DOMAIN_LIMIT_REACHED"] = "The organization has as many domains as it may.", ["DOMAIN_RECORD_NOT_FOUND"] = "The DNS does not have the record that proves the domain.",
             ["DOMAIN_RECORD_NAME_REPEATED"] = "The record is in the DNS with the domain twice in its name; the details give the name that has to be typed at the provider.",
             ["DOMAIN_LOOKUP_FAILED"] = "The DNS did not answer; nothing is known about the record.", ["DOMAIN_UNAVAILABLE"] = "The domain cannot be verified in this organization at the moment.",
+            ["SIGN_ON_NOT_AVAILABLE"] = "AuthCenter does not offer organizations to sign in with their own identity provider.",
+            ["INVALID_SIGN_ON_CONNECTION"] = "The identity provider of the organization cannot be used as it was given; the message says why.",
+            ["SIGN_ON_NOT_CONFIGURED"] = "The organization has no identity provider to test, turn on or change.", ["SIGN_ON_NEEDS_DOMAIN"] = "The organization needs a verified domain before turning its identity provider on.",
+            ["SIGN_ON_NOT_TESTED"] = "The identity provider, as it is saved now, was not tested with success.", ["SIGN_ON_IN_USE"] = "The identity provider of the organization is on, and this is its last verified domain.",
             ["INVITATION_NOT_FOUND"] = "The organization does not have the invitation, or it was canceled or replaced.", ["ALREADY_INVITED"] = "The address has a pending invitation to the same; send it again instead.",
             ["ALREADY_IN_APPLICATION"] = "The person is already in the application.", ["ALREADY_A_MEMBER"] = "The person is already in the team of the organization.",
             ["ROLE_NOT_FOUND"] = "The application does not have the role, or it cannot be given.", ["EMAIL_DOMAIN_NOT_ALLOWED"] = "The application does not accept addresses of that domain.",
@@ -57,7 +61,8 @@ public sealed class AdminApiMetadataController(IHostEnvironment environment, ICo
             ["admin.provisioning-token.revoke"] = "Revoke a provisioning token", ["admin.event-hook.rotate-secret"] = "Rotate an event hook signing secret",
             ["admin.organization.change"] = "Suspend, reactivate, reopen or staff an organization",
             ["organization.application.rotate-secret"] = "Rotate the secret of an organization's application", ["organization.application.deactivate"] = "Deactivate an organization's application",
-            ["organization.application.promote"] = "Move an organization's application to production"
+            ["organization.application.promote"] = "Move an organization's application to production",
+            ["organization.sign-on.change"] = "Change how an organization signs in with its own identity provider"
         },
         OperationPermissions = new Dictionary<string, string>(StringComparer.Ordinal)
         {

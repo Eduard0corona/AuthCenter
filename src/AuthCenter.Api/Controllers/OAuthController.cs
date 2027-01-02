@@ -47,6 +47,7 @@ public class OAuthController : ControllerBase
     [EnableRateLimiting(RateLimitingExtensions.OAuthAuthorize)]
     [RefusesPageResources]
     [HttpGet("authorize")]
+    [AllowsOrganizationSession]
     public Task<IActionResult> Authorize(CancellationToken ct) => AuthorizeAsync(Request.Query, ct);
 
     // OpenID Connect Core section 3.1.2.1: the authorization endpoint also accepts form posts.
@@ -54,6 +55,7 @@ public class OAuthController : ControllerBase
     [RefusesPageResources]
     [HttpPost("authorize")]
     [Consumes("application/x-www-form-urlencoded")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> AuthorizePost([FromForm] IFormCollection form, CancellationToken ct) =>
         await AuthorizeAsync(form.ToDictionary(item => item.Key, item => item.Value), ct);
 
@@ -127,6 +129,7 @@ public class OAuthController : ControllerBase
     /// </summary>
     [AllowAnonymous]
     [HttpGet("interactions/{interactionId}/context")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> GetInteractionContext(string interactionId, CancellationToken ct)
     {
         Response.Headers.CacheControl = "no-store";
@@ -138,6 +141,7 @@ public class OAuthController : ControllerBase
 
     [Authorize]
     [HttpGet("interactions/{interactionId}")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> GetInteraction(string interactionId, CancellationToken ct)
     {
         var result = await _oAuthService.GetInteractionAsync(interactionId, CurrentCaller(), ct);
@@ -169,6 +173,7 @@ public class OAuthController : ControllerBase
 
     [Authorize]
     [HttpPost("authorize/complete")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> CompleteAuthorization([FromBody] CompleteAuthorizationRequest request, CancellationToken ct)
     {
         var caller = CurrentCaller();
@@ -199,6 +204,7 @@ public class OAuthController : ControllerBase
     [Authorize(AuthenticationSchemes = AuthenticationSchemes.UiCookie)]
     [EnableRateLimiting(RateLimitingExtensions.Login)]
     [HttpPost("interactions/{interactionId}/step-up")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> BeginStepUp(string interactionId, [FromServices] IMfaService mfa, CancellationToken ct)
     {
         var caller = CurrentCaller();
@@ -211,7 +217,7 @@ public class OAuthController : ControllerBase
             return Ok(ApiResponse<object>.Ok(new { stepUpRequired = false }));
 
         var result = await _authService.BeginStepUpAsync(
-            caller.UserId.Value, requirement.Data.ApplicationCode, required, requirement.Data.PrimaryMethod, caller.IpAddress, caller.UserAgent, ct);
+            caller.UserId.Value, requirement.Data.ApplicationCode, required, requirement.Data.FirstFactor, caller.IpAddress, caller.UserAgent, ct);
         return result.ErrorCode switch
         {
             "MFA_REQUIRED" => Ok(ApiResponse<object>.Ok(new { stepUpRequired = true, requiresMfa = true, mfaPendingToken = result.Message, mfaMethod = (await mfa.GetStatusAsync(caller.UserId.Value, ct)).Method == nameof(MfaMethod.EmailOtp) ? "email" : "totp" })),
@@ -225,6 +231,7 @@ public class OAuthController : ControllerBase
     /// <summary>Where the response that waits on /continuar goes, for the browser that asked.</summary>
     [AllowAnonymous]
     [HttpGet("authorize/pending/{responseId}")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> GetPendingDestination(string responseId, CancellationToken ct)
     {
         Response.Headers.CacheControl = "no-store";
@@ -236,6 +243,7 @@ public class OAuthController : ControllerBase
     [AllowAnonymous]
     [RefusesPageResources]
     [HttpGet("authorize/response/{responseId}")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> AuthorizationResponsePage(string responseId, CancellationToken ct)
     {
         var response = await _oAuthService.TakePendingResponseAsync(responseId, BrowserBinding.Read(HttpContext), ct);
@@ -251,6 +259,7 @@ public class OAuthController : ControllerBase
     /// </summary>
     [RefusesPageResources]
     [HttpGet("logout")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> EndSession(CancellationToken ct)
     {
         Response.Headers.CacheControl = "no-store";
@@ -280,6 +289,7 @@ public class OAuthController : ControllerBase
     // to a top-level GET, which does.
     [HttpPost("logout")]
     [Consumes("application/x-www-form-urlencoded")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> EndSessionPost(CancellationToken ct)
     {
         var form = await Request.ReadFormOrRejectAsync(ct);
@@ -292,6 +302,7 @@ public class OAuthController : ControllerBase
 
     [AllowAnonymous]
     [HttpGet("logout/{logoutId}")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> GetPendingLogout(string logoutId, CancellationToken ct)
     {
         Response.Headers.CacheControl = "no-store";
@@ -304,6 +315,7 @@ public class OAuthController : ControllerBase
     /// <summary>The user confirmed the sign-out on the hosted logout page.</summary>
     [AllowAnonymous]
     [HttpPost("logout/{logoutId}/confirm")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> ConfirmLogout(string logoutId, CancellationToken ct)
     {
         Response.Headers.CacheControl = "no-store";
@@ -318,6 +330,7 @@ public class OAuthController : ControllerBase
     /// <summary>The user signs out of an organization's application and stays signed in to AuthCenter.</summary>
     [AllowAnonymous]
     [HttpPost("logout/{logoutId}/keep")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> KeepSession(string logoutId, CancellationToken ct)
     {
         Response.Headers.CacheControl = "no-store";

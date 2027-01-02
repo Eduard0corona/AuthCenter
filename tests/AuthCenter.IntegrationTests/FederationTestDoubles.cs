@@ -18,8 +18,8 @@ using Microsoft.IdentityModel.Tokens;
 namespace AuthCenter.IntegrationTests;
 
 /// <summary>
-/// AuthCenter with SAML configured and its "Federation" HTTP client answered by in-process fake
-/// OpenID Connect providers, so federated sign-ins run end to end without a network.
+/// AuthCenter with SAML configured and the HTTP clients that visit identity providers answered by
+/// in-process fake OpenID Connect ones, so federated sign-ins run end to end without a network.
 /// </summary>
 public sealed class FederationAuthCenterFactory : HttpsAuthCenterFactory
 {
@@ -43,17 +43,25 @@ public sealed class FederationAuthCenterFactory : HttpsAuthCenterFactory
             ["Saml:SigningCertificateBase64"] = Convert.ToBase64String(ServiceProviderCertificate.Export(X509ContentType.Pkcs12, SamlCertificatePassword)),
             ["Saml:SigningCertificatePassword"] = SamlCertificatePassword
         }));
-        builder.ConfigureServices(services => services
-            .AddHttpClient(FederationMetadataCache.HttpClientName)
-            .ConfigurePrimaryHttpMessageHandler(() => new FakeIdentityProviderHandler(IdentityProviders)));
+        builder.ConfigureServices(services => services.AddIdentityProviders(IdentityProviders));
+    }
+}
+
+internal static class IdentityProviderServices
+{
+    /// <summary>Those of AuthCenter's own applications and those of the organizations.</summary>
+    public static void AddIdentityProviders(this IServiceCollection services, FakeIdentityProviders providers)
+    {
+        foreach (var client in new[] { FederationMetadataCache.HttpClientName, FederationMetadataCache.OrganizationHttpClientName })
+            services.AddHttpClient(client).ConfigurePrimaryHttpMessageHandler(() => new FakeIdentityProviderHandler(providers, client));
     }
 }
 
 public static class TestCertificates
 {
-    public static X509Certificate2 Create(string subject)
+    public static X509Certificate2 Create(string subject, int keySize = 2048)
     {
-        using var rsa = RSA.Create(2048);
+        using var rsa = RSA.Create(keySize);
         var request = new CertificateRequest(subject, rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(365));
         return X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pkcs12, "x"), "x", X509KeyStorageFlags.Exportable | X509KeyStorageFlags.EphemeralKeySet);
@@ -64,9 +72,10 @@ public sealed class FakeIdentityProviders
 {
     private readonly ConcurrentDictionary<string, FakeOidcProvider> _providers = new(StringComparer.OrdinalIgnoreCase);
 
-    public FakeOidcProvider CreateOidc()
+    /// <param name="host">For a provider that AuthCenter knows by its address.</param>
+    public FakeOidcProvider CreateOidc(string? host = null)
     {
-        var provider = new FakeOidcProvider($"idp-{Guid.NewGuid():N}.test");
+        var provider = new FakeOidcProvider(host ?? $"idp-{Guid.NewGuid():N}.test");
         _providers[provider.Host] = provider;
         return provider;
     }
@@ -74,22 +83,28 @@ public sealed class FakeIdentityProviders
     public FakeOidcProvider? Find(string host) => _providers.GetValueOrDefault(host);
 }
 
-public sealed class FakeIdentityProviderHandler(FakeIdentityProviders providers) : HttpMessageHandler
+/// <param name="client">The name of the HTTP client that it answers.</param>
+public sealed class FakeIdentityProviderHandler(FakeIdentityProviders providers, string client) : HttpMessageHandler
 {
-    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-        providers.Find(request.RequestUri!.Host) is { } provider
-            ? await provider.HandleAsync(request)
-            : new HttpResponseMessage(HttpStatusCode.NotFound);
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (providers.Find(request.RequestUri!.Host) is not { } provider)
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        provider.Visits.Enqueue((client, request.RequestUri.AbsolutePath));
+        return await provider.HandleAsync(request);
+    }
 }
 
-/// <summary>The identity a fake upstream provider asserts.</summary>
+/// <summary>The identity a fake upstream provider asserts. What is null is not in the token.</summary>
 public sealed record FakeUpstreamUser(
     string Subject,
-    string Email,
+    string? Email,
     string Name = "Federated User",
     bool? EmailVerified = true,
     string[]? Amr = null,
-    string[]? Groups = null);
+    string[]? Groups = null,
+    string? PreferredUserName = null,
+    string? HostedDomain = null);
 
 /// <summary>A minimal OpenID Connect provider: discovery, JWKS, code + PKCE token endpoint.</summary>
 public sealed class FakeOidcProvider
@@ -114,6 +129,9 @@ public sealed class FakeOidcProvider
     public string ClientId { get; } = "authcenter-federation";
     public string ClientSecret { get; } = "upstream-client-secret-for-federation-tests";
     public int TokenRequests { get; private set; }
+
+    /// <summary>Every request it got, in order, and the HTTP client it came by: that decides which addresses AuthCenter may reach.</summary>
+    public ConcurrentQueue<(string Client, string Path)> Visits { get; } = new();
 
     public async Task<HttpResponseMessage> HandleAsync(HttpRequestMessage request)
     {
@@ -191,9 +209,11 @@ public sealed class FakeOidcProvider
         {
             ["sub"] = issued.User.Subject,
             ["nonce"] = issued.Nonce,
-            ["email"] = issued.User.Email,
             ["name"] = issued.User.Name
         };
+        if (issued.User.Email is { } email) claims["email"] = email;
+        if (issued.User.PreferredUserName is { } preferred) claims["preferred_username"] = preferred;
+        if (issued.User.HostedDomain is { } hosted) claims["hd"] = hosted;
         if (issued.User.EmailVerified is { } verified) claims["email_verified"] = verified;
         if (issued.User.Amr is { } amr) claims["amr"] = amr;
         if (issued.User.Groups is { } groups) claims["groups"] = groups;

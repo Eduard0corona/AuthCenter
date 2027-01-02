@@ -23,7 +23,7 @@ namespace AuthCenter.IntegrationTests;
 /// </summary>
 public sealed class OutsidePasswordSessionTests(ApplicationJoinHosts hosts) : IClassFixture<ApplicationJoinHosts>
 {
-    private const string NoPassive = "urn:oasis:names:tc:SAML:2.0:status:NoPassive";
+    internal const string NoPassive = "urn:oasis:names:tc:SAML:2.0:status:NoPassive";
     private const string MultiFactor = DomainConstants.AuthenticationContextClasses.MultiFactor;
 
     private WebApplicationFactory<Program> On => hosts.SwitchedOn;
@@ -222,10 +222,10 @@ public sealed class OutsidePasswordSessionTests(ApplicationJoinHosts hosts) : IC
         UseCsrf(browser, await DataAsync(await browser.PostAsJsonAsync("/ui-api/session/magic-link", new { token })));
     }
 
-    private async Task<string> RegisterSamlAsync(ExternalApp app)
+    internal static async Task<string> RegisterSamlAsync(ExternalApp app)
     {
         var entityId = $"https://sp.example.test/{Guid.NewGuid():N}";
-        using var admin = await AdministratorAsync(On);
+        using var admin = await AdministratorAsync(app.Host);
         await DataAsync(await admin.PostAsJsonAsync("/api/saml/service-providers", new
         {
             applicationSystemId = app.Id, name = "SAML " + app.Code, entityId, assertionConsumerServiceUrls = new[] { "https://sp.example.test/acs" },
@@ -234,7 +234,7 @@ public sealed class OutsidePasswordSessionTests(ApplicationJoinHosts hosts) : IC
         return entityId;
     }
 
-    private static string SignInRequest(string entityId, bool passive = false)
+    internal static string SignInRequest(string entityId, bool passive = false)
     {
         var xml = $"""<samlp:AuthnRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_{Guid.NewGuid():N}" Version="2.0" IssueInstant="{DateTime.UtcNow:yyyy-MM-dd'T'HH:mm:ss'Z'}" Destination="{HttpsAuthCenterFactory.Authority}/saml/idp/sso" IsPassive="{(passive ? "true" : "false")}"><saml:Issuer>{entityId}</saml:Issuer></samlp:AuthnRequest>""";
         using var output = new MemoryStream();
@@ -244,7 +244,7 @@ public sealed class OutsidePasswordSessionTests(ApplicationJoinHosts hosts) : IC
     }
 
     /// <summary>The last status code of the answer that the page posts to the application.</summary>
-    private static async Task<string> StatusAsync(HttpResponseMessage response)
+    internal static async Task<string> StatusAsync(HttpResponseMessage response)
     {
         var html = await response.Content.ReadAsStringAsync();
         var field = Regex.Match(html, "name=\"SAMLResponse\" value=\"([^\"]*)\"");

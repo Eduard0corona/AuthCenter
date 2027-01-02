@@ -154,15 +154,18 @@ public class AccountManagementService : IAccountManagementService
             .Where(p => p.UserId == userId && p.IsActive)
             .AsNoTracking()
             .ToListAsync(ct);
-        // Enterprise links are stored as "Federation:{provider id}"; show the provider's name.
-        var enterpriseIds = providers.Select(p => EnterpriseProviderId(p.Provider)).OfType<Guid>().ToList();
+        // Enterprise links are stored as "Federation:{provider id}"; show the provider's name. Those of the
+        // organizations, as "Organization:{organization id}": show the organization's.
+        var enterpriseIds = providers.Select(p => EnterpriseId(p.Provider)).OfType<Guid>().ToList();
         var enterpriseNames = enterpriseIds.Count == 0
             ? new Dictionary<Guid, string>()
-            : await _db.FederationProviders.AsNoTracking().Where(p => enterpriseIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Name, ct);
+            : (await _db.FederationProviders.Where(p => enterpriseIds.Contains(p.Id)).Select(p => new { p.Id, p.Name }).ToListAsync(ct))
+                .Concat(await _db.Organizations.Where(o => enterpriseIds.Contains(o.Id)).Select(o => new { o.Id, o.Name }).ToListAsync(ct))
+                .ToDictionary(p => p.Id, p => p.Name);
 
         return providers.Select(p =>
         {
-            var enterpriseId = EnterpriseProviderId(p.Provider);
+            var enterpriseId = EnterpriseId(p.Provider);
             return new ExternalProviderDto
             {
                 Id = p.Id,
@@ -178,8 +181,8 @@ public class AccountManagementService : IAccountManagementService
         }).ToList();
     }
 
-    private static Guid? EnterpriseProviderId(string provider) =>
-        provider.StartsWith("Federation:", StringComparison.Ordinal) && Guid.TryParseExact(provider["Federation:".Length..], "N", out var id) ? id : null;
+    private static Guid? EnterpriseId(string provider) =>
+        provider.Split(':') is ["Federation" or "Organization", var key] && Guid.TryParseExact(key, "N", out var id) ? id : null;
 
     public async Task<IReadOnlyList<UserApplicationDto>> GetApplicationsAsync(Guid userId, CancellationToken ct = default)
     {
@@ -241,10 +244,12 @@ public class AccountManagementService : IAccountManagementService
         if (provider is null)
             return OperationResult.Failure("PROVIDER_NOT_FOUND", "External provider not found.");
 
-        var activeProviderCount = await _db.ExternalIdentityProviders
-            .CountAsync(p => p.UserId == userId && p.IsActive, ct);
+        // That of an organization opens its applications, and not the account: it does not stand in for one that does.
+        var isOfOrganization = provider.Provider.StartsWith(OrganizationSignOnIdentities.ProviderPrefix, StringComparison.Ordinal);
+        var hasAnother = await _db.ExternalIdentityProviders
+            .AnyAsync(p => p.UserId == userId && p.IsActive && p.Id != providerId && (isOfOrganization || !p.Provider.StartsWith(OrganizationSignOnIdentities.ProviderPrefix)), ct);
 
-        if (!user.HasLocalPassword && activeProviderCount <= 1)
+        if (!user.HasLocalPassword && !hasAnother)
             return OperationResult.Failure("CANNOT_UNLINK_LAST_PROVIDER", "Cannot unlink the only login method. Set a password first.");
 
         provider.IsActive = false;

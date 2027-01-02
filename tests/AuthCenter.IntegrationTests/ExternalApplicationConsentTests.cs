@@ -296,9 +296,10 @@ public sealed class ExternalApplicationConsentTests(ApplicationJoinHosts hosts) 
         var details = await DetailsAsync(browser, InteractionId(await AuthorizeAsync(browser, app)));
 
         Assert.Equal(
-            ["clientId", "clientDisplayName", "applicationCode", "applicationName", "scopes", "requiresConsent", "requiresReauthentication", "external", "expiresAt"],
+            ["clientId", "clientDisplayName", "applicationCode", "applicationName", "scopes", "requiresConsent", "requiresReauthentication", "requiredProvider", "external", "expiresAt"],
             details.EnumerateObject().Select(property => property.Name));
         Assert.Equal(JsonValueKind.Null, details.GetProperty("external").ValueKind);
+        Assert.Equal(JsonValueKind.Null, details.GetProperty("requiredProvider").ValueKind);
     }
 
     // --- Who cannot enter ----------------------------------------------------------------------

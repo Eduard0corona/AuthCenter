@@ -26,6 +26,9 @@ public interface IOrganizationDomainService
     /// </summary>
     Task<OperationResult<OrganizationDomainDto>> CheckAsync(OrganizationAccess access, Guid domainId, CancellationToken ct = default);
 
-    /// <summary>DOMAIN_IN_USE while an application in production has an address that no other verified domain covers.</summary>
+    /// <summary>
+    /// DOMAIN_IN_USE while an application in production has an address that no other verified domain covers;
+    /// SIGN_ON_IN_USE if it is the last verified one and the organization signs in with its own identity provider.
+    /// </summary>
     Task<OperationResult> RemoveAsync(OrganizationAccess access, Guid domainId, CancellationToken ct = default);
 }

@@ -3,6 +3,7 @@ using AuthCenter.Domain.Entities;
 using AuthCenter.Infrastructure.Persistence;
 using AuthCenter.Infrastructure.Security;
 using AuthCenter.Infrastructure.Services;
+using AuthCenter.Infrastructure.Services.Federation;
 using AuthCenter.Infrastructure.Settings;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.DataProtection;
@@ -84,6 +85,13 @@ public static class InfrastructureServiceExtensions
                 client.MaxResponseContentBufferSize = MaximumOutboundResponseBytes;
             })
             .ConfigurePrimaryHttpMessageHandler(CreateOutboundHandler);
+        // An organization chooses where its own identity provider is, so that client never leaves public addresses.
+        services.AddHttpClient(FederationMetadataCache.OrganizationHttpClientName, client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(15);
+                client.MaxResponseContentBufferSize = MaximumOutboundResponseBytes;
+            })
+            .ConfigurePrimaryHttpMessageHandler(CreatePublicOnlyHandler);
         services.AddSingleton<FederationMetadataCache>();
         // Hooks call administrator-configured URLs: never a redirect, and only public addresses at the
         // moment of connecting, so neither a redirect nor a DNS answer that changes reaches an internal host.
@@ -203,6 +211,7 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<Services.Organizations.OrganizationChanges>();
         services.AddScoped<IOrganizationApplicationService, Services.Organizations.OrganizationApplicationService>();
         services.AddScoped<IOrganizationDomainService, Services.Organizations.OrganizationDomainService>();
+        services.AddScoped<IOrganizationSignOnService, Services.Organizations.OrganizationSignOnService>();
         services.AddScoped<IOrganizationInvitationService, Services.Organizations.OrganizationInvitationService>();
         services.AddScoped<IOrganizationPeopleService, Services.Organizations.OrganizationPeopleService>();
         services.AddScoped<IOrganizationActivityService, Services.Organizations.OrganizationActivityService>();
@@ -210,13 +219,17 @@ public static class InfrastructureServiceExtensions
         services.AddSingleton<Services.Organizations.OrganizationDomainReview>();
         services.AddHostedService<Services.Organizations.OrganizationDomainReviewService>();
         services.AddScoped<Services.Organizations.ExternalApplicationEntry>();
+        services.AddScoped<Services.Organizations.OrganizationSignOnIdentities>();
         services.AddScoped<Services.Organizations.InvitationAcceptance>();
         services.AddScoped<Services.Organizations.OrganizationStatusChanges>();
         services.AddScoped<IOrganizationAdministrationService, Services.Organizations.OrganizationAdministrationService>();
         services.AddScoped<IPasskeyService, PasskeyService>();
         services.AddScoped<IReauthenticationService, ReauthenticationService>();
         services.AddScoped<IAuthenticationRiskService, AuthenticationRiskService>();
-        services.AddScoped<IFederationService, FederationService>();
+        services.AddScoped<OidcUpstream>();
+        services.AddScoped<SamlUpstream>();
+        services.AddScoped<FederationService>();
+        services.AddScoped<IFederationService>(provider => provider.GetRequiredService<FederationService>());
         services.AddScoped<IProvisioningTokenService, ProvisioningTokenService>();
         services.AddScoped<IScimService, ScimService>();
         services.AddScoped<ILifecycleAutomationService, LifecycleAutomationService>();

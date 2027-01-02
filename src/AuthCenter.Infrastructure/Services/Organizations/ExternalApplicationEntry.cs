@@ -18,8 +18,8 @@ namespace AuthCenter.Infrastructure.Services.Organizations;
 public sealed record SignInCheck(bool IsAllowed, bool HasAccess, bool NeedsConfirmedEmail);
 
 /// <summary>
-/// Who may enter an organization's application by accepting to, because it is open or because they are
-/// invited, the only place that lets them in, and the ways out: leaving and being withdrawn.
+/// Who may enter an organization's application by accepting to, because it is open, because they are invited
+/// or because its own provider vouches for them, the only place that lets them in, and the ways out: leaving and being withdrawn.
 /// </summary>
 public sealed class ExternalApplicationEntry(
     AuthCenterDbContext db, IUserAccessService userAccess, IRefreshTokenService refreshTokens, IDateTimeProvider clock, IOptions<OrganizationSettings> settings)
@@ -33,7 +33,8 @@ public sealed class ExternalApplicationEntry(
     /// gives no access by itself. An internal one asks for the access. An organization's also lets in
     /// whoever could enter it, or could if there were room, and asks everybody for a confirmed address.
     /// </summary>
-    public async Task<SignInCheck> CheckSignInAsync(Guid userId, Guid applicationSystemId, CancellationToken ct)
+    /// <param name="provedByOrganizationId">The organization whose identity provider proved it, if one did.</param>
+    public async Task<SignInCheck> CheckSignInAsync(Guid userId, Guid applicationSystemId, CancellationToken ct, Guid? provedByOrganizationId = null)
     {
         if (await userAccess.HasActiveAccessAsync(userId, applicationSystemId, ct))
         {
@@ -41,25 +42,40 @@ public sealed class ExternalApplicationEntry(
                 && !await db.Users.AnyAsync(user => user.Id == userId && user.EmailConfirmed, ct);
             return new SignInCheck(!isUnconfirmed, true, isUnconfirmed);
         }
-        var eligibility = await CheckAsync(userId, applicationSystemId, ct);
+        var eligibility = await CheckAsync(userId, applicationSystemId, ct, provedByOrganizationId);
         return new SignInCheck(eligibility is EntryEligibility.Open or EntryEligibility.Full, false, eligibility == EntryEligibility.EmailNotConfirmed);
     }
 
     /// <summary>Whether somebody without access could enter by accepting. NotOpen for internal applications.</summary>
-    public async Task<EntryEligibility> CheckAsync(Guid userId, Guid applicationSystemId, CancellationToken ct) =>
-        await CheckAsync(userId, applicationSystemId, await InvitationsTo(applicationSystemId, userId, clock.UtcNow).AnyAsync(ct), ct);
+    /// <param name="provedByOrganizationId">As in <see cref="CheckSignInAsync"/>.</param>
+    public async Task<EntryEligibility> CheckAsync(Guid userId, Guid applicationSystemId, CancellationToken ct, Guid? provedByOrganizationId = null) =>
+        await CheckAsync(userId, applicationSystemId, await InvitationsTo(applicationSystemId, userId, clock.UtcNow).AnyAsync(ct), provedByOrganizationId, ct);
+
+    /// <summary>
+    /// Whether the application of an organization may admit somebody who has no account and whom its provider
+    /// vouches for: it is open, it lets the people of the organization in without invitation, or they have one.
+    /// </summary>
+    internal async Task<bool> AdmitsNewcomerAsync(string? normalizedEmail, ApplicationSystem application, CancellationToken ct)
+    {
+        var registration = await db.ApplicationRegistrationSettings.AsNoTracking()
+            .Where(item => item.ApplicationSystemId == application.Id).Select(item => new { item.RegistrationMode, item.AdmitsOrganizationPeople, item.AllowedEmailDomains }).SingleOrDefaultAsync(ct);
+        return registration is not null && normalizedEmail is not null && EmailDomains.IsAllowed(normalizedEmail, registration.AllowedEmailDomains) &&
+            (registration.RegistrationMode == ApplicationRegistrationMode.Open || registration.AdmitsOrganizationPeople || await OrganizationInvitations.Pending(db, clock.UtcNow)
+                .AnyAsync(invitation => invitation.ApplicationSystemId == application.Id && invitation.NormalizedEmail == normalizedEmail, ct));
+    }
 
     /// <summary>Those to the application that this person may accept now. Only whoever proved the address is told that it is invited.</summary>
     private IQueryable<OrganizationInvitation> InvitationsTo(Guid applicationSystemId, Guid userId, DateTime now) =>
         OrganizationInvitations.PendingFor(db, userId, now).Where(invitation => invitation.ApplicationSystemId == applicationSystemId);
 
-    private async Task<EntryEligibility> CheckAsync(Guid userId, Guid applicationSystemId, bool isInvited, CancellationToken ct)
+    private async Task<EntryEligibility> CheckAsync(Guid userId, Guid applicationSystemId, bool isInvited, Guid? provedByOrganizationId, CancellationToken ct)
     {
         var application = await db.ApplicationSystems.AsNoTracking().Include(item => item.RegistrationSettings)
             .SingleOrDefaultAsync(item => item.Id == applicationSystemId, ct);
         if (application is not { OrganizationId: not null, IsActive: true, RegistrationSettings: { } registration })
             return EntryEligibility.NotOpen;
-        if (!isInvited && registration.RegistrationMode != ApplicationRegistrationMode.Open)
+        if (!isInvited && registration.RegistrationMode != ApplicationRegistrationMode.Open &&
+            !(registration.AdmitsOrganizationPeople && await IsOfOrganizationAsync(application, provedByOrganizationId, ct)))
             return EntryEligibility.NotOpen;
 
         // Any record of access counts: a withdrawn one is a decision that accepting must not undo, unless
@@ -80,6 +96,14 @@ public sealed class ExternalApplicationEntry(
                 : EntryEligibility.Open;
     }
 
+    /// <summary>
+    /// Whether the organization of the application proved who they are, and still has its provider on: the
+    /// sessions that it opened outlive turning it off, and would go on bringing people in.
+    /// </summary>
+    private async Task<bool> IsOfOrganizationAsync(ApplicationSystem application, Guid? provedByOrganizationId, CancellationToken ct) =>
+        provedByOrganizationId is { } opener && opener == application.OrganizationId &&
+        await OrganizationSignOnRules.LiveAsync(db, settings.Value, opener, ct) is not null;
+
     /// <summary>The reason to give somebody who could enter, but not now; null if there is none to give.</summary>
     public static string? BlockedCode(EntryEligibility? eligibility) => eligibility switch
     {
@@ -93,17 +117,18 @@ public sealed class ExternalApplicationEntry(
     /// somebody who already has access. Only for a person who has just accepted to give the application
     /// these scopes. If they are invited, entering accepts the invitation too.
     /// </summary>
-    public Task<OperationResult> EnterAsync(Guid userId, OAuthClient client, IReadOnlyCollection<string> scopes, CancellationToken ct) =>
-        EnterAsync(userId, client, scopes, invitationId: null, ct);
+    /// <param name="provedByOrganizationId">As in <see cref="CheckSignInAsync"/>.</param>
+    public Task<OperationResult> EnterAsync(Guid userId, OAuthClient client, IReadOnlyCollection<string> scopes, CancellationToken ct, Guid? provedByOrganizationId = null) =>
+        EnterAsync(userId, client, scopes, invitationId: null, provedByOrganizationId, ct);
 
     /// <summary>
     /// The same for a person who has just accepted this invitation, and with it to give the application all
     /// that it may ask for. Somebody who is already in only gets its role.
     /// </summary>
     internal Task<OperationResult> AcceptAsync(Guid userId, OAuthClient client, Guid invitationId, CancellationToken ct) =>
-        EnterAsync(userId, client, ExternalApplications.Scopes(client.ClientType), invitationId, ct);
+        EnterAsync(userId, client, ExternalApplications.Scopes(client.ClientType), invitationId, provedByOrganizationId: null, ct);
 
-    private Task<OperationResult> EnterAsync(Guid userId, OAuthClient client, IReadOnlyCollection<string> scopes, Guid? invitationId, CancellationToken ct) =>
+    private Task<OperationResult> EnterAsync(Guid userId, OAuthClient client, IReadOnlyCollection<string> scopes, Guid? invitationId, Guid? provedByOrganizationId, CancellationToken ct) =>
         db.RunRetriableAsync(async () =>
         {
             var applicationId = client.ApplicationSystemId;
@@ -129,7 +154,7 @@ public sealed class ExternalApplicationEntry(
                         : InvitationAcceptance.NotAvailable();
                 }
                 // With this same one: another that arrives meanwhile would let them in and stay pending.
-                if (!wasIn && Refusal(await CheckAsync(userId, applicationId, isInvited: invitation is not null, ct)) is { } refusal)
+                if (!wasIn && Refusal(await CheckAsync(userId, applicationId, isInvited: invitation is not null, provedByOrganizationId, ct)) is { } refusal)
                     return refusal;
             }
             // It was canceled or sent again since it was read: without it, they may not be allowed in.
@@ -149,7 +174,7 @@ public sealed class ExternalApplicationEntry(
             else if (!wasIn)
             {
                 // A withdrawn person begins again, with nothing of what they had.
-                (access.IsActive, access.CreatedAt, access.RevokedAt, access.LastEntryAt) = (true, now, null, null);
+                (access.IsActive, access.CreatedAt, access.RevokedAt, access.LastEntryAt, access.FormerOrganizationDomain) = (true, now, null, null, null);
                 db.UserRoles.RemoveRange(held.Where(item => item.RoleId != roleId));
             }
             var isNewRole = roleId is not null && !held.Exists(item => item.RoleId == roleId);
