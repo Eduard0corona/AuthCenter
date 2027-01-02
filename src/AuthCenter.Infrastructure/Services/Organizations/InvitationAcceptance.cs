@@ -39,6 +39,7 @@ public sealed class InvitationAcceptance(
     ExternalApplicationEntry entry,
     IUserAccessService userAccess,
     IDateTimeProvider clock,
+    OpenSession session,
     IOptions<OrganizationSettings> options)
 {
     private const string NotAvailableCode = "INVITATION_NOT_AVAILABLE";
@@ -59,6 +60,8 @@ public sealed class InvitationAcceptance(
     {
         if (await FindAsync(token, ct) is not { } invitation)
             return NotAvailable<InvitationOfferDto>();
+        if (!ServesFor(invitation))
+            signedInUserId = null;
         if (invitation.AcceptedAt is not null)
         {
             if (signedInUserId is not { } userId || !await IsAcceptedByAsync(invitation, userId, ct))
@@ -81,6 +84,8 @@ public sealed class InvitationAcceptance(
     {
         if (await FindAsync(token, ct) is not { } invitation)
             return NotAvailable<AcceptedInvitationDto>();
+        if (!ServesFor(invitation))
+            return OperationResult<AcceptedInvitationDto>.Failure("LOGIN_REQUIRED", "Sign in to your account to accept this invitation.");
         if (!await IsAcceptedByAsync(invitation, userId, ct))
         {
             var offered = await OfferAsync(invitation, ct);
@@ -104,6 +109,13 @@ public sealed class InvitationAcceptance(
         return OperationResult<AcceptedInvitationDto>.Success(
             Accepted(invitation, invitation.ApplicationSystemId is { } applicationId ? await ClientAsync(applicationId, ct) : null));
     }
+
+    /// <summary>
+    /// One that an organization's provider opened only accepts for its applications. For the rest nobody is
+    /// signed in, its own team included: that is given to the person, not to whoever runs the provider.
+    /// </summary>
+    private bool ServesFor(OrganizationInvitation invitation) =>
+        session.OrganizationId is not { } opener || (invitation.ApplicationSystemId is not null && invitation.OrganizationId == opener);
 
     private static AcceptedInvitationDto Accepted(OrganizationInvitation invitation, OAuthClient? client) => client is null
         ? new() { OrganizationId = invitation.OrganizationId }

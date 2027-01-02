@@ -39,6 +39,7 @@ public sealed class UiSessionController : ControllerBase
     private readonly IReauthenticationService _reauthentication;
     private readonly IApplicationJoinService _joins;
     private readonly InvitationAcceptance _invitations;
+    private readonly OpenSession _session;
     private readonly MfaSettings _mfa;
     private readonly SingleSignOnSettings _sso;
 
@@ -54,6 +55,7 @@ public sealed class UiSessionController : ControllerBase
         IReauthenticationService reauthentication,
         IApplicationJoinService joins,
         InvitationAcceptance invitations,
+        OpenSession session,
         SignInChannel channel,
         IOptions<MfaSettings> mfa,
         IOptions<SingleSignOnSettings> sso)
@@ -69,6 +71,7 @@ public sealed class UiSessionController : ControllerBase
         _reauthentication = reauthentication;
         _joins = joins;
         _invitations = invitations;
+        _session = session;
         _mfa = mfa.Value;
         _sso = sso.Value;
         // Every sign-in of this controller ends in the browser's cookie: it answers no token.
@@ -165,6 +168,7 @@ public sealed class UiSessionController : ControllerBase
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitingExtensions.MagicLinkVerify)]
     [HttpPost("magic-link")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> MagicLink([FromBody] HostedMagicLinkRequest request, CancellationToken ct)
     {
         var token = request.Token ?? string.Empty;
@@ -179,6 +183,7 @@ public sealed class UiSessionController : ControllerBase
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitingExtensions.FederationDiscover)]
     [HttpPost("federation/discover")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> DiscoverFederation([FromBody] FederationDiscoveryRequest request, CancellationToken ct)
     {
         Response.Headers.CacheControl = "no-store";
@@ -194,6 +199,7 @@ public sealed class UiSessionController : ControllerBase
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitingExtensions.FederationStart)]
     [HttpPost("federation/start")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> StartFederation([FromBody] StartFederationRequest request, CancellationToken ct)
     {
         Response.Headers.CacheControl = "no-store";
@@ -230,15 +236,18 @@ public sealed class UiSessionController : ControllerBase
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitingExtensions.FederationComplete)]
     [HttpPost("federation/complete")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> CompleteFederation([FromBody] FederationResultRequest request, CancellationToken ct)
     {
         var result = await _federation.RedeemResultAsync(request.Handle, FederationCaller(BrowserBinding.Read(HttpContext)), ct);
         return await CompleteInteractiveStepAsync(result);
     }
 
+    // To the providers of AuthCenter's own applications, a session that an organization opened is nobody's:
+    // it links none to the account, and the directory does not say what it knows of the person.
     private FederationCaller FederationCaller(string? browserBinding) => new(
         browserBinding,
-        SignedInUserId(),
+        _session.OrganizationId is null ? SignedInUserId() : null,
         IpAddress(),
         Request.Headers.UserAgent.ToString());
 
@@ -249,6 +258,7 @@ public sealed class UiSessionController : ControllerBase
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitingExtensions.Login)]
     [HttpPost("passkey/options")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> PasskeyOptions([FromBody] BeginPasskeyLoginRequest request, CancellationToken ct)
     {
         var result = await _passkeys.GetLoginOptionsAsync(request, ct);
@@ -260,6 +270,7 @@ public sealed class UiSessionController : ControllerBase
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitingExtensions.Login)]
     [HttpPost("passkey/complete")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> PasskeyComplete([FromBody] CompletePasskeyLoginRequest request, CancellationToken ct)
     {
         return await CompleteInteractiveStepAsync(await _passkeys.LoginAsync(request, IpAddress(), Request.Headers.UserAgent.ToString(), ct));
@@ -268,6 +279,7 @@ public sealed class UiSessionController : ControllerBase
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitingExtensions.Login)]
     [HttpPost("login")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> Login([FromBody] LoginRequest request, CancellationToken ct)
     {
         var result = await _auth.LoginAsync(request, IpAddress(), Request.Headers.UserAgent.ToString(), ct);
@@ -283,6 +295,7 @@ public sealed class UiSessionController : ControllerBase
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitingExtensions.Register)]
     [HttpPost("register")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> Register([FromBody] RegisterRequest request, CancellationToken ct)
     {
         var result = await _auth.RegisterAsync(request, IpAddress(), Request.Headers.UserAgent.ToString(), ct);
@@ -312,6 +325,7 @@ public sealed class UiSessionController : ControllerBase
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitingExtensions.InvitationDescribe)]
     [HttpPost("invitation/describe")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> DescribeInvitation([FromBody] InvitationRequest request, CancellationToken ct)
     {
         Response.Headers.CacheControl = "no-store";
@@ -339,6 +353,7 @@ public sealed class UiSessionController : ControllerBase
     [Authorize(AuthenticationSchemes = AuthenticationSchemes.UiCookie)]
     [EnableRateLimiting(RateLimitingExtensions.InvitationAccept)]
     [HttpPost("invitation/accept")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> AcceptInvitation([FromBody] InvitationRequest request, CancellationToken ct)
     {
         Response.Headers.CacheControl = "no-store";
@@ -355,6 +370,7 @@ public sealed class UiSessionController : ControllerBase
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitingExtensions.ForcedChangePassword)]
     [HttpPost("forced-change")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> ForcedChange([FromBody] ForcedChangePasswordRequest request, CancellationToken ct)
     {
         var result = await _auth.ForcedChangePasswordAsync(request, IpAddress(), Request.Headers.UserAgent.ToString(), ct);
@@ -370,6 +386,7 @@ public sealed class UiSessionController : ControllerBase
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitingExtensions.Login)]
     [HttpPost("join")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> Join([FromBody] JoinApplicationRequest request, CancellationToken ct) =>
         await CompleteInteractiveStepAsync(await _auth.CompleteJoinAsync(request.JoinToken, IpAddress(), Request.Headers.UserAgent.ToString(), ct));
 
@@ -402,6 +419,7 @@ public sealed class UiSessionController : ControllerBase
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitingExtensions.MfaVerify)]
     [HttpPost("mfa")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> VerifyMfa([FromBody] VerifyMfaRequest request, CancellationToken ct)
     {
         return await CompleteInteractiveStepAsync(await _auth.VerifyMfaAsync(request, IpAddress(), Request.Headers.UserAgent.ToString(), ct));
@@ -411,6 +429,7 @@ public sealed class UiSessionController : ControllerBase
     [Authorize]
     [RefusesPageResources]
     [HttpGet]
+    [AllowsOrganizationSession]
     public IActionResult Current()
     {
         var userId = User.FindFirstValue(JwtRegisteredClaimNames.Sub) ?? User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -433,6 +452,7 @@ public sealed class UiSessionController : ControllerBase
 
     [Authorize]
     [HttpPost("logout")]
+    [AllowsOrganizationSession]
     public async Task<IActionResult> Logout(CancellationToken ct)
     {
         var subject = User.FindFirstValue(JwtRegisteredClaimNames.Sub) ?? User.FindFirstValue(ClaimTypes.NameIdentifier);

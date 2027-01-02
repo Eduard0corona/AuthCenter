@@ -249,6 +249,8 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         // Somebody without access who may enter it always has consent to give, so nobody enters here.
         var existing = await ResolveSessionAsync(caller, ct);
         var sessionUsable = existing is not null &&
+            // First of all: what follows would tell whoever opened it where else the person is.
+            !existing.IsOfAnotherOrganization(client.ApplicationSystem.OrganizationId) &&
             !RequiresReauthentication(session, existing, now) &&
             (hintSubject is null || string.Equals(hintSubject, existing.UserId.ToString(), StringComparison.OrdinalIgnoreCase));
         // An organization can ask this of anybody who visits its site, without them noticing. Of somebody who
@@ -373,12 +375,14 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         var organizationName = client.ApplicationSystem.OrganizationId is { } organizationId
             ? await _db.Organizations.Where(organization => organization.Id == organizationId).Select(organization => organization.Name).SingleAsync(ct)
             : null;
-        EntryEligibility? entry = organizationName is null || await _userAccessService.HasActiveAccessAsync(caller.UserId.Value, client.ApplicationSystemId, ct)
+        var existing = await ResolveSessionAsync(caller, ct);
+        // Whoever opened it is not told what the person has here: only that they have to sign in.
+        var isOfAnother = existing?.IsOfAnotherOrganization(client.ApplicationSystem.OrganizationId) == true;
+        EntryEligibility? entry = organizationName is null || isOfAnother || await _userAccessService.HasActiveAccessAsync(caller.UserId.Value, client.ApplicationSystemId, ct)
             ? null
             : await _entry.CheckAsync(caller.UserId.Value, client.ApplicationSystemId, ct);
         var inTesting = ExternalApplications.IsInTesting(client.ApplicationSystem);
 
-        var existing = await ResolveSessionAsync(caller, ct);
         return OperationResult<OAuthInteractionResponse>.Success(new OAuthInteractionResponse
         {
             ClientId = client.ClientId,
@@ -387,9 +391,9 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             ApplicationName = client.ApplicationSystem.Name,
             Scopes = session.Scopes,
             // Nothing to ask whoever cannot enter: completing the request gives the application the refusal.
-            RequiresConsent = entry != EntryEligibility.NotOpen && await RequiresConsentAsync(session, client, caller.UserId.Value, entry, ct),
+            RequiresConsent = !isOfAnother && entry != EntryEligibility.NotOpen && await RequiresConsentAsync(session, client, caller.UserId.Value, entry, ct),
             RequiresReauthentication = existing is null || RequiresReauthentication(session, existing, _dateTimeProvider.UtcNow) ||
-                await _accessGate.RefusesPasswordAsync(existing, client.ApplicationSystemId, ct) ||
+                await _accessGate.RequiresSignInAsync(existing, client.ApplicationSystemId, ct) ||
                 (session.IdTokenHintSubject is not null && !string.Equals(session.IdTokenHintSubject, caller.UserId.Value.ToString(), StringComparison.OrdinalIgnoreCase)),
             External = organizationName is null ? null : new ExternalInteractionResponse
             {
@@ -521,7 +525,8 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         return OperationResult<StepUpRequirement>.Success(new StepUpRequirement(
             client.ApplicationSystem.Code,
             decision.Outcome == SsoAccessOutcome.StepUp ? decision.RequiredAssurance : null,
-            existing.Methods.FirstOrDefault() ?? DomainConstants.AuthenticationMethods.Password));
+            existing.Methods.FirstOrDefault() ?? DomainConstants.AuthenticationMethods.Password,
+            existing.OrganizationId));
     }
 
     /// <summary>
@@ -1052,6 +1057,13 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             var generated = GenerateRefreshToken();
             refreshToken = generated.Raw;
             var absoluteExpiration = _dateTimeProvider.UtcNow.AddDays(_jwtSettings.RefreshTokenDays);
+            // What an organization's provider opened ends for the application when it does in the browser.
+            if (await _db.RefreshTokens.AsNoTracking().Where(session => session.Id == authCode.SessionId && session.OrganizationId != null)
+                    .Select(session => (DateTime?)(session.AuthenticatedAt ?? session.CreatedAt)).SingleOrDefaultAsync(ct) is { } openedAt &&
+                openedAt + RefreshTokenService.OrganizationSessionLifetime < absoluteExpiration)
+            {
+                absoluteExpiration = openedAt + RefreshTokenService.OrganizationSessionLifetime;
+            }
             _db.RefreshTokens.Add(new RefreshToken
             {
                 Id = Guid.NewGuid(),

@@ -322,9 +322,9 @@ public class TokenService : ITokenService
         return (token, HashToken(token));
     }
 
-    public string GenerateMfaPendingToken(Guid userId, string applicationCode, string? primaryMethod = null, string? credentialMark = null)
+    public string GenerateMfaPendingToken(Guid userId, string applicationCode, string? primaryMethod = null, string? credentialMark = null, Guid? organizationId = null)
     {
-        return GeneratePendingToken(userId, applicationCode, "mfa_pending", _mfaSettings.MfaTokenExpirySeconds, primaryMethod, credentialMark);
+        return GeneratePendingToken(userId, applicationCode, "mfa_pending", _mfaSettings.MfaTokenExpirySeconds, primaryMethod, credentialMark, organizationId);
     }
 
     public MfaPendingTokenValidationResult? ValidateMfaPendingToken(string token)
@@ -358,7 +358,7 @@ public class TokenService : ITokenService
         return Convert.ToBase64String(bytes);
     }
 
-    private string GeneratePendingToken(Guid userId, string applicationCode, string purpose, double expirySeconds, string? primaryMethod = null, string? credentialMark = null)
+    private string GeneratePendingToken(Guid userId, string applicationCode, string purpose, double expirySeconds, string? primaryMethod = null, string? credentialMark = null, Guid? organizationId = null)
     {
         var claims = new List<Claim>
         {
@@ -371,6 +371,8 @@ public class TokenService : ITokenService
             claims.Add(new Claim("amr", primaryMethod));
         if (credentialMark is not null)
             claims.Add(new Claim("cred", credentialMark));
+        if (organizationId is { } organization)
+            claims.Add(new Claim("org", organization.ToString()));
 
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_jwtSettings.SigningKey));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
@@ -419,7 +421,8 @@ public class TokenService : ITokenService
                 return null;
             }
 
-            return new MfaPendingTokenValidationResult(userId, applicationCode, tokenId, principal.FindFirst("amr")?.Value, principal.FindFirst("cred")?.Value);
+            return new MfaPendingTokenValidationResult(userId, applicationCode, tokenId, principal.FindFirst("amr")?.Value, principal.FindFirst("cred")?.Value,
+                principal.FindFirst("org")?.Value is { } organization ? Guid.Parse(organization) : null);
         }
         catch
         {

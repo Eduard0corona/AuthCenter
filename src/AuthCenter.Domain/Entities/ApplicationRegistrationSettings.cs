@@ -17,6 +17,9 @@ public class ApplicationRegistrationSettings
     public bool AllowPasswordLogin { get; set; }
     public bool RequireMfa { get; set; }
     public string? AllowedEmailDomains { get; set; }
+
+    /// <summary>In an organization's application: whoever its identity provider vouches for enters without an invitation.</summary>
+    public bool AdmitsOrganizationPeople { get; set; } = true;
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
 

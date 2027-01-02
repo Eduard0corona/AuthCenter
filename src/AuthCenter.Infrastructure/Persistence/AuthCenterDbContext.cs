@@ -64,6 +64,8 @@ public class AuthCenterDbContext : IdentityDbContext<ApplicationUser, Applicatio
     public DbSet<OrganizationMember> OrganizationMembers => Set<OrganizationMember>();
     public DbSet<OrganizationDomain> OrganizationDomains => Set<OrganizationDomain>();
     public DbSet<OrganizationInvitation> OrganizationInvitations => Set<OrganizationInvitation>();
+    public DbSet<OrganizationSignOn> OrganizationSignOns => Set<OrganizationSignOn>();
+    public DbSet<OrganizationSignOnConnection> OrganizationSignOnConnections => Set<OrganizationSignOnConnection>();
 
     /// <summary>
     /// Every date is an instant in UTC, but SQL Server does not keep it: a <c>datetime2</c> comes back without

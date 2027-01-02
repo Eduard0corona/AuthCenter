@@ -42,7 +42,7 @@ public sealed class SsoAccessGate : ISsoAccessGate
         var row = await _db.RefreshTokens.AsNoTracking()
             .Where(token => token.Id == session && token.UserId == user && token.OAuthClientId == null &&
                 token.RevokedAt == null && token.ExpiresAt > now && token.User.IsActive)
-            .Select(token => new { token.AuthenticatedAt, token.CreatedAt, token.AuthenticationMethods, token.AssuranceLevel, token.ApplicationCode })
+            .Select(token => new { token.AuthenticatedAt, token.CreatedAt, token.AuthenticationMethods, token.AssuranceLevel, token.ApplicationCode, token.OrganizationId })
             .FirstOrDefaultAsync(ct);
         if (row is null)
             return null;
@@ -55,7 +55,8 @@ public sealed class SsoAccessGate : ISsoAccessGate
             row.AssuranceLevel is { } level && Enum.IsDefined(typeof(AuthenticationAssuranceLevel), level)
                 ? (AuthenticationAssuranceLevel)level
                 : AuthenticationAssuranceLevel.Password,
-            row.ApplicationCode);
+            row.ApplicationCode,
+            row.OrganizationId);
     }
 
     public async Task<SsoAccessDecision> EvaluateAsync(
@@ -67,6 +68,10 @@ public sealed class SsoAccessGate : ISsoAccessGate
         bool offersEntry = false,
         CancellationToken ct = default)
     {
+        // Before anything else: even a denial would tell whoever runs that provider what the person has here.
+        if (await IsOfAnotherOrganizationAsync(session, applicationSystemId, ct))
+            return new SsoAccessDecision(SsoAccessOutcome.SignInAgain, session.Assurance, null, "OrganizationSession");
+
         EntryEligibility? entry = null;
         if (!await _userAccess.HasActiveAccessAsync(session.UserId, applicationSystemId, ct))
         {
@@ -111,8 +116,14 @@ public sealed class SsoAccessGate : ISsoAccessGate
             : new SsoAccessDecision(SsoAccessOutcome.StepUp, required, policy, "StepUpRequired", entry);
     }
 
-    public async Task<bool> RefusesPasswordAsync(SsoSessionInfo session, Guid applicationSystemId, CancellationToken ct = default) =>
+    public async Task<bool> RequiresSignInAsync(SsoSessionInfo session, Guid applicationSystemId, CancellationToken ct = default) =>
+        await IsOfAnotherOrganizationAsync(session, applicationSystemId, ct) ||
         await OutsidePasswordAsync(session, applicationSystemId, ct) == OutsidePassword.Refused;
+
+    /// <summary>Whoever runs the provider that opened the session could have opened it as anybody: it serves for what is theirs.</summary>
+    private async Task<bool> IsOfAnotherOrganizationAsync(SsoSessionInfo session, Guid applicationSystemId, CancellationToken ct) =>
+        session.OrganizationId is not null &&
+        session.IsOfAnotherOrganization(await _db.ApplicationSystems.Where(item => item.Id == applicationSystemId).Select(item => item.OrganizationId).SingleOrDefaultAsync(ct));
 
     private enum OutsidePassword { None, Accepted, Refused }
 

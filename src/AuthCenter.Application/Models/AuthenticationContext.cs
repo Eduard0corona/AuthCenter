@@ -7,7 +7,8 @@ namespace AuthCenter.Application.Models;
 /// How a user authenticated: the RFC 8176 methods used and the assurance level reached. It is
 /// recorded on the single sign-on session and flows into OIDC auth_time, amr and acr.
 /// </summary>
-public sealed record AuthenticationContext(IReadOnlyList<string> Methods, AuthenticationAssuranceLevel Assurance)
+/// <param name="OrganizationId">The organization whose identity provider proved it: the session serves only for its applications.</param>
+public sealed record AuthenticationContext(IReadOnlyList<string> Methods, AuthenticationAssuranceLevel Assurance, Guid? OrganizationId = null)
 {
     public static AuthenticationContext Password { get; } =
         new([DomainConstants.AuthenticationMethods.Password], AuthenticationAssuranceLevel.Password);
@@ -23,14 +24,16 @@ public sealed record AuthenticationContext(IReadOnlyList<string> Methods, Authen
         AuthenticationAssuranceLevel.PhishingResistant);
 
     /// <summary>A primary method completed with a one-time second factor.</summary>
-    public static AuthenticationContext WithSecondFactor(string? primaryMethod) => new(
+    /// <param name="organizationId">Whose provider proved the primary method: the second factor does not make the session everybody's.</param>
+    public static AuthenticationContext WithSecondFactor(string? primaryMethod, Guid? organizationId = null) => new(
         new[]
         {
             primaryMethod ?? DomainConstants.AuthenticationMethods.Password,
             DomainConstants.AuthenticationMethods.OneTimePassword,
             DomainConstants.AuthenticationMethods.MultiFactor
         }.Distinct(StringComparer.Ordinal).ToArray(),
-        AuthenticationAssuranceLevel.Mfa);
+        AuthenticationAssuranceLevel.Mfa,
+        organizationId);
 
     public string MethodsValue => string.Join(' ', Methods);
 

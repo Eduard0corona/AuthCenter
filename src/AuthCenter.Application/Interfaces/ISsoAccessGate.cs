@@ -30,15 +30,23 @@ public interface ISsoAccessGate
         CancellationToken ct = default);
 
     /// <summary>
-    /// The session's password was written in the panel of organizations or in an application of theirs,
-    /// and this application of AuthCenter's own admits no passwords.
+    /// Whether the session counts as none for this application: another organization opened it, or its
+    /// password was written in the panel of organizations or in an application of theirs, and this
+    /// application of AuthCenter's own admits no passwords.
     /// </summary>
-    Task<bool> RefusesPasswordAsync(SsoSessionInfo session, Guid applicationSystemId, CancellationToken ct = default);
+    Task<bool> RequiresSignInAsync(SsoSessionInfo session, Guid applicationSystemId, CancellationToken ct = default);
 }
 
 /// <param name="ApplicationCode">The application of the latest sign-in, where its password, if any, was written.</param>
+/// <param name="OrganizationId">The organization whose identity provider opened it. Null for a normal session.</param>
 public sealed record SsoSessionInfo(
-    Guid UserId, Guid SessionId, DateTime AuthenticatedAt, IReadOnlyList<string> Methods, AuthenticationAssuranceLevel Assurance, string ApplicationCode);
+    Guid UserId, Guid SessionId, DateTime AuthenticatedAt, IReadOnlyList<string> Methods, AuthenticationAssuranceLevel Assurance, string ApplicationCode,
+    Guid? OrganizationId = null)
+{
+    /// <summary>Whether an organization opened it, and it is not the one of this application: then it says nothing here of who the person is.</summary>
+    /// <param name="applicationOrganizationId">Null for the applications of AuthCenter's own.</param>
+    public bool IsOfAnotherOrganization(Guid? applicationOrganizationId) => OrganizationId is { } opener && opener != applicationOrganizationId;
+}
 
 public enum SsoAccessOutcome { Allowed, StepUp, SignInAgain, Denied }
 

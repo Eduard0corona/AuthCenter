@@ -37,7 +37,11 @@ public interface IAuthService
     /// pending token for <see cref="VerifyMfaAsync"/>, or with the reason the level cannot be reached
     /// (<c>MFA_SETUP_REQUIRED</c>, <c>PASSKEY_REQUIRED</c>, <c>PASSKEY_ENROLLMENT_REQUIRED</c>).
     /// </summary>
-    Task<OperationResult<AuthResponse>> BeginStepUpAsync(Guid userId, string applicationCode, AuthenticationAssuranceLevel requiredAssurance, string primaryMethod, string? ipAddress, string? userAgent, CancellationToken ct = default);
+    /// <param name="organizationId">
+    /// The organization that opened the session, if one did. It enrolls nothing in the account
+    /// (<c>ORGANIZATION_SECOND_FACTOR_REQUIRED</c>), and what comes out of the step is still its session.
+    /// </param>
+    Task<OperationResult<AuthResponse>> BeginStepUpAsync(Guid userId, string applicationCode, AuthenticationAssuranceLevel requiredAssurance, string primaryMethod, Guid? organizationId, string? ipAddress, string? userAgent, CancellationToken ct = default);
 
     /// <summary>
     /// Finishes a sign-in whose identity an upstream provider already proved: the application's

@@ -14,7 +14,7 @@ public interface ITokenService
 
     (string token, string hash) GenerateRefreshToken();
 
-    string GenerateMfaPendingToken(Guid userId, string applicationCode, string? primaryMethod = null, string? credentialMark = null);
+    string GenerateMfaPendingToken(Guid userId, string applicationCode, string? primaryMethod = null, string? credentialMark = null, Guid? organizationId = null);
 
     MfaPendingTokenValidationResult? ValidateMfaPendingToken(string token);
 

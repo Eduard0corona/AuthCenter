@@ -10,6 +10,12 @@ namespace AuthCenter.Infrastructure.Services;
 
 public class RefreshTokenService : IRefreshTokenService
 {
+    /// <summary>
+    /// How long what an organization's identity provider opened lasts, in the browser and in its
+    /// applications: the most that somebody it no longer vouches for stays in.
+    /// </summary>
+    public static readonly TimeSpan OrganizationSessionLifetime = TimeSpan.FromHours(24);
+
     private readonly AuthCenterDbContext _db;
     private readonly IDateTimeProvider _dateTimeProvider;
     private readonly BackchannelLogoutQueue _backchannel;
@@ -30,24 +36,29 @@ public class RefreshTokenService : IRefreshTokenService
     public async Task<RefreshToken> CreateAsync(Guid userId, string applicationCode, string tokenHash, string? ipAddress, string? userAgent, AuthenticationContext? authentication = null, CancellationToken ct = default)
     {
         var context = authentication ?? AuthenticationContext.Password;
+        var now = _dateTimeProvider.UtcNow;
         var token = new RefreshToken
         {
             Id = Guid.NewGuid(),
             UserId = userId,
             ApplicationCode = applicationCode,
             TokenHash = tokenHash,
-            CreatedAt = _dateTimeProvider.UtcNow,
-            ExpiresAt = _dateTimeProvider.UtcNow.AddDays(_jwtSettings.RefreshTokenDays),
+            CreatedAt = now,
+            ExpiresAt = Limit(now.AddDays(_jwtSettings.RefreshTokenDays), context.OrganizationId, now),
             IpAddress = ipAddress,
             UserAgent = userAgent,
-            AuthenticatedAt = _dateTimeProvider.UtcNow,
+            AuthenticatedAt = now,
             AuthenticationMethods = context.MethodsValue,
-            AssuranceLevel = (int)context.Assurance
+            AssuranceLevel = (int)context.Assurance,
+            OrganizationId = context.OrganizationId
         };
         _db.RefreshTokens.Add(token);
         await _db.SaveChangesAsync(ct);
         return token;
     }
+
+    private static DateTime Limit(DateTime expiresAt, Guid? organizationId, DateTime authenticatedAt) =>
+        organizationId is not null && authenticatedAt + OrganizationSessionLifetime is var limit && limit < expiresAt ? limit : expiresAt;
 
     public async Task<Guid> ContinueBrowserSessionAsync(Guid? currentSessionId, Guid userId, Guid newSessionId, CancellationToken ct = default)
     {
@@ -79,9 +90,12 @@ public class RefreshTokenService : IRefreshTokenService
         current.AuthenticationMethods = fresh.AuthenticationMethods;
         current.AssuranceLevel = fresh.AssuranceLevel;
         current.ApplicationCode = fresh.ApplicationCode;
+        // Also when it is null: whoever signs in by their own means is no longer confined to an organization.
+        current.OrganizationId = fresh.OrganizationId;
         current.IpAddress = fresh.IpAddress;
         current.UserAgent = fresh.UserAgent;
-        if (fresh.ExpiresAt > current.ExpiresAt)
+        // One that an organization opens is shorter than what the browser had, and that does not lengthen it.
+        if (fresh.OrganizationId is not null || fresh.ExpiresAt > current.ExpiresAt)
             current.ExpiresAt = fresh.ExpiresAt;
         fresh.RevokedAt = now;
         await _db.SaveChangesAsync(ct);
@@ -130,9 +144,10 @@ public class RefreshTokenService : IRefreshTokenService
             // Finds the current token of the session from any earlier one, however many rotations ago.
             TokenFamilyId = token.TokenFamilyId ?? token.Id,
             CreatedAt = now,
-            ExpiresAt = now.AddDays(_jwtSettings.RefreshTokenDays),
+            ExpiresAt = Limit(now.AddDays(_jwtSettings.RefreshTokenDays), token.OrganizationId, token.AuthenticatedAt ?? token.CreatedAt),
             IpAddress = ipAddress,
             UserAgent = userAgent,
+            OrganizationId = token.OrganizationId,
             // A rotation continues the same authentication; it does not re-authenticate the user.
             AuthenticatedAt = token.AuthenticatedAt ?? token.CreatedAt,
             AuthenticationMethods = token.AuthenticationMethods,

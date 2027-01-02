@@ -681,7 +681,7 @@ public class AuthService : IAuthService
             return OperationResult<AuthResponse>.Failure("APP_NOT_FOUND", "Application not found or inactive.");
 
         // The code is not checked yet, so an offer made here only vouches for the first factor.
-        if (await RequireAccessAsync(user, appSystem, FirstFactor(pending.PrimaryMethod), ipAddress, userAgent, ct) is { } notAdmitted)
+        if (await RequireAccessAsync(user, appSystem, FirstFactor(pending.PrimaryMethod, pending.OrganizationId), ipAddress, userAgent, ct) is { } notAdmitted)
             return notAdmitted;
 
         // The attempt is counted before the code is checked: counting a failure afterwards would let
@@ -760,10 +760,11 @@ public class AuthService : IAuthService
         await _auditService.LogAsync("MFA_VERIFY_SUCCESS", user.Id, appSystem.Code, null, null, ipAddress, userAgent, ct: ct);
         await _auditService.LogAsync("LOGIN_SUCCESS", user.Id, appSystem.Code, null, null, ipAddress, userAgent, new { mfa = true }, ct);
         string? deviceToken = null;
-        if (request.TrustDevice)
+        // It would skip the second factor of the person's own sign-ins too: an organization leaves nothing like it.
+        if (request.TrustDevice && pending.OrganizationId is null)
             deviceToken = await CreateTrustedDeviceAsync(user, userAgent, ct);
 
-        return await BuildAuthResponseAsync(user, appSystem.Id, appSystem.Code, ipAddress, userAgent, deviceToken, AuthenticationContext.WithSecondFactor(pending.PrimaryMethod), ct);
+        return await BuildAuthResponseAsync(user, appSystem.Id, appSystem.Code, ipAddress, userAgent, deviceToken, AuthenticationContext.WithSecondFactor(pending.PrimaryMethod, pending.OrganizationId), ct);
     }
 
     /// <summary>A new password also ends the devices that skip the second factor after the old one.</summary>
@@ -778,6 +779,7 @@ public class AuthService : IAuthService
         string applicationCode,
         AuthenticationAssuranceLevel requiredAssurance,
         string primaryMethod,
+        Guid? organizationId,
         string? ipAddress,
         string? userAgent,
         CancellationToken ct = default)
@@ -790,6 +792,8 @@ public class AuthService : IAuthService
         {
             var user = await _userManager.FindByIdAsync(userId.ToString());
             var hasPasskey = user is not null && (await _userManager.GetPasskeysAsync(user)).Count > 0;
+            if (!hasPasskey && organizationId is not null)
+                return await RefuseToEnrollAsync(userId, appSystem.Code, ipAddress, userAgent, ct);
             var code = hasPasskey ? "PASSKEY_REQUIRED" : "PASSKEY_ENROLLMENT_REQUIRED";
             await _auditService.LogAsync(code, userId, appSystem.Code, null, null, ipAddress, userAgent, new { stepUp = true }, ct);
             // As at sign-in, a missing factor comes with a single-use enrollment for the hosted login.
@@ -803,13 +807,15 @@ public class AuthService : IAuthService
         var mfaEnabled = await _db.UserMfaCredentials.AsNoTracking().AnyAsync(m => m.UserId == userId && m.IsEnabled, ct);
         if (!mfaEnabled)
         {
+            if (organizationId is not null)
+                return await RefuseToEnrollAsync(userId, appSystem.Code, ipAddress, userAgent, ct);
             await _auditService.LogAsync("MFA_SETUP_REQUIRED", userId, appSystem.Code, null, null, ipAddress, userAgent, new { stepUp = true }, ct);
             return OperationResult<AuthResponse>.Failure("MFA_SETUP_REQUIRED", await CreateEnrollmentAsync(userId, appSystem.Code, primaryMethod, EnrollmentKinds.Totp, ct));
         }
 
         // The pending token carries the session's primary method, so the verified step-up records
         // both factors (for example pwd + otp) on the continued single sign-on session.
-        var pendingToken = _tokenService.GenerateMfaPendingToken(userId, appSystem.Code, primaryMethod, await CredentialMarkAsync(userId));
+        var pendingToken = _tokenService.GenerateMfaPendingToken(userId, appSystem.Code, primaryMethod, await CredentialMarkAsync(userId), organizationId);
         await _auditService.LogAsync("MFA_STEP_UP_REQUIRED", userId, appSystem.Code, null, null, ipAddress, userAgent, ct: ct);
         return OperationResult<AuthResponse>.Failure("MFA_REQUIRED", pendingToken);
     }
@@ -838,7 +844,7 @@ public class AuthService : IAuthService
         }
 
         var primaryMethod = authentication.Methods.FirstOrDefault() ?? DomainConstants.AuthenticationMethods.Federated;
-        var gate = await RequireMfaIfNeededAsync(user.Id, appSystem, null, ipAddress, userAgent, ct, primaryMethod, authentication.Assurance);
+        var gate = await RequireMfaIfNeededAsync(user.Id, appSystem, null, ipAddress, userAgent, ct, primaryMethod, authentication.Assurance, authentication.OrganizationId);
         if (gate is not null)
             return gate;
 
@@ -874,7 +880,7 @@ public class AuthService : IAuthService
             return await RequirePasswordChangeAsync(user, appSystem, ipAddress, userAgent, ct);
 
         var primaryMethod = offer.Authentication.Methods.FirstOrDefault() ?? DomainConstants.AuthenticationMethods.Password;
-        var gate = await RequireMfaIfNeededAsync(user.Id, appSystem, null, ipAddress, userAgent, ct, primaryMethod, offer.Authentication.Assurance);
+        var gate = await RequireMfaIfNeededAsync(user.Id, appSystem, null, ipAddress, userAgent, ct, primaryMethod, offer.Authentication.Assurance, offer.Authentication.OrganizationId);
         if (gate is not null)
             return gate;
 
@@ -890,6 +896,10 @@ public class AuthService : IAuthService
     /// </summary>
     private async Task<OperationResult<AuthResponse>?> RequireAccessAsync(ApplicationUser user, ApplicationSystem appSystem, AuthenticationContext authentication, string? ipAddress, string? userAgent, CancellationToken ct)
     {
+        // What an organization's provider proves opens that organization's applications. Said here, before
+        // the offer to join the panel: accepting it would be the person's from then on.
+        if (authentication.OrganizationId is { } opener && opener != appSystem.OrganizationId)
+            return OperationResult<AuthResponse>.Failure("ACCESS_DENIED", "You do not have access to this application.");
         var join = await _joins.CheckAsync(user, appSystem, authentication, ct);
         if (join.IsAdmitted)
             return null;
@@ -902,8 +912,18 @@ public class AuthService : IAuthService
         return OperationResult<AuthResponse>.Failure("JOIN_REQUIRED", token);
     }
 
-    private static AuthenticationContext FirstFactor(string? method) =>
-        new([method ?? DomainConstants.AuthenticationMethods.Password], AuthenticationAssuranceLevel.Password);
+    private static AuthenticationContext FirstFactor(string? method, Guid? organizationId = null) =>
+        new([method ?? DomainConstants.AuthenticationMethods.Password], AuthenticationAssuranceLevel.Password, organizationId);
+
+    /// <summary>
+    /// The application asks for a factor that the person does not have, and who proved the first one was an
+    /// organization's provider: whoever runs it would enroll a factor of theirs in the person's account.
+    /// </summary>
+    private async Task<OperationResult<AuthResponse>> RefuseToEnrollAsync(Guid userId, string applicationCode, string? ipAddress, string? userAgent, CancellationToken ct)
+    {
+        await _auditService.LogAsync("ORGANIZATION_SECOND_FACTOR_REQUIRED", userId, applicationCode, null, null, ipAddress, userAgent, ct: ct);
+        return OperationResult<AuthResponse>.Failure("ORGANIZATION_SECOND_FACTOR_REQUIRED", "This application requires a second factor that the sign-in of the organization does not include.");
+    }
 
     private async Task<OperationResult<AuthResponse>> RequirePasswordChangeAsync(ApplicationUser user, ApplicationSystem appSystem, string? ipAddress, string? userAgent, CancellationToken ct)
     {
@@ -1394,7 +1414,8 @@ public class AuthService : IAuthService
         string? userAgent,
         CancellationToken ct,
         string primaryMethod = DomainConstants.AuthenticationMethods.Password,
-        AuthenticationAssuranceLevel reached = AuthenticationAssuranceLevel.Password)
+        AuthenticationAssuranceLevel reached = AuthenticationAssuranceLevel.Password,
+        Guid? organizationId = null)
     {
         var signals = await _authenticationRisk.AssessAndRecordAsync(userId, ipAddress, userAgent, ct: ct);
         var policy = await _accessPolicies.EvaluateAsync(new AccessPolicyEvaluationContext(
@@ -1425,6 +1446,8 @@ public class AuthService : IAuthService
         {
             var user = await _userManager.FindByIdAsync(userId.ToString());
             var hasPasskey = user is not null && (await _userManager.GetPasskeysAsync(user)).Count > 0;
+            if (!hasPasskey && organizationId is not null)
+                return await RefuseToEnrollAsync(userId, appSystem.Code, ipAddress, userAgent, ct);
             await _auditService.LogAsync(
                 hasPasskey ? "PASSKEY_REQUIRED" : "PASSKEY_ENROLLMENT_REQUIRED",
                 userId,
@@ -1452,6 +1475,8 @@ public class AuthService : IAuthService
 
         if (mfaCredential?.IsEnabled != true)
         {
+            if (organizationId is not null)
+                return await RefuseToEnrollAsync(userId, appSystem.Code, ipAddress, userAgent, ct);
             await _auditService.LogAsync("MFA_SETUP_REQUIRED", userId, appSystem.Code, null, null, ipAddress, userAgent, ct: ct);
             return OperationResult<AuthResponse>.Failure("MFA_SETUP_REQUIRED", await CreateEnrollmentAsync(userId, appSystem.Code, primaryMethod, EnrollmentKinds.Totp, ct));
         }
@@ -1472,7 +1497,7 @@ public class AuthService : IAuthService
             }
         }
 
-        var pendingToken = _tokenService.GenerateMfaPendingToken(userId, appSystem.Code, primaryMethod, await CredentialMarkAsync(userId));
+        var pendingToken = _tokenService.GenerateMfaPendingToken(userId, appSystem.Code, primaryMethod, await CredentialMarkAsync(userId), organizationId);
         await _auditService.LogAsync("MFA_REQUIRED", userId, appSystem.Code, null, null, ipAddress, userAgent, ct: ct);
         return OperationResult<AuthResponse>.Failure("MFA_REQUIRED", pendingToken);
     }

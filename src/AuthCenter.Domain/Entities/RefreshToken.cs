@@ -36,6 +36,12 @@ public class RefreshToken
     /// </summary>
     public Guid? SessionId { get; set; }
 
+    /// <summary>
+    /// The organization whose identity provider opened this session, which then serves only for its
+    /// applications. Null for a normal one. Not a foreign key: it must not stop being true.
+    /// </summary>
+    public Guid? OrganizationId { get; set; }
+
     public bool IsActive => RevokedAt is null && DateTime.UtcNow < ExpiresAt;
 
     public ApplicationUser User { get; set; } = null!;

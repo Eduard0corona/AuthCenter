@@ -55,6 +55,10 @@ public sealed class AuthenticationSessionIssuer : IAuthenticationSessionIssuer
         if (!_channel.IsHostedLogin && await _db.ApplicationSystems.AnyAsync(application => application.Id == applicationSystemId && application.OrganizationId != null, ct))
             return AccessDenied();
 
+        // Nor does one that an organization's provider opens exist for anything that is not that organization's.
+        if (authentication?.OrganizationId is { } opener && !await _db.ApplicationSystems.AnyAsync(application => application.Id == applicationSystemId && application.OrganizationId == opener, ct))
+            return AccessDenied();
+
         // The only place that turns an accepted offer into access: every step the sign-in requires is
         // behind. It may grant nothing (the person can no longer join), and then there is no session.
         await _joins.CompleteAsync(user.Id, applicationSystemId, ct);
