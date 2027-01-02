@@ -61,7 +61,7 @@ public sealed class ApplicationJoinService : IApplicationJoinService
             // Before anything else, so that the API answers the same to those with access and without it.
             if (!_channel.IsHostedLogin)
                 return new JoinCheck(false, null);
-            var signIn = await _entry.CheckSignInAsync(user.Id, application.Id, ct);
+            var signIn = await _entry.CheckSignInAsync(user.Id, application.Id, ct, authentication.OrganizationId);
             return new JoinCheck(signIn.IsAllowed, null, signIn.NeedsConfirmedEmail);
         }
         if (await _access.HasActiveAccessAsync(user.Id, application.Id, ct))

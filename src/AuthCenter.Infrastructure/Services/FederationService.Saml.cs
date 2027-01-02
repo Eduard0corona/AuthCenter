@@ -46,16 +46,16 @@ internal sealed partial class FederationService
         if (transaction?.RequestId is null)
             return new FederationCompletion(LoginErrorPath("FEDERATION_STATE_INVALID"), null);
 
-        if (transaction.TestedByUserId is not null)
-            return new FederationCompletion(await CompleteOrganizationTestAsync(transaction, FederationProtocol.Saml2,
-                provider => _saml.ReadIdentityAsync(provider, transaction.RequestId, request.SamlResponse, ct), ct), null);
+        if (transaction.OrganizationId is not null)
+            return new FederationCompletion(await CompleteOrganizationAsync(transaction, FederationProtocol.Saml2,
+                provider => _saml.ReadIdentityAsync(provider, transaction.RequestId, request.SamlResponse, ct), ipAddress, userAgent, ct), null);
         var outcome = await AuthenticateSamlAsync(transaction, request.SamlResponse, ipAddress, userAgent, ct);
         if (transaction.Hosted)
             return new FederationCompletion(await StoreResultAsync(transaction, outcome, ct), null);
         if (!outcome.IsSuccess)
             return new FederationCompletion(null, OperationResult<Contracts.Responses.Auth.AuthResponse>.Failure(outcome.ErrorCode!, outcome.Message!));
-        var (user, provider, authentication, _) = outcome.Data!;
-        return new FederationCompletion(null, await _auth.CompleteFederatedSignInAsync(user!.Id, provider.ApplicationSystem.Code, authentication, ipAddress, userAgent, ct));
+        var result = outcome.Data!;
+        return new FederationCompletion(null, await _auth.CompleteFederatedSignInAsync(result.User!.Id, result.ApplicationCode, result.Authentication, ipAddress, userAgent, ct));
     }
 
     public async Task<OperationResult<string>> GetSamlMetadataAsync(Guid providerId, CancellationToken ct = default)

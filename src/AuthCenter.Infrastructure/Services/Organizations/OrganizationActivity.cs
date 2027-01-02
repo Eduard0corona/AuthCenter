@@ -91,11 +91,13 @@ internal static class OrganizationActivity
     /// <summary>
     /// The events with something to do with an organization that are not shown to it. Signing out is not
     /// entering, and a consent alone is of somebody who is not in the application. That a person lacks a second
-    /// factor is of their account: that one does not even carry the organization.
+    /// factor is of their account: that one does not even carry the organization. And what its provider answers
+    /// is not entering yet, which is what the organization is told.
     /// </summary>
     internal static readonly IReadOnlySet<string> Hidden = new HashSet<string>(StringComparer.Ordinal)
     {
-        "APPLICATION_SIGNED_OUT", "OAUTH_CONSENT_REVOKED", "ORGANIZATION_SECOND_FACTOR_REQUIRED"
+        "APPLICATION_SIGNED_OUT", "OAUTH_CONSENT_REVOKED", "ORGANIZATION_SECOND_FACTOR_REQUIRED",
+        "FEDERATION_LOGIN_STARTED", "FEDERATION_LOGIN_SUCCESS", "FEDERATION_LOGIN_FAILED", "FEDERATION_USER_JIT_PROVISIONED", "FEDERATION_IDENTITY_LINKED"
     };
 
     /// <summary>

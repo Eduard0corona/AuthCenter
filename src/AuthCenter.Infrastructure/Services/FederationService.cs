@@ -10,6 +10,7 @@ using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
 using AuthCenter.Infrastructure.Services.Federation;
+using AuthCenter.Infrastructure.Services.Organizations;
 using AuthCenter.Infrastructure.Settings;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
@@ -47,6 +48,7 @@ internal sealed partial class FederationService : IFederationService
     private readonly IEmailService _email;
     private readonly OrganizationSettings _organizations;
     private readonly LastingCredentials _credentials;
+    private readonly OrganizationSignOnIdentities _organizationIdentities;
 
     public FederationService(
         AuthCenterDbContext db,
@@ -66,7 +68,8 @@ internal sealed partial class FederationService : IFederationService
         IOptions<OidcSettings> oidcSettings,
         IEmailService email,
         IOptions<OrganizationSettings> organizations,
-        LastingCredentials credentials)
+        LastingCredentials credentials,
+        OrganizationSignOnIdentities organizationIdentities)
     {
         _db = db;
         _users = users;
@@ -86,6 +89,7 @@ internal sealed partial class FederationService : IFederationService
         _email = email;
         _organizations = organizations.Value;
         _credentials = credentials;
+        _organizationIdentities = organizationIdentities;
     }
 
     /// <summary>The absolute hosted OIDC callback, when <c>Oidc:PublicOrigin</c> is configured.</summary>

@@ -205,7 +205,7 @@ public sealed class OrganizationSessionTests(ApplicationJoinHosts hosts) : IClas
         await AssertEnrolledNothingAsync(person);
     }
 
-    /// <summary>As the provider's answer arrives: nothing calls this with an organization yet.</summary>
+    /// <summary>What the answer of the provider ends in, as <see cref="OrganizationSignInTests"/> goes through with a browser.</summary>
     [Fact]
     public async Task SignInByAnOrganization_IsConfinedFromTheStart()
     {
@@ -580,8 +580,8 @@ public sealed class OrganizationSessionTests(ApplicationJoinHosts hosts) : IClas
         AuthenticationContext.Federated with { OrganizationId = organizationId, OrganizationSessionEndsAt = DateTime.UtcNow + Day };
 
     /// <summary>
-    /// The same in this browser, which finishes with a second factor of the person, the only step that it can
-    /// take today. Gives between when and when the provider answered.
+    /// The same in this browser, which finishes with a second factor of the person. Gives between when and when
+    /// the provider answered.
     /// </summary>
     private async Task<(DateTime From, DateTime To)> SignInByOrganizationAsync(HttpClient browser, OrganizationPerson person, ExternalApp app, string? secret = null)
     {

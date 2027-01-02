@@ -23,6 +23,10 @@ public sealed record AuthenticationContext(IReadOnlyList<string> Methods, Authen
     public static AuthenticationContext Federated { get; } =
         new([DomainConstants.AuthenticationMethods.Federated], AuthenticationAssuranceLevel.Password);
 
+    /// <summary>A provider that is taken at its word when it says that it asked for a second factor.</summary>
+    public static AuthenticationContext FederatedWithSecondFactor { get; } =
+        new([DomainConstants.AuthenticationMethods.Federated, DomainConstants.AuthenticationMethods.MultiFactor], AuthenticationAssuranceLevel.Mfa);
+
     public static AuthenticationContext Passkey { get; } = new(
         [DomainConstants.AuthenticationMethods.ProofOfPossession, DomainConstants.AuthenticationMethods.MultiFactor],
         AuthenticationAssuranceLevel.PhishingResistant);

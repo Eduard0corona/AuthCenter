@@ -44,8 +44,8 @@ internal sealed partial class FederationService
         var authenticated = await AuthenticateOidcAsync(transaction, request.Code, ipAddress, userAgent, ct);
         if (!authenticated.IsSuccess)
             return OperationResult<AuthResponse>.Failure(authenticated.ErrorCode!, authenticated.Message!);
-        var (user, provider, authentication, _) = authenticated.Data!;
-        return await _auth.CompleteFederatedSignInAsync(user!.Id, provider.ApplicationSystem.Code, authentication, ipAddress, userAgent, ct);
+        var result = authenticated.Data!;
+        return await _auth.CompleteFederatedSignInAsync(result.User!.Id, result.ApplicationCode, result.Authentication, ipAddress, userAgent, ct);
     }
 
     private async Task<OperationResult<string>> BuildOidcChallengeAsync(UpstreamProvider provider, FederationTransaction transaction, string? loginHint, bool forceAuthentication, CancellationToken ct)

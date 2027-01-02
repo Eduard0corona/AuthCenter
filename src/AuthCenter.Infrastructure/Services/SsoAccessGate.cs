@@ -76,7 +76,7 @@ public sealed class SsoAccessGate : ISsoAccessGate
         EntryEligibility? entry = null;
         if (!await _userAccess.HasActiveAccessAsync(session.UserId, applicationSystemId, ct))
         {
-            entry = offersEntry ? await _entry.CheckAsync(session.UserId, applicationSystemId, ct) : EntryEligibility.NotOpen;
+            entry = offersEntry ? await _entry.CheckAsync(session.UserId, applicationSystemId, ct, session.OrganizationId) : EntryEligibility.NotOpen;
             if (entry == EntryEligibility.NotOpen)
                 return new SsoAccessDecision(SsoAccessOutcome.Denied, session.Assurance, null, "NoApplicationAccess");
         }

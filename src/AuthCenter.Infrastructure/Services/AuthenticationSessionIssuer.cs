@@ -62,7 +62,7 @@ public sealed class AuthenticationSessionIssuer : IAuthenticationSessionIssuer
         // The only place that turns an accepted offer into access: every step the sign-in requires is
         // behind. It may grant nothing (the person can no longer join), and then there is no session.
         await _joins.CompleteAsync(user.Id, applicationSystemId, ct);
-        var signIn = await _entry.CheckSignInAsync(user.Id, applicationSystemId, ct);
+        var signIn = await _entry.CheckSignInAsync(user.Id, applicationSystemId, ct, authentication?.OrganizationId);
         if (!signIn.IsAllowed)
             return AccessDenied();
 

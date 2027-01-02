@@ -45,6 +45,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
     private readonly ISsoAccessGate _accessGate;
     private readonly ExternalApplicationEntry _entry;
     private readonly JwtSettings _jwtSettings;
+    private readonly OrganizationSettings _organizations;
 
     public OAuthAuthorizationService(
         AuthCenterDbContext db,
@@ -57,7 +58,8 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         IAccessPolicyService accessPolicies,
         ISsoAccessGate accessGate,
         ExternalApplicationEntry entry,
-        IOptions<JwtSettings> jwtSettings)
+        IOptions<JwtSettings> jwtSettings,
+        IOptions<OrganizationSettings> organizations)
     {
         _db = db;
         _tokenService = tokenService;
@@ -70,6 +72,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         _accessGate = accessGate;
         _entry = entry;
         _jwtSettings = jwtSettings.Value;
+        _organizations = organizations.Value;
     }
 
     public async Task<OperationResult<AuthorizationEndpointResult>> InitiateAuthorizationAsync(
@@ -189,13 +192,14 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             return OperationResult<AuthorizationEndpointResult>.Success(Error("invalid_request", "login_hint is too long."));
 
         // idp and domain_hint only steer the hosted login towards an upstream provider; the
-        // provider must belong to the client's application.
+        // provider must belong to the client's application, or to its organization.
         Guid? identityProviderId = null;
         if (!string.IsNullOrWhiteSpace(request.IdentityProvider))
         {
             if (!Guid.TryParse(request.IdentityProvider, out var providerId) ||
-                !await _db.FederationProviders.AnyAsync(provider =>
-                    provider.Id == providerId && provider.IsActive && provider.ApplicationSystemId == client.ApplicationSystemId, ct))
+                (!await _db.FederationProviders.AnyAsync(provider =>
+                    provider.Id == providerId && provider.IsActive && provider.ApplicationSystemId == client.ApplicationSystemId, ct) &&
+                (await OrganizationSignOnRules.FindOfferAsync(_db, _organizations, client.ApplicationSystemId, domain: null, ct))?.Connection.Id != providerId))
             {
                 return OperationResult<AuthorizationEndpointResult>.Success(Error("invalid_request", "idp is not an active federation provider of this application."));
             }
@@ -320,6 +324,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             .Select(provider => new { provider.Id, provider.Name, provider.Protocol })
             .ToListAsync(ct);
         var identityProvider = providers.FirstOrDefault(provider => provider.Id == session.IdentityProviderId);
+        var offered = await OrganizationSignOnRules.FindOfferAsync(_db, _organizations, client.ApplicationSystemId, domain: null, ct);
         return OperationResult<OAuthInteractionContextResponse>.Success(new OAuthInteractionContextResponse
         {
             ApplicationCode = client.ApplicationSystem.Code,
@@ -329,17 +334,19 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             RequiresFreshLogin = session.Prompt.Contains(PromptLogin) || session.Prompt.Contains(PromptSelectAccount),
             AllowPasswordLogin = settings?.AllowPasswordLogin ?? true,
             AllowMagicLink = settings?.AllowMagicLink ?? false,
-            FederationAvailable = providers.Count > 0,
+            FederationAvailable = providers.Count > 0 || offered is not null,
             AllowSelfRegistration = settings is not null &&
                 ApplicationRegistrationSettings.AllowsSelfRegistration(settings.RegistrationMode, settings.AllowPasswordLogin),
             IsExternal = client.ApplicationSystem.OrganizationId is not null,
             InTesting = ExternalApplications.IsInTesting(client.ApplicationSystem),
-            IdentityProvider = identityProvider is null ? null : new FederationProviderSummary
-            {
-                Id = identityProvider.Id,
-                Name = identityProvider.Name,
-                Protocol = identityProvider.Protocol.ToString()
-            },
+            IdentityProvider = identityProvider is not null
+                ? new FederationProviderSummary
+                {
+                    Id = identityProvider.Id,
+                    Name = identityProvider.Name,
+                    Protocol = identityProvider.Protocol.ToString()
+                }
+                : offered is not null && offered.Connection.Id == session.IdentityProviderId ? offered.Summary : null,
             DomainHint = session.DomainHint,
             ExpiresAt = DateTime.SpecifyKind(session.CreatedAt, DateTimeKind.Utc).AddMinutes(AuthorizationLifetimeMinutes)
         });
@@ -380,7 +387,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         var isOfAnother = existing?.IsOfAnotherOrganization(client.ApplicationSystem.OrganizationId) == true;
         EntryEligibility? entry = organizationName is null || isOfAnother || await _userAccessService.HasActiveAccessAsync(caller.UserId.Value, client.ApplicationSystemId, ct)
             ? null
-            : await _entry.CheckAsync(caller.UserId.Value, client.ApplicationSystemId, ct);
+            : await _entry.CheckAsync(caller.UserId.Value, client.ApplicationSystemId, ct, existing?.OrganizationId);
         var inTesting = ExternalApplications.IsInTesting(client.ApplicationSystem);
 
         return OperationResult<OAuthInteractionResponse>.Success(new OAuthInteractionResponse
@@ -469,7 +476,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         // confirm their address, can still go back to the application or try again. Repeating it is harmless.
         if (decision is { Outcome: SsoAccessOutcome.Allowed, Entry: not null } && !declines)
         {
-            var entered = await _entry.EnterAsync(existing.UserId, client, [.. session.Scopes], ct);
+            var entered = await _entry.EnterAsync(existing.UserId, client, [.. session.Scopes], ct, existing.OrganizationId);
             if (entered.ErrorCode == ExternalApplicationEntry.AccessDeniedCode)
                 decision = new SsoAccessDecision(SsoAccessOutcome.Denied, decision.RequiredAssurance, null, "NoApplicationAccess");
             else if (!entered.IsSuccess)

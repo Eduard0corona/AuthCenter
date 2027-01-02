@@ -1,4 +1,5 @@
 using System.Net.Mail;
+using AuthCenter.Contracts.Responses.Federation;
 using AuthCenter.Domain.Common;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
@@ -23,6 +24,29 @@ internal static class OrganizationSignOnRules
                 db.OrganizationSignOns.Any(signOn => signOn.OrganizationId == organizationId && signOn.IsActive) &&
                 db.Organizations.Any(organization => organization.Id == organizationId && organization.Status == OrganizationStatus.Active), ct)
             : null;
+
+    /// <param name="OrganizationName">What people see of it: the provider has no name of its own.</param>
+    public sealed record Offer(OrganizationSignOnConnection Connection, string OrganizationName)
+    {
+        public FederationProviderSummary Summary => new() { Id = Connection.Id, Name = OrganizationName, Protocol = Connection.Protocol.ToString() };
+    }
+
+    /// <summary>
+    /// What the sign-in of an application offers: the live provider of its organization, if that has a verified
+    /// domain that it may speak for.
+    /// </summary>
+    /// <param name="domain">That of an address, normalized. Null for any: nobody was named yet.</param>
+    public static async Task<Offer?> FindOfferAsync(AuthCenterDbContext db, OrganizationSettings settings, Guid applicationSystemId, string? domain, CancellationToken ct)
+    {
+        if (!settings.SignOnEnabled ||
+            await db.ApplicationSystems.Where(item => item.Id == applicationSystemId).Select(item => item.OrganizationId).SingleOrDefaultAsync(ct) is not { } organizationId ||
+            await LiveAsync(db, settings, organizationId, ct) is not { } connection)
+            return null;
+        var verified = await OrganizationDomains.VerifiedAsync(db, organizationId, ct);
+        if (domain is null ? verified.Count == 0 : !IsCovered(domain, verified))
+            return null;
+        return new Offer(connection, await db.Organizations.Where(item => item.Id == organizationId).Select(item => item.Name).SingleAsync(ct));
+    }
 
     /// <summary>
     /// The address that an identity counts with, or the code of why it does not count. What the provider says
