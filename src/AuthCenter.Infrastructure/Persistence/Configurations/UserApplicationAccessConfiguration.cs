@@ -10,6 +10,8 @@ public class UserApplicationAccessConfiguration : IEntityTypeConfiguration<UserA
     {
         builder.HasKey(u => u.Id);
         builder.Property(u => u.CreatedAt).IsRequired();
+        // The longest name that the DNS has.
+        builder.Property(u => u.FormerOrganizationDomain).HasMaxLength(253);
 
         builder.HasIndex(u => new { u.UserId, u.ApplicationSystemId }).IsUnique();
     }

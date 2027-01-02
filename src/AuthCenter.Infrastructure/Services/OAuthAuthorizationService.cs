@@ -385,11 +385,13 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
         var existing = await ResolveSessionAsync(caller, ct);
         // Whoever opened it is not told what the person has here: only that they have to sign in.
         var isOfAnother = existing?.IsOfAnotherOrganization(client.ApplicationSystem.OrganizationId) == true;
-        // Nor is whoever has to come with the organization's provider: what they have here may depend on it.
-        var requiresProvider = existing is not null && !isOfAnother && await _accessGate.RequiresOrganizationProviderAsync(caller.UserId.Value, client.ApplicationSystemId, ct);
+        // Nor is whoever has to come with the organization's provider, by the rule of the gate: what they have here may depend on it.
+        var required = existing is not null && !isOfAnother && client.ApplicationSystem.OrganizationId is { } owner
+            ? await OrganizationSignOnRules.FindRequiredAsync(_db, _organizations, owner, existing.UserId, ct)
+            : null;
         // No sign-in of theirs reaches the level of a passkey: completing the request gives the application the refusal.
-        var isOutOfReach = requiresProvider && RequestedAssurance(session.AcrValues) >= AuthenticationAssuranceLevel.PhishingResistant;
-        var needsProvider = requiresProvider && !isOutOfReach && existing!.OrganizationId is null;
+        var isOutOfReach = required is not null && RequestedAssurance(session.AcrValues) >= AuthenticationAssuranceLevel.PhishingResistant;
+        var needsProvider = required is not null && !isOutOfReach && existing!.OrganizationId != client.ApplicationSystem.OrganizationId;
         var asksNothing = isOfAnother || needsProvider || isOutOfReach;
         EntryEligibility? entry = organizationName is null || asksNothing || await _userAccessService.HasActiveAccessAsync(caller.UserId.Value, client.ApplicationSystemId, ct)
             ? null
@@ -408,7 +410,7 @@ public class OAuthAuthorizationService : IOAuthAuthorizationService
             RequiresReauthentication = existing is null || needsProvider || RequiresReauthentication(session, existing, _dateTimeProvider.UtcNow) ||
                 await _accessGate.RequiresSignInAsync(existing, client.ApplicationSystemId, ct) ||
                 (session.IdTokenHintSubject is not null && !string.Equals(session.IdTokenHintSubject, caller.UserId.Value.ToString(), StringComparison.OrdinalIgnoreCase)),
-            RequiredProvider = needsProvider ? (await OrganizationSignOnRules.FindOfferAsync(_db, _organizations, client.ApplicationSystemId, domain: null, ct))?.Summary : null,
+            RequiredProvider = needsProvider ? required : null,
             External = organizationName is null ? null : new ExternalInteractionResponse
             {
                 OrganizationName = organizationName,

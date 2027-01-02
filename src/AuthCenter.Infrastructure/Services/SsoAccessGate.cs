@@ -83,7 +83,7 @@ public sealed class SsoAccessGate : ISsoAccessGate
 
         // Before the access: what the provider proves may be what gives it. A passkey is not the provider, which
         // never gives its level, so whoever is asked for both would go from one to the other for ever.
-        var needsProvider = await NeedsProviderAsync(session.UserId, owner, ct);
+        var needsProvider = owner is { } organizationId && await OrganizationSignOnRules.IsRequiredAsync(_db, _organizations, organizationId, session.UserId, ct);
         if (needsProvider && session.OrganizationId is null)
         {
             var outcome = requestedAssurance >= AuthenticationAssuranceLevel.PhishingResistant ? SsoAccessOutcome.Denied : SsoAccessOutcome.SignInAgain;
@@ -137,14 +137,8 @@ public sealed class SsoAccessGate : ISsoAccessGate
     }
 
     public async Task<bool> RequiresSignInAsync(SsoSessionInfo session, Guid applicationSystemId, CancellationToken ct = default) =>
-        session.IsOfAnotherOrganization(await OwnerAsync(applicationSystemId, ct)) ||
+        (session.OrganizationId is not null && session.IsOfAnotherOrganization(await OwnerAsync(applicationSystemId, ct))) ||
         await OutsidePasswordAsync(session, applicationSystemId, ct) == OutsidePassword.Refused;
-
-    public async Task<bool> RequiresOrganizationProviderAsync(Guid userId, Guid applicationSystemId, CancellationToken ct = default) =>
-        await NeedsProviderAsync(userId, await OwnerAsync(applicationSystemId, ct), ct);
-
-    private async Task<bool> NeedsProviderAsync(Guid userId, Guid? owner, CancellationToken ct) =>
-        owner is { } organizationId && await OrganizationSignOnRules.IsRequiredAsync(_db, _organizations, organizationId, userId, ct);
 
     /// <summary>The organization of the application. Null for AuthCenter's own.</summary>
     private Task<Guid?> OwnerAsync(Guid applicationSystemId, CancellationToken ct) =>

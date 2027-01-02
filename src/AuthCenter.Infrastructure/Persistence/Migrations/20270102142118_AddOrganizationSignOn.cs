@@ -11,12 +11,12 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.AddColumn<bool>(
-                name: "HadOrganizationAddress",
+            migrationBuilder.AddColumn<string>(
+                name: "FormerOrganizationDomain",
                 table: "UserApplicationAccesses",
-                type: "bit",
-                nullable: false,
-                defaultValue: false);
+                type: "nvarchar(253)",
+                maxLength: 253,
+                nullable: true);
 
             migrationBuilder.AddColumn<Guid>(
                 name: "OrganizationId",
@@ -101,7 +101,7 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
                 name: "OrganizationSignOns");
 
             migrationBuilder.DropColumn(
-                name: "HadOrganizationAddress",
+                name: "FormerOrganizationDomain",
                 table: "UserApplicationAccesses");
 
             migrationBuilder.DropColumn(

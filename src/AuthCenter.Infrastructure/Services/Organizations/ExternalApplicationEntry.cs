@@ -174,7 +174,7 @@ public sealed class ExternalApplicationEntry(
             else if (!wasIn)
             {
                 // A withdrawn person begins again, with nothing of what they had.
-                (access.IsActive, access.CreatedAt, access.RevokedAt, access.LastEntryAt, access.HadOrganizationAddress) = (true, now, null, null, false);
+                (access.IsActive, access.CreatedAt, access.RevokedAt, access.LastEntryAt, access.FormerOrganizationDomain) = (true, now, null, null, null);
                 db.UserRoles.RemoveRange(held.Where(item => item.RoleId != roleId));
             }
             var isNewRole = roleId is not null && !held.Exists(item => item.RoleId == roleId);

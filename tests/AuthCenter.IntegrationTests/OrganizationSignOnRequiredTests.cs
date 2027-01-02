@@ -382,12 +382,12 @@ public sealed class OrganizationSignOnRequiredTests(OrganizationSignOnHosts host
         await AssertIsRequiredAsync(acme, person);
         // Nor does changing anything else of the account.
         Assert.Equal([acme.App.Id], await InDatabaseAsync(On, db =>
-            db.UserApplicationAccesses.Where(access => access.UserId == person.Id && access.HadOrganizationAddress).Select(access => access.ApplicationSystemId).ToListAsync()));
+            db.UserApplicationAccesses.Where(access => access.UserId == person.Id && access.FormerOrganizationDomain != null).Select(access => access.ApplicationSystemId).ToListAsync()));
     }
 
-    /// <summary>The access does not remember which domain it was: while the organization has one, its provider can vouch for them.</summary>
+    /// <summary>As for whoever still has the address: with another domain, the provider would not vouch for them either.</summary>
     [Fact]
-    public async Task ChangedEmail_IsLifted_WhenNoDomainIsLeft()
+    public async Task ChangedEmail_IsLifted_WhenItsDomainIsLost()
     {
         var acme = await RequiringAsync();
         var another = $"{Guid.NewGuid():N}.example";
@@ -396,11 +396,57 @@ public sealed class OrganizationSignOnRequiredTests(OrganizationSignOnHosts host
         person = person with { Email = await ChangeEmailAsync(acme, person, "portal") };
 
         await SetDomainsAsync(acme.App, OrganizationDomainState.Lost, acme.Domain);
-        await AssertIsRequiredAsync(acme, person);
-        await SetDomainsAsync(acme.App, OrganizationDomainState.Lost, another);
+        await AssertEntersWithPasswordAsync(acme, person);
 
-        using var browser = await SignedInAsync(person, acme.App);
-        await AssertEntersAsync(browser, acme.App);
+        // And it comes back with the domain.
+        await SetDomainsAsync(acme.App, OrganizationDomainState.Verified, acme.Domain);
+        await AssertIsRequiredAsync(acme, person);
+    }
+
+    /// <summary>Another name in the same company: she is in the same place as the colleague who kept theirs.</summary>
+    [Fact]
+    public async Task ChangedEmail_InsideTheDomain_IsLiftedWithIt()
+    {
+        var acme = await RequiringAsync();
+        await SetDomainsAsync(acme.App, OrganizationDomainState.Verified, $"{Guid.NewGuid():N}.example");
+        var ana = await InsideAsync(acme);
+        var colleague = await PersonAsync(On, $"luis@{acme.Domain}");
+        await GiveAccessAsync(colleague, acme.App);
+        ana = ana with { Email = await ChangeEmailAsync(acme, ana, "portal", $"ana.perez@{acme.Domain}") };
+        foreach (var person in new[] { ana, colleague })
+            await AssertIsRequiredAsync(acme, person);
+
+        await SetDomainsAsync(acme.App, OrganizationDomainState.Lost, acme.Domain);
+
+        foreach (var person in new[] { ana, colleague })
+            await AssertEntersWithPasswordAsync(acme, person);
+    }
+
+    /// <summary>The last one that was of the organization counts, and one from outside takes nothing away.</summary>
+    [Fact]
+    public async Task ChangedEmail_AcrossDomains_KeepsTheLast()
+    {
+        var acme = await RequiringAsync();
+        var another = $"{Guid.NewGuid():N}.example";
+        await SetDomainsAsync(acme.App, OrganizationDomainState.Verified, another);
+        var person = await InsideAsync(acme);
+        Assert.Null(await KeptAsync());
+
+        await ChangeAsync($"ana@mx.{another}");
+        Assert.Equal(acme.Domain, await KeptAsync());
+        await ChangeAsync(null);
+        Assert.Equal($"mx.{another}", await KeptAsync());
+        await ChangeAsync(null);
+        Assert.Equal($"mx.{another}", await KeptAsync());
+
+        await SetDomainsAsync(acme.App, OrganizationDomainState.Lost, acme.Domain);
+        await AssertIsRequiredAsync(acme, person);
+        await SetDomainsAsync(acme.App, OrganizationDomainState.Verified, acme.Domain);
+        await SetDomainsAsync(acme.App, OrganizationDomainState.Lost, another);
+        await AssertEntersWithPasswordAsync(acme, person);
+
+        async Task ChangeAsync(string? email) => person = person with { Email = await ChangeEmailAsync(acme, person, "portal", email) };
+        Task<string?> KeptAsync() => InDatabaseAsync(On, db => db.UserApplicationAccesses.Where(access => access.UserId == person.Id).Select(access => access.FormerOrganizationDomain).SingleAsync());
     }
 
     /// <summary>The organization took them out, and later invites them as somebody from outside: they begin again.</summary>
@@ -715,9 +761,9 @@ public sealed class OrganizationSignOnRequiredTests(OrganizationSignOnHosts host
         UseCsrf(browser, await DataAsync(await FinishAsync(browser, await AnswerAsync(acme, start, user), interaction)));
     }
 
-    private static async Task<string> ChangeEmailAsync(Employer acme, OrganizationPerson person, string way)
+    private static async Task<string> ChangeEmailAsync(Employer acme, OrganizationPerson person, string way, string? email = null)
     {
-        var (host, personal) = (acme.App.Host, $"ana-{Guid.NewGuid():N}@gmail.example");
+        var (host, personal) = (acme.App.Host, email ?? $"ana-{Guid.NewGuid():N}@gmail.example");
         if (way == "provisioning")
         {
             using var directory = await DirectoryAsync(host, person);
@@ -783,6 +829,12 @@ public sealed class OrganizationSignOnRequiredTests(OrganizationSignOnHosts host
         using var browser = await SignedInAsync(person, acme.App);
         Assert.Equal("login_required", Answer(await AuthorizeAsync(browser, acme.App, prompt: "none"))["error"]);
         await AssertAsksForTheProviderAsync(acme, browser, InteractionId(await AuthorizeAsync(browser, acme.App)));
+    }
+
+    private static async Task AssertEntersWithPasswordAsync(Employer acme, OrganizationPerson person)
+    {
+        using var browser = await SignedInAsync(person, acme.App);
+        await AssertEntersAsync(browser, acme.App);
     }
 
     private static async Task AssertNothingWasGivenAsync(Employer acme, Guid userId) => await InDatabaseAsync(acme.App.Host, async db =>

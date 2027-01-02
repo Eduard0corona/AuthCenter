@@ -2488,8 +2488,9 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
-                    b.Property<bool>("HadOrganizationAddress")
-                        .HasColumnType("bit");
+                    b.Property<string>("FormerOrganizationDomain")
+                        .HasMaxLength(253)
+                        .HasColumnType("nvarchar(253)");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");

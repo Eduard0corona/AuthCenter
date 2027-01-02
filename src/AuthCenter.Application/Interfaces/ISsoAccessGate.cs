@@ -36,12 +36,6 @@ public interface ISsoAccessGate
     /// application of AuthCenter's own admits no passwords.
     /// </summary>
     Task<bool> RequiresSignInAsync(SsoSessionInfo session, Guid applicationSystemId, CancellationToken ct = default);
-
-    /// <summary>
-    /// Whether this person may enter the application only with the identity provider of its organization. Then
-    /// a session that the provider did not open counts as none there, and no session reaches the level of a passkey.
-    /// </summary>
-    Task<bool> RequiresOrganizationProviderAsync(Guid userId, Guid applicationSystemId, CancellationToken ct = default);
 }
 
 /// <param name="ApplicationCode">The application of the latest sign-in, where its password, if any, was written.</param>

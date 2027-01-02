@@ -234,8 +234,8 @@ public sealed class OrganizationDomainReview(
 
         var subject = $"El dominio {news.DomainName} dejó de estar comprobado";
         var told = $"AuthCenter buscó el registro que demuestra que el dominio {news.DomainName} es de la empresa «{news.OrganizationName}» y no pudo encontrarlo, " +
-            $"así que ya no cuenta como comprobado. {EffectOn(news.Applications, news.SignIn)} " +
-            EffectOn(news.DomainName, news.SignIn) +
+            $"así que ya no cuenta como comprobado. {AboutApplications(news.Applications, news.SignIn)} " +
+            AboutSignIn(news.DomainName, news.SignIn) +
             (news.IsCovered ? "" : "Mientras tanto, el dominio no sirve para añadir direcciones ni para pasar aplicaciones a producción. ") +
             (news.BySilence ? "El DNS del dominio no contesta. " : "");
         foreach (var (address, name) in news.Administrators)
@@ -275,14 +275,14 @@ public sealed class OrganizationDomainReview(
     }
 
     /// <summary>That nobody is left outside is only said when nobody is: whoever entered with the provider may have no other way yet.</summary>
-    private static string EffectOn(IReadOnlyList<string> applications, SignInEffect signIn) => applications switch
+    private static string AboutApplications(IReadOnlyList<string> applications, SignInEffect signIn) => applications switch
     {
         [] => $"Ninguna aplicación en producción depende de él{(signIn == SignInEffect.None ? ": todo sigue funcionando igual" : "")}.",
         [var name] => $"La aplicación «{name}», que está en producción, usa el dominio. Sigue igual que antes{(signIn == SignInEffect.None ? " y nadie deja de poder entrar" : "")}.",
         _ => $"Estas aplicaciones en producción usan el dominio: «{string.Join("», «", applications)}». Siguen igual que antes{(signIn == SignInEffect.None ? " y nadie deja de poder entrar" : "")}."
     };
 
-    private static string EffectOn(string domain, SignInEffect signIn) => signIn == SignInEffect.None
+    private static string AboutSignIn(string domain, SignInEffect signIn) => signIn == SignInEffect.None
         ? ""
         : $"Las personas con correo de {domain} dejan de entrar con el inicio de sesión de la empresa{(signIn == SignInEffect.NotRequired ? ", que ya no se les exige," : "")} y vuelven a entrar de la forma normal. ";
 }

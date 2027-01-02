@@ -7,7 +7,7 @@ namespace AuthCenter.Infrastructure.Services.Organizations;
 
 /// <summary>
 /// Remembers which accesses were those of the people of an organization when an account changes its address,
-/// without keeping the address. Part of every save, so whoever changes it, and however, does it in the same one.
+/// keeping only the domain of the one that goes. Part of every save, so whoever changes it, and however, does it in the same one.
 /// </summary>
 internal static class OrganizationAddresses
 {
@@ -25,15 +25,16 @@ internal static class OrganizationAddresses
                 continue;
             // Whether or not the organization has a sign-on yet: it may require one later.
             var accesses = await db.UserApplicationAccesses
-                .Where(access => access.UserId == userId && !access.HadOrganizationAddress && access.ApplicationSystem.OrganizationId != null)
+                .Where(access => access.UserId == userId && access.ApplicationSystem.OrganizationId != null)
                 .Select(access => new { Access = access, OrganizationId = access.ApplicationSystem.OrganizationId!.Value })
                 .ToListAsync(ct);
             foreach (var organization in accesses.GroupBy(item => item.OrganizationId, item => item.Access))
             {
+                // One from outside says nothing: what was kept before still does.
                 if (!(await OrganizationDomains.VerifiedAsync(db, organization.Key, ct)).Exists(verified => DomainNames.Covers(verified, domain)))
                     continue;
                 foreach (var access in organization)
-                    access.HadOrganizationAddress = true;
+                    access.FormerOrganizationDomain = domain;
             }
         }
     }

@@ -13,10 +13,10 @@ public class UserApplicationAccess
     public DateTime? LastEntryAt { get; set; }
 
     /// <summary>
-    /// The account had an address of the organization of this application, and has changed it since: somebody who
-    /// left the company does not stop being one of its people by changing their address.
+    /// The domain of the last address of the organization of this application that the account had and changed:
+    /// somebody who left the company does not stop being one of its people by changing their address. In ASCII.
     /// </summary>
-    public bool HadOrganizationAddress { get; set; }
+    public string? FormerOrganizationDomain { get; set; }
 
     public ApplicationUser User { get; set; } = null!;
     public ApplicationSystem ApplicationSystem { get; set; } = null!;

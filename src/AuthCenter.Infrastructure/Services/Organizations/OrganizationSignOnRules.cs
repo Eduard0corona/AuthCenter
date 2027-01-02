@@ -27,33 +27,61 @@ internal static class OrganizationSignOnRules
                 db.Organizations.Any(organization => organization.Id == organizationId && organization.Status == OrganizationStatus.Active), ct)
             : null;
 
+    /// <summary>A provider that is live and required, and the domains whose people enter only with it.</summary>
+    private sealed record Requirement(FederationProviderSummary Provider, IReadOnlyCollection<string> Domains);
+
     /// <summary>
-    /// Whether this person may enter the applications of the organization only with its provider: by the address of
+    /// The provider of the organization, if this person may enter its applications only with it: by the address of
     /// their account or by what the provider once gave for it, which stays when they change one and unlink the other;
-    /// or by an access that they have since the address was of the organization, if they never used the provider.
+    /// or, if they never used the provider, by the domain that an access of theirs keeps of an address from before.
     /// </summary>
-    public static async Task<bool> IsRequiredAsync(AuthCenterDbContext db, OrganizationSettings settings, Guid organizationId, Guid userId, CancellationToken ct)
+    public static async Task<FederationProviderSummary?> FindRequiredAsync(AuthCenterDbContext db, OrganizationSettings settings, Guid organizationId, Guid userId, CancellationToken ct)
     {
-        if (await RequiredDomainsAsync(db, settings, organizationId, ct) is not { Count: > 0 } domains)
-            return false;
+        if (await RequirementAsync(db, settings, organizationId, ct) is not { } requirement)
+            return null;
         var provider = OrganizationSignOnIdentities.ProviderKey(organizationId);
-        var addresses = await db.ExternalIdentityProviders.Where(link => link.UserId == userId && link.Provider == provider).Select(link => link.Email)
-            .Concat(db.Users.Where(user => user.Id == userId).Select(user => user.Email)).ToListAsync(ct);
-        return addresses.Exists(address => IsCovered(FederationDomains.OfEmail(address), domains)) ||
-            await db.UserApplicationAccesses.AnyAsync(access => access.UserId == userId && access.IsActive && access.HadOrganizationAddress &&
-                access.ApplicationSystem.OrganizationId == organizationId, ct);
+        var addressesAndDomains = await db.ExternalIdentityProviders.Where(link => link.UserId == userId && link.Provider == provider).Select(link => (string?)link.Email)
+            .Concat(db.Users.Where(user => user.Id == userId).Select(user => user.Email))
+            .Concat(db.UserApplicationAccesses
+                .Where(access => access.UserId == userId && access.IsActive && access.FormerOrganizationDomain != null && access.ApplicationSystem.OrganizationId == organizationId)
+                .Select(access => access.FormerOrganizationDomain))
+            .ToListAsync(ct);
+        return addressesAndDomains.Exists(item => IsCovered(item?.Contains('@') == true ? FederationDomains.OfEmail(item) : item, requirement.Domains)) ? requirement.Provider : null;
     }
+
+    /// <summary>Whether there is one.</summary>
+    public static async Task<bool> IsRequiredAsync(AuthCenterDbContext db, OrganizationSettings settings, Guid organizationId, Guid userId, CancellationToken ct) =>
+        await FindRequiredAsync(db, settings, organizationId, userId, ct) is not null;
 
     /// <summary>The same of an address that may have no account.</summary>
     public static async Task<bool> IsRequiredAsync(AuthCenterDbContext db, OrganizationSettings settings, Guid organizationId, string? email, CancellationToken ct) =>
-        IsCovered(FederationDomains.OfEmail(email), await RequiredDomainsAsync(db, settings, organizationId, ct));
+        await RequirementAsync(db, settings, organizationId, ct) is { } requirement && IsCovered(FederationDomains.OfEmail(email), requirement.Domains);
 
-    /// <summary>Those whose people enter only with the provider. None if it does not let them in now, or is not required.</summary>
-    private static async Task<IReadOnlyCollection<string>> RequiredDomainsAsync(AuthCenterDbContext db, OrganizationSettings settings, Guid organizationId, CancellationToken ct) =>
-        await LiveAsync(db, settings, organizationId, ct) is not null &&
-        await db.OrganizationSignOns.AnyAsync(signOn => signOn.OrganizationId == organizationId && signOn.IsRequired, ct)
-            ? await OrganizationDomains.VerifiedAsync(db, organizationId, ct)
-            : [];
+    /// <summary>
+    /// Null if the provider does not let them in now (as <see cref="LiveAsync"/>) or is not required. In one query and
+    /// without the secret: every authorization of an application of an organization asks for it.
+    /// </summary>
+    private static async Task<Requirement?> RequirementAsync(AuthCenterDbContext db, OrganizationSettings settings, Guid organizationId, CancellationToken ct)
+    {
+        if (!settings.SignOnEnabled)
+            return null;
+        var verified = OrganizationDomains.Verified(db);
+        var found = await db.OrganizationSignOnConnections
+            .Where(connection => connection.OrganizationId == organizationId && connection.IsLive &&
+                db.OrganizationSignOns.Any(signOn => signOn.OrganizationId == organizationId && signOn.IsActive && signOn.IsRequired))
+            .Select(connection => new
+            {
+                connection.Id,
+                connection.Protocol,
+                OrganizationName = db.Organizations.Where(organization => organization.Id == organizationId && organization.Status == OrganizationStatus.Active)
+                    .Select(organization => organization.Name).FirstOrDefault(),
+                Domains = verified.Where(domain => domain.OrganizationId == organizationId).Select(domain => domain.Name).ToList()
+            })
+            .SingleOrDefaultAsync(ct);
+        return found?.OrganizationName is { } name
+            ? new Requirement(new FederationProviderSummary { Id = found.Id, Name = name, Protocol = found.Protocol.ToString() }, found.Domains)
+            : null;
+    }
 
     /// <param name="OrganizationName">What people see of it: the provider has no name of its own.</param>
     public sealed record Offer(OrganizationSignOnConnection Connection, string OrganizationName)
