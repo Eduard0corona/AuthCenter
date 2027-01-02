@@ -58,11 +58,12 @@ async function employeeInPortal(page, request, employer = acme) {
   return person;
 }
 
-/** As the server answers when it cannot take anybody to the provider. Counts the times that it was asked. */
+/** As the server answers when it cannot take anybody to the provider, until `isBack`. Counts the times that it was asked. */
 async function breakProvider(page) {
-  const asked = { times: 0 };
+  const asked = { times: 0, isBack: false };
   await page.route("**/ui-api/session/federation/start", route => {
     asked.times++;
+    if (asked.isBack) return route.fallback();
     return route.fulfill({ status: 400, json: { success: false, errorCode: "OIDC_DISCOVERY_FAILED", message: "In English." } });
   });
   return asked;
@@ -178,6 +179,45 @@ test("a provider that cannot be reached is said before anything else, and the sa
   await submit();
   await expect(statusOf(page)).toContainText("te enviamos un enlace");
   expect([asked.times, sent.length]).toEqual([4, 2]);
+});
+
+test("where the provider is the only way in, each time tries it again until it is back", async ({ page, playwright, request }) => {
+  // Of AuthCenter's own, since those of organizations always have a password or a link. Its provider is simulated.
+  const app = await createApplication(request, token, { password: false });
+  const answering = (url, data) => page.route(url, route => route.fulfill({ json: { success: true, data } }));
+  await answering("**/ui-api/session/login-options*", { applicationName: "Sólo con proveedor", allowPasswordLogin: false, allowMagicLink: false, federationAvailable: true });
+  await answering("**/ui-api/session/federation/discover", { federated: true, provider: { id: app.id, name: "Contoso", protocol: "Oidc" } });
+  await answering("**/ui-api/session/federation/start", { redirectUrl: "/callback" });
+  const asked = await breakProvider(page);
+  const submitUntilBack = async (page, asked) => {
+    for (const times of [1, 2]) {
+      await button(page, "Continuar").click();
+      await expect.poll(() => asked.times).toBe(times);
+      await expect(statusOf(page)).toHaveText(UNREACHABLE);
+    }
+    asked.isBack = true;
+    await button(page, "Continuar").click();
+  };
+  await page.goto(`/login?application=${app.code}`);
+  await page.locator("#email").fill("ana@contoso.test");
+  await submitUntilBack(page, asked);
+  await page.waitForURL(url => url.pathname === "/callback");
+
+  // Neither does an account without a password have another way, in an application without links.
+  const invited = await page.context().newPage();
+  const person = await createEmployee(request, token, acme);
+  const link = await inviteTo(playwright, person.email);
+  await invited.route("**/ui-api/session/invitation/describe", async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: { ...body, data: { ...body.data, hasPassword: false } } });
+  });
+  await visitProvider(invited, acme, person.email);
+  const again = await breakProvider(invited);
+  await invited.goto(link);
+  await expect(invited.locator("#password")).toBeHidden();
+  await submitUntilBack(invited, again);
+  await expect(button(invited, "Aceptar")).toBeVisible();
 });
 
 test("somebody else signs in with their own account instead", async ({ page, request }) => {

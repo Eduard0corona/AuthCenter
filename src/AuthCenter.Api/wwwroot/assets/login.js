@@ -793,8 +793,10 @@ async function startFederation(provider, { isOnlyWay = false } = {}) {
     else {
       // Of a request that ended, or is of another browser, there is nothing to go on with.
       const canGoOn = !isOnlyWay && !["INVALID_INTERACTION", "INTERACTION_BINDING_MISMATCH"].includes(error.code);
-      if (canGoOn) addressWithoutProvider = normalizedEmail();
-      await showFederationError(error.code, error.message, canGoOn ? otherWayIn() : "");
+      const otherWay = canGoOn ? otherWayIn() : "";
+      // Without another way, each time tries the provider again.
+      if (otherWay) addressWithoutProvider = normalizedEmail();
+      await showFederationError(error.code, error.message, otherWay);
     }
   }
   return true;
