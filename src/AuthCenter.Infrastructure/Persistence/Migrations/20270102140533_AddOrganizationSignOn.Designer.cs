@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace AuthCenter.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(AuthCenterDbContext))]
-    [Migration("20270102110627_AddOrganizationSignOn")]
+    [Migration("20270102140533_AddOrganizationSignOn")]
     partial class AddOrganizationSignOn
     {
         /// <inheritdoc />
@@ -2490,6 +2490,9 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<bool>("HadOrganizationAddress")
+                        .HasColumnType("bit");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");

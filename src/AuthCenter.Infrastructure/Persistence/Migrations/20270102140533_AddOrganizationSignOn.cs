@@ -11,6 +11,13 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.AddColumn<bool>(
+                name: "HadOrganizationAddress",
+                table: "UserApplicationAccesses",
+                type: "bit",
+                nullable: false,
+                defaultValue: false);
+
             migrationBuilder.AddColumn<Guid>(
                 name: "OrganizationId",
                 table: "RefreshTokens",
@@ -92,6 +99,10 @@ namespace AuthCenter.Infrastructure.Persistence.Migrations
 
             migrationBuilder.DropTable(
                 name: "OrganizationSignOns");
+
+            migrationBuilder.DropColumn(
+                name: "HadOrganizationAddress",
+                table: "UserApplicationAccesses");
 
             migrationBuilder.DropColumn(
                 name: "OrganizationId",

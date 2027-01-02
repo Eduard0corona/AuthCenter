@@ -4,6 +4,7 @@ using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Events;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
+using AuthCenter.Infrastructure.Services.Organizations;
 using Microsoft.EntityFrameworkCore;
 using System.Diagnostics;
 
@@ -92,6 +93,7 @@ public class AuthCenterDbContext : IdentityDbContext<ApplicationUser, Applicatio
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
         ExternalApplicationWriteGuard.CheckAsync(this, CancellationToken.None).GetAwaiter().GetResult();
+        OrganizationAddresses.RememberAsync(this, CancellationToken.None).GetAwaiter().GetResult();
         AdvanceVersions();
         AttachTraceId();
         QueueEventHookDeliveriesAsync(CancellationToken.None).GetAwaiter().GetResult();
@@ -102,6 +104,8 @@ public class AuthCenterDbContext : IdentityDbContext<ApplicationUser, Applicatio
     {
         // Before the deliveries are queued: telling an external application what happened does not change it.
         await ExternalApplicationWriteGuard.CheckAsync(this, cancellationToken);
+        // Nor does remembering whose people are in it, when SCIM changes their address.
+        await OrganizationAddresses.RememberAsync(this, cancellationToken);
         AdvanceVersions();
         AttachTraceId();
         await QueueEventHookDeliveriesAsync(cancellationToken);

@@ -1,5 +1,8 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using AuthCenter.Application.Interfaces;
 using AuthCenter.Application.Models;
@@ -296,13 +299,126 @@ public sealed class OrganizationSignOnRequiredTests(OrganizationSignOnHosts host
         using var portal = await SignedInAsync(person, acme.App);
 
         Assert.True((await portal.DeleteAsync($"/api/auth/external-providers/{(await LinkAsync(acme, person.Id)).Id}")).IsSuccessStatusCode);
-        var personal = await ChangeEmailAsync(On, portal, person);
+        var personal = $"ana-{Guid.NewGuid():N}@gmail.example";
+        await ChangeEmailAsync(On, portal, person, personal);
 
         Assert.False((await LinkAsync(acme, person.Id)).IsActive);
         using var browser = await SignedInAsync(person with { Email = personal }, acme.App);
         Assert.Equal("login_required", Answer(await AuthorizeAsync(browser, acme.App, prompt: "none"))["error"]);
         await AssertAsksForTheProviderAsync(acme, browser, InteractionId(await AuthorizeAsync(browser, acme.App)));
         await AssertOpensThePortalAsync(browser, personal);
+    }
+
+    /// <summary>
+    /// They never used the provider, so nothing but the access remembers whose people they were. Every way in which an
+    /// address changes: the console has none, and of a deleted account nothing is left to enter.
+    /// </summary>
+    [Theory]
+    [InlineData("portal")]
+    [InlineData("provisioning")]
+    public Task ChangedEmail_OfWhoeverNeverUsedTheProvider_IsStillRequired(string way) => CheckChangedEmailAsync(On, way);
+
+    /// <summary>In the transactions of each.</summary>
+    [RelationalFact]
+    public async Task ChangedEmail_OfWhoeverNeverUsedTheProvider_IsStillRequired_OnSqlServer()
+    {
+        foreach (var way in new[] { "portal", "provisioning" })
+            await CheckChangedEmailAsync(hosts.SqlServer, way);
+    }
+
+    private async Task CheckChangedEmailAsync(WebApplicationFactory<Program> host, string way)
+    {
+        var acme = await RequiringAsync(host: host);
+        var person = await InsideAsync(acme);
+
+        var personal = await ChangeEmailAsync(acme, person, way);
+
+        Assert.False(await InDatabaseAsync(host, db => db.ExternalIdentityProviders.AnyAsync(link => link.UserId == person.Id)));
+        await AssertIsRequiredAsync(acme, person with { Email = personal });
+        // Nor does changing it again help.
+        await AssertIsRequiredAsync(acme, person with { Email = await ChangeEmailAsync(acme, person with { Email = personal }, "portal") });
+    }
+
+    /// <summary>They had time: the organization only had a domain, and set up its provider afterwards.</summary>
+    [Fact]
+    public async Task ChangedEmail_BeforeTheSignOnExisted_IsStillRequired()
+    {
+        var acme = await EmployerAsync(hosts);
+        var person = await InsideAsync(acme);
+        await InDatabaseAsync(On, async db =>
+        {
+            db.RemoveRange(await db.OrganizationSignOnConnections.Where(item => item.OrganizationId == acme.Organization).ToListAsync());
+            db.RemoveRange(await db.OrganizationSignOns.Where(item => item.OrganizationId == acme.Organization).ToListAsync());
+            return await db.SaveChangesAsync();
+        });
+        person = person with { Email = await ChangeEmailAsync(acme, person, "portal") };
+        using (var browser = await SignedInAsync(person, acme.App))
+            await AssertEntersAsync(browser, acme.App);
+
+        acme = await ReplaceProviderAsync(hosts, acme);
+        await InDatabaseAsync(On, db =>
+        {
+            db.OrganizationSignOns.Add(new OrganizationSignOn { OrganizationId = acme.Organization, IsActive = true, IsRequired = true, CreatedAt = DateTime.UtcNow });
+            return db.SaveChangesAsync();
+        });
+
+        await AssertIsRequiredAsync(acme, person);
+    }
+
+    /// <summary>Only the accesses of the organization that the address was of.</summary>
+    [Fact]
+    public async Task ChangedEmail_ObligesNobodyElsewhere()
+    {
+        var (acme, beta) = (await RequiringAsync(), await RequiringAsync());
+        // Pending, it says nothing of whose the address is.
+        await SetDomainsAsync(beta.App, OrganizationDomainState.Pending, acme.Domain);
+        var person = await InsideAsync(acme);
+        await GiveAccessAsync(person, beta.App);
+
+        person = person with { Email = await ChangeEmailAsync(acme, person, "portal") };
+
+        using var browser = await SignedInAsync(person, beta.App);
+        await AssertEntersAsync(browser, beta.App);
+        await AssertIsRequiredAsync(acme, person);
+        // Nor does changing anything else of the account.
+        Assert.Equal([acme.App.Id], await InDatabaseAsync(On, db =>
+            db.UserApplicationAccesses.Where(access => access.UserId == person.Id && access.HadOrganizationAddress).Select(access => access.ApplicationSystemId).ToListAsync()));
+    }
+
+    /// <summary>The access does not remember which domain it was: while the organization has one, its provider can vouch for them.</summary>
+    [Fact]
+    public async Task ChangedEmail_IsLifted_WhenNoDomainIsLeft()
+    {
+        var acme = await RequiringAsync();
+        var another = $"{Guid.NewGuid():N}.example";
+        await SetDomainsAsync(acme.App, OrganizationDomainState.Verified, another);
+        var person = await InsideAsync(acme);
+        person = person with { Email = await ChangeEmailAsync(acme, person, "portal") };
+
+        await SetDomainsAsync(acme.App, OrganizationDomainState.Lost, acme.Domain);
+        await AssertIsRequiredAsync(acme, person);
+        await SetDomainsAsync(acme.App, OrganizationDomainState.Lost, another);
+
+        using var browser = await SignedInAsync(person, acme.App);
+        await AssertEntersAsync(browser, acme.App);
+    }
+
+    /// <summary>The organization took them out, and later invites them as somebody from outside: they begin again.</summary>
+    [Fact]
+    public async Task ChangedEmail_OfWhoeverIsInvitedAgain_IsForgotten()
+    {
+        var acme = await RequiringAsync("InviteOnly");
+        var person = await InsideAsync(acme);
+        person = person with { Email = await ChangeEmailAsync(acme, person, "portal") };
+        await WithdrawAsync(acme, person);
+        using var company = await CompanyOfAsync(acme);
+        var invitation = await InviteAsync(company, person.Email);
+        using var browser = BrowserOf(On);
+        await SignInNormallyAsync(browser, person, acme.App, "password");
+
+        await DataAsync(await InvitationSteps.AcceptAsync(browser, invitation));
+
+        await AssertEntersAsync(browser, acme.App);
     }
 
     /// <summary>The company changes its domain: what counts is the last address that its provider gave them.</summary>
@@ -599,14 +715,50 @@ public sealed class OrganizationSignOnRequiredTests(OrganizationSignOnHosts host
         UseCsrf(browser, await DataAsync(await FinishAsync(browser, await AnswerAsync(acme, start, user), interaction)));
     }
 
-    private static async Task<string> ChangeEmailAsync(WebApplicationFactory<Program> host, HttpClient portal, OrganizationPerson person)
+    private static async Task<string> ChangeEmailAsync(Employer acme, OrganizationPerson person, string way)
     {
-        var personal = $"ana-{Guid.NewGuid():N}@gmail.example";
+        var (host, personal) = (acme.App.Host, $"ana-{Guid.NewGuid():N}@gmail.example");
+        if (way == "provisioning")
+        {
+            using var directory = await DirectoryAsync(host, person);
+            var renamed = await directory.PatchAsync($"/scim/v2/Users/{person.Id}", new StringContent(JsonSerializer.Serialize(new
+            {
+                schemas = new[] { "urn:ietf:params:scim:api:messages:2.0:PatchOp" }, Operations = new[] { new { op = "replace", path = "userName", value = personal } }
+            }), Encoding.UTF8, "application/scim+json"));
+            Assert.True(renamed.IsSuccessStatusCode, await renamed.Content.ReadAsStringAsync());
+            return personal;
+        }
+        using var portal = await SignedInAsync(person, acme.App);
+        await ChangeEmailAsync(host, portal, person, personal);
+        return personal;
+    }
+
+    private static async Task ChangeEmailAsync(WebApplicationFactory<Program> host, HttpClient portal, OrganizationPerson person, string personal)
+    {
         await portal.AddReauthenticationProofAsync(person.Password, "account.change-email");
         Assert.True((await portal.PostAsJsonAsync("/api/auth/email-change/request", new { newEmail = personal })).IsSuccessStatusCode);
         var mail = Assert.Single(await MailsAsync(host, personal));
         Assert.True((await portal.PostAsJsonAsync("/api/auth/email-change/confirm", new { userId = person.Id, newEmail = personal, token = mail.Secret, password = person.Password })).IsSuccessStatusCode);
-        return personal;
+    }
+
+    /// <summary>A directory that provisions AuthCenter itself: no other may change the address of somebody with more applications.</summary>
+    private static async Task<HttpClient> DirectoryAsync(WebApplicationFactory<Program> host, OrganizationPerson person)
+    {
+        var token = $"acp_{Guid.NewGuid():N}";
+        await InDatabaseAsync(host, async db =>
+        {
+            var authCenter = await db.ApplicationSystems.Where(item => item.Code == DomainConstants.SystemCodes.AuthCenter).Select(item => item.Id).SingleAsync();
+            db.UserApplicationAccesses.Add(new UserApplicationAccess { Id = Guid.NewGuid(), UserId = person.Id, ApplicationSystemId = authCenter, IsActive = true, CreatedAt = DateTime.UtcNow });
+            db.ProvisioningTokens.Add(new ProvisioningToken
+            {
+                Id = Guid.NewGuid(), ApplicationSystemId = authCenter, Name = token, TokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))),
+                ScopesJson = """["scim.users.read","scim.users.write"]""", CreatedAt = DateTime.UtcNow, ExpiresAt = DateTime.UtcNow.AddHours(1)
+            });
+            return await db.SaveChangesAsync();
+        });
+        var directory = host.CreateClient();
+        directory.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return directory;
     }
 
     // --- Expectations --------------------------------------------------------------------------
@@ -623,6 +775,14 @@ public sealed class OrganizationSignOnRequiredTests(OrganizationSignOnHosts host
         foreach (var consent in new bool?[] { true, false, null })
             Assert.Equal(LoginRequired, await ErrorCodeAsync(await CompleteAsync(browser, interaction, consent)));
         Assert.Equal(LoginRequired, await ErrorCodeAsync(await browser.PostAsync($"/oauth/interactions/{interaction}/step-up", null)));
+    }
+
+    /// <summary>With their password, in a browser of their own.</summary>
+    private static async Task AssertIsRequiredAsync(Employer acme, OrganizationPerson person)
+    {
+        using var browser = await SignedInAsync(person, acme.App);
+        Assert.Equal("login_required", Answer(await AuthorizeAsync(browser, acme.App, prompt: "none"))["error"]);
+        await AssertAsksForTheProviderAsync(acme, browser, InteractionId(await AuthorizeAsync(browser, acme.App)));
     }
 
     private static async Task AssertNothingWasGivenAsync(Employer acme, Guid userId) => await InDatabaseAsync(acme.App.Host, async db =>

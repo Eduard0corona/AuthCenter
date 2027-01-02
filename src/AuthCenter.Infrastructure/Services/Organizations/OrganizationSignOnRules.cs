@@ -29,7 +29,8 @@ internal static class OrganizationSignOnRules
 
     /// <summary>
     /// Whether this person may enter the applications of the organization only with its provider: by the address of
-    /// their account or by what the provider once gave for it, which stays when they change one and unlink the other.
+    /// their account or by what the provider once gave for it, which stays when they change one and unlink the other;
+    /// or by an access that they have since the address was of the organization, if they never used the provider.
     /// </summary>
     public static async Task<bool> IsRequiredAsync(AuthCenterDbContext db, OrganizationSettings settings, Guid organizationId, Guid userId, CancellationToken ct)
     {
@@ -38,7 +39,9 @@ internal static class OrganizationSignOnRules
         var provider = OrganizationSignOnIdentities.ProviderKey(organizationId);
         var addresses = await db.ExternalIdentityProviders.Where(link => link.UserId == userId && link.Provider == provider).Select(link => link.Email)
             .Concat(db.Users.Where(user => user.Id == userId).Select(user => user.Email)).ToListAsync(ct);
-        return addresses.Exists(address => IsCovered(FederationDomains.OfEmail(address), domains));
+        return addresses.Exists(address => IsCovered(FederationDomains.OfEmail(address), domains)) ||
+            await db.UserApplicationAccesses.AnyAsync(access => access.UserId == userId && access.IsActive && access.HadOrganizationAddress &&
+                access.ApplicationSystem.OrganizationId == organizationId, ct);
     }
 
     /// <summary>The same of an address that may have no account.</summary>
