@@ -98,6 +98,22 @@ public sealed class OrganizationSessionTests(ApplicationJoinHosts hosts) : IClas
         Assert.NotEmpty(Answer(await AuthorizeAsync(browser, app, prompt: "none"))["code"].ToString());
     }
 
+    /// <summary>The portal, which it does not open, asks the page for a sign-in of their own instead of going round in circles.</summary>
+    [Fact]
+    public async Task Session_SaysWhetherAnOrganizationOpenedIt()
+    {
+        var app = await RegisterExternalAsync(On);
+        var (person, browser) = await ConfinedAsync(app);
+        using var signedIn = browser;
+
+        var session = await DataAsync(await browser.GetAsync("/ui-api/session"));
+        Assert.True(Is(session, "organizationOnly"));
+        Assert.Equal([app.Code], session.GetProperty("user").GetProperty("applications").EnumerateArray().Select(code => code.GetString()));
+
+        await LiftAsync(person);
+        Assert.False(Is(await DataAsync(await browser.GetAsync("/ui-api/session")), "organizationOnly"));
+    }
+
     [Theory]
     [InlineData("organization")]
     [InlineData("internal")]

@@ -446,6 +446,8 @@ public sealed class UiSessionController : ControllerBase
             },
             // Lets the portal mark this browser's own session in the session list.
             sessionId = SessionClaims.SessionId(User),
+            // Opened by the provider of an organization: it opens its applications, and not the account.
+            organizationOnly = _session.OrganizationId is not null,
             csrfToken = UiCsrfMiddleware.IssueToken(Response, _sso.SessionLifetimeMinutes)
         }));
     }

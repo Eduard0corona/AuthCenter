@@ -21,6 +21,9 @@ export function keptInvitation() {
   try { return kept ?? sessionStorage.getItem(INVITATION_KEY); } catch { return kept; }
 }
 
+/** What whoever has to come with the provider of their organization is told. */
+export const PROVIDER_REQUIRED = "Tu empresa pide entrar con su propio acceso.";
+
 const ended = {
   INVITATION_EXPIRED: ["Esta invitación caducó. Pide otra a quien te invitó."],
   INVITATION_NOT_AVAILABLE: [
@@ -166,11 +169,16 @@ export function createInvitation(page) {
     const isRead = await page.useApplication(offer.applicationCode);
     if (offer.isAccepted) showAccepted(offer.accepted);
     else if (offer.isSignedIn) showOffer();
-    else if (session && !isChangingAccount) showAnotherAccount();
+    else if (session && !isChangingAccount && !isOnlyOfOrganization()) showAnotherAccount();
     // Without them the page would offer ways of signing in that may not be those of the application.
     else if (!isRead) showFailure({}, text, type);
     else showAccount(text, type);
     return asked;
+  }
+
+  // The account is the invited one, but it was the provider of an organization that opened the session, which is no good here.
+  function isOnlyOfOrganization() {
+    return session.organizationOnly && session.user.email?.toLowerCase() === offer.email.toLowerCase();
   }
 
   /** Before asking for an email that the server would not send, and would not say so. */
@@ -292,6 +300,7 @@ export function createInvitation(page) {
     catch (error) {
       if (error.code === "ACCOUNT_EXISTS") await open("Ya hay una cuenta con este correo.");
       else if (error.code === "ACCOUNT_NEEDS_RECOVERY") await open();
+      else if (error.code === "ORGANIZATION_PROVIDER_REQUIRED") showProvider();
       else if (ended[error.code]) showEnded(error.code);
       else throw error;
       return null;
@@ -340,6 +349,7 @@ export function createInvitation(page) {
       try { return showAccepted(await ask("accept")); }
       catch (error) {
         if (ended[error.code]) return showEnded(error.code);
+        if (error.code === "ORGANIZATION_PROVIDER_REQUIRED") return showProvider();
         if (error.status === 401 || SESSION_LOST.includes(error.code)) return open("Tu sesión terminó. Inicia sesión otra vez para aceptar.", "error");
         status(message, failureText(error), "error");
       }
@@ -350,6 +360,14 @@ export function createInvitation(page) {
       [button("Volver a la invitación", () => open(), { className: "secondary", ...OPENING })]
     ), { className: "secondary" });
     show(whoInvites(), isToTeam ? whatTheTeamDoes() : whatTheApplicationGets(), [accept, decline]);
+  }
+
+  /** They come back here with the session that the provider opens, and that one accepts it. */
+  function showProvider(text = "", type = "") {
+    const go = button("", () => page.enterWithProvider(offer.email));
+    go.append(page.providerLabel(offer.organizationName));
+    show(whoInvites(), [paragraph(PROVIDER_REQUIRED)], [go, button("Volver", () => open(), { className: "secondary", ...OPENING })]);
+    status(message, text, type);
   }
 
   function whatTheApplicationGets() {
@@ -393,6 +411,9 @@ export function createInvitation(page) {
     goesOn,
     asksToSignIn: () => asked === "Ready",
     email: () => offer.email,
+    showProvider,
+    /** Whoever is signed in here with their own account only goes to the provider because accepting asks for it. */
+    needsProvider: () => offer?.isSignedIn === true && !session?.organizationOnly,
     /** From another page, with a sign-in that is about to end: perhaps not of whoever is signed in now. */
     comeBack() {
       isChangingAccount = true;
