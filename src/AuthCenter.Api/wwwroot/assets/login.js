@@ -108,6 +108,8 @@ let registeredEmail = "";
 let isRegistering = false;
 // Their provider was not enough to enter an account that nobody confirmed.
 let recoversForProvider = false;
+// The address whose provider could not be reached: sent again, it goes on with the other ways in.
+let addressWithoutProvider = "";
 let current = null;
 let markReady;
 const ready = new Promise(resolve => { markReady = resolve; });
@@ -180,7 +182,7 @@ loginForm.addEventListener("submit", async event => {
   await ready;
   if (!email.validity.valid) return status(message, "Introduce un correo válido.", "error");
   // Home realm discovery first: an email of a federated domain signs in at its organization.
-  if (await federateEmail(email.value)) return;
+  if (normalizedEmail() !== addressWithoutProvider && await federateEmail(email.value)) return;
   if (!passwordAllowed && magicLinkAllowed && (invitation || options?.isExternal)) return requestMagicLink();
   if (!passwordAllowed) {
     return status(message, magicLinkAllowed
@@ -737,8 +739,8 @@ async function resumeExistingSession() {
 // --- Enterprise federation ---------------------------------------------------------------
 
 // Federation requested by the client: idp names the provider, domain_hint lets home realm
-// discovery pick it. Returns true when there is nothing else to do here: the browser is on its way
-// to the provider, or the page offers it again because it is the only way in.
+// discovery pick it. Returns true when there is a provider, and so nothing else to do here: the
+// browser is on its way to it, or the page says why not.
 async function federateFromHints() {
   if (interaction?.identityProvider) return startFederation(interaction.identityProvider);
   if (interaction?.domainHint) return federate({ domain: interaction.domainHint });
@@ -750,10 +752,12 @@ async function federateEmail(value) {
   return federate({ email: value });
 }
 
-async function federate(hint) {
+async function federate(hint, options) {
   const provider = await discover(hint);
-  return provider ? startFederation(provider) : false;
+  return provider ? startFederation(provider, options) : false;
 }
+
+const normalizedEmail = () => email.value.trim().toLowerCase();
 
 async function discover(hint) {
   try {
@@ -769,7 +773,7 @@ async function discover(hint) {
   }
 }
 
-async function startFederation(provider) {
+async function startFederation(provider, { isOnlyWay = false } = {}) {
   status(message, `Redirigiendo a ${provider.name}…`);
   try {
     const result = await api("/ui-api/session/federation/start", {
@@ -784,8 +788,22 @@ async function startFederation(provider) {
     });
     leaving = true;
     location.assign(result.redirectUrl);
-    return true;
-  } catch (error) { return showFederationError(error.code, error.message); }
+  } catch (error) {
+    if (error.status === 429) status(message, "Demasiados intentos. Espera un momento e inténtalo de nuevo.", "error");
+    else {
+      // Of a request that ended, or is of another browser, there is nothing to go on with.
+      const canGoOn = !isOnlyWay && !["INVALID_INTERACTION", "INTERACTION_BINDING_MISMATCH"].includes(error.code);
+      if (canGoOn) addressWithoutProvider = normalizedEmail();
+      await showFederationError(error.code, error.message, canGoOn ? otherWayIn() : "");
+    }
+  }
+  return true;
+}
+
+// It may still be the only one for them, which is not known until they sign in.
+function otherWayIn() {
+  if (passwordAllowed) return " Mientras tanto, puedes probar con tu contraseña.";
+  return magicLinkAllowed ? " Mientras tanto, puedes pedir un enlace de acceso a tu correo." : "";
 }
 
 // The application of the sign-in: the authorization request's, or the one of a direct visit. A
@@ -843,27 +861,22 @@ const federationMessages = {
   ORGANIZATION_SECOND_FACTOR_REQUIRED: "Esta aplicación pide un segundo factor y el acceso de tu empresa no lo incluye. Avisa a quien lo administra."
 };
 
-// Returns whether the page offers the provider again, for whoever has no other way in.
-async function showFederationError(code, fallback) {
+// Where the provider is the only way in, the page offers it again. What else there is to do is only said on the sign-in form.
+async function showFederationError(code, fallback, otherWay = "") {
   const text = federationMessages[code]
     ?? (fallback && !/^(OIDC|SAML|INVALID_SAML|INVALID_OIDC|FEDERATION_UPSTREAM)/.test(code ?? "") ? fallback : "Tu organización no pudo completar el inicio de sesión. Si continúa, contacta a soporte.");
-  if (invitation?.needsProvider()) {
-    invitation.showProvider(text, "error");
-    return true;
-  }
-  if (refusedWithInvitation({ code })) return false;
+  // The button of the passkey is only on the sign-in form.
+  const textForProvider = code === "PASSKEY_REQUIRED" ? "Esta aplicación exige una passkey y el acceso de tu empresa no la incluye. Avisa a quien lo administra." : text;
+  if (invitation?.needsProvider()) return invitation.showProvider(textForProvider, "error");
+  if (refusedWithInvitation({ code })) return;
   // What that one tells them to do is on the sign-in form.
   const provider = code === "ACCOUNT_LINKING_REQUIRED" ? null : (await loadInteraction())?.requiredProvider;
-  if (provider) {
-    showProvider(provider, { text, type: "error" });
-    return true;
-  }
-  backToLogin(text, "error");
-  if (code !== "ACCOUNT_LINKING_REQUIRED") return false;
+  if (provider) return showProvider(provider, { text: textForProvider, type: "error" });
+  backToLogin(text + otherWay, "error");
+  if (code !== "ACCOUNT_LINKING_REQUIRED") return;
   // An application that only takes the provider does not offer it otherwise.
   recoversForProvider = true;
   document.querySelector("#forgot-link").hidden = loginForm.querySelector(".link-row").hidden = false;
-  return false;
 }
 
 // --- The organizations that take no other way in -------------------------------------------
@@ -903,7 +916,7 @@ async function showProviderOf(address) {
 // Unlike on the sign-in form, whoever was told to do this has nothing else to go on with.
 async function enterWithProvider(address) {
   status(message, "");
-  if (await federate({ email: address }) || message.textContent) return;
+  if (await federate({ email: address }, { isOnlyWay: true }) || message.textContent) return;
   await showFederationError("FEDERATION_PROVIDER_NOT_FOUND");
 }
 
@@ -915,6 +928,8 @@ function opensTheirAccount() {
 function explainTheirAccount() {
   const ways = [passwordAllowed && "tu contraseña", magicLinkAllowed && "un enlace a tu correo", window.PublicKeyCredential && "una passkey"].filter(Boolean);
   const first = passwordAllowed ? " Si no tienes contraseña, créala con «¿Olvidaste tu contraseña?»." : "";
+  // They have an account, and with the address of the organization this would end in its provider.
+  document.querySelector("#register-prompt").hidden = true;
   status(message, `El acceso de tu empresa no abre tu cuenta de AuthCenter: entra con ${new Intl.ListFormat("es", { type: "disjunction" }).format(ways)}.${first}`);
 }
 
@@ -1165,7 +1180,10 @@ async function initialize() {
     markReady();
     // What they bring works once: it is used whatever became of the invitation, or could be read of it.
     if (magicLinkPage) return redeemMagicLink(magicToken);
-    if (federationResult) return completeFederation(federationResult);
+    if (federationResult) {
+      invitation.waitForProvider();
+      return completeFederation(federationResult);
+    }
     // Otherwise the page already says what there is instead of a sign-in.
     if (federationError && account === "Ready") await showFederationError(federationError);
     return;

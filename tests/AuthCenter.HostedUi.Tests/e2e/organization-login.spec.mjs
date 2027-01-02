@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { createEmployee, createEmployer, requireProvider, visitProvider } from "./provider.mjs";
 import {
   adminToken, authorizeUrl, baseURL, changeAccess, choosePassword, createApplication, createPerson, expectAccessible, expectPortal, fillCredentials, invite, linkIn, LONG_ORGANIZATION, newEmail, newPassword,
-  openPanel, required, routeOnce, routeUntilTold, signInWithPassword, statusOf, waitForMail
+  openPanel, required, routeOnce, signInWithPassword, statusOf, waitForMail
 } from "./support.mjs";
 
 // The people of an organization that has its own identity provider: how the hosted login takes them to it,
@@ -12,6 +12,8 @@ const REQUIRED = "Tu empresa pide entrar con su propio acceso.";
 const NOT_ALLOWED = "La cuenta que elegiste no es de tu empresa. Prueba con la del trabajo.";
 const SECOND_FACTOR = "Esta aplicación pide un segundo factor y el acceso de tu empresa no lo incluye. Avisa a quien lo administra.";
 const OWN_ACCOUNT = "El acceso de tu empresa no abre tu cuenta de AuthCenter: entra con tu contraseña o una passkey. Si no tienes contraseña, créala con «¿Olvidaste tu contraseña?».";
+
+const UNREACHABLE = "El proveedor de identidad de tu organización no está disponible en este momento.";
 
 let token;
 let acme;
@@ -54,6 +56,16 @@ async function employeeInPortal(page, request, employer = acme) {
   await signInWithPassword(page, person, `/login?application=${own.code}&return_url=/portal`);
   await expectPortal(page);
   return person;
+}
+
+/** As the server answers when it cannot take anybody to the provider. Counts the times that it was asked. */
+async function breakProvider(page) {
+  const asked = { times: 0 };
+  await page.route("**/ui-api/session/federation/start", route => {
+    asked.times++;
+    return route.fulfill({ status: 400, json: { success: false, errorCode: "OIDC_DISCOVERY_FAILED", message: "In English." } });
+  });
+  return asked;
 }
 
 /** With a session that the provider opened. */
@@ -104,18 +116,68 @@ test("whoever signed in another way is sent to the provider with the keyboard, a
 
 test("the provider that cannot be reached leaves the same way in", async ({ page, request }) => {
   await employeeInPortal(page, request);
-  await routeUntilTold(page, "**/ui-api/session/federation/start", route => route.fulfill({ status: 400, json: { success: false, errorCode: "OIDC_DISCOVERY_FAILED", message: "In English." } }));
-  const text = "El proveedor de identidad de tu organización no está disponible en este momento.";
+  await breakProvider(page);
 
   await page.goto(authorizeUrl(acme));
   await providerButton(page).click();
-  await expectProviderRequired(page, text);
+  await expectProviderRequired(page, UNREACHABLE);
 
   // Nor does the form say something else over it.
   await button(page, "Usar otra cuenta").click();
   await page.locator("#email").fill(`otra@${acme.domain}`);
   await button(page, "Continuar").click();
-  await expectProviderRequired(page, text);
+  await expectProviderRequired(page, UNREACHABLE);
+});
+
+test("whoever has to use a passkey too is not told to use a button that is not there", async ({ page, request }) => {
+  await employeeInPortal(page, request);
+  await page.goto(authorizeUrl(acme));
+  await expectProviderRequired(page);
+  await page.route("**/ui-api/session/federation/complete", route => route.fulfill({ status: 401, json: { success: false, errorCode: "PASSKEY_REQUIRED", message: "In English." } }));
+
+  await page.goto(`${page.url()}&federation_result=answer`);
+
+  await expectProviderRequired(page, "Esta aplicación exige una passkey y el acceso de tu empresa no la incluye. Avisa a quien lo administra.");
+});
+
+test("a provider that cannot be reached is said before anything else, and the same address goes on another way", async ({ page, playwright, request }) => {
+  const employer = await createEmployer(playwright, token, { required: false });
+  const person = await createEmployee(request, token, employer);
+  const asked = await breakProvider(page);
+  const sent = [];
+  page.on("request", made => { if (/\/(session\/login|magic-link\/request)$/.test(made.url())) sent.push(made.url()); });
+  const submit = () => button(page, "Continuar").click();
+  const [orPassword, orLink] = [`${UNREACHABLE} Mientras tanto, puedes probar con tu contraseña.`, `${UNREACHABLE} Mientras tanto, puedes pedir un enlace de acceso a tu correo.`];
+
+  // The application asks for the provider itself.
+  await page.goto(`${authorizeUrl(employer)}&domain_hint=${employer.domain}`);
+  await expect(statusOf(page)).toHaveText(orPassword);
+  for (const [times, email] of [[2, `otra@${employer.domain}`], [3, person.email]]) {
+    await page.locator("#email").fill(email);
+    await submit();
+    await expect.poll(() => asked.times).toBe(times);
+    await expect(statusOf(page)).toHaveText(orPassword);
+    await expect(page.locator("#email")).toHaveValue(email);
+    await expect(page.locator("#password")).toBeFocused();
+  }
+  expect(sent).toEqual([]);
+  await fillCredentials(page, person);
+  await expect(button(page, "Aceptar y entrar")).toBeVisible();
+  expect([asked.times, sent.length]).toEqual([3, 1]);
+
+  const panel = await openPanel(playwright, employer);
+  await changeAccess(panel, employer, { entry: "Open", allowEmailLink: true });
+  await panel.dispose();
+  await page.context().clearCookies();
+  await page.goto(authorizeUrl(employer));
+  await page.locator("#email").fill(person.email);
+  await submit();
+  await expect(statusOf(page)).toHaveText(orLink);
+  await expectAccessible(page);
+  expect([asked.times, sent.length]).toEqual([4, 1]);
+  await submit();
+  await expect(statusOf(page)).toContainText("te enviamos un enlace");
+  expect([asked.times, sent.length]).toEqual([4, 2]);
 });
 
 test("somebody else signs in with their own account instead", async ({ page, request }) => {
@@ -219,6 +281,8 @@ test("the session of the provider does not open the portal, which asks once for 
   const address = new URL(page.url());
   expect([address.pathname, address.searchParams.get("return_url")]).toEqual(["/login", "/portal#security"]);
   await expect(page.locator("#federation-hint")).toBeHidden();
+  // They have an account already, and the address of the organization would end in its provider.
+  await expect(button(page, "Crear cuenta")).toBeHidden();
   await expect(button(page, "Usar una passkey")).toBeVisible();
   await expectAccessible(page);
   await page.waitForLoadState("networkidle");
@@ -241,6 +305,8 @@ test("whoever never had a password gets one on the way to the portal", async ({ 
   await accept(page);
 
   await page.goto("/portal");
+  // By then the page it went to listens to its buttons.
+  await expect(statusOf(page)).toHaveText(OWN_ACCOUNT);
   await button(page, "¿Olvidaste tu contraseña?").click();
   await button(page, "Enviar enlace").click();
   await expect(statusOf(page)).toContainText("te enviamos un enlace");
@@ -286,6 +352,18 @@ test("whoever accepts an invitation with their own account goes to the provider,
   await button(page, "Volver").click();
   await button(page, "Aceptar").click();
   await expectProviderForInvitation(page);
+
+  // As for somebody with a second factor of their own. Meanwhile nothing can be accepted with the session from before.
+  let isOffered;
+  await routeOnce(page, "**/ui-api/session/federation/complete", async route => {
+    isOffered = await button(page, "Aceptar").isVisible();
+    await route.fulfill({ json: { success: true, data: { requiresMfa: true, mfaPendingToken: "pending", mfaMethod: "totp", expiresIn: 300 } } });
+  });
+  await providerButton(page).click();
+  await expect(page.getByRole("heading", { name: "Verificación en dos pasos" })).toBeVisible();
+  expect(isOffered).toBe(false);
+  await page.locator("#mfa-form").getByRole("button", { name: "Cancelar" }).click();
+  await button(page, "Aceptar").click();
 
   provider.says = person.email;
   await providerButton(page).click();

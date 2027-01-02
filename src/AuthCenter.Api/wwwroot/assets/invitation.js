@@ -195,7 +195,17 @@ export function createInvitation(page) {
   /** Before the next step of a sign-in: false if the page says, instead, what became of the invitation. */
   async function goesOn() {
     // Without anybody to sign in, it ended or could not be read: then it is read again, whole, for its title.
-    return asked ? isStillOpen() : await open() !== null;
+    return asked || needsProvider() ? isStillOpen() : await open() !== null;
+  }
+
+  /** Whoever is signed in here with their own account only goes to the provider because accepting asks for it. */
+  function needsProvider() {
+    return offer?.isSignedIn === true && !session?.organizationOnly;
+  }
+
+  /** Until the session that the provider opens is there, the one from before would be refused again. */
+  function waitForProvider() {
+    if (needsProvider()) show(whoInvites(), [paragraph("Abriendo tu invitación…")]);
   }
 
   function ask(action, { anyUser = false, ...body } = {}) {
@@ -412,8 +422,8 @@ export function createInvitation(page) {
     asksToSignIn: () => asked === "Ready",
     email: () => offer.email,
     showProvider,
-    /** Whoever is signed in here with their own account only goes to the provider because accepting asks for it. */
-    needsProvider: () => offer?.isSignedIn === true && !session?.organizationOnly,
+    needsProvider,
+    waitForProvider,
     /** From another page, with a sign-in that is about to end: perhaps not of whoever is signed in now. */
     comeBack() {
       isChangingAccount = true;
