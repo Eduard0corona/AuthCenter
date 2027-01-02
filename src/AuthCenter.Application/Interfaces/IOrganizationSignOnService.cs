@@ -8,8 +8,9 @@ namespace AuthCenter.Application.Interfaces;
 
 /// <summary>
 /// The identity provider of an organization: how it is prepared, tried and turned on. The caller has
-/// already been authorized; changes check it again under a lock and are told to every administrator.
-/// While AuthCenter does not offer it, everything but turning it off answers SIGN_ON_NOT_AVAILABLE.
+/// already been authorized; changes check it again under a lock and, if people notice them, are told to every
+/// administrator. While AuthCenter does not offer it, only discarding a draft and turning it off go on: the
+/// rest answers SIGN_ON_NOT_AVAILABLE.
 /// </summary>
 public interface IOrganizationSignOnService
 {
@@ -21,6 +22,12 @@ public interface IOrganizationSignOnService
     /// secret, or a certificate, the stored one goes on only for the same provider. INVALID_SIGN_ON_CONNECTION.
     /// </summary>
     Task<OperationResult<OrganizationSignOnDto>> SaveConnectionAsync(OrganizationAccess access, SaveSignOnConnectionRequest request, CancellationToken ct = default);
+
+    /// <summary>
+    /// Forgets the provider that was being prepared, its secret included. The one that works, or worked, stays
+    /// as it is, on or off. SIGN_ON_NOT_CONFIGURED if there is none being prepared.
+    /// </summary>
+    Task<OperationResult<OrganizationSignOnDto>> DiscardDraftAsync(OrganizationAccess access, CancellationToken ct = default);
 
     /// <summary>
     /// Where to send the browser to try the provider being prepared or, without one, the one that works.

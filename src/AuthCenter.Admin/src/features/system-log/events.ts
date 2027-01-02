@@ -23,6 +23,7 @@ const EVENT_NAMES: Record<string, string> = {
   ORGANIZATION_DOMAIN_LOST: "Una empresa perdió un dominio comprobado",
   ORGANIZATION_DOMAIN_REMOVED: "Una empresa quitó un dominio",
   ORGANIZATION_SIGN_ON_SAVED: "Una empresa guardó su proveedor de identidad",
+  ORGANIZATION_SIGN_ON_DRAFT_DISCARDED: "Una empresa descartó el proveedor de identidad que preparaba",
   ORGANIZATION_SIGN_ON_TESTED: "Una empresa probó su proveedor de identidad",
   ORGANIZATION_SIGN_ON_ACTIVATED: "Una empresa activó el inicio de sesión con su proveedor",
   ORGANIZATION_SIGN_ON_CHANGED: "Una empresa cambió cómo se entra con su proveedor",

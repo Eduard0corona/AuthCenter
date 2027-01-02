@@ -247,6 +247,7 @@ public sealed class OrganizationSignOnTests(OrganizationSignOnHosts hosts) : ICl
 
     [Theory]
     [InlineData("PUT", "connection")]
+    [InlineData("DELETE", "draft")]
     [InlineData("POST", "activate")]
     [InlineData("PUT", "options")]
     [InlineData("POST", "deactivate")]
@@ -486,6 +487,22 @@ public sealed class OrganizationSignOnTests(OrganizationSignOnHosts hosts) : ICl
         Assert.Equal(HttpStatusCode.OK, (await panel.Client.PostAsJsonAsync("/ui-api/session/federation/complete", new { handle = ofASignIn })).StatusCode);
     }
 
+    /// <summary>Only that client keeps to public addresses whatever the operator allows: see <see cref="PrivateAddress_IsNeverVisited"/>.</summary>
+    [Fact]
+    public async Task ProviderOfAnOrganization_IsVisitedOnlyThroughItsOwnClient()
+    {
+        using var panel = await PanelAsync();
+        var (idp, ours) = (hosts.IdentityProviders.CreateOidc(), hosts.IdentityProviders.CreateOidc());
+        await SavedAsync(panel, Oidc(idp));
+
+        await TestedAsync(panel, idp);
+        await AnswerAsync(panel, ours.SignIn(await StartInternalAsync(panel, await InternalProviderAsync(ours)), Employee(panel)));
+
+        string[] everything = ["/.well-known/openid-configuration", "/jwks", "/token"];
+        Assert.Equal(everything.Select(path => (FederationMetadataCache.OrganizationHttpClientName, path)), idp.Visits);
+        Assert.Equal(everything.Select(path => (FederationMetadataCache.HttpClientName, path)), ours.Visits);
+    }
+
     [Fact]
     public async Task Callback_OfAnotherOrganization_IsRefused()
     {
@@ -656,6 +673,95 @@ public sealed class OrganizationSignOnTests(OrganizationSignOnHosts hosts) : ICl
             (await AuditAsync(panel)).Select(audit => audit.Action));
     }
 
+    /// <summary>The provider fails while somebody was preparing another one, and recovers: what worked comes back as it was.</summary>
+    [Fact]
+    public async Task DiscardedDraft_LetsTheOneThatWorkedComeBack()
+    {
+        using var panel = await PanelAsync();
+        var (idp, other) = (hosts.IdentityProviders.CreateOidc(), hosts.IdentityProviders.CreateOidc());
+        await ActivatedAsync(panel, idp);
+        var live = await LiveAsync(panel);
+        await SavedAsync(panel, Oidc(other));
+        await DataAsync(await DeactivateAsync(panel));
+        await AssertRefusedAsync(await ActivateAsync(panel), HttpStatusCode.Conflict, "SIGN_ON_NOT_TESTED");
+
+        var before = Version(await ReadAsync(panel));
+        var discarded = await DataAsync(await DiscardAsync(panel));
+
+        Assert.Equal((false, idp.Issuer, JsonValueKind.Null, before + 1),
+            (Is(discarded, "isActive"), Text(discarded.GetProperty("live"), "issuer"), discarded.GetProperty("draft").ValueKind, Version(discarded)));
+        await DataAsync(await ActivateAsync(panel, Options() with { Version = Version(discarded) }));
+        Assert.Equal(Json(live), Json(await LiveAsync(panel)));
+        Assert.Single(await AuditAsync(panel), audit => audit.Action == "ORGANIZATION_SIGN_ON_TESTED");
+    }
+
+    [Fact]
+    public async Task DiscardedDraft_LeavesTheActiveOneOn_AndTellsNobody()
+    {
+        using var panel = await PanelAsync();
+        await ActivatedAsync(panel, hosts.IdentityProviders.CreateOidc());
+        var live = await LiveAsync(panel);
+        await SavedAsync(panel, Oidc(hosts.IdentityProviders.CreateOidc()));
+        var told = await ToldAsync();
+
+        Assert.True(Is(await DataAsync(await DiscardAsync(panel)), "isActive"));
+
+        Assert.Equal(Json(live), Json(await LiveAsync(panel)));
+        Assert.Equal(told, await ToldAsync());
+        var activity = await DataAsync(await panel.Client.GetAsync($"/api/organizations/{panel.Organization}/activity"));
+        Assert.Equal("SignOnDraftDiscarded", Text(activity.GetProperty("events")[0], "kind"));
+        // Nothing else to discard, and the one that works is not a draft.
+        await AssertRefusedAsync(await DiscardAsync(panel), HttpStatusCode.Conflict, "SIGN_ON_NOT_CONFIGURED");
+        Assert.Equal(Json(live), Json(await LiveAsync(panel)));
+
+        async Task<int> ToldAsync() => (await MailAsync(On)).Count(item => item.ActionUrl?.Contains(panel.Organization.ToString()) == true);
+    }
+
+    [Fact]
+    public async Task DiscardedDraft_OfWhoHadNothingElse_LeavesNothing()
+    {
+        using var panel = await PanelAsync();
+        var nothing = await ReadAsync(panel);
+        await AssertRefusedAsync(await DiscardAsync(panel), HttpStatusCode.Conflict, "SIGN_ON_NOT_CONFIGURED");
+        var idp = hosts.IdentityProviders.CreateOidc();
+        await SavedAsync(panel, Oidc(idp));
+
+        var discarded = await DataAsync(await DiscardAsync(panel));
+
+        // All but the version, which goes on, so that no page from before overwrites what comes next.
+        Assert.Equal(Json(nothing).Replace("\"version\":0", "\"version\":2"), Json(discarded));
+        Assert.Empty(await ConnectionsAsync(panel));
+        await AssertRefusedAsync(await ActivateAsync(panel), HttpStatusCode.Conflict, "SIGN_ON_NOT_CONFIGURED");
+        await AssertRefusedAsync(await panel.Client.PostAsync($"{panel.Route}/test", null), HttpStatusCode.Conflict, "SIGN_ON_NOT_CONFIGURED");
+        // Nor does its secret stay anywhere to go on from.
+        await AssertRefusedAsync(await SaveAsync(panel, Oidc(idp, secret: null)), HttpStatusCode.BadRequest, Invalid);
+    }
+
+    [Theory]
+    [InlineData("before the answer")]
+    [InlineData("after the answer")]
+    public async Task DiscardedDraft_WithATestUnderWay_WritesNothing(string when)
+    {
+        using var panel = await PanelAsync();
+        var idp = hosts.IdentityProviders.CreateOidc();
+        await ActivatedAsync(panel, idp);
+        await SavedAsync(panel, Oidc(idp));
+        var answer = idp.SignIn(await StartedAsync(panel), Employee(panel));
+        if (when == "before the answer")
+            await DataAsync(await DiscardAsync(panel));
+        var handle = Handle(panel, await AnswerAsync(panel, answer));
+        if (when == "after the answer")
+            await DataAsync(await DiscardAsync(panel));
+        var before = await StoredAsync();
+
+        var tested = await DataAsync(await CompleteAsync(panel, handle));
+
+        Assert.Equal((false, "FEDERATION_PROVIDER_NOT_FOUND"), (Is(tested, "succeeded"), Text(tested, "errorCode")));
+        Assert.Equal(before, await StoredAsync());
+
+        async Task<string> StoredAsync() => Json(new { Connections = await ConnectionsAsync(panel), Audits = (await AuditAsync(panel)).Count });
+    }
+
     [Fact]
     public async Task Live_IsOfAnActiveOrganization_WithTheSwitchOn()
     {
@@ -696,6 +802,7 @@ public sealed class OrganizationSignOnTests(OrganizationSignOnHosts hosts) : ICl
         using var on = await PanelAsync();
         var idp = hosts.IdentityProviders.CreateOidc();
         await ActivatedAsync(on, idp);
+        await SavedAsync(on, Oidc(idp));
         var handle = Handle(on, await AnswerAsync(on, idp.SignIn(await StartedAsync(on), Employee(on))));
         var before = await StoredAsync();
         using var browser = await BrowserAsync(hosts.SwitchedOff, on.Administrator);
@@ -713,7 +820,9 @@ public sealed class OrganizationSignOnTests(OrganizationSignOnHosts hosts) : ICl
             await AssertRefusedAsync(refused, HttpStatusCode.Conflict, "SIGN_ON_NOT_AVAILABLE");
         Assert.Equal(before, await StoredAsync());
 
-        // Turning it off is still possible, for when the switch comes back.
+        // Stopping is still possible, for when the switch comes back.
+        Assert.Equal(HttpStatusCode.OK, (await DiscardAsync(off)).StatusCode);
+        Assert.Equal(JsonValueKind.Null, (await ReadAsync(on)).GetProperty("draft").ValueKind);
         Assert.Equal(HttpStatusCode.OK, (await DeactivateAsync(off)).StatusCode);
         Assert.False(Is(await ReadAsync(on), "isActive"));
 
@@ -777,7 +886,11 @@ public sealed class OrganizationSignOnTests(OrganizationSignOnHosts hosts) : ICl
         using var panel = await PanelAsync(host);
         var idp = hosts.IdentityProviders.CreateOidc();
         var version = Version(await SavedAsync(panel, Oidc(idp)));
+        // The test too, which is recorded once.
+        lost.Next = db => db.ChangeTracker.Entries<OrganizationSignOnConnection>().Any(entry => entry.Entity.TestedAt is not null);
         await TestedAsync(panel, idp);
+        Assert.Null(lost.Next);
+        Assert.Single(await AuditAsync(panel), audit => audit.Action == "ORGANIZATION_SIGN_ON_TESTED");
         lost.Next = db => db.ChangeTracker.Entries<OrganizationSignOn>().Any(entry => entry.Entity.IsActive);
 
         var active = await DataAsync(await ActivateAsync(panel, Options() with { Version = version }));
@@ -786,6 +899,13 @@ public sealed class OrganizationSignOnTests(OrganizationSignOnHosts hosts) : ICl
         Assert.Equal((true, version + 1), (Is(active, "isActive"), Version(active)));
         Assert.Single(await AuditAsync(panel), audit => audit.Action == "ORGANIZATION_SIGN_ON_ACTIVATED");
         Assert.Equal(2, (await MailAsync(host)).Count(item => item.ToEmail == panel.Administrator.Email && item.ActionUrl!.Contains(panel.Organization.ToString())));
+
+        // Once more, without anybody to tell: the draft that is not there any more is not one that never was.
+        await SavedAsync(panel, Oidc(idp));
+        lost.Next = db => db.ChangeTracker.Entries<AuditLog>().Any(entry => entry.Entity.Action == "ORGANIZATION_SIGN_ON_DRAFT_DISCARDED");
+        Assert.Equal(JsonValueKind.Null, (await DataAsync(await DiscardAsync(panel))).GetProperty("draft").ValueKind);
+        Assert.Null(lost.Next);
+        Assert.Single(await AuditAsync(panel), audit => audit.Action == "ORGANIZATION_SIGN_ON_DRAFT_DISCARDED");
     }
 
     [Fact]
@@ -795,7 +915,8 @@ public sealed class OrganizationSignOnTests(OrganizationSignOnHosts hosts) : ICl
         using var panel = await PanelAsync(host);
         using var other = await PanelAsync(host);
         (HttpMethod Method, string Action)[] changes =
-            [(HttpMethod.Put, "connection"), (HttpMethod.Post, "test"), (HttpMethod.Post, "test/complete"), (HttpMethod.Post, "activate"), (HttpMethod.Put, "options"), (HttpMethod.Post, "deactivate")];
+            [(HttpMethod.Put, "connection"), (HttpMethod.Post, "test"), (HttpMethod.Post, "test/complete"), (HttpMethod.Post, "activate"), (HttpMethod.Put, "options")];
+        (HttpMethod Method, string Action)[] stops = [(HttpMethod.Post, "deactivate"), (HttpMethod.Delete, "draft")];
 
         // Whatever they answer, they all count together.
         for (var number = 0; number < 30; number++)
@@ -803,6 +924,12 @@ public sealed class OrganizationSignOnTests(OrganizationSignOnHosts hosts) : ICl
 
         foreach (var change in changes)
             Assert.Equal(HttpStatusCode.TooManyRequests, await SendAsync(panel, change));
+        // Whoever spent them trying to put a provider right can still turn it off. That has a limit of its own.
+        await DataAsync(await DeactivateAsync(panel));
+        for (var number = 1; number < 30; number++)
+            Assert.NotEqual(HttpStatusCode.TooManyRequests, await SendAsync(panel, stops[number % stops.Length]));
+        foreach (var stop in stops)
+            Assert.Equal(HttpStatusCode.TooManyRequests, await SendAsync(panel, stop));
         Assert.Equal(HttpStatusCode.OK, (await panel.Client.GetAsync(panel.Route)).StatusCode);
         Assert.NotEqual(HttpStatusCode.TooManyRequests, await SendAsync(other, changes[0]));
 
@@ -937,6 +1064,7 @@ public sealed class OrganizationSignOnTests(OrganizationSignOnHosts hosts) : ICl
     private static async Task<JsonElement> SavedAsync(Panel panel, Connection connection) => await DataAsync(await SaveAsync(panel, connection));
     private static Task<HttpResponseMessage> ActivateAsync(Panel panel, SignOnOptions? options = null) => ChangeAsync(panel, HttpMethod.Post, "activate", options ?? Options());
     private static Task<HttpResponseMessage> DeactivateAsync(Panel panel) => ChangeAsync(panel, HttpMethod.Post, "deactivate");
+    private static Task<HttpResponseMessage> DiscardAsync(Panel panel) => ChangeAsync(panel, HttpMethod.Delete, "draft");
     private static async Task<JsonElement> ReadAsync(Panel panel) => await DataAsync(await panel.Client.GetAsync(panel.Route));
 
     private static async Task ActivatedAsync(Panel panel, FakeOidcProvider idp)

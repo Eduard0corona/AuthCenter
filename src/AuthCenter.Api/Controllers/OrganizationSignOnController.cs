@@ -31,6 +31,12 @@ public sealed class OrganizationSignOnController(IOrganizationSignOnService sign
     public Task<IActionResult> SaveConnection([FromBody] SaveSignOnConnectionRequest request, CancellationToken ct) =>
         ChangeAsync(access => signOn.SaveConnectionAsync(access, request, ct), ct);
 
+    [EnableRateLimiting(RateLimitingExtensions.OrganizationSignOnStop)]
+    [HttpDelete("draft")]
+    [OrganizationAccess(OrganizationAccessLevel.Administrator)]
+    public Task<IActionResult> DiscardDraft(CancellationToken ct) =>
+        ChangeAsync(access => signOn.DiscardDraftAsync(access, ct), ct);
+
     /// <summary>Where to send this browser to try the provider; what comes of it is only for this browser.</summary>
     [EnableRateLimiting(RateLimitingExtensions.OrganizationSignOnChange)]
     [HttpPost("test")]
@@ -56,7 +62,7 @@ public sealed class OrganizationSignOnController(IOrganizationSignOnService sign
     public Task<IActionResult> ChangeOptions([FromBody] SignOnOptionsRequest request, CancellationToken ct) =>
         ChangeAsync(access => signOn.ChangeOptionsAsync(access, request, ct), ct);
 
-    [EnableRateLimiting(RateLimitingExtensions.OrganizationSignOnChange)]
+    [EnableRateLimiting(RateLimitingExtensions.OrganizationSignOnStop)]
     [HttpPost("deactivate")]
     [OrganizationAccess(OrganizationAccessLevel.Administrator)]
     public Task<IActionResult> Deactivate(CancellationToken ct) =>

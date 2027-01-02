@@ -45,6 +45,7 @@ public static class RateLimitingExtensions
     public const string OrganizationPeopleChange = "organization-people-change";
     public const string OrganizationDomainChange = "organization-domain-change";
     public const string OrganizationSignOnChange = "organization-sign-on-change";
+    public const string OrganizationSignOnStop = "organization-sign-on-stop";
     public const string OrganizationInvitation = "organization-invitation";
     public const string OrganizationActivity = "organization-activity";
 
@@ -105,6 +106,8 @@ public static class RateLimitingExtensions
             [OrganizationDomainChange] = [new(RateLimitDimension.Person, 60, TimeSpan.FromHours(1))],
             // Enough to put a provider right by trying it again and again. Each test makes AuthCenter visit it.
             [OrganizationSignOnChange] = [new(RateLimitDimension.Person, 30, TimeSpan.FromHours(1))],
+            // Apart, so that whoever spent those on a provider that fails can still turn it off.
+            [OrganizationSignOnStop] = [new(RateLimitDimension.Person, 30, TimeSpan.FromHours(1))],
             // More than the invitations of a day, which are what limits the email that is sent.
             [OrganizationInvitation] = [new(RateLimitDimension.Person, 100, TimeSpan.FromHours(1))],
             // Reading 1,500 events a minute is more than anybody does. It reads the table that every sign-in writes.

@@ -156,6 +156,23 @@ internal sealed class OrganizationSignOnService(
             Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http" ? uri.IdnHost.TrimEnd('.').ToLowerInvariant() : null;
     }
 
+    /// <summary>
+    /// Without it, a draft that nobody finishes would keep the one that worked from being turned on again. It
+    /// changes nothing that people use, so nobody has to be told.
+    /// </summary>
+    public Task<OperationResult<OrganizationSignOnDto>> DiscardDraftAsync(OrganizationAccess access, CancellationToken ct = default) =>
+        ChangeAsync(access, async eventId =>
+        {
+            if (await ConnectionsOf(access.OrganizationId).SingleOrDefaultAsync(item => !item.IsLive, ct) is not { } draft || await FindAsync(access, ct) is not { } signOn)
+                return NotConfigured<Notice?>("There is no identity provider being prepared.");
+            signOn.TryAdvance(null);
+            signOn.UpdatedAt = clock.UtcNow;
+            db.OrganizationSignOnConnections.Remove(draft);
+            Audit(eventId, "ORGANIZATION_SIGN_ON_DRAFT_DISCARDED", access, new { protocol = draft.Protocol.ToString(), draft.Issuer, draft.ClientId });
+            await db.SaveChangesAsync(ct);
+            return OperationResult<Notice?>.Success(null);
+        }, ct);
+
     public async Task<OperationResult<StartFederationResponse>> StartTestAsync(OrganizationAccess access, string browserBinding, CancellationToken ct = default)
     {
         if (!_settings.SignOnEnabled)
@@ -175,29 +192,37 @@ internal sealed class OrganizationSignOnService(
             return OperationResult<SignOnTestDto>.Failure(taken.ErrorCode, taken.Message);
 
         var test = taken.Data!;
+        var eventId = Guid.NewGuid();
+        SignOnTestDto? told = null;
         return await changes.RunAsync(access, async () =>
         {
+            // Recorded by the attempt before, of whose commit only the answer was lost.
+            if (told is not null && await IsMadeAsync(eventId, ct))
+                return OperationResult<SignOnTestDto>.Success(told);
+
             var connection = await ConnectionsOf(access.OrganizationId).SingleOrDefaultAsync(item => item.Id == test.ConnectionId, ct);
-            var (address, error) = (test.Identity, connection) switch
-            {
-                (null, _) => (null, test.ErrorCode),
-                // It was saved again after the provider answered: what was tried is not what there is.
-                (_, null) => (null, "FEDERATION_PROVIDER_NOT_FOUND"),
-                // With the domains of now, as it will be when somebody enters.
-                var (identity, current) => OrganizationSignOnRules.Accept(current, identity, await OrganizationDomains.VerifiedAsync(db, access.OrganizationId, ct))
-            };
+            // It was saved again, or discarded, since the test began: it says nothing of what there is now, so nothing is recorded.
+            if (connection is null)
+                return OperationResult<SignOnTestDto>.Success(Told(null, test.ErrorCode ?? "FEDERATION_PROVIDER_NOT_FOUND"));
+
+            // With the domains of now, as it will be when somebody enters.
+            var (address, error) = test.Identity is { } identity
+                ? OrganizationSignOnRules.Accept(connection, identity, await OrganizationDomains.VerifiedAsync(db, access.OrganizationId, ct))
+                : (null, test.ErrorCode);
             if (error is null)
-                (connection!.TestedAt, connection.TestedEmail) = (clock.UtcNow, address);
-            Audit(Guid.NewGuid(), "ORGANIZATION_SIGN_ON_TESTED", access, new { succeeded = error is null, errorCode = error });
+                (connection.TestedAt, connection.TestedEmail) = (clock.UtcNow, address);
+            Audit(eventId, "ORGANIZATION_SIGN_ON_TESTED", access, new { succeeded = error is null, errorCode = error });
             await db.SaveChangesAsync(ct);
-            return OperationResult<SignOnTestDto>.Success(new SignOnTestDto
-            {
-                Succeeded = error is null,
-                Email = address ?? test.Identity?.Email ?? test.Identity?.PreferredUserName,
-                Name = test.Identity?.Name,
-                ErrorCode = error
-            });
+            return OperationResult<SignOnTestDto>.Success(told = Told(address, error));
         }, ct);
+
+        SignOnTestDto Told(string? address, string? error) => new()
+        {
+            Succeeded = error is null,
+            Email = address ?? test.Identity?.Email ?? test.Identity?.PreferredUserName,
+            Name = test.Identity?.Name,
+            ErrorCode = error
+        };
     }
 
     // --- Turning it on and off -----------------------------------------------------------------
@@ -302,18 +327,19 @@ internal sealed class OrganizationSignOnService(
     /// <param name="Done">What whoever made the change did: it goes after their address and before the name of the organization.</param>
     private sealed record Notice(string Subject, string Done, string Effect);
 
-    /// <param name="change">Records its event with the id that it gets. Without a notice, there was nothing to change.</param>
+    /// <param name="change">Records its event with the id that it gets. Without a notice, there is nobody to tell.</param>
     private async Task<OperationResult<OrganizationSignOnDto>> ChangeAsync(OrganizationAccess access, Func<Guid, Task<OperationResult<Notice?>>> change, CancellationToken ct)
     {
         var eventId = Guid.NewGuid();
+        var isRepeated = false;
         Notice? notice = null;
         var result = await changes.RunAsync(access, async () =>
         {
             // Made by the attempt before, of whose commit only the answer was lost: it is no conflict with itself, and has to be told.
-            if (notice is not null && await db.AuditLogs.AnyAsync(audit => audit.Id == eventId, ct))
+            if (isRepeated && await IsMadeAsync(eventId, ct))
                 return OperationResult<OrganizationSignOnDto>.Success(await ReadAsync(access.OrganizationId, ct));
 
-            notice = null;
+            (isRepeated, notice) = (true, null);
             var made = await change(eventId);
             if (!made.IsSuccess)
                 return Failure(made.ErrorCode, made.Message);
@@ -360,6 +386,8 @@ internal sealed class OrganizationSignOnService(
             }
         }
     }
+
+    private Task<bool> IsMadeAsync(Guid eventId, CancellationToken ct) => db.AuditLogs.AnyAsync(audit => audit.Id == eventId, ct);
 
     private void Audit(Guid eventId, string action, OrganizationAccess access, object metadata) =>
         db.AddAudit(action, access.OrganizationId, access.UserId, nameof(OrganizationSignOn), access.OrganizationId, metadata, clock.UtcNow, id: eventId);

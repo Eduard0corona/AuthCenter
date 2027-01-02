@@ -52,6 +52,7 @@ internal static class OrganizationActivity
         ["ORGANIZATION_DOMAIN_REMOVED"] = new("DomainRemoved", Naming.Member, Detail: "Name"),
 
         ["ORGANIZATION_SIGN_ON_SAVED"] = new("SignOnSaved", Naming.Member),
+        ["ORGANIZATION_SIGN_ON_DRAFT_DISCARDED"] = new("SignOnDraftDiscarded", Naming.Member),
         ["ORGANIZATION_SIGN_ON_TESTED"] = new("SignOnTested", Naming.Member),
         ["ORGANIZATION_SIGN_ON_ACTIVATED"] = new("SignOnActivated", Naming.Member),
         ["ORGANIZATION_SIGN_ON_CHANGED"] = new("SignOnChanged", Naming.Member),

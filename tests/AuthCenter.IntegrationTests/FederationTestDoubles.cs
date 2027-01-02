@@ -53,7 +53,7 @@ internal static class IdentityProviderServices
     public static void AddIdentityProviders(this IServiceCollection services, FakeIdentityProviders providers)
     {
         foreach (var client in new[] { FederationMetadataCache.HttpClientName, FederationMetadataCache.OrganizationHttpClientName })
-            services.AddHttpClient(client).ConfigurePrimaryHttpMessageHandler(() => new FakeIdentityProviderHandler(providers));
+            services.AddHttpClient(client).ConfigurePrimaryHttpMessageHandler(() => new FakeIdentityProviderHandler(providers, client));
     }
 }
 
@@ -83,12 +83,16 @@ public sealed class FakeIdentityProviders
     public FakeOidcProvider? Find(string host) => _providers.GetValueOrDefault(host);
 }
 
-public sealed class FakeIdentityProviderHandler(FakeIdentityProviders providers) : HttpMessageHandler
+/// <param name="client">The name of the HTTP client that it answers.</param>
+public sealed class FakeIdentityProviderHandler(FakeIdentityProviders providers, string client) : HttpMessageHandler
 {
-    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-        providers.Find(request.RequestUri!.Host) is { } provider
-            ? await provider.HandleAsync(request)
-            : new HttpResponseMessage(HttpStatusCode.NotFound);
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (providers.Find(request.RequestUri!.Host) is not { } provider)
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        provider.Visits.Enqueue((client, request.RequestUri.AbsolutePath));
+        return await provider.HandleAsync(request);
+    }
 }
 
 /// <summary>The identity a fake upstream provider asserts. What is null is not in the token.</summary>
@@ -125,6 +129,9 @@ public sealed class FakeOidcProvider
     public string ClientId { get; } = "authcenter-federation";
     public string ClientSecret { get; } = "upstream-client-secret-for-federation-tests";
     public int TokenRequests { get; private set; }
+
+    /// <summary>Every request it got, in order, and the HTTP client it came by: that decides which addresses AuthCenter may reach.</summary>
+    public ConcurrentQueue<(string Client, string Path)> Visits { get; } = new();
 
     public async Task<HttpResponseMessage> HandleAsync(HttpRequestMessage request)
     {

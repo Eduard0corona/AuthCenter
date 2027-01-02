@@ -48,6 +48,7 @@ const SENTENCES: Record<string, (words: Words) => string> = {
   DomainLost: ({ detail }) => `El dominio ${detail} dejó de estar comprobado`,
 
   SignOnSaved: ({ who }) => `${who} guardó el proveedor de identidad de la empresa`,
+  SignOnDraftDiscarded: ({ who }) => `${who} descartó el proveedor de identidad que se estaba preparando`,
   SignOnTested: ({ who }) => `${who} probó el proveedor de identidad de la empresa`,
   SignOnActivated: ({ who }) => `${who} activó el inicio de sesión con el proveedor de la empresa`,
   SignOnChanged: ({ who }) => `${who} cambió las opciones del inicio de sesión con el proveedor de la empresa`,
