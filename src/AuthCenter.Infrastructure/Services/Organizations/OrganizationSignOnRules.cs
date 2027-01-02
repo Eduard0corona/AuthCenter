@@ -1,0 +1,56 @@
+using System.Net.Mail;
+using AuthCenter.Domain.Common;
+using AuthCenter.Domain.Entities;
+using AuthCenter.Domain.Enums;
+using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services.Federation;
+using AuthCenter.Infrastructure.Settings;
+using Microsoft.EntityFrameworkCore;
+
+namespace AuthCenter.Infrastructure.Services.Organizations;
+
+/// <summary>The one place that decides whether the identity provider of an organization is on, and whom it may speak for.</summary>
+internal static class OrganizationSignOnRules
+{
+    private const int EmailMaxLength = 256;
+    private const string GoogleHost = "accounts.google.com";
+
+    /// <summary>The live connection that lets people in now: switched on, active, and of an active organization.</summary>
+    public static async Task<OrganizationSignOnConnection?> LiveAsync(AuthCenterDbContext db, OrganizationSettings settings, Guid organizationId, CancellationToken ct) =>
+        settings.SignOnEnabled
+            ? await db.OrganizationSignOnConnections.AsNoTracking().SingleOrDefaultAsync(connection =>
+                connection.OrganizationId == organizationId && connection.IsLive &&
+                db.OrganizationSignOns.Any(signOn => signOn.OrganizationId == organizationId && signOn.IsActive) &&
+                db.Organizations.Any(organization => organization.Id == organizationId && organization.Status == OrganizationStatus.Active), ct)
+            : null;
+
+    /// <summary>
+    /// The address that an identity counts with, or the code of why it does not count. What the provider says
+    /// of having verified it is not looked at: it speaks for the domains that the organization proved, and for no other.
+    /// </summary>
+    public static (string? Email, string? ErrorCode) Accept(OrganizationSignOnConnection connection, UpstreamIdentity identity, IReadOnlyCollection<string> verifiedDomains)
+    {
+        // Entra gives no email to an account without a mailbox, but its user name is an address.
+        var email = (identity.Email ?? (FederationDomains.OfEmail(identity.PreferredUserName) is null ? null : identity.PreferredUserName))?.Trim();
+        if (string.IsNullOrEmpty(email))
+            return (null, "ORGANIZATION_EMAIL_MISSING");
+        if (!IsPlainAddress(email) || !IsCovered(FederationDomains.OfEmail(email), verifiedDomains))
+            return (null, "ORGANIZATION_EMAIL_NOT_ALLOWED");
+        // Anybody can have a personal Google account with the address of a company. Those of its Workspace say so.
+        if (IsGoogle(connection) && !IsCovered(FederationDomains.Normalize(identity.HostedDomain), verifiedDomains))
+            return (null, "ORGANIZATION_GOOGLE_ACCOUNT_REQUIRED");
+        return (email, null);
+    }
+
+    private static bool IsCovered(string? domain, IReadOnlyCollection<string> verifiedDomains) =>
+        domain is not null && verifiedDomains.Any(verified => DomainNames.Covers(verified, domain));
+
+    /// <summary>One address, with neither a name nor another one around it.</summary>
+    private static bool IsPlainAddress(string email) =>
+        email.Length <= EmailMaxLength && MailAddress.TryCreate(email, out var address) && address.Address == email;
+
+    /// <summary>By SAML it is the Workspace of one company, which signs for nobody else.</summary>
+    private static bool IsGoogle(OrganizationSignOnConnection connection) =>
+        connection.Protocol == FederationProtocol.Oidc && Uri.TryCreate(connection.Issuer, UriKind.Absolute, out var issuer) &&
+        string.Equals(issuer.Host.TrimEnd('.'), GoogleHost, StringComparison.OrdinalIgnoreCase);
+}

@@ -124,6 +124,10 @@ public sealed class OrganizationDomainService(
                 return Failure(NotFound.Code, NotFound.Message);
             if (await OrganizationDomains.ApplicationsThatNeedAsync(db, domain, ct) is { Count: > 0 } applications)
                 return Failure("DOMAIN_IN_USE", $"Applications in production need this domain: {string.Join(", ", applications)}.");
+            // Its provider only speaks for the verified ones: it would say that it is on, and let nobody in.
+            if (await OrganizationSignOnRules.LiveAsync(db, _settings, access.OrganizationId, ct) is not null
+                && await OrganizationDomains.VerifiedAsync(db, access.OrganizationId, ct) is [var last] && last == domain.Name)
+                return Failure("SIGN_ON_IN_USE", "The organization signs in with its own identity provider, which needs a verified domain. Turn it off first.");
 
             db.OrganizationDomains.Remove(domain);
             Audit("ORGANIZATION_DOMAIN_REMOVED", access, domain, new { domain.Name, from = domain.State.ToString() });

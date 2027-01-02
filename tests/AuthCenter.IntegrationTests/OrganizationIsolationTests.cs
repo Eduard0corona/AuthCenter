@@ -22,12 +22,13 @@ using static AuthCenter.IntegrationTests.OrganizationTestClients;
 
 namespace AuthCenter.IntegrationTests;
 
-/// <summary>AuthCenter where every domain has its record published.</summary>
+/// <summary>AuthCenter where every domain has its record published and organizations may have their own identity provider.</summary>
 public sealed class OrganizationIsolationFactory : AuthCenterWebApplicationFactory
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
+        builder.UseSetting("Organizations:SignOnEnabled", "true");
         builder.ConfigureTestServices(services => services.AddSingleton<IDomainRecords>(new TestDomainRecords { Otherwise = DomainRecordResult.Found }));
     }
 }
@@ -457,10 +458,12 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
 
     private sealed record TestRole(Guid Id, string Name);
 
+    private sealed record TestSignOn(string Issuer, string ClientId);
+
     /// <param name="Customer">Is in <paramref name="Active"/>, with <paramref name="HeldRole"/>.</param>
     private sealed record TestOrganization(
         Guid Id, string Name, OrganizationPerson Administrator, OrganizationPerson Reader, TestApplication Active, TestApplication Inactive, TestDomain Domain, TestDomain Proven,
-        TestInvitation ToTeam, TestInvitation ToApplication, OrganizationPerson Customer, TestRole HeldRole, TestRole FreeRole)
+        TestInvitation ToTeam, TestInvitation ToApplication, OrganizationPerson Customer, TestRole HeldRole, TestRole FreeRole, TestSignOn SignOn)
     {
         /// <summary>
         /// What identifies it and everything in it, wherever it is shown. Its own administrator sees
@@ -478,7 +481,8 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
             ToTeam.Id.ToString(), ToTeam.Email,
             ToApplication.Id.ToString(), ToApplication.Email,
             Customer.Id.ToString(), Customer.FullName, Customer.Email,
-            HeldRole.Id.ToString(), HeldRole.Name, FreeRole.Id.ToString(), FreeRole.Name
+            HeldRole.Id.ToString(), HeldRole.Name, FreeRole.Id.ToString(), FreeRole.Name,
+            SignOn.Issuer, SignOn.ClientId
         ];
     }
 
@@ -509,7 +513,10 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
         await GiveAccessAsync(customer, new ExternalApp(active.Id, string.Empty, active.ClientId, null, factory));
         var (held, free) = (await AddRoleAsync(), await AddRoleAsync());
         await DataAsync(await panel.PutAsJsonAsync($"/api/organizations/{id}/applications/{active.Id}/people/{customer.Id}/roles", new { roleIds = new[] { held.Id }, expectedRoleIds = Array.Empty<Guid>() }));
-        return new TestOrganization(id, name, administrator, reader, active, inactive, domain, proven, toTeam, toApplication, customer, held, free);
+        var signOn = new TestSignOn($"https://{Guid.NewGuid():N}.example", $"{Guid.NewGuid():N}");
+        await panel.AddReauthenticationProofAsync(administrator.Password, "organization.sign-on.change");
+        await DataAsync(await panel.PutAsJsonAsync($"/api/organizations/{id}/sign-on/connection", new { protocol = "Oidc", issuer = signOn.Issuer, clientId = signOn.ClientId, clientSecret = $"{Guid.NewGuid():N}" }));
+        return new TestOrganization(id, name, administrator, reader, active, inactive, domain, proven, toTeam, toApplication, customer, held, free, signOn);
 
         async Task<TestRole> AddRoleAsync()
         {
@@ -553,6 +560,8 @@ public sealed partial class OrganizationIsolationTests(OrganizationIsolationFact
                 .Select(item => new { item.Name, item.Status, item.StatusReason, item.Version }).SingleAsync(),
             Members = await db.OrganizationMembers.AsNoTracking().Where(item => item.OrganizationId == organization.Id).OrderBy(item => item.Id)
                 .Select(item => new { item.Id, item.UserId, item.Role, item.Version }).ToListAsync(),
+            SignOn = await db.OrganizationSignOns.AsNoTracking().Where(item => item.OrganizationId == organization.Id).Select(item => new { item.IsActive, item.Version }).ToListAsync(),
+            Connections = await db.OrganizationSignOnConnections.AsNoTracking().Where(item => item.OrganizationId == organization.Id).OrderBy(item => item.Id).Select(item => new { item.Id, item.Issuer, item.IsLive, item.TestedAt }).ToListAsync(),
             Resources = resources
         });
     });

@@ -8,6 +8,7 @@ using AuthCenter.Contracts.Responses.Federation;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
+using AuthCenter.Infrastructure.Services.Federation;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using static AuthCenter.Infrastructure.Services.Federation.UpstreamChecks;
@@ -90,12 +91,12 @@ internal sealed partial class FederationService
         if (provider.Protocol == FederationProtocol.Oidc)
         {
             redirect = IsHostedCallback(provider.OidcCallbackUrl)
-                ? await BuildOidcChallengeAsync(provider, transaction, loginHint, target.ForceAuthentication, ct)
+                ? await BuildOidcChallengeAsync(Upstream(provider), transaction, loginHint, target.ForceAuthentication, ct)
                 : OperationResult<string>.Failure("FEDERATION_CALLBACK_NOT_HOSTED", $"Register {HostedOidcCallbackUrl ?? HostedOidcCallbackPath} as the provider's callback URL to use it from the hosted login.");
         }
         else
         {
-            redirect = await BuildSamlChallengeAsync(provider, transaction, target.ForceAuthentication, ct);
+            redirect = await BuildSamlChallengeAsync(Upstream(provider), transaction, target.ForceAuthentication, ct);
         }
         if (!redirect.IsSuccess)
             return OperationResult<StartFederationResponse>.Failure(redirect.ErrorCode!, redirect.Message!);
@@ -109,28 +110,38 @@ internal sealed partial class FederationService
         });
     }
 
-    public async Task<string> CompleteOidcCallbackAsync(string? state, string? code, string? error, string? ipAddress, string? userAgent, CancellationToken ct = default)
+    public async Task<string> CompleteOidcCallbackAsync(Guid? organizationId, string? state, string? code, string? error, string? ipAddress, string? userAgent, CancellationToken ct = default)
     {
         var transaction = IsStateValue(state) ? ReadTransaction(await _state.TakeAsync(OidcStatePurpose, state!, ct)) : null;
-        if (transaction is not { Hosted: true })
+        // Each organization has its own address, which only its provider answers to: what comes by another one
+        // is the answer of somebody else's provider, and its code goes nowhere.
+        if (transaction is not { Hosted: true } || transaction.OrganizationId != organizationId)
             return LoginErrorPath("FEDERATION_STATE_INVALID");
 
+        var refused = !string.IsNullOrWhiteSpace(error) || string.IsNullOrWhiteSpace(code);
+        var cancelled = string.Equals(error, "access_denied", StringComparison.Ordinal);
+        if (transaction.TestedByUserId is not null)
+            return await CompleteOrganizationTestAsync(transaction, FederationProtocol.Oidc, provider => refused
+                ? Task.FromResult(UpstreamRefusal<UpstreamIdentity>(cancelled))
+                : _oidc.ReadIdentityAsync(provider, code!, transaction.Verifier ?? string.Empty, transaction.Nonce ?? string.Empty, ct), ct);
+
         OperationResult<FederatedAuthentication> outcome;
-        if (!string.IsNullOrWhiteSpace(error) || string.IsNullOrWhiteSpace(code))
+        if (refused)
         {
-            var cancelled = string.Equals(error, "access_denied", StringComparison.Ordinal);
             await _audit.LogAsync("FEDERATION_LOGIN_FAILED", null, transaction.ApplicationCode, nameof(FederationProvider), transaction.ProviderId.ToString(), ipAddress, userAgent,
                 new { protocol = "OIDC", reason = cancelled ? "UpstreamAccessDenied" : "UpstreamError", upstreamError = SanitizeProtocolCode(error) }, ct);
-            outcome = cancelled
-                ? OperationResult<FederatedAuthentication>.Failure("FEDERATION_CANCELLED", "The sign-in was cancelled at the identity provider.")
-                : OperationResult<FederatedAuthentication>.Failure("FEDERATION_UPSTREAM_ERROR", "The identity provider could not complete the sign-in.");
+            outcome = UpstreamRefusal<FederatedAuthentication>(cancelled);
         }
         else
         {
-            outcome = await AuthenticateOidcAsync(transaction, code, ipAddress, userAgent, ct);
+            outcome = await AuthenticateOidcAsync(transaction, code!, ipAddress, userAgent, ct);
         }
         return await StoreResultAsync(transaction, outcome, ct);
     }
+
+    private static OperationResult<T> UpstreamRefusal<T>(bool cancelled) => cancelled
+        ? OperationResult<T>.Failure("FEDERATION_CANCELLED", "The sign-in was cancelled at the identity provider.")
+        : OperationResult<T>.Failure("FEDERATION_UPSTREAM_ERROR", "The identity provider could not complete the sign-in.");
 
     public async Task<OperationResult<AuthResponse>> RedeemResultAsync(string handle, FederationCaller caller, CancellationToken ct = default)
     {
@@ -380,6 +391,13 @@ internal sealed partial class FederationService
 
         /// <summary>Set when the portal links the upstream identity to this signed-in account.</summary>
         public Guid? LinkUserId { get; init; }
+
+        /// <summary>Whose provider it is, when it is not one of AuthCenter's own applications, and which of its connections.</summary>
+        public Guid? OrganizationId { get; init; }
+        public Guid? ConnectionId { get; init; }
+
+        /// <summary>The administrator who is only trying that provider: nobody signs in.</summary>
+        public Guid? TestedByUserId { get; init; }
     }
 
     /// <summary>What the upstream callback produced, redeemable once by the starting browser.</summary>

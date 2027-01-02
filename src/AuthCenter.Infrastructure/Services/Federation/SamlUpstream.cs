@@ -139,6 +139,7 @@ internal sealed class SamlUpstream
 
         if (!TryCertificate(provider.SamlSigningCertificatePem, out var remoteCertificate))
             return Fail("FEDERATION_PROVIDER_NOT_FOUND", "SAML provider or signing certificate is unavailable.");
+        using var certificate = remoteCertificate!;
 
         XmlDocument document;
         try
@@ -166,7 +167,7 @@ internal sealed class SamlUpstream
 
         if (!TrySignatureOf(root, ns, out var responseSignature))
             return Fail("INVALID_SAML_SIGNATURE", "SAML response signature is ambiguous.");
-        if (responseSignature is not null && !VerifySignature(document, root, responseSignature, remoteCertificate!))
+        if (responseSignature is not null && !VerifySignature(document, root, responseSignature, certificate))
             return Fail("INVALID_SAML_SIGNATURE", "SAML response signature is invalid or uses a weak algorithm.");
 
         var plain = root.SelectNodes("./saml:Assertion", ns)!;
@@ -192,7 +193,7 @@ internal sealed class SamlUpstream
             return Fail("INVALID_SAML_ASSERTION", "The SAML assertion needs a unique ID.");
         if (!TrySignatureOf(assertion, assertionNs, out var assertionSignature))
             return Fail("INVALID_SAML_SIGNATURE", "SAML assertion signature is ambiguous.");
-        if (assertionSignature is not null && !VerifySignature(assertionDocument, assertion, assertionSignature, remoteCertificate!))
+        if (assertionSignature is not null && !VerifySignature(assertionDocument, assertion, assertionSignature, certificate))
             return Fail("INVALID_SAML_SIGNATURE", "SAML assertion signature is invalid or uses a weak algorithm.");
         if (responseSignature is null && assertionSignature is null)
             return Fail("INVALID_SAML_SIGNATURE", "The SAML response or its assertion must be signed.");

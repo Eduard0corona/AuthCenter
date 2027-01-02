@@ -211,6 +211,7 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<Services.Organizations.OrganizationChanges>();
         services.AddScoped<IOrganizationApplicationService, Services.Organizations.OrganizationApplicationService>();
         services.AddScoped<IOrganizationDomainService, Services.Organizations.OrganizationDomainService>();
+        services.AddScoped<IOrganizationSignOnService, Services.Organizations.OrganizationSignOnService>();
         services.AddScoped<IOrganizationInvitationService, Services.Organizations.OrganizationInvitationService>();
         services.AddScoped<IOrganizationPeopleService, Services.Organizations.OrganizationPeopleService>();
         services.AddScoped<IOrganizationActivityService, Services.Organizations.OrganizationActivityService>();
@@ -226,7 +227,8 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<IAuthenticationRiskService, AuthenticationRiskService>();
         services.AddScoped<OidcUpstream>();
         services.AddScoped<SamlUpstream>();
-        services.AddScoped<IFederationService, FederationService>();
+        services.AddScoped<FederationService>();
+        services.AddScoped<IFederationService>(provider => provider.GetRequiredService<FederationService>());
         services.AddScoped<IProvisioningTokenService, ProvisioningTokenService>();
         services.AddScoped<IScimService, ScimService>();
         services.AddScoped<ILifecycleAutomationService, LifecycleAutomationService>();

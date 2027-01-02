@@ -51,6 +51,12 @@ internal static class OrganizationActivity
         ["ORGANIZATION_DOMAIN_LOST"] = new("DomainLost", Naming.AuthCenter, Detail: "Name"),
         ["ORGANIZATION_DOMAIN_REMOVED"] = new("DomainRemoved", Naming.Member, Detail: "Name"),
 
+        ["ORGANIZATION_SIGN_ON_SAVED"] = new("SignOnSaved", Naming.Member),
+        ["ORGANIZATION_SIGN_ON_TESTED"] = new("SignOnTested", Naming.Member),
+        ["ORGANIZATION_SIGN_ON_ACTIVATED"] = new("SignOnActivated", Naming.Member),
+        ["ORGANIZATION_SIGN_ON_CHANGED"] = new("SignOnChanged", Naming.Member),
+        ["ORGANIZATION_SIGN_ON_DEACTIVATED"] = new("SignOnDeactivated", Naming.Member),
+
         ["ORGANIZATION_APPLICATION_CREATED"] = new("ApplicationCreated", Naming.Member),
         ["ORGANIZATION_APPLICATION_UPDATED"] = new("ApplicationUpdated", Naming.Member),
         ["ORGANIZATION_APPLICATION_CONNECTION_CHANGED"] = new("ApplicationConnectionChanged", Naming.Member),

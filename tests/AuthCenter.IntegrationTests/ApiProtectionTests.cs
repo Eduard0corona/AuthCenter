@@ -339,7 +339,7 @@ public sealed class ApiProtectionTests : IClassFixture<HttpsAuthCenterFactory>
             .Where(endpoint => endpoint.Metadata.GetMetadata<ControllerActionDescriptor>() is not null)
             .Where(endpoint => endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Any(HttpMethods.IsGet) == true)
             .Select(endpoint => endpoint.RoutePattern.RawText!.TrimStart('/'))
-            .Where(route => route == "api/federation/oidc/callback" || !onlyRead.Any(prefix => route.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+            .Where(route => route.StartsWith("api/federation/oidc/callback", StringComparison.Ordinal) || !onlyRead.Any(prefix => route.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
             .ToList();
         using var client = _factory.CreateAuthCenterClient();
         client.DefaultRequestHeaders.Add("Sec-Fetch-Dest", "image");

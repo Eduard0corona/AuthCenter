@@ -47,6 +47,12 @@ const SENTENCES: Record<string, (words: Words) => string> = {
   DomainRemoved: ({ who, detail }) => `${who} quitó el dominio ${detail}`,
   DomainLost: ({ detail }) => `El dominio ${detail} dejó de estar comprobado`,
 
+  SignOnSaved: ({ who }) => `${who} guardó el proveedor de identidad de la empresa`,
+  SignOnTested: ({ who }) => `${who} probó el proveedor de identidad de la empresa`,
+  SignOnActivated: ({ who }) => `${who} activó el inicio de sesión con el proveedor de la empresa`,
+  SignOnChanged: ({ who }) => `${who} cambió las opciones del inicio de sesión con el proveedor de la empresa`,
+  SignOnDeactivated: ({ who }) => `${who} desactivó el inicio de sesión con el proveedor de la empresa`,
+
   ApplicationCreated: ({ who, app }) => `${who} creó la aplicación ${app}`,
   ApplicationUpdated: ({ who, app }) => `${who} cambió el nombre de ${app} o quién entra en ella`,
   ApplicationConnectionChanged: ({ who, app }) => `${who} cambió las direcciones de ${app}`,

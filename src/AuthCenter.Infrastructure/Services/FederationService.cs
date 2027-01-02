@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using AuthCenter.Application.Common;
 using AuthCenter.Application.Interfaces;

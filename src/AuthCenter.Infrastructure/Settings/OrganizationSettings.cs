@@ -39,6 +39,12 @@ public sealed class OrganizationSettings
     /// <summary>How many invitations one organization may send in 24 hours, to its applications and to its team, those it sends again included.</summary>
     public int MaxInvitationsPerDay { get; set; } = 50;
 
+    /// <summary>
+    /// Whether organizations may sign their people in with their own identity provider. Off, everything works
+    /// as if none of them had one.
+    /// </summary>
+    public bool SignOnEnabled { get; set; }
+
     /// <summary>The DNS servers that are asked for the records of the domains, each "ip" or "ip:port"; those of the system when empty.</summary>
     public string[] DnsServers { get; set; } = [];
 

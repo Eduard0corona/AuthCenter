@@ -25,7 +25,7 @@ internal sealed partial class FederationService
         var provider = await _db.FederationProviders.AsNoTracking().FirstOrDefaultAsync(item => item.Id == request.ProviderId && item.IsActive && item.Protocol == FederationProtocol.Oidc, ct);
         if (provider is null) return OperationResult<OidcFederationChallengeResponse>.Failure("FEDERATION_PROVIDER_NOT_FOUND", "Active OIDC provider not found.");
         var interactionId = Guid.NewGuid().ToString("N");
-        var challenge = await BuildOidcChallengeAsync(provider, new FederationTransaction { ProviderId = provider.Id, ApiInteractionId = interactionId }, request.LoginHint, forceAuthentication: false, ct);
+        var challenge = await BuildOidcChallengeAsync(Upstream(provider), new FederationTransaction { ProviderId = provider.Id, ApiInteractionId = interactionId }, request.LoginHint, forceAuthentication: false, ct);
         if (!challenge.IsSuccess) return OperationResult<OidcFederationChallengeResponse>.Failure(challenge.ErrorCode!, challenge.Message!);
         return OperationResult<OidcFederationChallengeResponse>.Success(new OidcFederationChallengeResponse
         {
@@ -48,12 +48,12 @@ internal sealed partial class FederationService
         return await _auth.CompleteFederatedSignInAsync(user!.Id, provider.ApplicationSystem.Code, authentication, ipAddress, userAgent, ct);
     }
 
-    private async Task<OperationResult<string>> BuildOidcChallengeAsync(FederationProvider provider, FederationTransaction transaction, string? loginHint, bool forceAuthentication, CancellationToken ct)
+    private async Task<OperationResult<string>> BuildOidcChallengeAsync(UpstreamProvider provider, FederationTransaction transaction, string? loginHint, bool forceAuthentication, CancellationToken ct)
     {
         var state = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var nonce = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(48));
-        var url = await _oidc.BuildChallengeAsync(Upstream(provider), state, nonce, verifier, loginHint, forceAuthentication, ct);
+        var url = await _oidc.BuildChallengeAsync(provider, state, nonce, verifier, loginHint, forceAuthentication, ct);
         if (url.IsSuccess)
             await _state.SetAsync(OidcStatePurpose, state, JsonSerializer.Serialize(transaction with { Nonce = nonce, Verifier = verifier }), _clock.UtcNow.Add(UpstreamLifetime), ct);
         return url;

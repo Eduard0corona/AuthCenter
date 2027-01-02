@@ -22,18 +22,18 @@ internal sealed partial class FederationService
     {
         var provider = await _db.FederationProviders.AsNoTracking().FirstOrDefaultAsync(item => item.Id == request.ProviderId && item.IsActive && item.Protocol == FederationProtocol.Saml2, ct);
         if (provider is null) return OperationResult<SamlFederationChallengeResponse>.Failure("FEDERATION_PROVIDER_NOT_FOUND", "Active SAML provider not found.");
-        var redirect = await BuildSamlChallengeAsync(provider, new FederationTransaction { ProviderId = provider.Id }, forceAuthentication: false, ct);
+        var redirect = await BuildSamlChallengeAsync(Upstream(provider), new FederationTransaction { ProviderId = provider.Id }, forceAuthentication: false, ct);
         return redirect.IsSuccess
             ? OperationResult<SamlFederationChallengeResponse>.Success(new SamlFederationChallengeResponse { RedirectUrl = redirect.Data!, ExpiresIn = (int)UpstreamLifetime.TotalSeconds })
             : OperationResult<SamlFederationChallengeResponse>.Failure(redirect.ErrorCode!, redirect.Message!);
     }
 
     /// <summary>The transaction is stored under the RelayState.</summary>
-    private async Task<OperationResult<string>> BuildSamlChallengeAsync(FederationProvider provider, FederationTransaction transaction, bool forceAuthentication, CancellationToken ct)
+    private async Task<OperationResult<string>> BuildSamlChallengeAsync(UpstreamProvider provider, FederationTransaction transaction, bool forceAuthentication, CancellationToken ct)
     {
         var requestId = $"_{Guid.NewGuid():N}";
         var relayState = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
-        var url = _saml.BuildChallenge(Upstream(provider), requestId, relayState, forceAuthentication);
+        var url = _saml.BuildChallenge(provider, requestId, relayState, forceAuthentication);
         if (url.IsSuccess)
             await _state.SetAsync(SamlStatePurpose, relayState, JsonSerializer.Serialize(transaction with { RequestId = requestId }), _clock.UtcNow.Add(UpstreamLifetime), ct);
         return url;
@@ -46,6 +46,9 @@ internal sealed partial class FederationService
         if (transaction?.RequestId is null)
             return new FederationCompletion(LoginErrorPath("FEDERATION_STATE_INVALID"), null);
 
+        if (transaction.TestedByUserId is not null)
+            return new FederationCompletion(await CompleteOrganizationTestAsync(transaction, FederationProtocol.Saml2,
+                provider => _saml.ReadIdentityAsync(provider, transaction.RequestId, request.SamlResponse, ct), ct), null);
         var outcome = await AuthenticateSamlAsync(transaction, request.SamlResponse, ipAddress, userAgent, ct);
         if (transaction.Hosted)
             return new FederationCompletion(await StoreResultAsync(transaction, outcome, ct), null);
@@ -83,7 +86,7 @@ internal sealed partial class FederationService
     {
         var provider = await _db.FederationProviders.Include(item => item.ApplicationSystem)
             .FirstOrDefaultAsync(item => item.Id == transaction.ProviderId && item.IsActive && item.Protocol == FederationProtocol.Saml2, ct);
-        if (provider is null || !SamlUpstream.TryCertificate(provider.SamlSigningCertificatePem, out _))
+        if (provider is null)
             return OperationResult<FederatedAuthentication>.Failure("FEDERATION_PROVIDER_NOT_FOUND", "SAML provider or signing certificate is unavailable.");
         var read = await _saml.ReadIdentityAsync(Upstream(provider), transaction.RequestId!, samlResponse, ct);
         if (!read.IsSuccess)
