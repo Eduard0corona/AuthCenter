@@ -17,12 +17,14 @@ namespace AuthCenter.Infrastructure.Services.Organizations;
 internal sealed class OrganizationSignOnIdentities(
     AuthCenterDbContext db, UserManager<ApplicationUser> users, LastingCredentials credentials, ExternalApplicationEntry entry, IEmailService email, IDateTimeProvider clock)
 {
+    /// <summary>Of the links with every organization. They open its applications, and not the account.</summary>
+    public const string ProviderPrefix = "Organization:";
     private const int NameMaxLength = 200;
 
     /// <param name="Name">What the provider calls them, if it does.</param>
     private sealed record Asserted(string ProviderKey, string SubjectKey, string Email, string? Name);
 
-    public static string ProviderKey(Guid organizationId) => $"Organization:{organizationId:N}";
+    public static string ProviderKey(Guid organizationId) => $"{ProviderPrefix}{organizationId:N}";
 
     /// <summary>SHA-256 in hexadecimal of issuer, line feed and subject: another provider of the same organization never matches, and any length fits.</summary>
     public static string SubjectKey(string issuer, string subject) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{issuer}\n{subject}")));
@@ -87,10 +89,12 @@ internal sealed class OrganizationSignOnIdentities(
             return Failure(ExternalApplicationEntry.AccessDeniedCode, "You do not have access to this application.");
 
         await using var transaction = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+        // Not an external user, whom only a provider signs in: this one reaches neither their data nor the rest of
+        // AuthCenter, for which they get a password of their own (OrganizationOnlyAccounts).
         var user = new ApplicationUser
         {
             Id = Guid.NewGuid(), Email = asserted.Email, UserName = asserted.Email, FullName = asserted.Name ?? asserted.Email,
-            EmailConfirmed = true, IsExternalUser = true, HasLocalPassword = false, IsActive = true, CreatedAt = clock.UtcNow
+            EmailConfirmed = true, IsExternalUser = false, HasLocalPassword = false, IsActive = true, CreatedAt = clock.UtcNow
         };
         var created = await users.CreateAsync(user);
         if (!created.Succeeded)

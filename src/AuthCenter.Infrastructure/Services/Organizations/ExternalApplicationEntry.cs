@@ -53,14 +53,14 @@ public sealed class ExternalApplicationEntry(
 
     /// <summary>
     /// Whether the application of an organization may admit somebody who has no account and whom its provider
-    /// vouches for, whoever else enters it: they are of the organization, if it lets those in, or invited.
+    /// vouches for: it is open, it lets the people of the organization in without invitation, or they have one.
     /// </summary>
     internal async Task<bool> AdmitsNewcomerAsync(string? normalizedEmail, ApplicationSystem application, CancellationToken ct)
     {
         var registration = await db.ApplicationRegistrationSettings.AsNoTracking()
-            .Where(item => item.ApplicationSystemId == application.Id).Select(item => new { item.AdmitsOrganizationPeople, item.AllowedEmailDomains }).SingleOrDefaultAsync(ct);
+            .Where(item => item.ApplicationSystemId == application.Id).Select(item => new { item.RegistrationMode, item.AdmitsOrganizationPeople, item.AllowedEmailDomains }).SingleOrDefaultAsync(ct);
         return registration is not null && normalizedEmail is not null && EmailDomains.IsAllowed(normalizedEmail, registration.AllowedEmailDomains) &&
-            (registration.AdmitsOrganizationPeople || await OrganizationInvitations.Pending(db, clock.UtcNow)
+            (registration.RegistrationMode == ApplicationRegistrationMode.Open || registration.AdmitsOrganizationPeople || await OrganizationInvitations.Pending(db, clock.UtcNow)
                 .AnyAsync(invitation => invitation.ApplicationSystemId == application.Id && invitation.NormalizedEmail == normalizedEmail, ct));
     }
 

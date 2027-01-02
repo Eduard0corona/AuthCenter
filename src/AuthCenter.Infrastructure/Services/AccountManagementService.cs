@@ -245,9 +245,9 @@ public class AccountManagementService : IAccountManagementService
             return OperationResult.Failure("PROVIDER_NOT_FOUND", "External provider not found.");
 
         // That of an organization opens its applications, and not the account: it does not stand in for one that does.
-        var isOfOrganization = provider.Provider.StartsWith("Organization:", StringComparison.Ordinal);
+        var isOfOrganization = provider.Provider.StartsWith(OrganizationSignOnIdentities.ProviderPrefix, StringComparison.Ordinal);
         var hasAnother = await _db.ExternalIdentityProviders
-            .AnyAsync(p => p.UserId == userId && p.IsActive && p.Id != providerId && (isOfOrganization || !p.Provider.StartsWith("Organization:")), ct);
+            .AnyAsync(p => p.UserId == userId && p.IsActive && p.Id != providerId && (isOfOrganization || !p.Provider.StartsWith(OrganizationSignOnIdentities.ProviderPrefix)), ct);
 
         if (!user.HasLocalPassword && !hasAnother)
             return OperationResult.Failure("CANNOT_UNLINK_LAST_PROVIDER", "Cannot unlink the only login method. Set a password first.");

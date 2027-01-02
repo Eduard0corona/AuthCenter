@@ -62,7 +62,7 @@ public sealed class OrganizationSignInTests(OrganizationSignOnHosts hosts) : ICl
         UseCsrf(browser, await DataAsync(await FinishAsync(browser, callback, interaction)));
 
         var user = await UserAsync(On, acme.Email);
-        Assert.Equal((true, true, false, null), (user.EmailConfirmed, user.IsExternalUser, user.HasLocalPassword, user.PasswordHash));
+        Assert.Equal((true, false, false, null), (user.EmailConfirmed, user.IsExternalUser, user.HasLocalPassword, user.PasswordHash));
         Assert.Equal(acme.Saml is null ? "Ana Ruiz" : "SAML User", user.FullName);
         var session = await SessionOfAsync(user.Id);
         Assert.Equal((acme.Organization, "fed", (int)AuthenticationAssuranceLevel.Password), (session.OrganizationId, session.AuthenticationMethods, session.AssuranceLevel));
@@ -215,6 +215,19 @@ public sealed class OrganizationSignInTests(OrganizationSignOnHosts hosts) : ICl
             Assert.Equal(isInvited, await InDatabaseAsync(On, db => db.UserRoles.AnyAsync(held => held.UserId == user.Id && held.RoleId == role)));
             Assert.Equal(isInvited ? 1 : 0, await InDatabaseAsync(On, db => db.OrganizationInvitations.CountAsync(item => item.OrganizationId == acme.Organization && item.AcceptedByUserId == user.Id)));
         }
+    }
+
+    /// <summary>The switch only says whether the people of the organization skip the invitation: here nobody needs one.</summary>
+    [Fact]
+    public async Task OpenApplication_TakesNewPeople_WhateverItsSwitch()
+    {
+        var acme = await EmployerAsync("Open");
+        await ConfigureAsync(acme.App, settings => settings.AdmitsOrganizationPeople = false);
+
+        using var browser = await EnteredAsync(acme, new FakeUpstreamUser(NewSubject(), acme.Email));
+
+        Assert.NotEmpty((await ExternalApplicationSteps.AnswerAsync(await CompleteAsync(browser, InteractionId(await AuthorizeAsync(browser, acme.App)))))["code"].ToString());
+        Assert.True(await HasAccessAsync(acme.App, (await UserAsync(On, acme.Email)).Id));
     }
 
     /// <summary>The application says who enters it; the provider, who they are.</summary>
@@ -569,6 +582,70 @@ public sealed class OrganizationSignInTests(OrganizationSignOnHosts hosts) : ICl
         await LinkAsync(acme, user.Id);
         Assert.Equal(notices, (await MailsAsync(acme.App.Host, acme.Email)).Count);
     }
+
+    // --- The account is theirs ------------------------------------------------------------------
+
+    /// <summary>
+    /// What the organization opens does not reach their own data, so they get a way in that is theirs: also
+    /// whoever the provider brought here for the first time and never accepted to enter.
+    /// </summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task Person_GetsAPassword_AndOpensThePortalWithIt(bool isNew, bool enters)
+    {
+        var acme = await EmployerAsync();
+        if (!isNew)
+            await WithoutPasswordAsync(await PersonAsync(acme.Email));
+        using (var browser = await EnteredAsync(acme, new FakeUpstreamUser(NewSubject(), acme.Email)))
+        {
+            if (enters)
+                await ExternalApplicationSteps.AnswerAsync(await CompleteAsync(browser, InteractionId(await AuthorizeAsync(browser, acme.App))));
+            Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/api/auth/sessions")).StatusCode);
+        }
+        var person = new OrganizationPerson((await UserAsync(On, acme.Email)).Id, "Ana", acme.Email, TestSecretGenerator.CreatePassword());
+
+        var mail = Assert.Single(await RecoverAsync(acme));
+        using var own = BrowserOf(On);
+        Assert.True((await own.PostAsJsonAsync("/api/auth/reset-password", new { email = acme.Email, token = mail.Secret, newPassword = person.Password })).IsSuccessStatusCode);
+        UseCsrf(own, await DataAsync(await own.PostAsJsonAsync("/ui-api/session/login", Login(person, acme.App))));
+
+        var session = await SessionOfAsync(person.Id);
+        Assert.Equal((null, "pwd"), (session.OrganizationId, session.AuthenticationMethods));
+        Assert.Equal(acme.Name, Text(Assert.Single((await DataAsync(await own.GetAsync("/api/auth/external-providers"))).EnumerateArray()), "providerName"));
+        using var deletion = new HttpRequestMessage(HttpMethod.Delete, "/api/auth/account") { Content = JsonContent.Create(new { password = person.Password, confirmDeletion = true }) };
+        await own.AddReauthenticationProofAsync(person.Password, "account.delete");
+        var deleted = await own.SendAsync(deletion);
+        Assert.True(deleted.IsSuccessStatusCode, await deleted.Content.ReadAsStringAsync());
+        Assert.False(await InDatabaseAsync(On, db => db.Users.AnyAsync(user => user.Id == person.Id)));
+    }
+
+    /// <summary>Somebody there decides about them, and the password would outlive it.</summary>
+    [Fact]
+    public async Task Person_WithAnythingInternal_GetsNoPassword()
+    {
+        var acme = await EmployerAsync();
+        await EnteredAsync(acme, new FakeUpstreamUser(NewSubject(), acme.Email));
+        var user = await UserAsync(On, acme.Email);
+        await GiveAccessAsync(new OrganizationPerson(user.Id, user.FullName, acme.Email, ""), await CreateInternalAsync(On));
+
+        Assert.Empty(await RecoverAsync(acme));
+    }
+
+    private async Task<IReadOnlyList<OutboxMail>> RecoverAsync(Employer acme)
+    {
+        using var anybody = Anybody(On);
+        Assert.True((await anybody.PostAsJsonAsync("/api/auth/forgot-password", new { email = acme.Email, applicationCode = acme.App.Code })).IsSuccessStatusCode);
+        return [.. (await MailsAsync(On, acme.Email)).Where(mail => mail.Kind == "password-reset")];
+    }
+
+    private Task WithoutPasswordAsync(OrganizationPerson person) => InDatabaseAsync(On, async db =>
+    {
+        var user = await db.Users.SingleAsync(item => item.Id == person.Id);
+        (user.HasLocalPassword, user.PasswordHash) = (false, null);
+        return await db.SaveChangesAsync();
+    });
 
     // --- Steps ----------------------------------------------------------------------------------
 
