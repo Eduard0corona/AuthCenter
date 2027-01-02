@@ -3,6 +3,7 @@ using AuthCenter.Domain.Entities;
 using AuthCenter.Infrastructure.Persistence;
 using AuthCenter.Infrastructure.Security;
 using AuthCenter.Infrastructure.Services;
+using AuthCenter.Infrastructure.Services.Federation;
 using AuthCenter.Infrastructure.Settings;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.DataProtection;
@@ -84,6 +85,13 @@ public static class InfrastructureServiceExtensions
                 client.MaxResponseContentBufferSize = MaximumOutboundResponseBytes;
             })
             .ConfigurePrimaryHttpMessageHandler(CreateOutboundHandler);
+        // An organization chooses where its own identity provider is, so that client never leaves public addresses.
+        services.AddHttpClient(FederationMetadataCache.OrganizationHttpClientName, client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(15);
+                client.MaxResponseContentBufferSize = MaximumOutboundResponseBytes;
+            })
+            .ConfigurePrimaryHttpMessageHandler(CreatePublicOnlyHandler);
         services.AddSingleton<FederationMetadataCache>();
         // Hooks call administrator-configured URLs: never a redirect, and only public addresses at the
         // moment of connecting, so neither a redirect nor a DNS answer that changes reaches an internal host.
@@ -216,6 +224,8 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<IPasskeyService, PasskeyService>();
         services.AddScoped<IReauthenticationService, ReauthenticationService>();
         services.AddScoped<IAuthenticationRiskService, AuthenticationRiskService>();
+        services.AddScoped<OidcUpstream>();
+        services.AddScoped<SamlUpstream>();
         services.AddScoped<IFederationService, FederationService>();
         services.AddScoped<IProvisioningTokenService, ProvisioningTokenService>();
         services.AddScoped<IScimService, ScimService>();

@@ -3,12 +3,14 @@ using AuthCenter.Application.Common;
 using AuthCenter.Contracts.Responses.Federation;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
+using AuthCenter.Infrastructure.Services.Federation;
 using Microsoft.EntityFrameworkCore;
+using static AuthCenter.Infrastructure.Services.Federation.UpstreamChecks;
 
 namespace AuthCenter.Infrastructure.Services;
 
 /// <summary>Connection test of a configured provider, run by an administrator before users depend on it.</summary>
-public sealed partial class FederationService
+internal sealed partial class FederationService
 {
     private const string CheckPass = "Pass";
     private const string CheckWarning = "Warning";
@@ -49,8 +51,8 @@ public sealed partial class FederationService
 
     private async Task TestOidcAsync(FederationProvider provider, Action<string, string, string> add, CancellationToken ct)
     {
-        var address = provider.DiscoveryEndpoint ?? $"{provider.Issuer.TrimEnd('/')}/.well-known/openid-configuration";
-        var configuration = await _metadata.FetchAsync(address, ct);
+        var address = OidcUpstream.DiscoveryAddress(provider.Issuer, provider.DiscoveryEndpoint);
+        var configuration = await _metadata.FetchAsync(address, FederationMetadataCache.HttpClientName, ct);
         if (configuration is null)
         {
             add("oidc.discovery", CheckFail, $"The discovery document at {address} could not be read.");
@@ -100,7 +102,7 @@ public sealed partial class FederationService
     private void TestSaml(FederationProvider provider, Action<string, string, string> add)
     {
         var now = _clock.UtcNow;
-        if (!TryCertificate(provider.SamlSigningCertificatePem, out var certificate))
+        if (!SamlUpstream.TryCertificate(provider.SamlSigningCertificatePem, out var certificate))
         {
             add("saml.idp_certificate", CheckFail, "The provider's signing certificate is missing or invalid.");
         }
@@ -128,7 +130,7 @@ public sealed partial class FederationService
             ? "The single sign-on URL uses HTTPS."
             : "The single sign-on URL must be HTTPS.");
 
-        var local = TryLocalSigningCertificate(out var signing);
+        var local = _saml.TryLocalSigningCertificate(out var signing);
         signing?.Dispose();
         add("saml.sp_certificate", local ? CheckPass : CheckFail, local
             ? "AuthCenter's SAML certificate is configured, valid and has its private key (signing and decryption)."

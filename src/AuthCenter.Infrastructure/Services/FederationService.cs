@@ -10,19 +10,21 @@ using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using AuthCenter.Infrastructure.Persistence;
+using AuthCenter.Infrastructure.Services.Federation;
 using AuthCenter.Infrastructure.Settings;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using static AuthCenter.Infrastructure.Services.Federation.UpstreamChecks;
 
 namespace AuthCenter.Infrastructure.Services;
 
 /// <summary>
 /// Enterprise federation: provider and routing administration, home realm discovery, the upstream
-/// OIDC and SAML protocols and the mapping of upstream identities to AuthCenter users.
+/// flows and the mapping of upstream identities to AuthCenter users.
 /// </summary>
-public sealed partial class FederationService : IFederationService
+internal sealed partial class FederationService : IFederationService
 {
     /// <summary>Path of the server-side OIDC callback the hosted login uses.</summary>
     public const string HostedOidcCallbackPath = "/api/federation/oidc/callback";
@@ -37,7 +39,8 @@ public sealed partial class FederationService : IFederationService
     private readonly ITransientStateStore _state;
     private readonly IAuditService _audit;
     private readonly IDateTimeProvider _clock;
-    private readonly IHttpClientFactory _httpClients;
+    private readonly OidcUpstream _oidc;
+    private readonly SamlUpstream _saml;
     private readonly FederationMetadataCache _metadata;
     private readonly IDataProtector _secrets;
     private readonly SamlSettings _samlSettings;
@@ -56,7 +59,8 @@ public sealed partial class FederationService : IFederationService
         ITransientStateStore state,
         IAuditService audit,
         IDateTimeProvider clock,
-        IHttpClientFactory httpClients,
+        OidcUpstream oidc,
+        SamlUpstream saml,
         FederationMetadataCache metadata,
         IDataProtectionProvider dataProtection,
         IOptions<SamlSettings> samlSettings,
@@ -74,9 +78,10 @@ public sealed partial class FederationService : IFederationService
         _state = state;
         _audit = audit;
         _clock = clock;
-        _httpClients = httpClients;
+        _oidc = oidc;
+        _saml = saml;
         _metadata = metadata;
-        _secrets = dataProtection.CreateProtector("AuthCenter.FederationProviderSecrets.v1");
+        _secrets = dataProtection.CreateProtector(OidcUpstream.SecretPurpose);
         _samlSettings = samlSettings.Value;
         _oidcSettings = oidcSettings.Value;
         _email = email;
@@ -242,7 +247,7 @@ public sealed partial class FederationService : IFederationService
     /// (with a verified email) account linking or just-in-time provisioning. Mapped groups are
     /// synchronised before access is checked, because a group can grant the application.
     /// </summary>
-    private async Task<OperationResult<ApplicationUser>> ResolveFederatedUserAsync(FederationProvider provider, UpstreamIdentity identity, CancellationToken ct)
+    private async Task<OperationResult<ApplicationUser>> ResolveFederatedUserAsync(FederationProvider provider, FederatedIdentity identity, CancellationToken ct)
     {
         // An organization's application has no provider of its own. If it had one, that provider's word
         // about an address would open the person's account, and nobody would have been asked.
@@ -431,7 +436,7 @@ public sealed partial class FederationService : IFederationService
         if (id.HasValue && provider!.Version != request.Version) return OperationResult<FederationProviderDto>.Failure("CONCURRENCY_CONFLICT", "The federation provider changed after it was loaded.");
         // Like the client secret, a blank certificate on update keeps the stored one; the DTO only exposes its thumbprint.
         var certificatePem = protocol != FederationProtocol.Saml2 ? null : string.IsNullOrWhiteSpace(request.SamlSigningCertificatePem) ? provider?.SamlSigningCertificatePem : request.SamlSigningCertificatePem;
-        if (protocol == FederationProtocol.Saml2 && (!IsHttps(request.SamlSingleSignOnUrl) || !TryCertificate(certificatePem, out _)))
+        if (protocol == FederationProtocol.Saml2 && (!IsHttps(request.SamlSingleSignOnUrl) || !SamlUpstream.TryCertificate(certificatePem, out _)))
             return OperationResult<FederationProviderDto>.Failure("INVALID_SAML_PROVIDER", "SAML HTTPS SSO URL and a valid signing certificate are required.");
         provider ??= new FederationProvider { Id = Guid.NewGuid(), CreatedAt = _clock.UtcNow };
         provider.ApplicationSystemId = request.ApplicationSystemId; provider.Name = request.Name.Trim(); provider.Protocol = protocol; provider.Issuer = issuer;
@@ -485,7 +490,7 @@ public sealed partial class FederationService : IFederationService
         OidcCallbackUrl = item.OidcCallbackUrl,
         HasClientSecret = !string.IsNullOrWhiteSpace(item.ProtectedClientSecret),
         SamlSingleSignOnUrl = item.SamlSingleSignOnUrl,
-        SamlSigningCertificateThumbprint = TryCertificate(item.SamlSigningCertificatePem, out var certificate) ? certificate!.Thumbprint : null,
+        SamlSigningCertificateThumbprint = SamlUpstream.TryCertificate(item.SamlSigningCertificatePem, out var certificate) ? certificate!.Thumbprint : null,
         JitProvisioningEnabled = item.JitProvisioningEnabled,
         AccountLinkingMode = item.AccountLinkingMode.ToString(),
         RequireVerifiedEmail = item.RequireVerifiedEmail,
@@ -517,15 +522,15 @@ public sealed partial class FederationService : IFederationService
         return uri.Scheme == Uri.UriSchemeHttps && string.IsNullOrEmpty(uri.Query) && string.IsNullOrEmpty(uri.Fragment) ? trimmed : null;
     }
 
-    private static bool IsHttps(string? value) => Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && string.IsNullOrEmpty(uri.Fragment);
     private static string? NormalizeDomain(string? value) => FederationDomains.Normalize(value);
-    private static bool FixedEquals(string? left, string? right) => left is not null && right is not null && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(left), Encoding.UTF8.GetBytes(right));
     private static string? HashBinding(string? binding) => string.IsNullOrWhiteSpace(binding) ? null : Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(binding)));
-    private static bool TryCertificate(string? pem, out X509Certificate2? certificate) { certificate = null; try { if (string.IsNullOrWhiteSpace(pem)) return false; certificate = X509Certificate2.CreateFromPem(pem); return true; } catch (CryptographicException) { return false; } }
 
-    /// <summary>An upstream identity after protocol validation.</summary>
+    private static UpstreamProvider Upstream(FederationProvider provider) => new(
+        provider.Id, provider.Protocol, provider.Issuer, provider.DiscoveryEndpoint, provider.ClientId, provider.OidcCallbackUrl,
+        provider.ProtectedClientSecret, provider.SamlSingleSignOnUrl, provider.SamlSigningCertificatePem, provider.GroupsClaim,
+        FederationMetadataCache.HttpClientName);
+
+    /// <summary>An upstream identity this federation accepts: with an email, and with what it counts as verified.</summary>
     /// <param name="EmailVerified">The email may be used to link or create an account.</param>
-    /// <param name="MultiFactor">The upstream reported a multi-factor authentication.</param>
-    /// <param name="Groups">Values of the provider's groups claim; <c>null</c> when not configured or not usable.</param>
-    private sealed record UpstreamIdentity(string Subject, string Email, string Name, bool EmailVerified, bool MultiFactor, IReadOnlyCollection<string>? Groups);
+    private sealed record FederatedIdentity(string Subject, string Email, string Name, bool EmailVerified, bool MultiFactor, IReadOnlyCollection<string>? Groups);
 }

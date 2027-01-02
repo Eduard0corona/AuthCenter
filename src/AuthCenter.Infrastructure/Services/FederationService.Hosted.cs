@@ -10,6 +10,7 @@ using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using static AuthCenter.Infrastructure.Services.Federation.UpstreamChecks;
 
 namespace AuthCenter.Infrastructure.Services;
 
@@ -19,7 +20,7 @@ namespace AuthCenter.Infrastructure.Services;
 /// that same browser, where the application's access policy and MFA gate run before a session
 /// exists. A callback delivered to another browser (login CSRF) therefore signs nobody in.
 /// </summary>
-public sealed partial class FederationService
+internal sealed partial class FederationService
 {
     internal const string ResultPurpose = "federation_result";
     private const string HostedLoginPath = "/login";
@@ -221,7 +222,7 @@ public sealed partial class FederationService
     }
 
     /// <summary>Common ending of both protocols once the upstream identity is known.</summary>
-    private async Task<OperationResult<FederatedAuthentication>> AuthenticateUpstreamIdentityAsync(FederationProvider provider, UpstreamIdentity identity, FederationTransaction transaction, string protocol, string? ipAddress, string? userAgent, CancellationToken ct)
+    private async Task<OperationResult<FederatedAuthentication>> AuthenticateUpstreamIdentityAsync(FederationProvider provider, FederatedIdentity identity, FederationTransaction transaction, string protocol, string? ipAddress, string? userAgent, CancellationToken ct)
     {
         // A link only proves control of the upstream identity; the account is the one that asked.
         if (transaction.LinkUserId is { } linkUserId)
@@ -359,7 +360,7 @@ public sealed partial class FederationService
     private sealed record HostedTarget(Guid ApplicationSystemId, string ApplicationCode, string? InteractionId, string? LoginHint, bool ForceAuthentication);
 
     /// <summary>A resolved sign-in (<paramref name="User"/>) or, for a link, the verified upstream identity.</summary>
-    private sealed record FederatedAuthentication(ApplicationUser? User, FederationProvider Provider, AuthenticationContext Authentication, UpstreamIdentity? LinkIdentity = null);
+    private sealed record FederatedAuthentication(ApplicationUser? User, FederationProvider Provider, AuthenticationContext Authentication, FederatedIdentity? LinkIdentity = null);
 
     /// <summary>An upstream sign-in in progress, stored under the OIDC state or the SAML RelayState.</summary>
     private sealed record FederationTransaction
