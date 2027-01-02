@@ -488,8 +488,9 @@ Hosted login:
    application takes no passwords. Its email makes the account its owner's (Email Confirmation, above) and the next
    sign-in links it. An account without a password gets the confirmation email instead of the one of recovery.
 8. Deleting an account takes the email, the name and the picture out of its links and keeps the subject, so the same
-   identity gets `USER_INACTIVE`: it neither opens the deleted account nor creates another one. It is the same with
-   Google, Microsoft, GitHub and Apple.
+   identity gets `USER_INACTIVE`: it neither opens the deleted account nor creates another one. Google,
+   Microsoft, GitHub and Apple do the same, except that an identity unlinked before the deletion gets
+   `EXTERNAL_ACCOUNT_LINK_REQUIRED`, as any unlinked one.
 
 ### Linking a provider from the portal
 
