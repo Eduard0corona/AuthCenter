@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AuthCenter.Application.Interfaces;
+using AuthCenter.Application.Models;
 using AuthCenter.Domain.Constants;
 using AuthCenter.Domain.Entities;
 using AuthCenter.Domain.Enums;
@@ -490,6 +491,89 @@ public sealed class OrganizationSignInTests(OrganizationSignOnHosts hosts) : ICl
         Assert.Equal(2, (await MailsAsync(On, acme.Email)).Count);
     }
 
+    /// <summary>
+    /// The identity is of the account that it was linked to, whatever became of both: with a new account,
+    /// whoever the organization withdrew would come back as somebody else. All of it is in their hands.
+    /// </summary>
+    [Theory]
+    [InlineData("Open", true)]
+    [InlineData("InviteOnly", true)]
+    [InlineData("InviteOnly", false)]
+    public async Task WhoeverUnlinkedAndChangedTheirAddress_IsStillThemselves(string entry, bool isWithdrawn) =>
+        await CheckIsStillThemselvesAsync(await EmployerAsync(entry), isWithdrawn);
+
+    /// <summary>Only here the pair of provider and subject is unique, and the account is held.</summary>
+    [RelationalFact]
+    public async Task WhoeverUnlinkedAndChangedTheirAddress_IsStillThemselves_OnSqlServer()
+    {
+        foreach (var isWithdrawn in new[] { true, false })
+            await CheckIsStillThemselvesAsync(await EmployerAsync("InviteOnly", host: hosts.SqlServer), isWithdrawn);
+    }
+
+    private async Task CheckIsStillThemselvesAsync(Employer acme, bool isWithdrawn)
+    {
+        var host = acme.App.Host;
+        var person = await PersonAsync(acme.Email, host: host);
+        var ana = new FakeUpstreamUser(NewSubject(), acme.Email);
+        using (var browser = await EnteredAsync(acme, ana))
+            await ExternalApplicationSteps.AnswerAsync(await CompleteAsync(browser, InteractionId(await AuthorizeAsync(browser, acme.App))));
+        var link = await LinkAsync(acme, person.Id);
+        using var portal = await SignedInAsync(person, acme.App);
+        if (isWithdrawn)
+            await WithdrawAsync(acme, person);
+
+        Assert.True((await portal.DeleteAsync($"/api/auth/external-providers/{link.Id}")).IsSuccessStatusCode);
+        var personal = $"ana-{Guid.NewGuid():N}@personal.example";
+        await portal.AddReauthenticationProofAsync(person.Password, "account.change-email");
+        Assert.True((await portal.PostAsJsonAsync("/api/auth/email-change/request", new { newEmail = personal })).IsSuccessStatusCode);
+        var mail = Assert.Single(await MailsAsync(host, personal));
+        Assert.True((await portal.PostAsJsonAsync("/api/auth/email-change/confirm", new { userId = person.Id, newEmail = personal, token = mail.Secret, password = person.Password })).IsSuccessStatusCode);
+        Assert.Equal((personal, false), ((await UserAsync(host, personal)).Email, (await LinkAsync(acme, person.Id)).IsActive));
+
+        if (isWithdrawn)
+            await AssertRefusedAsync(acme, ana, Denied);
+        else
+        {
+            using var browser = await EnteredAsync(acme, ana);
+            Assert.Equal(person.Id, (await DataAsync(await browser.GetAsync("/ui-api/session"))).GetProperty("user").GetProperty("id").GetGuid());
+        }
+
+        Assert.False(await InDatabaseAsync(host, db => db.Users.AnyAsync(user => user.Email == acme.Email)));
+        var again = Assert.Single(await InDatabaseAsync(host, db => db.ExternalIdentityProviders.AsNoTracking().Where(item => item.ProviderUserId == link.ProviderUserId).ToListAsync()));
+        Assert.Equal((link.Id, person.Id, true), (again.Id, again.UserId, again.IsActive));
+        Assert.Equal(!isWithdrawn, await HasAccessAsync(acme.App, person.Id));
+        // They had taken it away, and are told where they read now.
+        Assert.Single(await MailsAsync(host, personal), item => item.Kind == "security-notice" && item.Secret.Contains(acme.Name));
+    }
+
+    /// <summary>Its administrator switched it off, and deleted nothing.</summary>
+    [Theory]
+    [InlineData("linked")]
+    [InlineData("unlinked")]
+    [InlineData("by address")]
+    public async Task InactiveAccount_StaysOut(string how)
+    {
+        var acme = await EmployerAsync();
+        var person = await PersonAsync(acme.Email);
+        var ana = new FakeUpstreamUser(NewSubject(), acme.Email);
+        if (how != "by address")
+            await EnteredAsync(acme, ana);
+        await InDatabaseAsync(On, async db =>
+        {
+            (await db.Users.SingleAsync(user => user.Id == person.Id)).IsActive = false;
+            foreach (var link in await db.ExternalIdentityProviders.Where(item => item.UserId == person.Id).ToListAsync())
+                link.IsActive = how == "linked";
+            return await db.SaveChangesAsync();
+        });
+        var notices = (await MailsAsync(On, acme.Email)).Count;
+
+        await AssertRefusedAsync(acme, ana, "USER_INACTIVE");
+
+        Assert.Equal(how == "by address" ? [] : [how == "linked"], await InDatabaseAsync(On, db => db.ExternalIdentityProviders.Where(item => item.UserId == person.Id).Select(item => item.IsActive).ToListAsync()));
+        Assert.Equal(1, await InDatabaseAsync(On, db => db.Users.CountAsync(user => user.Email == acme.Email)));
+        Assert.Equal(notices, (await MailsAsync(On, acme.Email)).Count);
+    }
+
     /// <summary>It opens the applications of the organization, and not the account: what does must not go because of it.</summary>
     [Fact]
     public async Task LinkOfAnOrganization_IsNoOtherWayIn()
@@ -781,6 +865,16 @@ public sealed class OrganizationSignInTests(OrganizationSignOnHosts hosts) : ICl
             return await db.SaveChangesAsync();
         });
         return acme with { Connection = id, Oidc = oidc };
+    }
+
+    /// <summary>As its administrator takes somebody out of the application from the panel.</summary>
+    private static async Task WithdrawAsync(Employer acme, OrganizationPerson person)
+    {
+        var administrator = await InDatabaseAsync(acme.App.Host, db => db.OrganizationMembers.Where(item => item.OrganizationId == acme.Organization).Select(item => item.UserId).SingleAsync());
+        await using var scope = acme.App.Host.Services.CreateAsyncScope();
+        var removed = await scope.ServiceProvider.GetRequiredService<IOrganizationPeopleService>()
+            .RemoveAsync(new OrganizationAccess(acme.Organization, administrator, OrganizationMemberRole.Administrator), acme.App.Id, person.Id);
+        Assert.True(removed.IsSuccess, removed.ErrorCode);
     }
 
     private static Task TurnAsync(Employer acme, bool on) => InDatabaseAsync(acme.App.Host, async db =>

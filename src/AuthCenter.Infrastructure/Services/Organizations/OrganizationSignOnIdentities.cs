@@ -57,13 +57,17 @@ internal sealed class OrganizationSignOnIdentities(
     /// <returns>Null if the account that this was about to create was there already.</returns>
     private async Task<OperationResult<ApplicationUser>?> TryResolveAsync(Organization organization, ApplicationSystem application, Asserted asserted, CancellationToken ct)
     {
-        // Also that of a deleted account, which the filter of the users hides: neither linked nor unlinked it starts another one.
+        // An identity is of the account that it was linked to first, whatever became of the link and of the address of
+        // the account: with another one, whoever the organization withdrew would come back as somebody else. Also of a
+        // deleted account, which the filter of the users hides.
         var link = await db.ExternalIdentityProviders.IgnoreQueryFilters().Include(item => item.User)
             .SingleOrDefaultAsync(item => item.Provider == asserted.ProviderKey && item.ProviderUserId == asserted.SubjectKey, ct);
-        if (link is { IsActive: true } or { User.DeletedAt: not null })
+        if (link is not null)
         {
             if (!link.User.IsActive || link.User.DeletedAt is not null)
                 return Inactive();
+            if (!link.IsActive)
+                return await LinkAsync(organization, application, link.User, asserted, ct);
             link.LastUsedAt = clock.UtcNow;
             await db.SaveChangesAsync(ct);
             return OperationResult<ApplicationUser>.Success(link.User);
@@ -76,11 +80,14 @@ internal sealed class OrganizationSignOnIdentities(
         // Anybody could have created it with this address, and be in it: see FederationService.ResolveFederatedUserAsync.
         if (!user.EmailConfirmed)
             return Failure("ACCOUNT_LINKING_REQUIRED", "Nobody confirmed the address of the existing account. Recover it before signing in with this provider.");
-        // Held meanwhile: it is linked with the address and the credentials that it was read with, or not at all.
-        return await credentials.TryWriteAsync(user, () => LinkAsync(organization, application, user, asserted, ct), ct)
+        return await LinkAsync(organization, application, user, asserted, ct);
+    }
+
+    /// <summary>The account is held meanwhile: it is linked with the address and the credentials that it was read with, or not at all.</summary>
+    private async Task<OperationResult<ApplicationUser>> LinkAsync(Organization organization, ApplicationSystem application, ApplicationUser user, Asserted asserted, CancellationToken ct) =>
+        await credentials.TryWriteAsync(user, () => WriteLinkAsync(organization, application, user, asserted, ct), ct)
             ? OperationResult<ApplicationUser>.Success(user)
             : Failure("FEDERATION_RESULT_INVALID", "The account changed meanwhile. Sign in again.");
-    }
 
     private Task<OperationResult<ApplicationUser>?> CreateAsync(Organization organization, ApplicationSystem application, Asserted asserted, CancellationToken ct) => db.RunRetriableAsync(async () =>
     {
@@ -113,37 +120,38 @@ internal sealed class OrganizationSignOnIdentities(
     });
 
     /// <summary>Inside the transaction that holds the account. False if the identity became somebody else's meanwhile.</summary>
-    private async Task<bool> LinkAsync(Organization organization, ApplicationSystem application, ApplicationUser user, Asserted asserted, CancellationToken ct)
+    private async Task<bool> WriteLinkAsync(Organization organization, ApplicationSystem application, ApplicationUser user, Asserted asserted, CancellationToken ct)
     {
-        // Somebody who already had one of this organization is not told again: for them nothing changes.
-        var linked = await db.ExternalIdentityProviders.AsNoTracking().Where(item => item.UserId == user.Id && item.Provider == asserted.ProviderKey && item.IsActive).Select(item => item.ProviderUserId).ToListAsync(ct);
-        if (linked.Contains(asserted.SubjectKey))
+        var links = await db.ExternalIdentityProviders.AsNoTracking().Where(item => item.UserId == user.Id && item.Provider == asserted.ProviderKey)
+            .Select(item => new { item.ProviderUserId, item.IsActive }).ToListAsync(ct);
+        if (links.Exists(item => item.IsActive && item.ProviderUserId == asserted.SubjectKey))
             return true;
         if (!await TryPutLinkAsync(user, asserted, ct))
             return false;
         db.AddAudit("FEDERATION_IDENTITY_LINKED", organization.Id, user.Id, nameof(OrganizationSignOn), organization.Id, new { }, clock.UtcNow, application.Code);
         await db.SaveChangesAsync(ct);
-        if (linked.Count == 0)
+        // Somebody who has another one of this organization is not told: for them nothing changes. Unless they had taken this one away.
+        if (!links.Exists(item => item.IsActive) || links.Exists(item => item.ProviderUserId == asserted.SubjectKey))
         {
             await email.SendSecurityNoticeAsync(user.Email!, user.FullName, "Ya se puede entrar con el acceso de tu empresa",
-                $"Ahora se puede entrar con tu cuenta en las aplicaciones de {organization.Name} usando el acceso de esa empresa. Sólo sirve para sus aplicaciones. Lo puedes ver y desvincular en tu cuenta.", ct);
+                $"Ahora se puede entrar con tu cuenta en las aplicaciones de {organization.Name} usando el acceso de esa empresa. Sólo sirve para sus aplicaciones. Lo puedes ver en tu cuenta.", ct);
         }
         return true;
     }
 
-    /// <summary>Adds it, or brings back the one that was taken away, whose row is unique. False if it is in use.</summary>
+    /// <summary>Adds it, or brings back the one that this same person had taken away. False if it is in use, or of somebody else.</summary>
     private async Task<bool> TryPutLinkAsync(ApplicationUser user, Asserted asserted, CancellationToken ct)
     {
         var link = await db.ExternalIdentityProviders.SingleOrDefaultAsync(item => item.Provider == asserted.ProviderKey && item.ProviderUserId == asserted.SubjectKey, ct);
         // The one read before waiting for the account may be older.
         if (link is not null)
             await db.Entry(link).ReloadAsync(ct);
-        if (link is { IsActive: true })
+        if (link is { IsActive: true } || (link is not null && link.UserId != user.Id))
             return false;
         if (link is null)
-            db.ExternalIdentityProviders.Add(link = new ExternalIdentityProvider { Id = Guid.NewGuid(), Provider = asserted.ProviderKey, ProviderUserId = asserted.SubjectKey });
+            db.ExternalIdentityProviders.Add(link = new ExternalIdentityProvider { Id = Guid.NewGuid(), UserId = user.Id, Provider = asserted.ProviderKey, ProviderUserId = asserted.SubjectKey });
         var now = clock.UtcNow;
-        (link.UserId, link.Email, link.DisplayName) = (user.Id, asserted.Email, asserted.Name);
+        (link.Email, link.DisplayName) = (asserted.Email, asserted.Name);
         (link.LinkedAt, link.LastUsedAt, link.IsActive) = (now, now, true);
         return true;
     }
