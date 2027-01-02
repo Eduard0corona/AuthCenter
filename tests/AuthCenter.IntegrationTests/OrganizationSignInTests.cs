@@ -38,7 +38,7 @@ public sealed class OrganizationSignInTests(OrganizationSignOnHosts hosts) : ICl
     private WebApplicationFactory<Program> On => hosts.SwitchedOn;
 
     /// <summary>An organization with a verified domain whose provider is on, and an application of it.</summary>
-    private sealed record Employer(ExternalApp App, Guid Organization, string Name, string Domain, Guid Connection, FakeOidcProvider Oidc, FakeSamlProvider? Saml)
+    internal sealed record Employer(ExternalApp App, Guid Organization, string Name, string Domain, Guid Connection, FakeOidcProvider Oidc, FakeSamlProvider? Saml)
     {
         public string Email { get; } = $"ana@{Domain}";
     }
@@ -733,10 +733,10 @@ public sealed class OrganizationSignInTests(OrganizationSignOnHosts hosts) : ICl
 
     // --- Steps ----------------------------------------------------------------------------------
 
-    private static async Task<JsonElement> DiscoverAsync(HttpClient browser, ExternalApp app, string email) =>
+    internal static async Task<JsonElement> DiscoverAsync(HttpClient browser, ExternalApp app, string email) =>
         await DataAsync(await browser.PostAsJsonAsync("/ui-api/session/federation/discover", new { email, applicationCode = app.Code }));
 
-    private static Task<HttpResponseMessage> StartAsync(HttpClient browser, Guid provider, object target)
+    internal static Task<HttpResponseMessage> StartAsync(HttpClient browser, Guid provider, object target)
     {
         var body = JsonSerializer.SerializeToNode(target)!;
         body["providerId"] = provider;
@@ -744,7 +744,7 @@ public sealed class OrganizationSignInTests(OrganizationSignOnHosts hosts) : ICl
     }
 
     /// <summary>The person writes the address of their work and is sent to its provider.</summary>
-    private static async Task<string> StartAsync(HttpClient browser, Employer acme, string interactionId)
+    internal static async Task<string> StartAsync(HttpClient browser, Employer acme, string interactionId)
     {
         var found = await DataAsync(await browser.PostAsJsonAsync("/ui-api/session/federation/discover", new { email = acme.Email, interactionId }));
         Assert.True(Is(found, "federated"));
@@ -754,7 +754,7 @@ public sealed class OrganizationSignInTests(OrganizationSignOnHosts hosts) : ICl
     }
 
     /// <summary>The person signs in there, and the answer arrives as that of any site: without the cookies of the browser.</summary>
-    private static async Task<HttpResponseMessage> AnswerAsync(Employer acme, string start, FakeUpstreamUser user)
+    internal static async Task<HttpResponseMessage> AnswerAsync(Employer acme, string start, FakeUpstreamUser user)
     {
         if (acme.Saml is not { } saml)
         {
@@ -775,11 +775,11 @@ public sealed class OrganizationSignInTests(OrganizationSignOnHosts hosts) : ICl
         return await anybody.GetAsync(new Uri(url).PathAndQuery);
     }
 
-    private static HttpClient Anybody(WebApplicationFactory<Program> host) =>
+    internal static HttpClient Anybody(WebApplicationFactory<Program> host) =>
         host.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri(HttpsAuthCenterFactory.Authority), AllowAutoRedirect = false, HandleCookies = false });
 
     /// <summary>The browser goes back to the hosted login, which collects the result.</summary>
-    private static async Task<HttpResponseMessage> FinishAsync(HttpClient browser, HttpResponseMessage callback, string interaction)
+    internal static async Task<HttpResponseMessage> FinishAsync(HttpClient browser, HttpResponseMessage callback, string interaction)
     {
         Assert.Equal(HttpStatusCode.SeeOther, callback.StatusCode);
         var location = callback.Headers.Location!.OriginalString;
@@ -788,7 +788,7 @@ public sealed class OrganizationSignInTests(OrganizationSignOnHosts hosts) : ICl
     }
 
     /// <summary>All of it in a browser of their own.</summary>
-    private static async Task<(HttpClient Browser, HttpResponseMessage Finished)> SignInAsync(Employer acme, FakeUpstreamUser user)
+    internal static async Task<(HttpClient Browser, HttpResponseMessage Finished)> SignInAsync(Employer acme, FakeUpstreamUser user)
     {
         var browser = BrowserOf(acme.App.Host);
         var interaction = InteractionId(await AuthorizeAsync(browser, acme.App));
@@ -796,14 +796,14 @@ public sealed class OrganizationSignInTests(OrganizationSignOnHosts hosts) : ICl
     }
 
     /// <summary>The browser of somebody who signed in, and was not asked yet whether they enter.</summary>
-    private static async Task<HttpClient> EnteredAsync(Employer acme, FakeUpstreamUser user)
+    internal static async Task<HttpClient> EnteredAsync(Employer acme, FakeUpstreamUser user)
     {
         var (browser, finished) = await SignInAsync(acme, user);
         UseCsrf(browser, await DataAsync(finished));
         return browser;
     }
 
-    private static async Task AssertRefusedAsync(Employer acme, FakeUpstreamUser user, string code)
+    internal static async Task AssertRefusedAsync(Employer acme, FakeUpstreamUser user, string code)
     {
         var (browser, finished) = await SignInAsync(acme, user);
         using var nobody = browser;
@@ -826,11 +826,15 @@ public sealed class OrganizationSignInTests(OrganizationSignOnHosts hosts) : ICl
 
     // --- Data -----------------------------------------------------------------------------------
 
-    private static string NewSubject() => Guid.NewGuid().ToString("N");
+    internal static string NewSubject() => Guid.NewGuid().ToString("N");
 
-    private async Task<Employer> EmployerAsync(string entry = "Open", string protocol = "Oidc", bool countsAsSecondFactor = false, WebApplicationFactory<Program>? host = null)
+    private Task<Employer> EmployerAsync(string entry = "Open", string protocol = "Oidc", bool countsAsSecondFactor = false, WebApplicationFactory<Program>? host = null) =>
+        EmployerAsync(hosts, entry, protocol, countsAsSecondFactor, host);
+
+    internal static async Task<Employer> EmployerAsync(
+        OrganizationSignOnHosts hosts, string entry = "Open", string protocol = "Oidc", bool countsAsSecondFactor = false, WebApplicationFactory<Program>? host = null)
     {
-        var app = await RegisterExternalAsync(host ?? On, entry);
+        var app = await RegisterExternalAsync(host ?? hosts.SwitchedOn, entry);
         var (organization, name) = await OrganizationOfAsync(app, item => (item.Id, item.Name));
         var domain = $"{Guid.NewGuid():N}.example";
         await SetDomainsAsync(app, OrganizationDomainState.Verified, domain);
@@ -839,11 +843,13 @@ public sealed class OrganizationSignInTests(OrganizationSignOnHosts hosts) : ICl
             db.OrganizationSignOns.Add(new OrganizationSignOn { OrganizationId = organization, IsActive = true, CountsAsSecondFactor = countsAsSecondFactor, CreatedAt = DateTime.UtcNow });
             return db.SaveChangesAsync();
         });
-        return await ReplaceProviderAsync(new Employer(app, organization, name, domain, Guid.Empty, null!, protocol == "Oidc" ? null : new FakeSamlProvider($"https://saml-{Guid.NewGuid():N}.example/metadata")));
+        return await ReplaceProviderAsync(hosts, new Employer(app, organization, name, domain, Guid.Empty, null!, protocol == "Oidc" ? null : new FakeSamlProvider($"https://saml-{Guid.NewGuid():N}.example/metadata")));
     }
 
+    private Task<Employer> ReplaceProviderAsync(Employer acme) => ReplaceProviderAsync(hosts, acme);
+
     /// <summary>As activating the one that was being prepared does.</summary>
-    private async Task<Employer> ReplaceProviderAsync(Employer acme)
+    internal static async Task<Employer> ReplaceProviderAsync(OrganizationSignOnHosts hosts, Employer acme)
     {
         var (oidc, id) = (hosts.IdentityProviders.CreateOidc(), Guid.NewGuid());
         var secret = acme.App.Host.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector(OidcUpstream.SecretPurpose).Protect(oidc.ClientSecret);
@@ -868,7 +874,7 @@ public sealed class OrganizationSignInTests(OrganizationSignOnHosts hosts) : ICl
     }
 
     /// <summary>As its administrator takes somebody out of the application from the panel.</summary>
-    private static async Task WithdrawAsync(Employer acme, OrganizationPerson person)
+    internal static async Task WithdrawAsync(Employer acme, OrganizationPerson person)
     {
         var administrator = await InDatabaseAsync(acme.App.Host, db => db.OrganizationMembers.Where(item => item.OrganizationId == acme.Organization).Select(item => item.UserId).SingleAsync());
         await using var scope = acme.App.Host.Services.CreateAsyncScope();
@@ -877,17 +883,19 @@ public sealed class OrganizationSignInTests(OrganizationSignOnHosts hosts) : ICl
         Assert.True(removed.IsSuccess, removed.ErrorCode);
     }
 
-    private static Task TurnAsync(Employer acme, bool on) => InDatabaseAsync(acme.App.Host, async db =>
+    internal static Task TurnAsync(Employer acme, bool on) => InDatabaseAsync(acme.App.Host, async db =>
     {
         (await db.OrganizationSignOns.SingleAsync(item => item.OrganizationId == acme.Organization)).IsActive = on;
         return await db.SaveChangesAsync();
     });
 
+    private Task<OrganizationPerson> PersonAsync(string email, bool confirmed = true, WebApplicationFactory<Program>? host = null) => PersonAsync(host ?? On, email, confirmed);
+
     /// <summary>Somebody who had an account with that address, and a password.</summary>
-    private async Task<OrganizationPerson> PersonAsync(string email, bool confirmed = true, WebApplicationFactory<Program>? host = null)
+    internal static async Task<OrganizationPerson> PersonAsync(WebApplicationFactory<Program> host, string email, bool confirmed = true)
     {
-        var person = await CreatePersonAsync(host ?? On, confirmed) with { Email = email };
-        await InDatabaseAsync(host ?? On, async db =>
+        var person = await CreatePersonAsync(host, confirmed) with { Email = email };
+        await InDatabaseAsync(host, async db =>
         {
             var user = await db.Users.SingleAsync(item => item.Id == person.Id);
             (user.Email, user.NormalizedEmail, user.UserName, user.NormalizedUserName) = (email, email.ToUpperInvariant(), email, email.ToUpperInvariant());
@@ -906,14 +914,14 @@ public sealed class OrganizationSignInTests(OrganizationSignOnHosts hosts) : ICl
         return db.SaveChangesAsync();
     });
 
-    private static Task<bool> HasAccessAsync(ExternalApp app, Guid userId) => InDatabaseAsync(app.Host, db =>
+    internal static Task<bool> HasAccessAsync(ExternalApp app, Guid userId) => InDatabaseAsync(app.Host, db =>
         db.UserApplicationAccesses.AnyAsync(access => access.UserId == userId && access.ApplicationSystemId == app.Id && access.IsActive));
 
     private Task<RefreshToken> SessionOfAsync(Guid userId) => InDatabaseAsync(On, db =>
         db.RefreshTokens.AsNoTracking().Where(item => item.UserId == userId && item.OAuthClientId == null && item.RevokedAt == null).OrderByDescending(item => item.CreatedAt).FirstAsync());
 
     /// <summary>The one link of the person with the organization.</summary>
-    private static Task<ExternalIdentityProvider> LinkAsync(Employer acme, Guid userId)
+    internal static Task<ExternalIdentityProvider> LinkAsync(Employer acme, Guid userId)
     {
         var provider = OrganizationSignOnIdentities.ProviderKey(acme.Organization);
         return InDatabaseAsync(acme.App.Host, db => db.ExternalIdentityProviders.AsNoTracking().SingleAsync(item => item.UserId == userId && item.Provider == provider));

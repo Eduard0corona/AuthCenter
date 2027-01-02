@@ -311,7 +311,7 @@ public sealed class UiSessionController : ControllerBase
             case "USER_CREATION_FAILED":
                 return BadRequest(ApiResponse<object>.Fail("WEAK_PASSWORD", result.Message, result.Details));
             case "APP_NOT_FOUND" or "APP_INACTIVE" or "APP_NO_SETTINGS" or "PASSWORD_LOGIN_DISABLED"
-                or "REGISTRATION_CLOSED" or "EMAIL_DOMAIN_NOT_ALLOWED" or "EMAIL_NOT_SUPPORTED" or "ROLE_ASSIGN_FAILED":
+                or "REGISTRATION_CLOSED" or "EMAIL_DOMAIN_NOT_ALLOWED" or "EMAIL_NOT_SUPPORTED" or "ROLE_ASSIGN_FAILED" or "ORGANIZATION_PROVIDER_REQUIRED":
                 return BadRequest(ApiResponse<object>.Fail(result.ErrorCode, result.Message));
             default:
                 return await CompleteInteractiveStepAsync(result);
@@ -343,7 +343,7 @@ public sealed class UiSessionController : ControllerBase
         var result = await _auth.RegisterInvitedAsync(request, IpAddress(), Request.Headers.UserAgent.ToString(), ct);
         return result.ErrorCode switch
         {
-            "INVITATION_NOT_AVAILABLE" or "INVITATION_EXPIRED" or "ACCOUNT_EXISTS" or "ACCOUNT_NEEDS_RECOVERY" or "WEAK_PASSWORD" =>
+            "INVITATION_NOT_AVAILABLE" or "INVITATION_EXPIRED" or "ACCOUNT_EXISTS" or "ACCOUNT_NEEDS_RECOVERY" or "WEAK_PASSWORD" or "ORGANIZATION_PROVIDER_REQUIRED" =>
                 OrganizationResponses.Failure(result.ErrorCode, result.Message, result.Details),
             _ => await CompleteInteractiveStepAsync(result)
         };

@@ -13,6 +13,8 @@ namespace AuthCenter.Infrastructure.Services.Organizations;
 /// <summary>The one place that decides whether the identity provider of an organization is on, and whom it may speak for.</summary>
 internal static class OrganizationSignOnRules
 {
+    public const string ProviderRequiredCode = "ORGANIZATION_PROVIDER_REQUIRED";
+    public const string ProviderRequiredMessage = "The organization requires its people to sign in with its own identity provider.";
     private const int EmailMaxLength = 256;
     private const string GoogleHost = "accounts.google.com";
 
@@ -24,6 +26,31 @@ internal static class OrganizationSignOnRules
                 db.OrganizationSignOns.Any(signOn => signOn.OrganizationId == organizationId && signOn.IsActive) &&
                 db.Organizations.Any(organization => organization.Id == organizationId && organization.Status == OrganizationStatus.Active), ct)
             : null;
+
+    /// <summary>
+    /// Whether this person may enter the applications of the organization only with its provider: by the address of
+    /// their account or by what the provider once gave for it, which stays when they change one and unlink the other.
+    /// </summary>
+    public static async Task<bool> IsRequiredAsync(AuthCenterDbContext db, OrganizationSettings settings, Guid organizationId, Guid userId, CancellationToken ct)
+    {
+        if (await RequiredDomainsAsync(db, settings, organizationId, ct) is not { Count: > 0 } domains)
+            return false;
+        var provider = OrganizationSignOnIdentities.ProviderKey(organizationId);
+        var addresses = await db.ExternalIdentityProviders.Where(link => link.UserId == userId && link.Provider == provider).Select(link => link.Email)
+            .Concat(db.Users.Where(user => user.Id == userId).Select(user => user.Email)).ToListAsync(ct);
+        return addresses.Exists(address => IsCovered(FederationDomains.OfEmail(address), domains));
+    }
+
+    /// <summary>The same of an address that may have no account.</summary>
+    public static async Task<bool> IsRequiredAsync(AuthCenterDbContext db, OrganizationSettings settings, Guid organizationId, string? email, CancellationToken ct) =>
+        IsCovered(FederationDomains.OfEmail(email), await RequiredDomainsAsync(db, settings, organizationId, ct));
+
+    /// <summary>Those whose people enter only with the provider. None if it does not let them in now, or is not required.</summary>
+    private static async Task<IReadOnlyCollection<string>> RequiredDomainsAsync(AuthCenterDbContext db, OrganizationSettings settings, Guid organizationId, CancellationToken ct) =>
+        await LiveAsync(db, settings, organizationId, ct) is not null &&
+        await db.OrganizationSignOns.AnyAsync(signOn => signOn.OrganizationId == organizationId && signOn.IsRequired, ct)
+            ? await OrganizationDomains.VerifiedAsync(db, organizationId, ct)
+            : [];
 
     /// <param name="OrganizationName">What people see of it: the provider has no name of its own.</param>
     public sealed record Offer(OrganizationSignOnConnection Connection, string OrganizationName)

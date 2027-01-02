@@ -141,6 +141,10 @@ public class AuthService : IAuthService
         if (!EmailDomains.IsAllowed(request.Email, settings.AllowedEmailDomains))
             return OperationResult<AuthResponse>.Failure("EMAIL_DOMAIN_NOT_ALLOWED", "Email domain is not allowed for this application.");
 
+        // By the domain alone, before looking for the account, so that nothing tells whether there is one.
+        if (appSystem.OrganizationId is { } organizationId && await OrganizationSignOnRules.IsRequiredAsync(_db, _organizations, organizationId, request.Email, ct))
+            return OperationResult<AuthResponse>.Failure(OrganizationSignOnRules.ProviderRequiredCode, OrganizationSignOnRules.ProviderRequiredMessage);
+
         var existing = await _userManager.FindByEmailAsync(request.Email);
         if (existing is not null)
             return OperationResult<AuthResponse>.Failure("EMAIL_TAKEN", "An account with this email already exists.");

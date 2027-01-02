@@ -68,7 +68,8 @@ internal sealed class OrganizationSignOnIdentities(
                 return Inactive();
             if (!link.IsActive)
                 return await LinkAsync(organization, application, link.User, asserted, ct);
-            link.LastUsedAt = clock.UtcNow;
+            // The address too: it says who has to enter this way, also after the organization changes its domain.
+            (link.Email, link.LastUsedAt) = (asserted.Email, clock.UtcNow);
             await db.SaveChangesAsync(ct);
             return OperationResult<ApplicationUser>.Success(link.User);
         }

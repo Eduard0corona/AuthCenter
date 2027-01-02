@@ -15,6 +15,7 @@ public interface IAuthService
     /// its owner one that nobody confirmed; and signs in towards what the invitation is for, with
     /// everything that it demands. It does not accept the invitation. An account that is already
     /// confirmed answers <c>ACCOUNT_EXISTS</c>, and one to which somebody gave something, <c>ACCOUNT_NEEDS_RECOVERY</c>.
+    /// Somebody of an organization that requires its identity provider, <c>ORGANIZATION_PROVIDER_REQUIRED</c>.
     /// </summary>
     Task<OperationResult<AuthResponse>> RegisterInvitedAsync(RegisterInvitedRequest request, string? ipAddress, string? userAgent, CancellationToken ct = default);
 

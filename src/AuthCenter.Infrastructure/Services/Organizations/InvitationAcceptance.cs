@@ -100,6 +100,10 @@ public sealed class InvitationAcceptance(
                     return SignInFirst();
                 await ConfirmAddressAsync(userId, invitation, ct);
             }
+            // Once the address is confirmed, without which the provider does not open the account.
+            if (invitation.ApplicationSystemId is not null && session.OrganizationId is null &&
+                await OrganizationSignOnRules.IsRequiredAsync(db, options.Value, invitation.OrganizationId, userId, ct))
+                return OperationResult<AcceptedInvitationDto>.Failure(OrganizationSignOnRules.ProviderRequiredCode, OrganizationSignOnRules.ProviderRequiredMessage);
 
             var accepted = invitation.ApplicationSystemId is { } invitedTo
                 ? await entry.AcceptAsync(userId, await ClientAsync(invitedTo, ct), invitation.Id, ct)
@@ -132,6 +136,10 @@ public sealed class InvitationAcceptance(
     /// <summary>The pending invitation of the token and the account it is for, for whoever is about to register. The caller changes nothing if this fails.</summary>
     internal async Task<OperationResult<Offer>> FindOfferAsync(string token, CancellationToken ct) =>
         await FindAsync(token, ct) is { AcceptedAt: null } invitation ? await OfferAsync(invitation, ct) : NotAvailable<Offer>();
+
+    /// <summary>Whether whoever registers for it would get a session that does not open it: they enter only with the provider of the organization.</summary>
+    internal async Task<bool> RequiresProviderAsync(Offer offer, CancellationToken ct) =>
+        !offer.IsToTeam && await OrganizationSignOnRules.IsRequiredAsync(db, options.Value, offer.Invitation.OrganizationId, offer.Invitation.Email, ct);
 
     /// <summary>
     /// The session proves the account and the link its address, so they lose nothing of what they had. It

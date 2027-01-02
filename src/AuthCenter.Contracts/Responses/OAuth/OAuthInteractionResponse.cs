@@ -1,3 +1,5 @@
+using AuthCenter.Contracts.Responses.Federation;
+
 namespace AuthCenter.Contracts.Responses.OAuth;
 
 public class OAuthInteractionResponse
@@ -9,8 +11,14 @@ public class OAuthInteractionResponse
     public IList<string> Scopes { get; init; } = [];
     public bool RequiresConsent { get; init; }
 
-    /// <summary>The current session is too old for the request (prompt=login or max_age).</summary>
+    /// <summary>The current session does not serve for the request: it is too old (prompt=login or max_age), or not one that the application takes.</summary>
     public bool RequiresReauthentication { get; init; }
+
+    /// <summary>
+    /// The one to sign in again with, because the organization of the application requires its own of this person.
+    /// Null when it does not, or when they came with it.
+    /// </summary>
+    public FederationProviderSummary? RequiredProvider { get; init; }
 
     /// <summary>What to tell people about the application of an organization; null for AuthCenter's own.</summary>
     public ExternalInteractionResponse? External { get; init; }
