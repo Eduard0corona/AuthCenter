@@ -124,7 +124,9 @@ public sealed class PublicSiteTests(HttpsAuthCenterFactory factory, SelfServiceS
         var terms = await client.GetStringAsync("/terminos");
         var data = await client.GetStringAsync("/tratamiento-de-datos");
 
-        Assert.Contains("<a class=\"button light\" href=\"/empresas/\">Crear cuenta de empresa</a>", landing, StringComparison.Ordinal);
+        Assert.All([landing, guide], page => Assert.Contains(
+            "<a class=\"button light\" href=\"/login?application=AUTHCENTER_ORGANIZATIONS&amp;return_url=%2Fempresas%2F&amp;create_account=1\">Crear cuenta de empresa</a>",
+            page, StringComparison.Ordinal));
         Assert.Contains("<h3>Crea tu empresa</h3>", landing, StringComparison.Ordinal);
         Assert.DoesNotContain("<h3>Nos escribes</h3>", landing, StringComparison.Ordinal);
         // What an organization cannot do on its own is not offered as if it could.

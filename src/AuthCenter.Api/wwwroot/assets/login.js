@@ -437,6 +437,10 @@ function endPendingSignIn() {
 
 document.querySelector("#register-link").addEventListener("click", async () => {
   await ready;
+  showRegistration();
+});
+
+function showRegistration() {
   registerForm.reset();
   document.querySelector("#register-email").value = email.value;
   const name = options?.applicationName;
@@ -445,7 +449,7 @@ document.querySelector("#register-link").addEventListener("click", async () => {
     : "Con esta cuenta entrarás a la aplicación.";
   showView(registerForm);
   status(message, "");
-});
+}
 
 registerForm.addEventListener("submit", async event => {
   event.preventDefault();
@@ -1103,6 +1107,8 @@ async function initialize() {
   else if (interaction?.requiresFreshLogin) {
     if (!await federateFromHints()) status(message, `Confirma tu identidad para continuar en ${interaction.applicationName}.`);
   }
+  // A link that offers to create an account opens that form, except for whoever is signed in: they have one.
+  else if (!current && selfRegistrationAllowed && params.has("create_account")) showRegistration();
   else if (!await resumeExistingSession()) await federateFromHints();
 }
 

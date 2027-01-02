@@ -72,12 +72,17 @@ test("the landing page leads to the sign-in, the developers and the mailbox", as
   await expect(page.locator("#login-form")).toBeVisible();
 });
 
-test("the landing page takes a company to sign up in its panel", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("link", { name: "Crear cuenta de empresa" }).first().click();
-  await expect(page).toHaveURL(url => url.pathname === "/login" && url.searchParams.get("application") === "AUTHCENTER_ORGANIZATIONS");
-  await page.getByRole("button", { name: "Crear cuenta" }).click();
-  await expect(page.getByRole("heading", { name: "Crea tu cuenta" })).toBeVisible();
+test("the landing page and the guide take a company straight to creating its account", async ({ page }) => {
+  for (const path of ["/", "/guia-empresas"]) {
+    await page.goto(path);
+    await page.getByRole("link", { name: "Crear cuenta de empresa" }).first().click();
+    await expect(page.getByRole("heading", { name: "Crea tu cuenta" }), path).toBeVisible();
+    await expect(page.locator("#register-description")).toHaveText("Con esta cuenta entrarás a AuthCenter para empresas.");
+  }
+  // Whoever already has an account signs in from there, and goes on to the panel all the same.
+  await page.getByRole("button", { name: "Ya tengo cuenta" }).click();
+  await expect(page.locator("#login-form")).toBeVisible();
+  await expect(page).toHaveURL(url => url.searchParams.get("return_url") === "/empresas/");
 
   await page.goto("/");
   await page.getByRole("navigation", { name: "Principal" }).getByRole("link", { name: "Empresas" }).click();
