@@ -66,6 +66,21 @@ test("where confirming the email is optional, the new account enters at once", a
   await expectPortal(page);
 });
 
+test("a link that offers an account opens its form, unless they are signed in or may not create one", async ({ page }) => {
+  const link = app => `/login?application=${app.code}&return_url=/portal&create_account=1`;
+  await page.goto(link(inviteApp));
+  await expect(page.locator("#login-form")).toBeVisible();
+  await expect(page.locator("#register-form")).toBeHidden();
+
+  await page.goto(link(openApp));
+  await expect(page.getByRole("heading", { name: "Crea tu cuenta" })).toBeVisible();
+  await submitSignUp(page, { email: newEmail("signup-link"), password: newPassword() });
+  await expectPortal(page);
+
+  await page.goto(link(openApp));
+  await expectPortal(page);
+});
+
 test("an email that already has an account gets the same answer, and its owner a notice", async ({ page, request }) => {
   const user = await registerUser(request, confirmApp.code);
 

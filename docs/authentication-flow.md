@@ -31,6 +31,10 @@ Client -> POST /api/auth/register
     denial keeps the account; otherwise build and return AuthResponse.
 ```
 
+`/login?application={code}&return_url={path}&create_account=1` opens the form that creates an account instead
+of the sign-in, where the application is open to self-registration. Whoever is already signed in goes on as
+without it. The public site uses it to take a company to the panel.
+
 ## Email Confirmation
 
 ```
